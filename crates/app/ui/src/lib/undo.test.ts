@@ -71,6 +71,18 @@ describe("undoText", () => {
       "Marked Jita → J123456 collapsed",
     );
   });
+
+  test("a private destination taken off the list is named", () => {
+    expect(undoText({ kind: "RemovedPrivateDestination", system: "Jita" })).toBe(
+      "Removed private destination Jita",
+    );
+  });
+
+  test("a map-wide destination taken off the list is named", () => {
+    expect(undoText({ kind: "RemovedMapDestination", system: "Jita" })).toBe(
+      "Removed map-wide destination Jita",
+    );
+  });
 });
 
 describe("isUndoShortcut", () => {

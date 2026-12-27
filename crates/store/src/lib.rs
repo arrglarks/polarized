@@ -42,13 +42,14 @@
 //!
 //! This crate stores bytes and records; it never interprets a map document.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use polarized_core::MapId;
+use polarized_core::{EolStage, MapId, MassState, Preference, RouteSettings, Size, SystemId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -145,6 +146,39 @@ pub struct Settings {
     /// The user switched off the desktop notification for a kill warning.
     #[serde(default)]
     pub kill_notification_off: bool,
+    /// Which routes the user chose to prefer (spec #614, L13), or `None` if
+    /// they never did, as with `kills`. Read it with
+    /// [`Settings::route_settings`].
+    #[serde(
+        default,
+        deserialize_with = "known_choice",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub route_preference: Option<Preference>,
+    /// Which connections near their end of life the user chose to have
+    /// routes count on, as with `route_preference`.
+    #[serde(
+        default,
+        deserialize_with = "known_choice",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub route_eol: Option<RouteEol>,
+    /// Which connections low on mass the user chose to have routes count on,
+    /// as with `route_preference`.
+    #[serde(
+        default,
+        deserialize_with = "known_choice",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub route_mass: Option<RouteMass>,
+    /// The smallest hole the user chose for routes, as with
+    /// `route_preference`.
+    #[serde(
+        default,
+        deserialize_with = "known_choice",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub route_smallest_hole: Option<SmallestHole>,
     /// Whether the user chose to have jumps mapped from EVE's logs (#541),
     /// or `None` if they never did, as with `kills`. The default depends on
     /// the operating system, so it is for the app to say.
@@ -170,6 +204,11 @@ pub struct Settings {
     /// EVE's logs (#541).
     #[serde(default)]
     pub mac_log_hint_dismissed: bool,
+    /// The private destinations (spec #614, D7): systems on this
+    /// installation's Destinations list, whichever map is shown. One may be
+    /// a system this version doesn't know.
+    #[serde(default)]
+    pub private_destinations: BTreeSet<SystemId>,
 }
 
 /// The widest warning range there is, in jumps.
@@ -186,6 +225,17 @@ impl Settings {
             .unwrap_or(DEFAULT_WARNING_RANGE)
             .min(MAX_WARNING_RANGE)
     }
+
+    /// By which settings routes are chosen: the user's choices, and the
+    /// default for each they never made.
+    pub fn route_settings(&self) -> RouteSettings {
+        RouteSettings {
+            preference: self.route_preference.unwrap_or_default(),
+            eol: self.route_eol.unwrap_or_default().into(),
+            mass: self.route_mass.unwrap_or_default().into(),
+            smallest_hole: self.route_smallest_hole.unwrap_or_default().into(),
+        }
+    }
 }
 
 /// What this installation does with zKillboard's kills (spec #382 §9).
@@ -199,6 +249,73 @@ pub enum KillsChoice {
     /// It shows them, and warns of those near a character.
     #[default]
     ShowAndWarn,
+}
+
+/// Which connections near their end of life routes count on (spec #614, L13).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteEol {
+    None,
+    /// Those at EOL 4h.
+    #[default]
+    Eol4h,
+    /// Those at EOL 1h too.
+    Eol1h,
+}
+
+impl From<RouteEol> for Option<EolStage> {
+    fn from(eol: RouteEol) -> Self {
+        match eol {
+            RouteEol::None => None,
+            RouteEol::Eol4h => Some(EolStage::Eol4h),
+            RouteEol::Eol1h => Some(EolStage::Eol1h),
+        }
+    }
+}
+
+/// Which connections low on mass routes count on (spec #614, L13).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteMass {
+    None,
+    /// Those with reduced mass.
+    #[default]
+    Reduced,
+    /// Those with critical mass too.
+    Critical,
+}
+
+impl From<RouteMass> for Option<MassState> {
+    fn from(mass: RouteMass) -> Self {
+        match mass {
+            RouteMass::None => None,
+            RouteMass::Reduced => Some(MassState::Reduced),
+            RouteMass::Critical => Some(MassState::Critical),
+        }
+    }
+}
+
+/// The smallest hole a route may go through (spec #614, L13).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmallestHole {
+    /// Size plays no part, known or not.
+    #[default]
+    Any,
+    M,
+    L,
+    Xl,
+}
+
+impl From<SmallestHole> for Option<Size> {
+    fn from(smallest: SmallestHole) -> Self {
+        match smallest {
+            SmallestHole::Any => None,
+            SmallestHole::M => Some(Size::M),
+            SmallestHole::L => Some(Size::L),
+            SmallestHole::Xl => Some(Size::Xl),
+        }
+    }
 }
 
 /// Reads a choice between a few values. One this version doesn't know, from
@@ -263,21 +380,22 @@ impl DataDir {
         self.lock_installation().clone()
     }
 
-    /// Changes `installation.json` with `change` and writes it. If the write
-    /// fails, nothing changes, on disk or in [`DataDir::installation`].
-    pub fn update_installation(
+    /// Changes `installation.json` with `change`, writes it and gives what
+    /// `change` returned. If the write fails, nothing changes, on disk or in
+    /// [`DataDir::installation`].
+    pub fn update_installation<T>(
         &self,
-        change: impl FnOnce(&mut InstallationRecord),
-    ) -> Result<(), StoreError> {
+        change: impl FnOnce(&mut InstallationRecord) -> T,
+    ) -> Result<T, StoreError> {
         let mut current = self.lock_installation();
         let mut record = current.clone();
-        change(&mut record);
+        let changed = change(&mut record);
         record.format_version = FORMAT_VERSION;
         if record != *current {
             write_json(&self.root.join(INSTALLATION_FILE), &record, Access::Normal)?;
             *current = record;
         }
-        Ok(())
+        Ok(changed)
     }
 
     fn lock_installation(&self) -> std::sync::MutexGuard<'_, InstallationRecord> {

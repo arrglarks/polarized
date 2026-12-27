@@ -278,8 +278,8 @@ impl Report {
 
 /// The stage of end of life a member saw a wormhole at: **EOL 4h** (at most
 /// four hours left) or **EOL 1h** (at most one hour left). An EOL report
-/// carries it (ADR 0012).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// carries it (ADR 0012). They order as a wormhole passes through them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EolStage {
     Eol4h,
@@ -296,8 +296,9 @@ impl Report<EolStage> {
     }
 }
 
-/// A reported reduction in a wormhole's mass.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// A reported reduction in a wormhole's mass. They order as a wormhole passes
+/// through them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MassState {
     /// Under half its mass left.

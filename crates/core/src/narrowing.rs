@@ -159,7 +159,7 @@ pub fn narrow(
 ) -> Narrowing {
     let led_into = [0, 1].map(|i| led_into(pair, i, data));
     let places = [0, 1].map(|i| match pair.ends[i].system {
-        Some(system) => Place::Known(system, data.class_of(system)),
+        Some(system) => Place::Known(data.class_of(system), data.statics_of(system)),
         None => Place::Unknown(led_into[1 - i].0.map(|c| c.value)),
     });
     // An entered type's size beats a hand-set one (a K162 has none).
@@ -298,18 +298,18 @@ fn agreed<T: PartialEq>(mut values: impl Iterator<Item = Option<T>>) -> Option<T
 }
 
 /// The system an end sits in, as far as which types can sit there goes.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Place {
-    /// A known system, and its class if static data knows it.
-    Known(SystemId, Option<TargetClass>),
+    /// A known system: its class if static data knows it, and its statics.
+    Known(Option<TargetClass>, Vec<HoleType>),
     /// An unknown system, and its class if something gives it.
     Unknown(Option<TargetClass>),
 }
 
 impl Place {
-    fn class(self) -> Option<TargetClass> {
+    fn class(&self) -> Option<TargetClass> {
         match self {
-            Place::Known(_, class) | Place::Unknown(class) => class,
+            Place::Known(class, _) | Place::Unknown(class) => *class,
         }
     }
 
@@ -317,7 +317,7 @@ impl Place {
     /// type that spawns in its class (not shattered-only) or one of its
     /// statics; in an unknown system, a type that spawns in some system of
     /// its class. A type with no spawn data can sit anywhere.
-    fn holds(self, hole_type: &HoleType, data: &impl HoleSpawns) -> bool {
+    fn holds(&self, hole_type: &HoleType, data: &impl HoleSpawns) -> bool {
         let Some(class) = self.class() else {
             return true;
         };
@@ -325,9 +325,9 @@ impl Place {
             return true;
         };
         match self {
-            Place::Known(system, _) => {
+            Place::Known(_, statics) => {
                 spawns.iter().any(|s| s.class == class && !s.shattered_only)
-                    || data.statics_of(system).contains(hole_type)
+                    || statics.contains(hole_type)
             }
             Place::Unknown(_) => spawns.iter().any(|s| s.class == class),
         }
@@ -381,7 +381,12 @@ fn pairs(
             types.push(t.clone());
         }
     }
-    types.retain(|t| !t.is_k162());
+    // Looked up once, as each is tried at both ends.
+    let types: Vec<_> = types
+        .into_iter()
+        .filter(|t| !t.is_k162())
+        .map(|t| (data.lookup(&t), t))
+        .collect();
     let entered = |end: usize| pair.ends[end].hole_type;
     let mut pairs = Vec::new();
     for i in [0, 1] {
@@ -389,11 +394,10 @@ fn pairs(
         if entered(other).is_some_and(|t| !t.is_k162()) {
             continue;
         }
-        for t in &types {
+        for (info, t) in &types {
             if entered(i).is_some_and(|e| e != t) {
                 continue;
             }
-            let info = data.lookup(t);
             let sized = match (info, size) {
                 (Some(info), Some(size)) => info.size() == size,
                 _ => true,

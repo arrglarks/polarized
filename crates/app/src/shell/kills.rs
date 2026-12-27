@@ -174,16 +174,6 @@ impl<S: Sink> Shared<S> {
         self.kill_settings().choice == KillsChoice::Off
     }
 
-    fn active_member(&self, model: &Model) -> Option<Member> {
-        self.installation.member(model.active?)
-    }
-
-    /// `model`'s active map as last read; `None` until it has arrived.
-    fn active_map<'m>(&self, model: &'m Model) -> Option<(Member, &'m MapState)> {
-        let state = model.maps.get(&model.active?)?;
-        Some((self.active_member(model)?, state))
-    }
-
     /// The `kills` topic for `model`'s active map.
     pub(super) fn kills_topic(&self, model: &Model) -> topic::Kills {
         topic::Kills {

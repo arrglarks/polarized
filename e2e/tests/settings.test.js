@@ -6,6 +6,7 @@
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, paste } from "../lib/scans.js";
 import { closeCharacters } from "../lib/gated.js";
+import { waitForWritten } from "../lib/storage.js";
 import {
   addHome,
   assert,
@@ -112,9 +113,9 @@ appTest("text size steps from 50% to 200%, and is kept", "text-size", async (app
     await panel.waitForExist({ reverse: true });
     assert.ok(await button.isFocused(), "Esc gave focus back to the gear after a click");
 
-    // Kept across a restart. (The webview writes it down within a second.)
+    // Kept across a restart.
     await setTextSize(browser, 150);
-    await browser.pause(1500);
+    await waitForWritten(browser, { textSize: "150" });
     browser = await app.restart();
     assert.equal(await fontSize(browser, "header button"), 22.5);
     panel = await openSettings(browser);
@@ -122,7 +123,7 @@ appTest("text size steps from 50% to 200%, and is kept", "text-size", async (app
 
     // A saved value that isn't one of the steps falls back to 100%.
     await browser.execute(() => localStorage.setItem("polarized.textSize", "1234"));
-    await browser.pause(1500);
+    await waitForWritten(browser, { textSize: "1234" });
     browser = await app.restart();
     assert.equal(await fontSize(browser, "header button"), 15);
   });
@@ -161,9 +162,10 @@ for (const system of ["light", "dark"]) {
         await assertTheme(browser, other, `once ${Other} is picked`);
         await openSettings(browser);
 
-        // The webview writes it down within a second.
-        await browser.pause(1500);
+        // Only for the picture, which is drawn some time after the page changes.
+        await browser.pause(1000);
         await app.shot(other);
+        await waitForWritten(browser, { theme: other });
         browser = await app.restart();
         await assertTheme(browser, other, "after a restart");
 

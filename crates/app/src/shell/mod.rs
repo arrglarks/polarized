@@ -11,14 +11,16 @@
 //! (`names`), ESI polling and the `presence` topic (`presence`), reading
 //! EVE's logs (`logs`), what the characters' logs and ESI come to
 //! (`jump_sources`), EVE-Scout's feed (`eve_scout`), zKillboard's kills
-//! (`kills`), the alerts for kill warnings (`alerts`), signature prompts
-//! (`prompts`), sharing maps: Tor status, invites, joining, leaving and peers
-//! (`sharing`), and the check for new versions (`updates`).
+//! (`kills`), the alerts for kill warnings (`alerts`), the Destinations list
+//! and its routes (`destinations`), signature prompts (`prompts`), sharing
+//! maps: Tor status, invites, joining, leaving and peers (`sharing`), and the
+//! check for new versions (`updates`).
 
 mod acl;
 mod alerts;
 mod changes;
 mod characters;
+mod destinations;
 mod edits;
 mod eve_scout;
 mod gate;
@@ -137,7 +139,7 @@ use serde::Serialize;
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinHandle;
 
-use self::changes::{Change, Reread, RosterChange};
+use self::changes::{Change, PartsChanged, Reread};
 use self::jump_sources::{HeldJump, LastJump};
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
@@ -215,8 +217,8 @@ pub struct Shell<S> {
     /// Held while the active map is being changed, so the order settings are
     /// written in is the order the model changes in.
     switching: tokio::sync::Mutex<()>,
-    /// The view, presence, kill and Tor status pushers, and what else runs
-    /// until shutdown.
+    /// The view, presence, kill, destination and Tor status pushers, and what
+    /// else runs until shutdown.
     tasks: Mutex<Vec<JoinHandle<()>>>,
     /// One status watcher per map, stopped when the map is left.
     watchers: Mutex<BTreeMap<MapId, JoinHandle<()>>>,
@@ -277,7 +279,11 @@ struct Shared<S> {
     /// `rereading` and the model's lock, and never while `jump_sources` is
     /// held.
     pasting: tokio::sync::Mutex<()>,
-    /// Wakes the view, presence and kill pushers, and lets waiting scans go.
+    /// Held while a setting that `destinations` is made from is written and
+    /// the model takes it over. Taken before the model's lock.
+    changing_destination_settings: tokio::sync::Mutex<()>,
+    /// Wakes the view, presence, kill and destination pushers, and lets
+    /// waiting scans go.
     wakes: changes::Wakes,
     /// The clipboard text last read or pasted.
     clipboard_seen: Mutex<Seen>,
@@ -305,6 +311,8 @@ struct Model {
     updates: topic::Updates,
     /// The settings for kills, as last pushed.
     kill_settings: topic::KillSettings,
+    /// The settings routes are chosen by, as last pushed.
+    route_settings: topic::RouteSettings,
     /// What the last read of EVE's logs came to; `None` before the first
     /// and while they aren't read.
     log_status: Option<LogStatus>,
@@ -356,6 +364,8 @@ struct Model {
     /// The systems that alerted since the last sound and desktop
     /// notification, by ID (see [`alerts`]).
     alerting: BTreeMap<u32, topic::KillWarning>,
+    /// What the Destinations list needs to remember.
+    destinations: destinations::Kept,
     /// The cards that the view last built has only from presence, to tell
     /// when presence changes which those are (#400, #607).
     presence_cards: Option<PresenceCards>,
@@ -476,6 +486,7 @@ impl Model {
             eve_scout: self.eve_scout.clone(),
             updates: self.updates.clone(),
             kills: self.kill_settings,
+            routes: self.route_settings,
             eve_logs: self.eve_logs.clone(),
         }
     }
@@ -492,23 +503,28 @@ impl Model {
         self.in_order().first().map(|(id, _)| *id)
     }
 
-    /// Keeps map `id`, just read as `state`, and says what became of its
-    /// roster.
-    fn keep_map(&mut self, id: MapId, state: MapState) -> RosterChange {
+    /// Keeps map `id`, just read as `state`, and says what of it is new.
+    fn keep_map(&mut self, id: MapId, state: MapState) -> PartsChanged {
         let Some(was) = self.maps.get_mut(&id) else {
             self.maps.insert(id, state);
-            return RosterChange::New;
+            return PartsChanged {
+                roster: true,
+                map_destinations: true,
+                rest: true,
+            };
         };
-        let roster_was = std::mem::replace(&mut was.roster, state.roster.clone());
-        let roster = if roster_was == state.roster {
-            RosterChange::Same
-        } else if *was == state {
-            RosterChange::NewAlone
-        } else {
-            RosterChange::New
-        };
+        let roster = was.roster != state.roster;
+        let map_destinations = was.map_destinations != state.map_destinations;
+        // What is left to differ is the rest.
+        was.roster.clone_from(&state.roster);
+        was.map_destinations.clone_from(&state.map_destinations);
+        let rest = *was != state || !(roster || map_destinations);
         *was = state;
-        roster
+        PartsChanged {
+            roster,
+            map_destinations,
+            rest,
+        }
     }
 
     /// Drops everything kept for map `id`, which was left. Only `active` is
@@ -524,6 +540,7 @@ impl Model {
             newer: _,
             updates: _,
             kill_settings: _,
+            route_settings: _,
             log_status: _,
             log_notices: _,
             eve_logs: _,
@@ -543,6 +560,7 @@ impl Model {
             pushed_kills: _,
             kill_warnings: _,
             alerting: _,
+            destinations: _,
             presence_cards,
             homes_shown,
             offers,
@@ -676,6 +694,7 @@ impl<S: Sink> Shell<S> {
             model: Mutex::new(model),
             rereading: tokio::sync::Mutex::new(()),
             pasting: tokio::sync::Mutex::new(()),
+            changing_destination_settings: tokio::sync::Mutex::new(()),
             wakes: changes::Wakes::default(),
             clipboard_seen: Mutex::default(),
             esi_names: Mutex::default(),
@@ -686,6 +705,8 @@ impl<S: Sink> Shell<S> {
             let mut model = shared.model();
             model.pushed_presence = Some(shared.presence_topic(&model));
             model.pushed_kills = Some(shared.kills_topic(&model));
+            model.keep_destination_settings(&shared.installation.settings());
+            shared.renew_destinations(&mut model);
             model.updates = shared.updates_topic(&model);
             model.kill_settings = shared.kill_settings();
             model.eve_logs = shared.eve_logs_topic(&model);
@@ -694,6 +715,10 @@ impl<S: Sink> Shell<S> {
             tokio::spawn(push_views(shared.clone(), combine_window)),
             tokio::spawn(presence::push_presence(shared.clone(), presence_interval)),
             tokio::spawn(kills::push_kills(shared.clone(), combine_window)),
+            tokio::spawn(destinations::push_destinations(
+                shared.clone(),
+                combine_window,
+            )),
             tokio::spawn(waiting_scans::release_waiting_scans(shared.clone())),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
             tokio::spawn(characters::push_login_phase(shared.clone())),
@@ -984,6 +1009,16 @@ impl<S: Sink> Shared<S> {
         self.esi_names.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn active_member(&self, model: &Model) -> Option<Member> {
+        self.installation.member(model.active?)
+    }
+
+    /// `model`'s active map as last read; `None` until it has arrived.
+    fn active_map<'m>(&self, model: &'m Model) -> Option<(Member, &'m MapState)> {
+        let state = model.maps.get(&model.active?)?;
+        Some((self.active_member(model)?, state))
+    }
+
     /// The view of map `active`, read now.
     async fn view(
         &self,
@@ -1069,7 +1104,7 @@ impl<S: Sink> Shared<S> {
         let mut model = self.model();
         let name = state.meta.name.to_string();
         let reread = Reread {
-            roster: model.keep_map(id, state),
+            parts: model.keep_map(id, state),
             arrived: model.waiting.remove(&id),
             renamed: model.names.get(&id) != Some(&name),
         };
@@ -1078,19 +1113,23 @@ impl<S: Sink> Shared<S> {
     }
 
     /// `member`'s signed snapshots changed, and with them the homes may
-    /// have, which the document needn't say (ADR 0018): keeps them.
+    /// have, which the document needn't say (ADR 0018): keeps them. With them
+    /// go the map-wide destinations, as an edit to the homes clears theirs in
+    /// the same step (spec #614, D6), and this may be read before
+    /// [`map_changed`](Self::map_changed) hears of it.
     async fn signed_homes_changed(&self, member: &Member) {
         let _rereading = self.rereading.lock().await;
-        let Ok(MapState { homes, .. }) = member.state().await else {
+        let Ok(state) = member.state().await else {
             return;
         };
         let id = member.map_id();
         let mut model = self.model();
-        // Only the homes: what else is new is for `map_changed` to find.
-        if let Some(state) = model.maps.get_mut(&id)
-            && state.homes != homes
+        // Nothing more: what else is new is for `map_changed` to find.
+        if let Some(kept) = model.maps.get_mut(&id)
+            && kept.homes != state.homes
         {
-            state.homes = homes;
+            kept.homes = state.homes;
+            kept.map_destinations = state.map_destinations;
             self.changed(&model, Change::SignedHomes(id));
         }
     }
@@ -1123,7 +1162,7 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
         let rereading = shared.rereading.lock().await;
         if let Ok(state) = member.state().await {
             let mut model = shared.model();
-            if model.keep_map(id, state) != RosterChange::Same {
+            if model.keep_map(id, state).roster {
                 shared.changed(&model, Change::Roster);
             }
         }

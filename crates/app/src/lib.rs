@@ -94,6 +94,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_warning_range,
             commands::set_kill_sound,
             commands::set_kill_notification,
+            commands::set_route_preference,
+            commands::set_route_eol,
+            commands::set_route_mass,
+            commands::set_smallest_route_hole,
             commands::set_log_reading,
             commands::choose_log_folder,
             commands::use_default_log_folders,
@@ -113,6 +117,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::confirm_shared_characters,
             commands::get_presence,
             commands::get_kills,
+            commands::get_destinations,
+            commands::pick_destination,
+            commands::add_private_destination,
+            commands::remove_private_destination,
+            commands::add_map_destination,
+            commands::remove_map_destination,
             commands::dismiss_kill_warning,
             commands::open_kill,
             commands::open_system_kills,
@@ -181,6 +191,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             topic::ActiveMapView,
             topic::Presence,
             topic::Kills,
+            topic::Destinations,
             topic::ActiveMapPeers,
         ])
 }
@@ -360,11 +371,12 @@ pub fn run() {
             }
             quit_on_signal(app.handle().clone());
             // Watch the clipboard for scanner pastes, fetch EVE-Scout's
-            // and zKillboard's feeds, alert the user to kill warnings and
-            // check for new versions. Read the characters' Local chat logs,
-            // which needs no answer from EVE's servers. Find out which logins
-            // still work, without holding up the window, then start polling
-            // ESI for the characters' locations.
+            // and zKillboard's feeds, alert the user to kill warnings, keep
+            // routes right as connections age and check for new versions. Read
+            // the characters' Local chat logs, which needs no answer from
+            // EVE's servers. Find out which logins still work, without holding
+            // up the window, then start polling ESI for the characters'
+            // locations.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let shell = handle.state::<Shell<tauri::AppHandle>>();
@@ -373,6 +385,7 @@ pub fn run() {
                     shell.start_alerts(SystemAlerter::new(handle.clone()));
                 }
                 shell.start_kills();
+                shell.start_ageing_routes();
                 shell.start_update_checks();
                 shell.watch_clipboard(SystemClipboard::default());
                 shell.start_reading_logs();

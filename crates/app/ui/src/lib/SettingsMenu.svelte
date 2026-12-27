@@ -3,18 +3,25 @@
   // that no other member sees (GLOSSARY.md, Setting). What a map's members
   // share is in the Map menu. Text size, the theme (#574) and how the main
   // view is arranged (#447) apply and are kept at once. The check for new
-  // versions (#474), zKillboard's kills (#504, #506, #508) and reading EVE's
-  // logs (#541) are Rust's settings, in the `installation` topic. The About
-  // dialog opens from here too (#367).
+  // versions (#474), routes (#620), zKillboard's kills (#504, #506, #508) and
+  // reading EVE's logs (#541) are Rust's settings, in the `installation`
+  // topic. The About dialog opens from here too (#367).
   import { notificationCorner, panelSide, treeDirection } from "./arrangement";
-  import { switchAsAnswered, switchAtOnce } from "./atOnce";
-  import { commands, type EveLogs, type KillsChoice, type KillSettings } from "./bindings";
+  import { pickAtOnce, switchAsAnswered, switchAtOnce } from "./atOnce";
+  import {
+    commands,
+    type EveLogs,
+    type KillsChoice,
+    type KillSettings,
+    type RouteSettings,
+  } from "./bindings";
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import { errorMessage } from "./errors";
   import { logStatusText, permissionText } from "./eveLogs";
   import { rangeText } from "./kills";
   import MenuPanel from "./MenuPanel.svelte";
   import { pressSteps } from "./pressSteps";
+  import RouteChoices from "./RouteChoices.svelte";
   import SettingChoice from "./SettingChoice.svelte";
   import {
     applyTextSize,
@@ -29,6 +36,7 @@
 
   let {
     updateCheck,
+    routes,
     kills,
     eveLogs,
     onError,
@@ -36,6 +44,8 @@
   }: {
     /** Whether the check for new versions is on, as last pushed. */
     updateCheck: boolean;
+    /** The settings routes are chosen by, as last pushed. */
+    routes: RouteSettings;
     /** The settings for zKillboard's kills, as last pushed. */
     kills: KillSettings;
     /** The setting for EVE's logs, as last pushed. */
@@ -133,17 +143,8 @@
     ],
   } as const;
 
-  /** A chip for kills pressed. Rust's push then says what is picked, so a
-   * refused choice shows the one before. Pressing the picked one changes
-   * nothing: Rust would keep the default as if the user had chosen it. */
-  async function pickKills(choice: KillsChoice) {
-    if (choice === kills.choice) return;
-    try {
-      await commands.setKills(choice);
-    } catch (e) {
-      onError(e);
-    }
-  }
+  const pickKills = (choice: KillsChoice) =>
+    pickAtOnce(choice, kills.choice, commands.setKills, onError);
 
   /** The warning range's − or + pressed. It keeps focus, as the text
    * size's do. */
@@ -214,6 +215,7 @@
       <SettingChoice choice={panelSide} />
       <SettingChoice choice={notificationCorner} />
       <SettingChoice choice={treeDirection} />
+      <RouteChoices {routes} {onError} />
       <SettingChoice choice={{ setting: KILLS, value: kills.choice, pick: pickKills }} />
       {#if kills.choice === "ShowAndWarn"}
         <div class="setting" role="group" aria-label="Warning range">

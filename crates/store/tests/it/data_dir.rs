@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 
 use polarized_store::{
@@ -23,6 +24,12 @@ fn a_new_data_directory_starts_with_an_empty_installation_in_the_current_format(
     assert_eq!(dir.installation(), InstallationRecord::default());
     assert_eq!(dir.installation().format_version, FORMAT_VERSION);
     assert!(dir.maps().unwrap().is_empty());
+}
+
+#[test]
+fn routes_go_by_their_default_settings_until_the_user_chooses() {
+    let settings = Settings::default().route_settings();
+    assert_eq!(settings, polarized_core::RouteSettings::default());
 }
 
 #[test]
@@ -106,10 +113,15 @@ fn settings_with_the_removed_eol_threshold_still_open_and_ignore_it() {
             kill_warning_range: None,
             kill_sound_off: false,
             kill_notification_off: false,
+            route_preference: None,
+            route_eol: None,
+            route_mass: None,
+            route_smallest_hole: None,
             read_eve_logs: None,
             eve_logs_folder: None,
             log_folder_trouble_told: false,
             mac_log_hint_dismissed: false,
+            private_destinations: BTreeSet::new(),
         }
     );
 }

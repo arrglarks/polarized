@@ -4,7 +4,8 @@
 //! undoable action wrote, as an [`Undoable`]. Nothing goes into the
 //! document. Each undoable action replaces the record through
 //! [`Model::keep_for_undo`], which sends a [`Notice::Undoable`] with its
-//! map, token and wording; the UI's Undo calls [`Shell::undo`] with them.
+//! map, token and wording; the UI's Undo calls [`Shell::undo`] with them. An
+//! action outside the map belongs to the map that was shown.
 //! An ordinary edit leaves the record. It is dropped when the toast closes
 //! ([`Shell::forget_undo`]), by a newer undoable action, a switch of the
 //! active map ([`Model::set_active`]), leaving its map
@@ -12,11 +13,11 @@
 //! quitting.
 //!
 //! To add an undoable action: give [`Undoable`] a variant holding what its
-//! undo needs, write it back in [`Undoable::undo`] in one commit, give
+//! undo needs, write it back in [`Undoable::undo`] in one write, give
 //! [`UndoAction`] a variant for its toast's wording, and call
 //! `keep_for_undo` once the action has written.
 
-use polarized_runtime::{EditError, Removed, ReportWritten, Unpinned};
+use polarized_runtime::{EditError, Removed, RemovedMapDestination, ReportWritten, Unpinned};
 
 use super::*;
 use crate::topic::UndoAction;
@@ -33,16 +34,33 @@ pub(super) enum Undoable {
     /// A Seen in game report: Mass reduced, Mass critical or Collapsed
     /// (#336).
     Report(ReportWritten),
+    /// A private destination taken off the list (#619). It is in this
+    /// installation's settings, not in the map.
+    PrivateDestination(SystemId),
+    /// A map-wide destination taken off the list (#622).
+    MapDestination(RemovedMapDestination),
 }
 
 impl Undoable {
-    /// Puts back what the action wrote and is still as it left it, in one
-    /// commit that syncs like any edit (rule 13).
-    async fn undo(self, member: &Member) -> Result<(), MemberError> {
-        match self {
+    /// Puts back what the action wrote and is still as it left it (rule 13):
+    /// in the map in one commit that syncs like any edit, or in the
+    /// installation's settings.
+    async fn undo<S: Sink>(self, shared: &Shared<S>, member: &Member) -> Result<(), CommandError> {
+        let undone = match self {
             Self::Removal(removed) => member.undo_removal(removed).await,
             Self::Unpin(unpinned) => member.undo_unpin(unpinned).await,
             Self::Report(written) => member.undo_report(written).await,
+            Self::MapDestination(removed) => member.undo_remove_map_destination(removed).await,
+            Self::PrivateDestination(system) => {
+                return shared.put_back_private_destination(system).await;
+            }
+        };
+        match undone {
+            Err(MemberError::Edit(EditError::OtherEpoch)) => Err(CommandError::new(
+                ErrorKind::InvalidArgument,
+                "that action can no longer be undone: the map has started a new epoch",
+            )),
+            other => Ok(other?),
         }
     }
 }
@@ -64,10 +82,11 @@ impl UndoRecord {
 
 impl Model {
     /// Makes `active` the active map. A different map drops the undo
-    /// record.
+    /// record and the picked destination.
     pub(super) fn set_active(&mut self, active: Option<MapId>) {
         if self.active != active {
             self.undo = None;
+            self.destinations.picked = None;
         }
         self.active = active;
     }
@@ -105,7 +124,7 @@ impl Model {
 
 impl<S: Sink> Shell<S> {
     /// Undoes the action in map `map_id` whose undoable notice carried
-    /// `token`, in one commit that syncs like any edit. Whatever was
+    /// `token`: in the map, in one commit that syncs like any edit. Whatever was
     /// written over since is left as it is, without a notice (rule 13). A
     /// token works once, only with the map it was given for, and only until
     /// its toast closes ([`Shell::forget_undo`]), a newer undoable action, a
@@ -121,13 +140,7 @@ impl<S: Sink> Shell<S> {
                     "that action can no longer be undone",
                 )
             })?;
-        match record.undoable.undo(&member).await {
-            Err(MemberError::Edit(EditError::OtherEpoch)) => Err(CommandError::new(
-                ErrorKind::InvalidArgument,
-                "that action can no longer be undone: the map has started a new epoch",
-            )),
-            other => Ok(other?),
-        }
+        record.undoable.undo(&self.shared, &member).await
     }
 
     /// The undo toast for `token` in map `map_id` closed, timed out or

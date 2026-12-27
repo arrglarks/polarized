@@ -201,6 +201,43 @@ pub async fn set_kill_notification(shell: AppShell<'_>, on: bool) -> Result<(), 
     shell.set_kill_notification(on).await
 }
 
+/// Chooses whether routes are shorter, safer or less secure (#620).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_route_preference(
+    shell: AppShell<'_>,
+    preference: topic::RoutePreference,
+) -> Result<(), CommandError> {
+    shell.set_route_preference(preference).await
+}
+
+/// Chooses which connections near their end of life routes count on (#621).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_route_eol(shell: AppShell<'_>, eol: topic::RouteEol) -> Result<(), CommandError> {
+    shell.set_route_eol(eol).await
+}
+
+/// Chooses which connections low on mass routes count on (#621).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_route_mass(
+    shell: AppShell<'_>,
+    mass: topic::RouteMass,
+) -> Result<(), CommandError> {
+    shell.set_route_mass(mass).await
+}
+
+/// Chooses the smallest hole routes may go through (#621).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_smallest_route_hole(
+    shell: AppShell<'_>,
+    smallest: topic::SmallestHole,
+) -> Result<(), CommandError> {
+    shell.set_smallest_route_hole(smallest).await
+}
+
 /// Chooses whether jumps are mapped from EVE's logs (#541). On a Mac it asks
 /// for the logs folder first if none is chosen. Returns whether the logs are
 /// read now: not if the user cancelled that.
@@ -307,6 +344,69 @@ pub fn get_presence(shell: AppShell<'_>) -> topic::Presence {
 #[specta::specta]
 pub fn get_kills(shell: AppShell<'_>) -> topic::Kills {
     shell.get_kills()
+}
+
+/// The `destinations` topic's current value.
+#[tauri::command]
+#[specta::specta]
+pub fn get_destinations(shell: AppShell<'_>) -> topic::Destinations {
+    shell.get_destinations()
+}
+
+/// Picks `system`, one of the active map's destinations, whose routes the
+/// `destinations` topic then has in full, or none. It is no edit and names
+/// no map: another active map ends it.
+#[tauri::command]
+#[specta::specta]
+pub fn pick_destination(shell: AppShell<'_>, system: Option<u32>) -> Result<(), CommandError> {
+    shell.pick_destination(system)
+}
+
+/// Puts `system` on this installation's own Destinations list, which every
+/// map shows and no peer sees. Refused past 100.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_private_destination(shell: AppShell<'_>, system: u32) -> Result<(), CommandError> {
+    shell.add_private_destination(system).await
+}
+
+/// Takes `system` off this installation's own Destinations list. With
+/// `offer_undo`, the removal gets the undo toast if the system's line leaves
+/// the list with it.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_private_destination(
+    shell: AppShell<'_>,
+    system: u32,
+    offer_undo: bool,
+) -> Result<(), CommandError> {
+    shell.remove_private_destination(system, offer_undo).await
+}
+
+/// Makes `system` a destination for every member of the map. Refused to a
+/// member that may not edit the homes, for a home, and past 100.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_map_destination(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system: u32,
+) -> Result<(), CommandError> {
+    shell.add_map_destination(map_id, system).await
+}
+
+/// Takes `system` off the map-wide destinations, for every member. With
+/// `offer_undo`, the removal gets the undo toast if the system's line leaves
+/// the list with it.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_map_destination(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    system: u32,
+    offer_undo: bool,
+) -> Result<(), CommandError> {
+    (shell.remove_map_destination(map_id, system, offer_undo)).await
 }
 
 /// Takes away the kill warning about `system`: its notice stays away until

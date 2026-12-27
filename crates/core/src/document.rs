@@ -19,7 +19,9 @@
 //! roster/<member>/<character>/name       Str  the roster (ADR 0017): keys
 //! roster/<member>/<character>/joined_at  Int  of the root itself, written
 //!                                    once each by the member they name
-//! homes        List<Int>  replaced whole by set_homes; in a map with a
+//! destinations/<system>/added_at  Int  the map-wide destinations (spec
+//!                                    #614): keys of the root itself too
+//! homes        List<Int>  replaced whole by every edit; in a map with a
 //!                         signed home list only a copy for old clients
 //!                         (ADR 0018)
 //! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool,
@@ -43,9 +45,10 @@
 //!                         (an encoded report)
 //! ```
 //!
-//! The roster came after the first maps were created, so it has no object of
-//! its own: in a map without one, several members would create it at once,
-//! and all but one side's entries would vanish.
+//! The roster and the map-wide destinations came after the first maps were
+//! created, so they have no object of their own: in a map without one,
+//! several members would create it at once, and all but one side's entries
+//! would vanish.
 //!
 //! Every field merges on its own, last writer wins. So a collapse and a
 //! concurrent EOL report both survive, and two members adding the same
@@ -118,6 +121,10 @@ const ROSTER_PREFIX: &str = "roster/";
 const ROSTER_FIELDS: [&str; 2] = [ROSTER_NAME, ROSTER_JOINED_AT];
 const ROSTER_NAME: &str = "name";
 const ROSTER_JOINED_AT: &str = "joined_at";
+/// What the key of every map-wide destination starts with, at the root.
+const DESTINATIONS_PREFIX: &str = "destinations/";
+/// The one field of a map-wide destination.
+const DESTINATION_ADDED_AT: &str = "added_at";
 /// The field marking a system or connection removed (ADR 0011).
 const REMOVED_AT: &str = "removed_at";
 
@@ -145,6 +152,19 @@ pub struct MapState {
     /// Every character switched on in the map (ADR 0017), by member, then
     /// character ID.
     pub roster: Vec<RosterEntry>,
+    /// The map-wide destinations, each with when it was added (spec #614,
+    /// D3). A home can have an entry here too, such as after a concurrent
+    /// edit, and so can a system that static data doesn't know.
+    pub map_destinations: BTreeMap<SystemId, Timestamp>,
+}
+
+impl MapState {
+    /// Whether `system` is one of the homes in force.
+    pub fn is_home(&self, system: SystemId) -> bool {
+        self.homes
+            .as_ref()
+            .is_some_and(|homes| homes.contains(system))
+    }
 }
 
 /// The Automerge op that wrote a `removed_at` mark (see
@@ -516,6 +536,17 @@ pub struct Unpinned {
     pub system: SystemId,
 }
 
+/// A map-wide destination that was taken off, for its undo (ADR 0016 rule
+/// 13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemovedMapDestination {
+    /// The epoch it was removed in; undo is refused in another.
+    pub epoch: Epoch,
+    pub system: SystemId,
+    /// When it had been added.
+    pub added_at: Timestamp,
+}
+
 impl MapDocument {
     /// Creates a new map named `name`, in a fresh random epoch with `seq` 0.
     ///
@@ -679,10 +710,37 @@ impl MapDocument {
         Ok(())
     }
 
-    /// Replaces the homes in the document. They are the map's homes only
-    /// while no signed list counts ([`MapDocument::set_signed_homes`]).
+    /// Replaces the homes in the document, as [`edit_homes`](Self::edit_homes)
+    /// does.
     pub fn set_homes(&mut self, homes: &Homes) -> Result<(), EditError> {
-        self.write_homes(homes.as_slice())
+        self.edit_homes(homes.as_slice())
+    }
+
+    /// Makes `homes` the document's own, as an edit in a map without an owner
+    /// key: also deletes the map-wide entries of the homes this adds or
+    /// removes. They are the map's homes only while no signed list counts
+    /// ([`MapDocument::set_signed_homes`]).
+    pub fn edit_homes(&mut self, homes: &[SystemId]) -> Result<(), EditError> {
+        let before = self.document_homes().ok_or(EditError::NotInitialised)?;
+        self.write_homes(homes)?;
+        self.clear_changed_homes(&before, homes)
+    }
+
+    /// Deletes the map-wide entry of each system that is in only one of
+    /// `before` and `after`, the homes before and after an edit to them (spec
+    /// #614, D6). It belongs in the same commit as that edit. Without such an
+    /// entry nothing is written.
+    pub fn clear_changed_homes(
+        &mut self,
+        before: &[SystemId],
+        after: &[SystemId],
+    ) -> Result<(), EditError> {
+        let removed = before.iter().filter(|home| !after.contains(home));
+        let added = after.iter().filter(|home| !before.contains(home));
+        for &system in removed.chain(added) {
+            self.remove_map_destination(system)?;
+        }
+        Ok(())
     }
 
     /// Takes `homes` as the homes in force, from the signed list that counts
@@ -706,9 +764,10 @@ impl MapDocument {
         })
     }
 
-    /// Writes `homes` as the document's own: an edit in a map without an
-    /// owner key, or a copy of the signed list for clients from before
-    /// signed homes. An empty list leaves the document with no homes.
+    /// Writes `homes` as the document's own and nothing else: a copy of the
+    /// signed list for clients from before signed homes, where
+    /// [`edit_homes`](Self::edit_homes) is an edit. An empty list leaves the
+    /// document with no homes.
     pub fn write_homes(&mut self, homes: &[SystemId]) -> Result<(), EditError> {
         let current = self.document_homes().ok_or(EditError::NotInitialised)?;
         if current == homes {
@@ -749,6 +808,60 @@ impl MapDocument {
             }
         }
         Ok(())
+    }
+
+    /// Makes `system` a map-wide destination (spec #614, D3). One that is
+    /// listed is left as it is, and nothing is written.
+    ///
+    /// Who may do that, whether the system is a home and how many there can
+    /// be is for the caller to check.
+    pub fn add_map_destination(
+        &mut self,
+        system: SystemId,
+        at: Timestamp,
+    ) -> Result<(), EditError> {
+        self.require_initialised()?;
+        if !self.reader().map_destinations().contains_key(&system) {
+            self.put(&ROOT, &destination_key(system), at.0);
+        }
+        Ok(())
+    }
+
+    /// Takes `system` off the map-wide destinations, returning what
+    /// [`MapDocument::undo_remove_map_destination`] needs. `None`, writing
+    /// nothing, if it isn't listed.
+    pub fn remove_map_destination(
+        &mut self,
+        system: SystemId,
+    ) -> Result<Option<RemovedMapDestination>, EditError> {
+        self.require_initialised()?;
+        let listed = self.reader().map_destinations().remove(&system);
+        let Some(added_at) = listed else {
+            return Ok(None);
+        };
+        self.put_opt(&ROOT, &destination_key(system), None);
+        Ok(Some(RemovedMapDestination {
+            epoch: self.id.epoch,
+            system,
+            added_at,
+        }))
+    }
+
+    /// Puts back the map-wide destination that `removed` took off. If it is
+    /// listed again or its system is a home now, nothing is written (spec
+    /// #614, L10). Refused with [`EditError::OtherEpoch`] in another epoch.
+    pub fn undo_remove_map_destination(
+        &mut self,
+        removed: &RemovedMapDestination,
+    ) -> Result<(), EditError> {
+        if removed.epoch != self.id.epoch {
+            return Err(EditError::OtherEpoch);
+        }
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        if state.is_home(removed.system) {
+            return Ok(());
+        }
+        self.add_map_destination(removed.system, removed.added_at)
     }
 
     /// Adds `system` to the map, or updates its label, notes and pin.
@@ -3242,6 +3355,21 @@ impl Reader<'_> {
         roster
     }
 
+    fn map_destinations(&self) -> BTreeMap<SystemId, Timestamp> {
+        self.entities_in(&ROOT, DESTINATIONS_PREFIX)
+            .iter()
+            .filter_map(|(entity, fields)| {
+                let system = SystemId(entity.parse().ok()?);
+                // Written another way, such as "+30002187", it would show and
+                // no edit could remove it.
+                if system.to_string() != *entity {
+                    return None;
+                }
+                Some((system, Timestamp(int(fields, DESTINATION_ADDED_AT)?)))
+            })
+            .collect()
+    }
+
     fn homes(&self) -> Option<Homes> {
         let (Value::Object(ObjType::List), list) = self.get(&ROOT, HOMES)? else {
             return None;
@@ -3304,6 +3432,7 @@ impl Reader<'_> {
                 .and_then(|v| v.as_i64())
                 .map(Timestamp),
             roster: self.roster(),
+            map_destinations: self.map_destinations(),
         })
     }
 }
@@ -3318,6 +3447,10 @@ fn text<'f>(fields: &'f Fields, key: &str) -> Option<&'f str> {
 
 fn roster_key(member: &str, character_id: u64, field: &str) -> String {
     format!("{ROSTER_PREFIX}{member}/{character_id}/{field}")
+}
+
+fn destination_key(system: SystemId) -> String {
+    format!("{DESTINATIONS_PREFIX}{system}/{DESTINATION_ADDED_AT}")
 }
 
 fn read_roster_entry(entity: &str, fields: &Fields) -> Option<RosterEntry> {

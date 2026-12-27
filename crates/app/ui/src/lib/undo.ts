@@ -35,6 +35,10 @@ export function undoText(action: UndoAction): string {
       return `Reported ${action.reported_on} mass ${action.mass.toLowerCase()}`;
     case "MarkedCollapsed":
       return `Marked ${action.connection} collapsed`;
+    case "RemovedPrivateDestination":
+      return `Removed private destination ${action.system}`;
+    case "RemovedMapDestination":
+      return `Removed map-wide destination ${action.system}`;
   }
 }
 

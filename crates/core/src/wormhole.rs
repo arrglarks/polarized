@@ -45,8 +45,13 @@ const THERA: u32 = 31_000_005;
 
 /// The stargate network, from static data.
 pub trait GateGraph {
+    /// The systems a stargate joins `system` to directly, each once.
+    fn gate_neighbours(&self, system: SystemId) -> impl Iterator<Item = SystemId>;
+
     /// Whether a stargate joins `a` and `b` directly.
-    fn are_gate_neighbours(&self, a: SystemId, b: SystemId) -> bool;
+    fn are_gate_neighbours(&self, a: SystemId, b: SystemId) -> bool {
+        self.gate_neighbours(a).any(|neighbour| neighbour == b)
+    }
 }
 
 /// Whether a character's jump from `from` to `to` should be added to the map.
@@ -131,8 +136,9 @@ pub struct HoleTypeInfo {
 
 /// The biggest ships a wormhole lets through, bucketed from its hole type's
 /// max jump mass. How players talk about a hole's size. A member can also
-/// set it by hand (#256); it is stored by its [`Size::short_name`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// set it by hand (#256); it is stored by its [`Size::short_name`]. A smaller
+/// one is less than a bigger one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Size {
     /// Under 62,000,000 kg: frigates and destroyers.
     S,
@@ -199,6 +205,13 @@ pub trait SystemClasses {
     /// The class wormholes into `system` are typed by, or `None` if it isn't
     /// known.
     fn class_of(&self, system: SystemId) -> Option<TargetClass>;
+}
+
+/// The security of each system, from static data.
+pub trait SystemSecurity {
+    /// The security status of `system`, unrounded, or `None` if it isn't
+    /// known.
+    fn security_of(&self, system: SystemId) -> Option<f64>;
 }
 
 /// A class of system a wormhole type can spawn in.
@@ -277,6 +290,22 @@ pub struct Estimate {
     pub eol4h_at: Timestamp,
     pub eol1h_at: Timestamp,
     pub expires_at: Timestamp,
+}
+
+impl Estimate {
+    /// The status at `now`, which can be another time than the estimate was
+    /// made for.
+    pub fn status_at(&self, now: Timestamp) -> LifeStatus {
+        if now >= self.expires_at {
+            LifeStatus::Expired
+        } else if now >= self.eol1h_at {
+            LifeStatus::Eol1h
+        } else if now >= self.eol4h_at {
+            LifeStatus::Eol4h
+        } else {
+            LifeStatus::Fresh
+        }
+    }
 }
 
 /// Estimates `connection`'s end of life and expiry as of `now`.
@@ -469,23 +498,14 @@ fn estimate_from(
         None => plus(first_seen, lifetime?),
     };
     // Every stage counts back from the one expiry in force.
-    let eol4h_at = minus(expires_at, EOL_4H_LIFETIME);
-    let eol1h_at = minus(expires_at, EOL_1H_LIFETIME);
-    let status = if now >= expires_at {
-        LifeStatus::Expired
-    } else if now >= eol1h_at {
-        LifeStatus::Eol1h
-    } else if now >= eol4h_at {
-        LifeStatus::Eol4h
-    } else {
-        LifeStatus::Fresh
-    };
-    Some(Estimate {
-        status,
-        eol4h_at,
-        eol1h_at,
+    let mut estimate = Estimate {
+        status: LifeStatus::Fresh,
+        eol4h_at: minus(expires_at, EOL_4H_LIFETIME),
+        eol1h_at: minus(expires_at, EOL_1H_LIFETIME),
         expires_at,
-    })
+    };
+    estimate.status = estimate.status_at(now);
+    Some(estimate)
 }
 
 /// What the connection's wormhole pair is: lifetime, mass and where the
@@ -497,12 +517,25 @@ pub fn pair_info(
     connection: &Connection,
     data: &(impl HoleTypes + HoleSpawns + SystemClasses),
 ) -> Option<HoleTypeInfo> {
+    pair_info_with(
+        connection,
+        || narrow_connection(connection, [None, None], data),
+        data,
+    )
+}
+
+/// [`pair_info`] with `narrowing` giving the connection's narrowed pair.
+fn pair_info_with(
+    connection: &Connection,
+    narrowing: impl FnOnce() -> Narrowing,
+    data: &impl HoleTypes,
+) -> Option<HoleTypeInfo> {
     entered_else_inferred(
         [
             connection.low_wormhole.hole_type.as_ref(),
             connection.high_wormhole.hole_type.as_ref(),
         ],
-        || narrow_connection(connection, [None, None], data),
+        narrowing,
         data,
     )
     .or_else(|| seen_pair_info(connection, data))
@@ -535,11 +568,27 @@ pub fn connection_size(
         .map(|s| s.value)
 }
 
+/// [`estimate`] and [`connection_size`] at once: narrowing the pair is most of
+/// the work of either, and this does it once.
+pub(crate) fn estimate_and_size(
+    connection: &Connection,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    now: Timestamp,
+) -> (Option<Estimate>, Option<Size>) {
+    if connection.is_collapsed() {
+        return (None, None);
+    }
+    let narrowing = narrow_connection(connection, [None, None], data);
+    let size = narrowing.size.map(|s| s.value);
+    let lifetime = pair_info_with(connection, || narrowing, data).map(|info| info.lifetime);
+    (estimate_with(connection, lifetime, now), size)
+}
+
 fn millis(duration: Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
-fn plus(t: Timestamp, d: Duration) -> Timestamp {
+pub(crate) fn plus(t: Timestamp, d: Duration) -> Timestamp {
     Timestamp::from_unix_millis(t.unix_millis().saturating_add(millis(d)))
 }
 
@@ -580,10 +629,12 @@ mod tests {
     struct Gates(&'static [(u32, u32)]);
 
     impl GateGraph for Gates {
-        fn are_gate_neighbours(&self, a: SystemId, b: SystemId) -> bool {
-            self.0
-                .iter()
-                .any(|&(x, y)| (x, y) == (a.0, b.0) || (y, x) == (a.0, b.0))
+        fn gate_neighbours(&self, system: SystemId) -> impl Iterator<Item = SystemId> {
+            self.0.iter().filter_map(move |&(a, b)| match system.0 {
+                s if s == a => Some(SystemId(b)),
+                s if s == b => Some(SystemId(a)),
+                _ => None,
+            })
         }
     }
 

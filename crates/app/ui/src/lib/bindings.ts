@@ -74,6 +74,14 @@ export const commands = {
 	setKillSound: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_sound", { on }, options),
 	/**  Switches the desktop notification for a kill warning on or off. */
 	setKillNotification: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_notification", { on }, options),
+	/**  Chooses whether routes are shorter, safer or less secure (#620). */
+	setRoutePreference: (preference: RoutePreference, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_route_preference", { preference }, options),
+	/**  Chooses which connections near their end of life routes count on (#621). */
+	setRouteEol: (eol: RouteEol, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_route_eol", { eol }, options),
+	/**  Chooses which connections low on mass routes count on (#621). */
+	setRouteMass: (mass: RouteMass, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_route_mass", { mass }, options),
+	/**  Chooses the smallest hole routes may go through (#621). */
+	setSmallestRouteHole: (smallest: SmallestHole, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_smallest_route_hole", { smallest }, options),
 	/**
 	 *  Chooses whether jumps are mapped from EVE's logs (#541). On a Mac it asks
 	 *  for the logs folder first if none is chosen. Returns whether the logs are
@@ -152,6 +160,36 @@ export const commands = {
 	getPresence: (options?: InvokeOptions) => __TAURI_INVOKE<Presence>("get_presence", undefined, options),
 	/**  The `kills` topic's current value. */
 	getKills: (options?: InvokeOptions) => __TAURI_INVOKE<Kills>("get_kills", undefined, options),
+	/**  The `destinations` topic's current value. */
+	getDestinations: (options?: InvokeOptions) => __TAURI_INVOKE<Destinations>("get_destinations", undefined, options),
+	/**
+	 *  Picks `system`, one of the active map's destinations, whose routes the
+	 *  `destinations` topic then has in full, or none. It is no edit and names
+	 *  no map: another active map ends it.
+	 */
+	pickDestination: (system: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("pick_destination", { system }, options),
+	/**
+	 *  Puts `system` on this installation's own Destinations list, which every
+	 *  map shows and no peer sees. Refused past 100.
+	 */
+	addPrivateDestination: (system: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_private_destination", { system }, options),
+	/**
+	 *  Takes `system` off this installation's own Destinations list. With
+	 *  `offer_undo`, the removal gets the undo toast if the system's line leaves
+	 *  the list with it.
+	 */
+	removePrivateDestination: (system: number, offerUndo: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_private_destination", { system, offerUndo }, options),
+	/**
+	 *  Makes `system` a destination for every member of the map. Refused to a
+	 *  member that may not edit the homes, for a home, and past 100.
+	 */
+	addMapDestination: (mapId: MapId, system: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_map_destination", { mapId, system }, options),
+	/**
+	 *  Takes `system` off the map-wide destinations, for every member. With
+	 *  `offer_undo`, the removal gets the undo toast if the system's line leaves
+	 *  the list with it.
+	 */
+	removeMapDestination: (mapId: MapId, system: number, offerUndo: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_map_destination", { mapId, system, offerUndo }, options),
 	/**
 	 *  Takes away the kill warning about `system`: its notice stays away until
 	 *  the system would alert again (spec #382 §8.5).
@@ -435,6 +473,7 @@ export const events = {
 	activeMapPeers: makeEvent<ActiveMapPeers, ActiveMapPeers>("active-map-peers"),
 	activeMapView: makeEvent<ActiveMapView, ActiveMapView>("active-map-view"),
 	characters: makeEvent<Characters, Characters>("characters"),
+	destinations: makeEvent<Destinations, Destinations>("destinations"),
 	installation: makeEvent<Installation, Installation>("installation"),
 	kills: makeEvent<Kills, Kills>("kills"),
 	maps: makeEvent<Maps, Maps>("maps"),
@@ -718,6 +757,75 @@ export type DeadEnds = {
 	wh: number,
 };
 
+/**
+ *  One line of the list, in the [`Destinations`] topic. A system that is a
+ *  destination for several reasons has one line.
+ */
+export type Destination = {
+	/**  As in [`SystemCard::id`](super::SystemCard::id). */
+	system_id: number,
+	system_name: string,
+	/**  Its label on the map, if it has a card there. */
+	label: string | null,
+	/**  Whether it has a card on the map, or is folded into a group's. */
+	on_map: boolean,
+	/**  Whether it is one of the map's homes. */
+	home: boolean,
+	/**  Whether it is on the map's own list, for every member. */
+	map_wide: boolean,
+	/**  Whether it is on this installation's list, for every map. */
+	private: boolean,
+	/**  Whether the routes start here. */
+	is_start: boolean,
+	/**
+	 *  The best route without a doubtful connection, or `null` if there is
+	 *  none.
+	 */
+	main: RouteCounts | null,
+	/**
+	 *  The best route with doubtful connections, only if it is better than
+	 *  the main one or there is no main one.
+	 */
+	doubtful: RouteCounts | null,
+};
+
+/**
+ *  Topic `destinations`: the active map's Destinations list, with the routes
+ *  to each from the selected system. Apart from
+ *  [`ActiveMapView`](super::ActiveMapView), so that a route never lays the
+ *  map out again. Pushed only when it changes; changes are combined as for
+ *  `ActiveMapView`.
+ */
+export type Destinations = {
+	/**  The map this is for (the active map), or `null` when there is none. */
+	map_id: MapId | null,
+	/**
+	 *  Where the routes start, or `null` when nowhere: the destinations then
+	 *  have no routes. It can differ for a moment from
+	 *  [`MapView::selected`](super::MapView::selected), as the two topics
+	 *  are pushed apart: the counts are for this one.
+	 */
+	start: RouteStart | null,
+	/**  The preference the routes were chosen by. */
+	preference: RoutePreference,
+	/**
+	 *  Whether this member may add and remove map-wide destinations: as for
+	 *  the map's homes.
+	 */
+	may_edit_map_wide: boolean,
+	/**
+	 *  The destinations in the order they are shown: the start, the others
+	 *  by the main route's jumps, those with only a doubtful route by its
+	 *  jumps, then those with none. Ties by name.
+	 */
+	list: Destination[],
+	/**
+	 *  The destination whose route is shown, one of `list`, or `null`. The
+	 *  only one with its routes in full.
+	 */
+	picked: PickedDestination | null,
+};
+
 /**  A corporation or alliance, named if ESI could say. */
 export type EntityName = {
 	id: number,
@@ -941,6 +1049,17 @@ export type FollowedCharacter = {
 	name: string,
 };
 
+/**  A route, system by system. */
+export type FullRoute = {
+	/**
+	 *  The start, then every system entered, the destination last. Only the
+	 *  start when that is the destination.
+	 */
+	systems: RouteSystem[],
+	/**  What to know before flying it. */
+	notes: RouteNote[],
+};
+
 /**  One of a peer's gate characters, named if ESI could say. */
 export type GateCharacterLine = {
 	character_id: CharacterId,
@@ -1059,6 +1178,11 @@ export type Installation = {
 	 *  themselves are in the [`Kills`] topic.
 	 */
 	kills: KillSettings,
+	/**
+	 *  The settings routes are chosen by. The routes themselves are in the
+	 *  [`Destinations`] topic.
+	 */
+	routes: RouteSettings,
 	/**  The setting that has jumps mapped from EVE's logs (#541). */
 	eve_logs: EveLogs,
 };
@@ -1842,6 +1966,19 @@ export type PeersGate = {
 	acl: PeersAcl | null,
 };
 
+/**
+ *  The destination the member picked, in the [`Destinations`] topic. It stays
+ *  picked while the start moves, without a route too.
+ */
+export type PickedDestination = {
+	/**  As in [`Destination::system_id`]. */
+	system_id: number,
+	/**  The route [`Destination::main`] counts. */
+	main: FullRoute | null,
+	/**  The route [`Destination::doubtful`] counts. */
+	doubtful: FullRoute | null,
+};
+
 /**  A corporation or alliance with its name, as EVE reports it. */
 export type PolicyEntity = {
 	id: number,
@@ -2123,6 +2260,130 @@ export type RoleMember = {
 	you: boolean,
 };
 
+/**  A connection a route goes through. */
+export type RouteConnection = {
+	/**  As in [`ConnectionLine::id`](super::ConnectionLine::id). */
+	id: string,
+	/**  The signature to warp to, in the system before, if known. */
+	sig_id: string | null,
+	/**  As in [`ConnectionLine::size`](super::ConnectionLine::size). */
+	size: Size | null,
+	/**  The reported mass state. */
+	mass: MassState | null,
+	/**  Whether this member's settings would rather not count on it. */
+	doubtful: boolean,
+	/**  As in [`ConnectionLine::estimate`](super::ConnectionLine::estimate). */
+	estimate: EstimateTimes | null,
+};
+
+/**
+ *  How long a route is, and through which space it goes. The start isn't
+ *  counted, the destination is.
+ */
+export type RouteCounts = {
+	jumps: number,
+	/**  How many systems of each it enters: `jumps` in all. */
+	high_sec: number,
+	low_sec: number,
+	/**  Without J-space. */
+	null_sec: number,
+	/**  Thera included. */
+	j_space: number,
+};
+
+/**  How a route enters a system from the one before it. */
+export type RouteEntry = { kind: "Gate" } | {
+	kind: "Connection",
+} & RouteConnection;
+
+/**
+ *  Which connections near their end of life routes count on. The others are
+ *  doubtful.
+ */
+export type RouteEol = "None" | 
+/**  Those at EOL 4h. */
+"Eol4h" | 
+/**  Those at EOL 1h too. */
+"Eol1h";
+
+/**  Which connections low on mass routes count on. The others are doubtful. */
+export type RouteMass = "None" | 
+/**  Those with reduced mass. */
+"Reduced" | 
+/**  Those with critical mass too. */
+"Critical";
+
+/**  Something to know before flying a [`FullRoute`]. */
+export type RouteNote = 
+/**
+ *  It leaves Zarzakh by gate, and the pilot may be locked to the one
+ *  they came in by.
+ */
+{ kind: "GateLock" } | 
+/**
+ *  It ends by entering this Pochven Home system by gate, which needs
+ *  standing.
+ */
+{ kind: "Standing"; system_name: string };
+
+/**  Which routes the member prefers. None of them refuses a system. */
+export type RoutePreference = 
+/**  The fewest jumps. */
+"Shorter" | 
+/**  Through as little low-sec and null-sec as there can be. */
+"Safer" | 
+/**  Through as little high-sec and null-sec as there can be. */
+"LessSecure";
+
+/**
+ *  The settings routes are chosen by, in the
+ *  [`Installation`](super::Installation) topic: what the user chose, or the
+ *  default until they do.
+ */
+export type RouteSettings = {
+	/**  As [`Destinations::preference`], which is the one its counts are for. */
+	preference: RoutePreference,
+	eol: RouteEol,
+	mass: RouteMass,
+	smallest_hole: SmallestHole,
+};
+
+/**  The kind of space a system on a route is in. */
+export type RouteSpace = "HighSec" | "LowSec" | "NullSec" | 
+/**  Thera included. */
+"JSpace";
+
+/**  Where routes start, in the [`Destinations`] topic. */
+export type RouteStart = {
+	/**  As in [`SystemCard::id`](super::SystemCard::id). */
+	system_id: number,
+	system_name: string,
+	/**
+	 *  The followed character's name, if the start is its system and has no
+	 *  card on the map.
+	 */
+	character: string | null,
+};
+
+/**  A system on a [`FullRoute`]. */
+export type RouteSystem = {
+	/**  As in [`SystemCard::id`](super::SystemCard::id). */
+	system_id: number,
+	system_name: string,
+	region: string | null,
+	/**
+	 *  Its security status as EVE shows it, such as `0.9` or `-1.0`. `null`
+	 *  when static data doesn't know the system.
+	 */
+	security: string | null,
+	/**  As in [`SystemCard::class`](super::SystemCard::class). */
+	class: string | null,
+	/**  What it counts as in [`RouteCounts`], where the route enters it. */
+	space: RouteSpace,
+	/**  How the route enters it, or `null` for the start. */
+	entered: RouteEntry | null,
+};
+
 /**  The probe scanner's top-level category. */
 export type ScanGroup = "Signature" | "Anomaly";
 
@@ -2247,6 +2508,14 @@ export type SignaturePrompt = {
  *  `M`, `L` or `XL`.
  */
 export type Size = "S" | "M" | "L" | "XL";
+
+/**
+ *  The smallest hole routes may go through. A connection known to be smaller
+ *  is never used, and one of unknown size is doubtful.
+ */
+export type SmallestHole = 
+/**  Size plays no part, known or not. */
+"Any" | "M" | "L" | "XL";
 
 /**  A static wormhole of a system. */
 export type Static = {
@@ -2446,7 +2715,19 @@ export type UndoAction =
  *  Collapsed, seen in game (#336), on `connection`, by its ends' names
  *  ("Jita → J123456"): "Marked Jita → J123456 collapsed".
  */
-{ kind: "MarkedCollapsed"; connection: string };
+{ kind: "MarkedCollapsed"; connection: string } | 
+/**
+ *  The system named `system` was taken off this installation's own
+ *  destinations, and its line went with it (#619): "Removed private
+ *  destination Jita".
+ */
+{ kind: "RemovedPrivateDestination"; system: string } | 
+/**
+ *  The system named `system` was taken off the map-wide destinations,
+ *  and its line went with it (#622): "Removed map-wide destination
+ *  Jita".
+ */
+{ kind: "RemovedMapDestination"; system: string };
 
 /**
  *  An unknown system: the far side of an unclaimed wormhole signature,

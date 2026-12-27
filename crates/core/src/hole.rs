@@ -20,9 +20,13 @@ pub fn merged_twin(state: &MapState, id: &ConnectionId) -> Option<ConnectionId> 
     let shown = |id: &ConnectionId| state.connections.get(id).filter(|c| is_shown(state, c));
     let this = shown(id)?;
     let bare = shown(&ConnectionId::new(id.low(), id.high()).ok()?)?;
-    let mut keyed = state.connections.values().filter(|c| {
-        c.id.founding_signature().is_some() && c.id.same_pair(id) && is_shown(state, c)
-    });
+    // A pair's entries are next to each other, the bare one first.
+    let mut keyed = state
+        .connections
+        .range(bare.id..)
+        .map(|(_, c)| c)
+        .take_while(|c| c.id.same_pair(id))
+        .filter(|c| c.id.founding_signature().is_some() && is_shown(state, c));
     let only = keyed.next()?;
     if keyed.next().is_some() || !agree(bare, only) {
         return None;
@@ -96,6 +100,32 @@ pub fn is_listed(state: &MapState, id: &ConnectionId) -> bool {
     listed_as(state, *id) == *id
 }
 
+/// The connection that entry `c` is shown as: [`merged_connection`] of it and
+/// its [`merged_twin`] if it has one, else `c` itself.
+pub fn shown_as(state: &MapState, c: &Connection) -> Connection {
+    match merged_twin(state, &c.id).and_then(|twin| state.connections.get(&twin)) {
+        Some(twin) => merged_connection(c, twin),
+        None => c.clone(),
+    }
+}
+
+/// Every connection the view shows, as it shows it: not removed, and one
+/// recorded as two entries once. In ID order. Routes go by these too, so that
+/// they and the map agree.
+pub fn shown_connections(state: &MapState) -> impl Iterator<Item = Connection> {
+    shown_of(state, state.connections.values())
+}
+
+/// Those of `entries` that the view lists, each as it is shown.
+fn shown_of<'a>(
+    state: &'a MapState,
+    entries: impl Iterator<Item = &'a Connection>,
+) -> impl Iterator<Item = Connection> {
+    entries
+        .filter(|c| is_shown(state, c) && is_listed(state, &c.id))
+        .map(|c| shown_as(state, c))
+}
+
 /// The connections between `system` and `target` that "Leads to" from a
 /// signature in `system` can claim (spec #100 §5.2): shown connections of
 /// that pair whose end in `system` has no sig claimed and holds no founding
@@ -105,14 +135,8 @@ pub fn open_connections(state: &MapState, system: SystemId, target: SystemId) ->
     let Ok(pair) = ConnectionId::new(system, target) else {
         return Vec::new();
     };
-    state
-        .connections
-        .values()
-        .filter(|c| c.id.same_pair(&pair) && is_shown(state, c) && is_listed(state, &c.id))
-        .filter_map(|c| match merged_twin(state, &c.id) {
-            Some(twin) => Some(merged_connection(c, state.connections.get(&twin)?)),
-            None => Some(c.clone()),
-        })
+    let of_pair = (state.connections.values()).filter(|c| c.id.same_pair(&pair));
+    shown_of(state, of_pair)
         .filter(|c| {
             c.wormhole_in(system).is_some_and(|w| w.sig_id.is_none())
                 && c.id

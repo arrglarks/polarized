@@ -16,6 +16,7 @@
   import {
     commands,
     events,
+    type Destinations,
     type EveScoutState,
     type Kills,
     type MapView,
@@ -26,6 +27,9 @@
   import ConnectionPathLine from "./ConnectionPath.svelte";
   import ConnectionPanel from "./ConnectionPanel.svelte";
   import { cardKey } from "./cardKeys";
+  import { destinationsOf, isPrivateDestination } from "./destinations";
+  import DestinationsBox from "./DestinationsBox.svelte";
+  import { destinationsState } from "./destinationsState.svelte";
   import {
     flowGraph,
     groupNodeId,
@@ -35,6 +39,7 @@
     withKills,
     withOutline,
     withRemoval,
+    withRoute,
     type MapEdge,
     type MapNode,
     type GroupNode,
@@ -49,9 +54,12 @@
   import { killsBySystem, warningsOf } from "./kills";
   import KillWarnings from "./KillWarnings.svelte";
   import { unknownKey } from "./layout";
+  import MapCorners from "./MapCorners.svelte";
   import { setOpenConnection } from "./openConnection";
   import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
   import { markHandled, shortcutFires } from "./shortcuts";
+  import { PickedRoute } from "./pickedRoute.svelte";
+  import { routeMarks } from "./routeMarks";
   import { placePresence } from "./presence";
   import type { Committable } from "./sidePanel";
   import PresenceCounts from "./PresenceCounts.svelte";
@@ -231,6 +239,30 @@
   const systemKills = $derived(killsBySystem(kills, view.map_id));
   const killWarnings = $derived(warningsOf(kills, view.map_id));
 
+  // How far the systems on the Destinations list are.
+  let destinations = $state.raw<Destinations | null>(null);
+  onMount(() =>
+    subscribe(events.destinations, commands.getDestinations, (v) => (destinations = v), onError),
+  );
+  const shownDestinations = $derived(destinationsOf(destinations, view.map_id));
+  // The picked destination's route: which of its two is shown, and the
+  // system pointed at in the ribbon.
+  const route = new PickedRoute({
+    topic: () => shownDestinations,
+    pick: commands.pickDestination,
+    onError: (e) => onError(e),
+  });
+
+  /** The marks of the route the ribbon shows: none while the box is closed or
+   * folded. */
+  const marks = $derived(
+    routeMarks(
+      destinationsState.open && !destinationsState.folded ? route.shown : null,
+      route.pointed?.system_id ?? null,
+      (system) => cardOf(fold, system),
+    ),
+  );
+
   // The connection and far system a hovered signature row outlines.
   let outline = $state<Outline | null>(null);
   // A row that goes with its panel takes its outline along: a removed
@@ -285,10 +317,11 @@
     const graph = withImports(laid.nodes, laid.edges, selected);
     untrack(() => {
       const outlined = withOutline(graph.nodes, graph.edges, outline);
-      const marked = withRemoval(outlined.nodes, outlined.edges, view.removal);
-      const placedNodes = withCharacters(marked.nodes, placed.onCards);
+      const removed = withRemoval(outlined.nodes, outlined.edges, view.removal);
+      const routed = withRoute(removed.nodes, removed.edges, marks);
+      const placedNodes = withCharacters(routed.nodes, placed.onCards);
       nodes = keepMeasured(withKills(placedNodes, systemKills), nodes);
-      edges = marked.edges;
+      edges = routed.edges;
       laidDirection = direction;
     });
   });
@@ -300,6 +333,16 @@
       const outlined = withOutline(nodes, edges, o);
       nodes = outlined.nodes;
       edges = outlined.edges;
+    });
+  });
+
+  // The picked route is marked without laying the map out again.
+  $effect(() => {
+    const m = marks;
+    untrack(() => {
+      const routed = withRoute(nodes, edges, m);
+      nodes = routed.nodes;
+      edges = routed.edges;
     });
   });
 
@@ -355,7 +398,16 @@
   const corner = $derived(notificationCorner.value);
   const controlsCorner = $derived(corner === "bottom-left" ? "bottom-right" : "bottom-left");
   let canvasHeight = $state(0);
-  let foldsHeight = $state(0);
+  let boxHeight = $state(0);
+  let ribbonHeight = $state(0);
+  const boxOpen = $derived(destinationsState.open && shownDestinations !== null);
+  /** Whether the map area has the width for notifications beside the box. */
+  let wide = $state(false);
+  /** How far down the box and the ribbon beside or below it go, in px. */
+  const destinationsHeight = $derived.by(() => {
+    if (!boxOpen) return 0;
+    return wide ? Math.max(boxHeight, ribbonHeight) : boxHeight + ribbonHeight;
+  });
   /** Too low, in px, for notifications in a top corner to end above the zoom
    * controls: they go beside them. */
   const LOW_CANVAS = 400;
@@ -511,6 +563,11 @@
   style:--panel-width="{panelWidth}px"
 >
   <div class="toolbar">
+    <!-- Above the box it opens, and beside a search: after the counts it
+         would take a row of its own in a narrow window with large text. -->
+    <button class="destinations-toggle" onclick={() => destinationsState.toggle()}>
+      {destinationsState.open ? "Hide destinations" : "Destinations"}
+    </button>
     {#if view.may_edit_homes}
       <div class="tool" bind:this={homeTool}>
         <SystemSearch
@@ -538,27 +595,34 @@
     role="region"
     aria-label="Map"
     bind:clientHeight={canvasHeight}
+    style:--destinations-height="{destinationsHeight}px"
     onkeydowncapture={cardKeydown}
   >
-    <!-- Over the map area, beside the panel and never over it, with nothing
-         over anything else. The stack is one column in the corner picked in
-         Settings (#447): the signature prompts, the offers to remove
-         signatures a scan didn't contain (#576), the kill warnings, the
-         notices, then the undo toast nearest the corner (spec #316 §1.8,
-         §14.4), so in a top corner it runs upwards. -->
-    <div
-      class="over-map {corner} controls-{controlsCorner}"
-      class:low={canvasHeight < LOW_CANVAS}
-      style:--folds-height="{foldsHeight}px"
-    >
-      <div class="stack">
+    <MapCorners {corner} {controlsCorner} low={canvasHeight < LOW_CANVAS} {boxOpen} bind:wide>
+      {#snippet box()}
+        {#if shownDestinations}
+          <DestinationsBox
+            destinations={shownDestinations}
+            {route}
+            hasCard={(system) => cardOf(fold, system) !== null}
+            onCentre={centreOnSystem}
+            {onError}
+            bind:boxHeight
+            bind:ribbonHeight
+          />
+        {/if}
+      {/snippet}
+      <!-- The signature prompts, the offers to remove signatures a scan didn't
+           contain (#576), the kill warnings, the notices, then the undo toast
+           nearest the corner (spec #316 §1.8, §14.4). -->
+      {#snippet notifications()}
         <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
         <RemovalOffers mapId={view.map_id} systems={view.systems} {onError} />
         <KillWarnings warnings={killWarnings} onCentre={centreOnSystem} {onError} />
         <Notices />
         <UndoToast mapId={view.map_id} {onError} />
-      </div>
-      <div class="folds" bind:offsetHeight={foldsHeight}>
+      {/snippet}
+      {#snippet folds()}
         {#each fold.unfolded as g (g.hub)}
           <button
             bind:this={foldButtons[g.hub]}
@@ -567,8 +631,8 @@
             Fold {nameOf(g.hub)}'s {g.systems.length} dead ends
           </button>
         {/each}
-      </div>
-    </div>
+      {/snippet}
+    </MapCorners>
     {#if view.systems.length === 0}
       <p class="hint">
         {#if view.may_edit_homes}
@@ -673,6 +737,7 @@
         {eveScout}
         kills={systemKills.get(card.id)}
         mayEditHomes={view.may_edit_homes}
+        privateDestination={isPrivateDestination(shownDestinations, card.id)}
         onClose={() => openPanel.close()}
         {onError}
         onOutline={(o) => (outline = o)}
@@ -804,7 +869,8 @@
     bottom: 0;
     left: -3px;
     width: 7px;
-    z-index: 10;
+    /* Over the map and the panel, but under an open menu. */
+    z-index: 9;
     cursor: col-resize;
     touch-action: none;
   }
@@ -831,140 +897,19 @@
   }
 
   .tool {
-    flex: 1 1 8rem;
+    flex: 1 1 6rem;
     max-width: 16rem;
   }
 
-  /* The fold buttons and the notifications, over the whole map area: with
-     the notifications in a bottom corner, one at the top and one at the
-     bottom. */
-  .over-map {
-    position: absolute;
-    inset: 0;
-    /* Over the map, but under an open menu or a search's list, whose options
-       it would cover: the Settings panel's own, with large text. */
-    z-index: 9;
-    container-type: inline-size;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    pointer-events: none;
-    /* What the zoom controls take up along each side of their corner:
-       Svelte Flow's margin, the buttons and a gap. */
-    --controls-width: 49px;
-    --controls-height: 134px;
-  }
-
-  /* In a top corner the notifications are beside the fold buttons, or below
-     them when there isn't the width for both. */
-  .over-map:is(.top-left, .top-right) {
-    flex-flow: row wrap;
-    place-content: flex-start;
-    align-items: flex-start;
-  }
-
-  .over-map.top-left {
-    flex-direction: row-reverse;
-  }
-
-  .stack {
-    position: relative;
-    /* Drawn after the fold buttons, though Tab reaches it first. */
-    order: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    /* Taller than the room it has, it scrolls. */
-    max-height: calc(100% - var(--folds-height));
-    overflow: hidden auto;
-    padding: 1rem;
-  }
-
-  .over-map:is(.top-left, .top-right) > .stack {
-    /* Beside the fold buttons if what it holds now fits there; with room
-       to spare, as wide as a notice gets, with the padding. */
-    flex: 1 1 auto;
-    max-width: min(100%, 33rem);
-    /* Upwards, so what is last is nearest the corner here too. */
-    flex-direction: column-reverse;
-  }
-
-  .over-map:is(.top-left, .bottom-left) > .stack {
-    align-items: flex-start;
-  }
-
-  .over-map.top-left > .stack {
-    margin-right: auto;
-  }
-
-  .over-map.top-right > .stack {
-    margin-left: auto;
-  }
-
-  /* Clear of the zoom controls: beside them, or, in the corner above them,
-     ending higher up if the map area has the height. */
-  .over-map.controls-bottom-left > .stack {
-    padding-left: max(1rem, var(--controls-width));
-  }
-
-  .over-map.controls-bottom-right > .stack {
-    padding-right: max(1rem, var(--controls-width));
-  }
-
-  .over-map.top-left:not(.low) > .stack {
-    padding-left: 1rem;
-    max-height: calc(100% - var(--folds-height) - var(--controls-height));
-  }
-
-  .stack > :global(*) {
-    flex-shrink: 0;
-    pointer-events: auto;
-  }
-
-  /* The same gap between whichever of them show. Four children are always
-     there: the notices' list, kept while empty so its live region is
-     ready, takes no gap then; the live regions of the offers, the kill
-     warnings and the undo toast are absolutely positioned, so they take
-     none either. */
-  .stack > :global(*:not(:first-child):not(:empty)) {
-    margin-top: 0.5rem;
-  }
-
-  .over-map:is(.top-left, .top-right) > .stack > :global(*:not(:first-child):not(:empty)) {
-    margin-block: 0 0.5rem;
-  }
-
-  /* "Fold Thera's N dead ends", one per hub unfolded on this screen: top
-     right, or top left while the notifications are there. */
-  .folds {
-    align-self: flex-end;
-    max-width: 100%;
-    display: grid;
-    gap: 4px;
-  }
-
-  .over-map:is(.top-left, .top-right) > .folds {
-    align-self: flex-start;
-  }
-
-  .folds:not(:empty) {
-    padding: 10px 10px 0;
-  }
-
-  .over-map.low.controls-bottom-left > .folds:not(:empty) {
-    padding-left: var(--controls-width);
-  }
-
-  .over-map.low.controls-bottom-right > .folds:not(:empty) {
-    padding-right: var(--controls-width);
-  }
-
-  .folds > button {
-    pointer-events: auto;
+  .destinations-toggle {
+    align-self: center;
+    white-space: nowrap;
   }
 
   .hint {
     padding: 1rem;
+    /* Below the Destinations box, which would hide it. */
+    margin-top: max(1em, var(--destinations-height));
     color: var(--muted);
   }
 
@@ -1014,27 +959,27 @@
 
   /* EVE-Scout's imports (spec #131 §12.2): drawn in its blue, unless their
      life state has a colour, and dimmed with the systems on the map only
-     through them. Each lights up on hover or next to the selected system.
-     Hubs are never dimmed. */
+     through them. Each lights up on hover, next to the selected system or on
+     the picked route. Hubs are never dimmed. */
   .canvas :global(.svelte-flow__edge.imported .svelte-flow__edge-path) {
     --xy-edge-stroke: var(--life-colour, var(--es));
   }
 
-  .canvas :global(.svelte-flow__edge.imported:not(.near-selected)),
+  .canvas :global(.svelte-flow__edge.imported:not(.near-selected, .on-route)),
   .canvas :global(.connection-label.imported:not(.near-selected)) {
     opacity: 0.3;
   }
 
-  .canvas :global(.svelte-flow__node.import-only:not(.selected):not(.near-selected)) {
+  .canvas :global(.svelte-flow__node.import-only:not(.selected, .near-selected, .on-route)) {
     opacity: 0.45;
   }
 
   /* Its card dims itself, all but its kills (spec #382 §7.2). */
-  .canvas :global(.svelte-flow__node-deadEnds:not(.near-selected):not(:hover)) {
+  .canvas :global(.svelte-flow__node-deadEnds:not(.near-selected, .on-route, :hover)) {
     --dim: 0.45;
   }
 
-  .canvas :global(.svelte-flow__edge-deadEnds:not(.near-selected)) {
+  .canvas :global(.svelte-flow__edge-deadEnds:not(.near-selected, .on-route)) {
     opacity: 0.3;
   }
 
@@ -1056,6 +1001,49 @@
   .canvas :global(.svelte-flow__edge-deadEnds) {
     cursor: default;
     pointer-events: none;
+  }
+
+  /* The picked route (spec #614, B7): dashes that move the way it goes, and
+     a dashed ring outside the selected card's solid one. A hovered signature
+     row's line is a solid accent one, and a line a removal would take stays
+     red. */
+  .canvas
+    :global(.svelte-flow__edge.on-route:not(.outlined, .removing) .svelte-flow__edge-path) {
+    stroke: var(--accent);
+    stroke-width: 5;
+    stroke-dasharray: 11 6;
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .canvas
+      :global(.svelte-flow__edge.on-route:not(.outlined, .removing) .svelte-flow__edge-path) {
+      animation: route-dashes 0.8s linear infinite var(--route-way, normal);
+    }
+  }
+
+  .canvas :global(.svelte-flow__edge.backwards) {
+    --route-way: reverse;
+  }
+
+  @keyframes -global-route-dashes {
+    to {
+      stroke-dashoffset: -17;
+    }
+  }
+
+  .canvas :global(.svelte-flow__node.on-route)::before {
+    content: "";
+    position: absolute;
+    inset: -7px;
+    border: 2px dashed var(--accent);
+    border-radius: 11px;
+    pointer-events: none;
+  }
+
+  /* The one pointed at in the ribbon. */
+  .canvas :global(.svelte-flow__node.on-route.pointed)::before {
+    border: 3px solid var(--text);
   }
 
   /* A hovered signature row's connection and far system. */

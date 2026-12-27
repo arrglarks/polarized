@@ -8,17 +8,14 @@
 //! is the only log the app has.
 
 use std::env;
-use std::ffi::OsStr;
 use std::fmt;
 use std::io;
-use std::path::Path;
 use std::pin::Pin;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
-use automerge::Automerge;
 use polarized_app::topic::{EsiReason, JumpSource, LogStatus, Notice};
 use polarized_app::{Network, OpenOptions, Shell, TorStatus};
 use polarized_core::MapId;
@@ -35,7 +32,7 @@ use tracing::{Event, Metadata};
 
 use crate::common::kill_world::files;
 use crate::common::timeline::Timeline;
-use crate::common::{Recorder, eventually, invite, offline_login, open_on_network};
+use crate::common::{Recorder, eventually, invite, map_history, offline_login, open_on_network};
 
 const ARR: u64 = 2112625428;
 const J123555: u32 = 31000709;
@@ -242,41 +239,23 @@ fn what_players_write_is_never_logged() {
     assert_private("the app log", &logged, "everything is logged");
 }
 
-/// Every change ever made to the map stored under `dir`, uncompressed.
-fn map_history(dir: &Path) -> Vec<u8> {
-    let mut map = Automerge::new();
-    for (path, content) in files(dir) {
-        if path.extension() == Some(OsStr::new("am")) {
-            // What Automerge writes starts so. A snapshot has the map's ID
-            // before it.
-            let start = content.windows(4).position(|b| b == b"\x85\x6f\x4a\x83");
-            map.load_incremental(&content[start.unwrap()..]).unwrap();
-        }
-    }
-    let changes = map.get_changes(&[]);
-    let changes = changes
-        .iter()
-        .map(|change| format!("{:?}", change.decode()));
-    changes.collect::<String>().into_bytes()
-}
-
 /// The in-memory network as one installation uses it, which keeps all that
 /// this one sends.
 #[derive(Clone)]
-struct Tapped {
+pub struct Tapped {
     transport: MemoryTransport,
     sent: Arc<Mutex<Vec<u8>>>,
 }
 
 impl Tapped {
-    fn new(network: &MemoryNetwork) -> Self {
+    pub fn new(network: &MemoryNetwork) -> Self {
         Self {
             transport: network.transport(),
             sent: Arc::default(),
         }
     }
 
-    fn sent(&self) -> Vec<u8> {
+    pub fn sent(&self) -> Vec<u8> {
         self.sent.lock().unwrap().clone()
     }
 

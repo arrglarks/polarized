@@ -8,10 +8,9 @@ use polarized_runtime::{
     MapState, Narrowing, PairFacts, PasteScope, Provenance, SigId, Signature, SignatureGroup,
     SignatureKey, Space, SystemId, TargetClass, Timestamp, Wormhole, cascade_removal,
     check_lead_to, claimants, claimed_by, classify, conflict_cascade, entry_of, eve_scout_actor,
-    hole_type_matches, is_claimed, is_conflicting, is_listed, is_shown, merged_connection,
-    merged_twin, missing_cascade, narrow_connection, narrow_signature, open_connections,
-    repoint_cascade, signature_cascade, signature_expires_at, sparing_signatures, stands_alone,
-    unknown_systems,
+    hole_type_matches, is_claimed, is_conflicting, is_shown, missing_cascade, narrow_connection,
+    narrow_signature, open_connections, repoint_cascade, shown_as, shown_connections,
+    signature_cascade, signature_expires_at, sparing_signatures, stands_alone, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -19,8 +18,8 @@ use crate::topic::{
     Claimant, ConnectionLine, DeadEnds, EolReport, EstimateTimes, EveScoutImport, FarEnd,
     FarSystem, FollowedCharacter, HoleTypeDetails, KeepChoice, Kilograms, MapView, MassReport,
     OpenConnection, PastePreview, PossibleHoleType, RemovalOffer, RemovalPreview, RemovalTrigger,
-    RepointPreview, Reported, SeenReports, SignatureLine, Size, Static, SystemCard, SystemHit,
-    UnknownSystem, UtcMillis, WormholeLine,
+    RepointPreview, Reported, RouteConnection, SeenReports, SignatureLine, Size, Static,
+    SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -74,7 +73,7 @@ pub(crate) fn build(
                             warning: claimed_by(state, &sig.key())
                                 .and_then(|id| state.connections.get(&id))
                                 .is_some_and(|c| {
-                                    connection_narrowing(state, &as_shown(state, c)).has_warning()
+                                    connection_narrowing(state, &shown_as(state, c)).has_warning()
                                 }),
                             ..RowKnown::default()
                         }
@@ -101,14 +100,7 @@ pub(crate) fn build(
             card
         })
         .collect::<Vec<_>>();
-    let shown: Vec<Connection> = state
-        .connections
-        .values()
-        .filter(|c| is_shown(state, c))
-        // A bare connection merged with its twin shows as the twin (ADR 0010).
-        .filter(|c| is_listed(state, &c.id))
-        .map(|c| as_shown(state, c))
-        .collect();
+    let shown: Vec<Connection> = shown_connections(state).collect();
     let systems = mark_imports(systems, &shown);
     let all_dead_ends = dead_ends(&systems, &shown);
     let without_presence = WithoutPresence {
@@ -404,7 +396,7 @@ fn far_end(
         system_id: system,
         sig_id: *sig_id,
     };
-    let c = &as_shown(state, state.connections.get(&claimed_by(state, &key)?)?);
+    let c = &shown_as(state, state.connections.get(&claimed_by(state, &key)?)?);
     let far = other_end(c.id, system);
     let near_wormhole = c.wormhole_in(system)?;
     let far_wormhole = c.wormhole_in(far)?;
@@ -529,26 +521,21 @@ fn group_dead_ends(
     groups.into_values().collect()
 }
 
-/// The connection `c` is shown as: merged with its twin if the view merges them
-/// (ADR 0010), else `c` itself.
-fn as_shown(state: &MapState, c: &Connection) -> Connection {
-    match merged_twin(state, &c.id).and_then(|id| state.connections.get(&id)) {
-        Some(twin) => merged_connection(c, twin),
-        None => c.clone(),
-    }
-}
-
 /// The end of connection `id` that isn't `end`.
 fn other_end(id: ConnectionId, end: SystemId) -> SystemId {
     if end == id.low() { id.high() } else { id.low() }
 }
 
+/// Connection `c`'s estimate as a topic carries it. Its times don't depend on
+/// the time it is made for, only its status does. A topic carries just the
+/// times, so it never goes stale; the UI works the status out from them on
+/// its 1 s tick.
+fn line_estimate(c: &Connection) -> Option<EstimateTimes> {
+    polarized_runtime::estimate(c, Sde::embedded(), Timestamp(0)).map(times)
+}
+
 fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
     let (low, high) = (c.id.low(), c.id.high());
-    // The estimate's times don't depend on the time it is made for, only
-    // its status does. The view carries just the times, so it never goes
-    // stale; the UI works the status out from them on its 1 s tick.
-    let estimate = polarized_runtime::estimate(c, Sde::embedded(), Timestamp(0)).map(times);
     // What the pair's facts infer (#259), worked out on read, never written.
     let narrowing = connection_narrowing(state, c);
     let size = PairSize::of(c, &narrowing);
@@ -587,7 +574,7 @@ fn connection_line(state: &MapState, c: &Connection) -> ConnectionLine {
             mass: c.mass.as_ref().map(mass_report),
             collapsed: c.collapsed.as_ref().map(|r| r.at.into()),
         },
-        estimate,
+        estimate: line_estimate(c),
         size: size.value,
         size_inferred: size.inferred,
         size_given: size.given,
@@ -906,7 +893,7 @@ pub(crate) fn search_hole_types(
     let sde = Sde::embedded();
     let found = match end {
         WormholeEnd::Connection { id, system } => {
-            let Some(c) = state.connections.get(id).map(|c| as_shown(state, c)) else {
+            let Some(c) = state.connections.get(id).map(|c| shown_as(state, c)) else {
                 return Vec::new();
             };
             // End 0 is the low wormhole, as `PairFacts::of_connection` has it.
@@ -944,7 +931,7 @@ pub(crate) fn open_connection(
     id: ConnectionId,
     system: SystemId,
 ) -> Option<OpenConnection> {
-    let c = as_shown(state, state.connections.get(&id)?);
+    let c = shown_as(state, state.connections.get(&id)?);
     let far = c.wormhole_in(other_end(id, system))?;
     Some(OpenConnection {
         connection_id: id.to_string(),
@@ -1007,6 +994,25 @@ pub(crate) fn system_name(id: SystemId) -> String {
     Sde::embedded()
         .system(id)
         .map_or_else(|| id.to_string(), |s| s.name.clone())
+}
+
+/// `connection` as a route goes through it out of `from`: what the map shows
+/// of it, and whether it is `doubtful`.
+pub(crate) fn route_connection(
+    state: &MapState,
+    connection: &Connection,
+    from: SystemId,
+    doubtful: bool,
+) -> RouteConnection {
+    let sig_id = connection.wormhole_in(from).and_then(|w| w.sig_id);
+    RouteConnection {
+        id: connection.id.to_string(),
+        sig_id: sig_id.map(|sig| sig.to_string()),
+        size: PairSize::of(connection, &connection_narrowing(state, connection)).value,
+        mass: connection.mass.as_ref().map(|report| report.value.into()),
+        doubtful,
+        estimate: line_estimate(connection),
+    }
 }
 
 /// A card with everything static data says about `id`, and nothing from the

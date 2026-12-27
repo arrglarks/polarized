@@ -261,6 +261,7 @@ mod idle;
 pub mod kill_feed;
 mod kill_sharing;
 mod kills;
+mod map_destinations;
 mod member;
 mod network;
 mod offline;
@@ -289,28 +290,31 @@ pub use idle::IDLE_TIMEOUT;
 pub use kill_sharing::{KILLS_BURST, KILLS_INTERVAL, KILLS_SENT_BURST, KILLS_SENT_INTERVAL};
 use kills::OwnKills;
 pub use kills::{Kills, MAX_KILL_AHEAD, MAX_KILLS, keep_ageing_kills};
+pub use map_destinations::{MAX_MAP_DESTINATIONS, MapDestinationsRefused};
 pub use member::{Member, PeerState, PeerStatus, RefusalReason, ScanApplied, Status, UnusableScan};
 pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
 pub use pace::{MESSAGE_BURST, MESSAGE_INTERVAL, SYNC_BURST, SYNC_INTERVAL};
 pub use polarized_core::{
     AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,
-    EndFacts, EndNarrowing, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate, GateGraph,
-    HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch, InvalidConnectionId,
-    InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kill, KillmailId, LastHome, LedTo,
-    Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark, MarkOp, Marked, MassState,
-    MissingCascade, Narrowing, Ownership, PairFacts, PasteScope, Possible, Provenance, RECENT_KILL,
-    Removal, Removed, Repoint, Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots,
-    RosterEntry, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SigningPublicKey, Size,
-    Skip, SkippedLine, Space, SystemClasses, SystemId, TargetClass, Timestamp, Unpinned, Wormhole,
-    cascade_removal, cascade_removal_from, check_lead_to, claim_suggestions, claimants, claimed_by,
-    classify, conflict_cascade, conflict_losers, connection_size, end_candidates, entry_of,
-    estimate, eve_scout_actor, founded_in, founded_on, hole_type_class, hole_type_matches,
-    import_on, is_claimed, is_conflicting, is_listed, is_shown, jump_candidates, jumps_from,
-    listed_as, looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
-    narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade,
-    signature_cascade, signature_estimate, signature_expires_at, sparing_signatures, stands_alone,
-    unknown_systems,
+    EndFacts, EndNarrowing, Entered, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate,
+    GateGraph, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch,
+    InvalidConnectionId, InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kill,
+    KillmailId, LastHome, LedTo, Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark,
+    MarkOp, Marked, MassState, MissingCascade, Narrowing, Note, Ownership, PairFacts, PasteScope,
+    Possible, Preference, Provenance, RECENT_KILL, Removal, Removed, RemovedMapDestination,
+    Repoint, Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots, RosterEntry,
+    Route, RouteSettings, Routes, RoutesTo, ScanGroup, Security, SigId, Signature, SignatureGroup,
+    SignatureKey, SigningPublicKey, Size, Skip, SkippedLine, Space, Step, SystemClasses, SystemId,
+    TargetClass, Timestamp, Unpinned, Wormhole, cascade_removal, cascade_removal_from,
+    check_lead_to, claim_suggestions, claimants, claimed_by, classify, conflict_cascade,
+    conflict_losers, connection_size, end_candidates, entry_of, estimate, eve_scout_actor,
+    founded_in, founded_on, hole_type_class, hole_type_matches, import_on, is_claimed,
+    is_conflicting, is_listed, is_shown, jump_candidates, jumps_from, listed_as,
+    looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
+    narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade, shown_as,
+    shown_connections, signature_cascade, signature_estimate, signature_expires_at,
+    sparing_signatures, stands_alone, unknown_systems,
 };
 pub use polarized_core::{Acl, InvalidSnapshot};
 pub use polarized_net::{
@@ -319,7 +323,8 @@ pub use polarized_net::{
     Transport,
 };
 pub use polarized_store::{
-    Character, KillsChoice, MAX_WARNING_RANGE, PresenceShown, Settings, ShipShown, StoreError,
+    Character, KillsChoice, MAX_WARNING_RANGE, PresenceShown, RouteEol, RouteMass, Settings,
+    ShipShown, SmallestHole, StoreError,
 };
 pub use presence::{
     MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,
@@ -529,12 +534,13 @@ impl Installation {
         self.installation_record().settings
     }
 
-    /// Changes the installation's settings with `change` and writes them to
-    /// disk before returning. If the write fails, the settings are unchanged.
-    pub async fn update_settings(
+    /// Changes the installation's settings with `change`, writes them to disk
+    /// and gives what `change` returned. If the write fails, the settings are
+    /// unchanged.
+    pub async fn update_settings<T: Send + 'static>(
         &self,
-        change: impl FnOnce(&mut Settings) + Send + 'static,
-    ) -> Result<(), SettingsError> {
+        change: impl FnOnce(&mut Settings) -> T + Send + 'static,
+    ) -> Result<T, SettingsError> {
         self.update_record(move |record| change(&mut record.settings))
             .await
     }
@@ -573,19 +579,19 @@ impl Installation {
         }
     }
 
-    async fn update_record(
+    async fn update_record<T: Send + 'static>(
         &self,
-        change: impl FnOnce(&mut InstallationRecord) + Send + 'static,
-    ) -> Result<(), SettingsError> {
+        change: impl FnOnce(&mut InstallationRecord) -> T + Send + 'static,
+    ) -> Result<T, SettingsError> {
         let dir = self
             .lock()
             .data_dir
             .clone()
             .ok_or(SettingsError::ShutDown)?;
-        tokio::task::spawn_blocking(move || dir.update_installation(change))
+        let changed = tokio::task::spawn_blocking(move || dir.update_installation(change))
             .await
             .expect("writing installation.json panicked")?;
-        Ok(())
+        Ok(changed)
     }
 
     /// Creates a new map named `name`, with a fresh random map ID, map secret,
@@ -1129,6 +1135,9 @@ pub enum MemberError {
     /// In a map with an owner key, this member can't rename the map: it is
     /// neither the owner nor a manager. Nothing was written.
     RenameNotPermitted,
+    /// This member can't change the map-wide destinations like that.
+    /// Nothing was written.
+    MapDestinations(MapDestinationsRefused),
 }
 
 fn too_many_characters(f: &mut fmt::Formatter<'_>, max: usize) -> fmt::Result {
@@ -1146,6 +1155,7 @@ impl fmt::Display for MemberError {
             Self::Read(e) => e.fmt(f),
             Self::Store(e) => write!(f, "the change couldn't be saved: {e}"),
             Self::Homes(e) => e.fmt(f),
+            Self::MapDestinations(e) => e.fmt(f),
             Self::RenameNotPermitted => {
                 f.write_str("only the map's owner or a manager can rename it")
             }
@@ -1160,6 +1170,7 @@ impl std::error::Error for MemberError {
             Self::Read(e) => Some(e),
             Self::Store(e) => Some(e),
             Self::Homes(e) => Some(e),
+            Self::MapDestinations(e) => Some(e),
             Self::Stopped | Self::RenameNotPermitted => None,
         }
     }

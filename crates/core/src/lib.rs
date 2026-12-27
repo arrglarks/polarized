@@ -49,8 +49,8 @@ pub use connection::{
 };
 pub use document::{
     ConnectionChoice, ConnectionFields, EditError, Heads, LedTo, LoadError, MapDocument, MapState,
-    MappedJump, MarkOp, PeerSyncState, ReadError, Repoint, ReportWritten, SyncError, Unpinned,
-    check_lead_to,
+    MappedJump, MarkOp, PeerSyncState, ReadError, RemovedMapDestination, Repoint, ReportWritten,
+    SyncError, Unpinned, check_lead_to,
 };
 pub use eve_scout::{
     EVE_SCOUT_SOURCE, Entry, EntryAction, EntryId, ImportPlan, ImportSwitch, Listed, Listings,
@@ -59,7 +59,7 @@ pub use eve_scout::{
 };
 pub use hole::{
     founded_in, is_listed, listed_as, merged_connection, merged_twin, open_connections,
-    same_connection, with_merged_twin, with_merged_twins,
+    same_connection, shown_as, shown_connections, with_merged_twin, with_merged_twins,
 };
 pub use jumps::jumps_from;
 pub use kill::{Kill, KillmailId, RECENT_KILL};
@@ -70,6 +70,9 @@ pub use narrowing::{
 };
 pub use policy::{AccessPolicy, InvalidAccessPolicy};
 pub use roster::RosterEntry;
+pub use routes::{
+    Entered, Note, Preference, Route, RouteSettings, Routes, RoutesTo, Security, Step,
+};
 pub use scan::{
     ParsedScan, ParsedSig, SigDiff, SkippedLine, looks_like_scanner_paste, merge, parse_scan,
 };
@@ -82,8 +85,8 @@ pub use unknown::{
 };
 pub use wormhole::{
     EOL_4H_LIFETIME, Estimate, GateGraph, HoleSpawns, HoleTypeInfo, HoleTypes, LifeStatus, Size,
-    Space, SpawnClass, SystemClasses, TargetClass, can_respawn_in, classify, connection_size,
-    estimate, hole_type_class, pair_info, should_map_jump, signature_estimate,
+    Space, SpawnClass, SystemClasses, SystemSecurity, TargetClass, can_respawn_in, classify,
+    connection_size, estimate, hole_type_class, pair_info, should_map_jump, signature_estimate,
     signature_expires_at,
 };
 
@@ -101,6 +104,7 @@ pub mod map;
 pub mod narrowing;
 pub mod policy;
 pub mod roster;
+pub mod routes;
 pub mod scan;
 pub mod signature;
 pub mod system;

@@ -103,6 +103,7 @@
   /* MapView puts it in the map area's stack, past the notices. */
   .prompts {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
     max-width: min(22rem, 100%);
   }
@@ -127,6 +128,8 @@
 
   strong {
     flex: 1;
+    min-width: 0;
+    overflow-wrap: break-word;
   }
 
   .where {
@@ -136,5 +139,16 @@
 
   .option {
     font-family: monospace;
+  }
+
+  /* In a map area narrow for its text, all the room is for what it says. */
+  @container (max-width: 14rem) {
+    .prompt {
+      padding-inline: 0.25rem;
+    }
+
+    .head {
+      gap: 0.1rem;
+    }
   }
 </style>

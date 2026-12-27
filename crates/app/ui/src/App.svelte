@@ -160,6 +160,7 @@
       <div class="settings">
         <SettingsMenu
           updateCheck={installation.updates.check}
+          routes={installation.routes}
           kills={installation.kills}
           eveLogs={installation.eve_logs}
           onError={failed}

@@ -152,6 +152,8 @@ async fn carries_edits_between_members_never_online_together() {
         .await
         .unwrap();
     add_system(&map_a, 31000001).await;
+    let amarr = (SystemId(30002187), Timestamp(1));
+    map_a.add_map_destination(amarr.0, amarr.1).await.unwrap();
     let map_id = map_a.map_id();
     let headless = Headless::start(&network, tmp.path().join("box")).await;
     headless.ask(join(&map_a).await).await;
@@ -162,7 +164,8 @@ async fn carries_edits_between_members_never_online_together() {
     let box_addr = other_peer(&map_a, None);
     a.shutdown().await.unwrap();
 
-    // B joins from the box's invite, gets A's system, adds one, and leaves.
+    // B joins from the box's invite, gets A's system and map-wide
+    // destination, adds a system, and leaves.
     let invite = headless.ask(Request::Invite("Chain".into())).await;
     let b = Installation::open(tmp.path().join("b"), network.transport())
         .await
@@ -172,6 +175,8 @@ async fn carries_edits_between_members_never_online_together() {
         systems(&map_b).await == [31000001]
     })
     .await;
+    let destinations = map_b.state().await.unwrap().map_destinations;
+    assert_eq!(Vec::from_iter(destinations), [amarr]);
     let mut status = map_b.status();
     add_system(&map_b, 31000002).await;
     common::synced_with(&map_b, &mut status, &box_addr).await;

@@ -22,9 +22,13 @@ const J2: SystemId = SystemId(31000002);
 struct Gates;
 
 impl GateGraph for Gates {
-    fn are_gate_neighbours(&self, a: SystemId, b: SystemId) -> bool {
-        let pair = (a.0.min(b.0), a.0.max(b.0));
-        pair == (JITA.0, PERIMETER.0)
+    fn gate_neighbours(&self, system: SystemId) -> impl Iterator<Item = SystemId> {
+        match system {
+            JITA => Some(PERIMETER),
+            PERIMETER => Some(JITA),
+            _ => None,
+        }
+        .into_iter()
     }
 }
 

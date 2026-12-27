@@ -7,7 +7,7 @@
 //!
 //! # Adding a topic
 //!
-//! 1. Define its type here with
+//! 1. Define its type here, or in a file of its own in `topic/`, with
 //!    `#[derive(Debug, Clone, PartialEq, Serialize, Type, Event)]`. The event
 //!    name is the type name in kebab case.
 //! 2. Build its value in [`Shell`](crate::Shell) from the model there, add a
@@ -21,6 +21,14 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
+
+mod destinations;
+
+pub use destinations::{
+    Destination, Destinations, FullRoute, PickedDestination, RouteConnection, RouteCounts,
+    RouteEntry, RouteEol, RouteMass, RouteNote, RoutePreference, RouteSettings, RouteSpace,
+    RouteStart, RouteSystem, SmallestHole,
+};
 
 /// A map ID as the UI sends and sees it: 32 lowercase hex digits, as text.
 /// Whatever the UI sends is only checked when a command parses it into a
@@ -66,6 +74,9 @@ pub struct Installation {
     /// What this installation does with zKillboard's kills. The kills
     /// themselves are in the [`Kills`] topic.
     pub kills: KillSettings,
+    /// The settings routes are chosen by. The routes themselves are in the
+    /// [`Destinations`] topic.
+    pub routes: RouteSettings,
     /// The setting that has jumps mapped from EVE's logs (#541).
     pub eve_logs: EveLogs,
 }
@@ -838,6 +849,14 @@ pub enum UndoAction {
     /// Collapsed, seen in game (#336), on `connection`, by its ends' names
     /// ("Jita → J123456"): "Marked Jita → J123456 collapsed".
     MarkedCollapsed { connection: String },
+    /// The system named `system` was taken off this installation's own
+    /// destinations, and its line went with it (#619): "Removed private
+    /// destination Jita".
+    RemovedPrivateDestination { system: String },
+    /// The system named `system` was taken off the map-wide destinations,
+    /// and its line went with it (#622): "Removed map-wide destination
+    /// Jita".
+    RemovedMapDestination { system: String },
 }
 
 /// The corporations and alliances of a gated map's access policy, as the UI

@@ -10,6 +10,7 @@
   import { classColour } from "./classColour";
   import ClassTag from "./ClassTag.svelte";
   import EveScoutBadge from "./EveScoutBadge.svelte";
+  import ExitTags from "./ExitTags.svelte";
   import KillStrip from "./KillStrip.svelte";
   import { SHOW_EVE_SCOUT_LOGO } from "./eveScout";
 
@@ -79,6 +80,7 @@
     <div class="hub-text"><EveScoutBadge title="Connections here come from EVE-Scout" /></div>
   {/if}
 {/if}
+<ExitTags exits={data.exits} />
 <Handle type="source" position={sourcePosition ?? Position.Right} />
 
 <style>

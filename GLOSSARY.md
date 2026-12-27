@@ -168,7 +168,7 @@ _Avoid_: Client, node, profile, account
 
 **Setting**:
 A preference that belongs to one installation, such as its text size. No other member sees it, and changing it never changes a map. An option every member of a map shares, such as importing EVE-Scout's connections, is part of that map and not a setting.
-_Avoid_: Map setting, option (when meaning a setting), preference
+_Avoid_: Map setting, option (when meaning a setting), preference (but for the **route preference**: whether routes are shorter, safer or less secure)
 
 **Member**:
 One installation's place in one map: it holds that map's secret, has its own onion address in that map, and has the characters switched on for that map. An installation in three maps is three members, which other members can't tell are the same installation.
@@ -235,11 +235,11 @@ The characters a gated map admits, within its access policy. It is optional and 
 _Avoid_: Character list, allow-list, whitelist, roster
 
 **Owner**:
-The one member of a gated map who chooses its managers. It can also change the ACL and the homes and rename the map, as a manager can. It starts as the member who created the map and can be handed to a manager.
+The one member of a gated map who chooses its managers. It can also change the ACL, the homes and the map-wide destinations and rename the map, as a manager can. It starts as the member who created the map and can be handed to a manager.
 _Avoid_: Admin, creator (when meaning the current owner), leader
 
 **Manager**:
-A member of a gated map whom the owner allows to change its ACL and its homes and to rename it. Being a manager grants nothing else: managers edit the rest of the map like any other member.
+A member of a gated map whom the owner allows to change its ACL, its homes and its map-wide destinations and to rename it. Being a manager grants nothing else: managers edit the rest of the map like any other member.
 _Avoid_: Admin, moderator, officer
 
 **Signing key**:
