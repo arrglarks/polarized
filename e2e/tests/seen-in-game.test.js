@@ -2,7 +2,7 @@
 // Collapsed as danger. Collapsed and the mass reports get an undo toast, and
 // undoing Collapsed brings back the line's size and the Seen in game section.
 // #587: Clear mass takes a mass report back, with no toast, and hands its
-// focus on.
+// focus on, as Clear EOL does.
 
 import { appTest } from "../lib/harness.js";
 import {
@@ -98,4 +98,15 @@ appTest("Collapsed is reported under Report and undone from its toast", "seen-in
     { timeoutMsg: "focus didn't go to Mass reduced" },
   );
   await app.shot("mass-cleared");
+
+  // Clear EOL does the same, with the first EOL button.
+  await (await connectionPanel.$("button=EOL 1h")).click();
+  const clearEol = await connectionPanel.$("button=Clear EOL");
+  await clearEol.waitForDisplayed();
+  await clearEol.click();
+  await clearEol.waitForExist({ reverse: true });
+  await browser.waitUntil(
+    () => browser.execute(() => document.activeElement?.textContent === "EOL 4h"),
+    { timeoutMsg: "focus didn't go to EOL 4h" },
+  );
 });

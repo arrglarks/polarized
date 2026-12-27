@@ -30,10 +30,17 @@
 
   const id = $props.id();
 
+  let eolReport: HTMLButtonElement | undefined = $state();
+  let clearEol: HTMLButtonElement | undefined = $state();
   let massReport: HTMLButtonElement | undefined = $state();
   let clearMass: HTMLButtonElement | undefined = $state();
-  // Clear mass goes with the report it clears, so its focus goes to the
-  // buttons that report mass (rule 21).
+  // Each Clear goes with the report it clears, so its focus goes to the
+  // buttons that make such a report (rule 21).
+  keepFocusWhenHidden(
+    () => eolReported,
+    () => clearEol,
+    () => eolReport,
+  );
   keepFocusWhenHidden(
     () => massReported,
     () => clearMass,
@@ -46,7 +53,7 @@
   <div class="report" role="group" aria-labelledby="{id}-report">
     <span class="label" id="{id}-report">Report</span>
     <div class="actions">
-      <button onclick={() => onEol("Eol4h")}>EOL 4h</button>
+      <button bind:this={eolReport} onclick={() => onEol("Eol4h")}>EOL 4h</button>
       <button onclick={() => onEol("Eol1h")}>EOL 1h</button>
       <button bind:this={massReport} onclick={() => onMass("Reduced")}>Mass reduced</button>
       <button onclick={() => onMass("Critical")}>Mass critical</button>
@@ -58,7 +65,7 @@
   {#if eolReported || massReported}
     <div class="actions clear">
       {#if eolReported}
-        <button onclick={onClearEol}>Clear EOL</button>
+        <button bind:this={clearEol} onclick={onClearEol}>Clear EOL</button>
       {/if}
       {#if massReported}
         <button bind:this={clearMass} onclick={onClearMass}>Clear mass</button>
