@@ -1,9 +1,10 @@
 //! The Destinations list and the routes to each system on it (spec #614):
 //! the `destinations` topic. What a route may use and which one is best is
 //! [`Routes`]' to decide. Here is which systems are listed
-//! ([`listed`]), where routes start ([`Shared::route_start`]) and by
-//! which settings they are chosen ([`Shared::route_settings`]). The rule
-//! numbers are the spec's.
+//! ([`listed`]), where routes start ([`Shared::route_start`]), by
+//! which settings they are chosen ([`Shared::route_settings`]) and which
+//! destination is picked ([`Shell::pick_destination`]). The rule numbers are
+//! the spec's.
 //!
 //! The whole topic is worked out anew each time, and never from what was kept
 //! of the last time. As connections age, it is made for a time: the one of the
@@ -11,10 +12,14 @@
 
 use super::*;
 use crate::topic::{
-    Destination, Destinations, RouteCounts, RoutePreference, RouteStart, UndoAction,
+    Destination, Destinations, FullRoute, PickedDestination, RouteCounts, RouteEntry,
+    RoutePreference, RouteSpace, RouteStart, RouteSystem, UndoAction,
 };
 
-use polarized_runtime::{Route, RouteSettings, Routes, Security, Settings, Space, classify};
+use polarized_runtime::{
+    Entered, Route, RouteSettings, Routes, RoutesTo, Security, Settings, Space, TargetClass,
+    classify,
+};
 
 /// The most private destinations there can be (D8).
 const MAX_PRIVATE_DESTINATIONS: usize = 100;
@@ -34,6 +39,8 @@ pub(super) struct Kept {
     routes: Option<Routes>,
     /// The time now, for routes: when they were last checked, if ever.
     checked_at: Option<Timestamp>,
+    /// The destination whose route is shown (T5), on the active map.
+    pub(super) picked: Option<SystemId>,
 }
 
 /// Why a system is on the list (D1): for one reason or for several.
@@ -69,6 +76,24 @@ impl<S: Sink> Shell<S> {
                 tokio::time::sleep(CHECK_INTERVAL).await;
             }
         }));
+    }
+
+    /// Picks `system`, one of the active map's destinations, or none (T5).
+    pub fn pick_destination(&self, system: Option<u32>) -> Result<(), CommandError> {
+        let mut model = self.model();
+        let picked = system.map(SystemId);
+        if let Some(system) = picked {
+            let map = self.shared.active_map(&model);
+            if !map.is_some_and(|(_, state)| listed(&model, state).contains_key(&system)) {
+                return Err(CommandError::new(
+                    ErrorKind::InvalidArgument,
+                    format!("{} isn't a destination", map_view::system_name(system)),
+                ));
+            }
+        }
+        model.destinations.picked = picked;
+        self.shared.changed(&model, Change::Destinations);
+        Ok(())
     }
 
     /// Puts `system` on this installation's own list, which every map shows
@@ -246,6 +271,11 @@ impl<S: Sink> Shared<S> {
         // Even if the topic is the same, or every check from now on would
         // find that they differ.
         kept.routes = routes;
+        if topic.picked.is_none() {
+            // The picked one has left the list, and stays unpicked if it
+            // comes back (T5).
+            kept.picked = None;
+        }
         if kept.pushed.as_ref() == Some(&topic) {
             return None;
         }
@@ -263,6 +293,7 @@ impl<S: Sink> Shared<S> {
             preference: settings.preference.into(),
             may_edit_map_wide: false,
             list: Vec::new(),
+            picked: None,
         };
         // Left, or not arrived yet.
         let Some((member, state)) = self.active_map(model) else {
@@ -273,9 +304,12 @@ impl<S: Sink> Shared<S> {
         topic.start = self.route_start(model, &member, state, &on_map);
         let start = topic.start.as_ref().map(|start| SystemId(start.system_id));
         let routes = start.map(|start| Routes::find(state, Sde::embedded(), &settings, start, at));
+        let to = |system| match &routes {
+            Some(routes) => routes.to(system),
+            None => RoutesTo::default(),
+        };
         let line = |(system, sorts): (SystemId, Sorts)| {
-            let to = routes.as_ref().map(|routes| routes.to(system));
-            let to = to.unwrap_or_default();
+            let to = to(system);
             let on_map = on_map.contains(&system);
             let label = || state.systems.get(&system)?.label.clone();
             Destination {
@@ -291,7 +325,19 @@ impl<S: Sink> Shared<S> {
                 doubtful: to.doubtful.as_ref().map(RouteCounts::from),
             }
         };
-        topic.list = listed(model, state).into_iter().map(line).collect();
+        let listed = listed(model, state);
+        let picked = model.destinations.picked;
+        topic.picked = picked
+            .filter(|system| listed.contains_key(system))
+            .map(|system| {
+                let RoutesTo { main, doubtful } = to(system);
+                PickedDestination {
+                    system_id: system.0,
+                    main: main.map(|route| full_route(state, &route)),
+                    doubtful: doubtful.map(|route| full_route(state, &route)),
+                }
+            });
+        topic.list = listed.into_iter().map(line).collect();
         topic.list.sort_by_cached_key(place);
         (topic, routes)
     }
@@ -356,16 +402,75 @@ impl From<&Route<'_>> for RouteCounts {
             ..Self::default()
         };
         for step in &route.steps {
-            // J-space is null-sec to a route, and only shown apart (T3).
-            *match (classify(step.system), step.security) {
-                (Space::JSpace | Space::Thera, _) => &mut counts.j_space,
-                (_, Security::High) => &mut counts.high_sec,
-                (_, Security::Low) => &mut counts.low_sec,
-                (_, Security::Null) => &mut counts.null_sec,
+            *match space(step.system, step.security) {
+                RouteSpace::HighSec => &mut counts.high_sec,
+                RouteSpace::LowSec => &mut counts.low_sec,
+                RouteSpace::NullSec => &mut counts.null_sec,
+                RouteSpace::JSpace => &mut counts.j_space,
             } += 1;
         }
         counts
     }
+}
+
+/// The space `system`, of this security, is shown as. J-space is null-sec to
+/// a route, and only shown apart (T3).
+fn space(system: SystemId, security: Security) -> RouteSpace {
+    match (classify(system), security) {
+        (Space::JSpace | Space::Thera, _) => RouteSpace::JSpace,
+        (_, Security::High) => RouteSpace::HighSec,
+        (_, Security::Low) => RouteSpace::LowSec,
+        (_, Security::Null) => RouteSpace::NullSec,
+    }
+}
+
+/// `route`, found on the map `state`, with every system on it (T2).
+fn full_route(state: &MapState, route: &Route<'_>) -> FullRoute {
+    let mut systems = vec![route_system(route.start, None)];
+    let mut from = route.start;
+    for step in &route.steps {
+        let entered = match step.entered {
+            Entered::Gate => RouteEntry::Gate,
+            Entered::Connection {
+                connection,
+                doubtful,
+            } => RouteEntry::Connection(map_view::route_connection(
+                state, connection, from, doubtful,
+            )),
+        };
+        systems.push(route_system(step.system, Some(entered)));
+        from = step.system;
+    }
+    FullRoute { systems }
+}
+
+/// `id` as a system on a route that enters it as `entered` says.
+fn route_system(id: SystemId, entered: Option<RouteEntry>) -> RouteSystem {
+    let sde = Sde::embedded();
+    let system = sde.system(id);
+    let status = system.map(|s| s.security);
+    let region = system.and_then(|s| sde.region(s.region));
+    RouteSystem {
+        system_id: id.0,
+        system_name: map_view::system_name(id),
+        region: region.map(|r| r.name.clone()),
+        security: status.map(shown_security),
+        class: system.and_then(|s| s.class).map(TargetClass::short_name),
+        space: space(id, Security::of(status)),
+        entered,
+    }
+}
+
+/// A security status as EVE shows it: to one decimal, and never `0.0` for
+/// one above that.
+fn shown_security(status: f64) -> String {
+    let tenths = if status > 0.0 {
+        (status * 10.0).round().max(1.0)
+    } else {
+        (status * 10.0).round()
+    };
+    // Adding 0 makes a negative zero positive.
+    format!("{:.1}", tenths / 10.0 + 0.0)
 }
 
 /// Where `destination` goes in the list (L5): the lowest comes first.

@@ -326,6 +326,15 @@ pub fn get_destinations(shell: AppShell<'_>) -> topic::Destinations {
     shell.get_destinations()
 }
 
+/// Picks `system`, one of the active map's destinations, whose routes the
+/// `destinations` topic then has in full, or none. It is no edit and names
+/// no map: another active map ends it.
+#[tauri::command]
+#[specta::specta]
+pub fn pick_destination(shell: AppShell<'_>, system: Option<u32>) -> Result<(), CommandError> {
+    shell.pick_destination(system)
+}
+
 /// Puts `system` on this installation's own Destinations list, which every
 /// map shows and no peer sees. Refused past 100.
 #[tauri::command]

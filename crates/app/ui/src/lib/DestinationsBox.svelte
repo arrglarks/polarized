@@ -1,22 +1,37 @@
 <script lang="ts">
   // The Destinations list (spec #614 §6): how far each destination is from
-  // where the routes start. It is part of the main view, so Esc doesn't
-  // close it (B8). Its place over the map is MapView's to give; a list too
-  // long for that scrolls, and the rest of the box stays.
+  // where the routes start, and beside it the picked one's route (§7). It is
+  // part of the main view, so Esc doesn't close it (B8). Its place over the
+  // map is MapView's to give; a list too long for that scrolls, and the rest
+  // of the box stays.
   import { tick } from "svelte";
   import { commands, type Destinations } from "./bindings";
   import DestinationLine from "./DestinationLine.svelte";
   import { startText } from "./destinations";
-  import { keepFocusInList } from "./leavingControl.svelte";
+  import { firstOf } from "./focusFallback";
+  import { keepFocusAfter, keepFocusInList } from "./leavingControl.svelte";
+  import type { PickedRoute } from "./pickedRoute.svelte";
   import { pressesInOrder } from "./pressSteps";
+  import RouteRibbon from "./RouteRibbon.svelte";
   import { nextPreference, preferenceText, PREFERENCE } from "./routeSettings";
   import { closesOnEsc, reportingRun } from "./sidePanel";
   import SystemSearch from "./SystemSearch.svelte";
 
   let {
     destinations,
+    route,
+    hasCard,
+    onCentre,
     onError,
-  }: { destinations: Destinations; onError: (e: unknown) => void } = $props();
+  }: {
+    destinations: Destinations;
+    route: PickedRoute;
+    /** Whether the map can be centred on a system. */
+    hasCard: (system: number) => boolean;
+    /** Centres the map on a system, without selecting it. */
+    onCentre: (system: number) => void;
+    onError: (e: unknown) => void;
+  } = $props();
   const start = $derived(startText(destinations));
   const preference = $derived(preferenceText(destinations.preference));
 
@@ -37,6 +52,22 @@
     event.currentTarget.focus();
     void preferencePresses.press(nextPreference);
   }
+
+  const picked = $derived(route.line);
+
+  let root = $state<HTMLElement>();
+  let list = $state<HTMLElement>();
+  let heading = $state<HTMLElement>();
+  const inRibbon = (selector: string) => root?.querySelector<HTMLElement>(`.ribbon ${selector}`);
+
+  /** Closes the ribbon, with focus on its line (B8). */
+  function closeRibbon() {
+    const line = list?.querySelector<HTMLElement>(`li[data-system="${picked?.system_id}"] > .line`);
+    firstOf(() => line, () => heading).focus();
+    void route.close();
+  }
+
+  const closeRoute = closesOnEsc(() => void route.close());
 
   const run = reportingRun((e) => onError(e));
 
@@ -62,54 +93,136 @@
 
   const searchKeydown = closesOnEsc(stopAdding);
 
-  // To the same icon of another line. Every line has it, and pressing it
-  // changes nothing for anyone else.
-  let list = $state<HTMLElement>();
-  let heading: HTMLElement;
+  // To the same control of another line. Every line has a private icon, and
+  // pressing it changes nothing for anyone else.
   keepFocusInList(
     () => destinations.list,
     () => list,
-    (line) => line.querySelector<HTMLElement>("button.private"),
+    (line, held) =>
+      line.querySelector<HTMLElement>(held.closest(".line") ? ".line" : "button.private"),
     () => heading,
   );
+
+  // What goes from the ribbon leaves focus to its ×, or if the ribbon goes
+  // too, to the heading.
+  const ribbonChanged = () => [destinations, route.shown];
+  const ribbonOrHeading = firstOf(() => inRibbon("button.icon"), () => heading);
+  keepFocusInList(ribbonChanged, () => inRibbon("ol"), () => null, () => ribbonOrHeading);
+  keepFocusAfter(ribbonChanged, () => root?.querySelector(".ribbon"), () => ribbonOrHeading);
 </script>
 
-<section aria-labelledby="destinations-heading">
-  <header>
-    <!-- Focus lands here from code, when the last line goes (B8). -->
-    <h2 id="destinations-heading" tabindex="-1" bind:this={heading}>Destinations</h2>
-    <button
-      class="link"
-      aria-label="{PREFERENCE.label}: {preference}"
-      title="Switch between shorter, safer and less secure routes"
-      onclick={pressPreference}>{preference}</button
+<div class="beside" class:with-route={picked !== null} bind:this={root}>
+  <div class="column">
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <section
+      class="box"
+      aria-labelledby="destinations-heading"
+      onkeydown={picked ? closeRoute : undefined}
     >
-    <button
-      class="icon"
-      aria-label={ADD}
-      title={ADD}
-      aria-expanded={adding}
-      onclick={toggleAdding}
-      bind:this={addButton}>+</button
-    >
-  </header>
-  {#if adding}
-    <!-- Esc that the search has no more use for closes it. -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="add" onkeydown={searchKeydown} bind:this={search}>
-      <SystemSearch label={ADD} onPick={(hit) => run(() => commands.addPrivateDestination(hit.id))} />
+      <header>
+        <!-- Focus lands here from code, when the last line goes (B8). -->
+        <h2 id="destinations-heading" tabindex="-1" bind:this={heading}>Destinations</h2>
+        <button
+          class="link"
+          aria-label="{PREFERENCE.label}: {preference}"
+          title="Switch between shorter, safer and less secure routes"
+          onclick={pressPreference}>{preference}</button
+        >
+        <button
+          class="icon"
+          aria-label={ADD}
+          title={ADD}
+          aria-expanded={adding}
+          onclick={toggleAdding}
+          bind:this={addButton}>+</button
+        >
+      </header>
+      {#if adding}
+        <!-- Esc that the search has no more use for closes it. -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="add" onkeydown={searchKeydown} bind:this={search}>
+          <SystemSearch label={ADD} onPick={(hit) => run(() => commands.addPrivateDestination(hit.id))} />
+        </div>
+      {/if}
+      {#if start !== null}<p>{start}</p>{/if}
+      <ul bind:this={list}>
+        {#each destinations.list as destination (destination.system_id)}
+          <DestinationLine
+            {destination}
+            {destinations}
+            picked={destination.system_id === picked?.system_id}
+            onPress={() => route.press(destination.system_id)}
+            {onError}
+          />
+        {/each}
+      </ul>
+    </section>
+  </div>
+  {#if picked}
+    <div class="column">
+      <RouteRibbon
+        line={picked}
+        start={destinations.start}
+        {route}
+        {hasCard}
+        {onCentre}
+        onClose={closeRibbon}
+      />
     </div>
   {/if}
-  {#if start !== null}<p>{start}</p>{/if}
-  <ul bind:this={list}>
-    {#each destinations.list as destination (destination.system_id)}
-      <DestinationLine {destination} {destinations} {onError} />
-    {/each}
-  </ul>
-</section>
+</div>
 
 <style>
+  /* The box and the ribbon, side by side, or one above the other where there
+     isn't the width. Each takes the height it needs, of what there is. */
+  .beside {
+    display: flex;
+    gap: 10px;
+    min-height: 0;
+    pointer-events: none;
+  }
+
+  .column {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .column:first-child {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+
+  /* One above the other they scroll as one, so that neither is squeezed
+     away where the map area is low too. */
+  @container (max-width: 35rem) {
+    .beside {
+      flex-direction: column;
+    }
+
+    .column:first-child {
+      flex-shrink: 1;
+    }
+
+    .with-route {
+      overflow: hidden auto;
+      overscroll-behavior: contain;
+    }
+
+    .with-route > .column {
+      flex-shrink: 0;
+    }
+
+    .with-route ul {
+      max-height: 8.5rem;
+      overscroll-behavior: auto;
+    }
+  }
+
   section {
+    pointer-events: auto;
     display: flex;
     flex-direction: column;
     width: 17rem;

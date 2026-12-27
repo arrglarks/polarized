@@ -7,6 +7,7 @@ mod ageing;
 mod gated;
 mod homes;
 mod map_wide;
+mod picked;
 mod private;
 mod pushes;
 mod settings;
