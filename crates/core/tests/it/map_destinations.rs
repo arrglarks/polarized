@@ -1,5 +1,6 @@
 //! Map-wide destinations in the map document (spec #614, D3, D4 and D6):
-//! what concurrent edits come to, and what an edit to the homes deletes. The scenario numbers are the spec's.
+//! what concurrent edits come to, and what an edit to the homes deletes. The
+//! scenario numbers are the spec's.
 
 use polarized_core::hex::from_hex;
 use polarized_core::{
@@ -179,6 +180,29 @@ fn adding_a_listed_one_or_removing_one_that_isnt_writes_nothing() {
         doc.state().unwrap().map_destinations[&AMARR],
         Timestamp(1_000)
     );
+}
+
+// One edit has to put right what a modified client writes, and could only
+// remove an entry written as the app writes it.
+#[test]
+fn an_entry_whose_system_is_written_another_way_is_not_listed() {
+    let mut doc = create(1);
+    let mut raw = automerge::AutoCommit::load(&doc.save_incremental()).unwrap();
+    for system in ["+30002187", "030002659"] {
+        use automerge::transaction::Transactable;
+        let key = format!("destinations/{system}/added_at");
+        raw.put(automerge::ROOT, key, 1_000_i64).unwrap();
+    }
+    doc.load_incremental(&raw.save_incremental()).unwrap();
+    doc.add_map_destination(PERIMETER, Timestamp(1_000))
+        .unwrap();
+    assert_eq!(listed(&doc), [PERIMETER]);
+
+    // Nor is one in the way of an entry that counts.
+    doc.add_map_destination(AMARR, Timestamp(2_000)).unwrap();
+    assert_eq!(listed(&doc), [PERIMETER, AMARR]);
+    doc.remove_map_destination(AMARR).unwrap();
+    assert_eq!(listed(&doc), [PERIMETER]);
 }
 
 #[test]

@@ -23,9 +23,10 @@ use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
     CharacterAffiliation, CharacterPresence, CreateMapError, FeedTurns, GateReason, GateServices,
     GateTokenCheck, HomesRefused, IDLE_TIMEOUT, JoinError, LoginsUnreadable, LookedUp,
-    LookupUnreachable, MAX_GATE_CHARACTERS, Member, MemberError, MemoryNetwork, OffReason,
-    OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL, RecheckTiming, RefusalReason,
-    Reported, SignError, Status, SwitchError, TokenRejected, Verdict, VerifiedToken,
+    LookupUnreachable, MAX_GATE_CHARACTERS, MapDestinationsRefused, Member, MemberError,
+    MemoryNetwork, OffReason, OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL,
+    RecheckTiming, RefusalReason, Reported, SignError, Status, SwitchError, TokenRejected, Verdict,
+    VerifiedToken,
 };
 
 const CORP: u32 = 98_000_001;
@@ -4047,6 +4048,44 @@ async fn an_edit_to_the_homes_made_again_deletes_the_map_wide_entry_again() {
     assert_eq!(homes(&map_a).await, [HOME, THIRD, SECOND]);
     // THIRD is the manager's edit, and its app's to clear.
     assert_eq!(map_wide(&map_a).await, [THIRD]);
+    a.installation.shutdown().await.unwrap();
+}
+
+// D2 of #614.
+#[tokio::test]
+async fn a_role_lost_while_a_map_wide_edit_waits_its_turn_refuses_it() {
+    use polarized_core::{ManagersList, SigningKey, Snapshot};
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    // A manager of a map whose owner's key is ours to sign with.
+    let owner = SigningKey::from_bytes([8; 32]);
+    let map_id = unsigned_homes_map(&dirs, "a", vec![HOME], Some(&owner));
+    let a = Node::open(&network, &dirs, "a").await;
+    let map_a = a.installation.member(map_id).unwrap();
+    map_a
+        .add_map_destination(SECOND, Timestamp(1))
+        .await
+        .unwrap();
+    let mut without_us = map_a.role_snapshots().unwrap();
+    let nobody = ManagersList::sign(&owner, 2, vec![]).unwrap();
+    without_us.insert(Snapshot::Managers(nobody));
+
+    // The edits are sent first, and `biased` has the role go before any other
+    // task runs, such as the one that makes them.
+    let (added, removed, lost) = tokio::join!(
+        biased;
+        map_a.add_map_destination(THIRD, Timestamp(1)),
+        map_a.remove_map_destination(SECOND),
+        map_a.insert_snapshots(&without_us),
+    );
+
+    assert!(lost.unwrap());
+    let refused = MapDestinationsRefused::NotPermitted;
+    let added = added.unwrap_err();
+    assert!(matches!(added, MemberError::MapDestinations(e) if e == refused));
+    let removed = removed.unwrap_err();
+    assert!(matches!(removed, MemberError::MapDestinations(e) if e == refused));
+    assert_eq!(map_wide(&map_a).await, [SECOND]);
     a.installation.shutdown().await.unwrap();
 }
 

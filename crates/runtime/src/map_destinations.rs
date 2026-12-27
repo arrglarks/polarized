@@ -23,7 +23,7 @@ pub enum MapDestinationsRefused {
     NotPermitted,
     /// The system is a home, which is a destination already (D6).
     Home,
-    /// There are [`MAX_MAP_DESTINATIONS`] or more.
+    /// There are [`MAX_MAP_DESTINATIONS`] or more, homes not counted.
     TooMany,
 }
 
@@ -49,7 +49,7 @@ impl Member {
     /// Makes `system` a destination for every member. Does nothing if it is
     /// one already. Refused with [`MemberError::MapDestinations`] unless this
     /// member [may edit the homes](Self::may_edit_homes), if the system is a
-    /// home, or if there are [`MAX_MAP_DESTINATIONS`].
+    /// home, or if there are [`MAX_MAP_DESTINATIONS`] that aren't homes.
     pub async fn add_map_destination(
         &self,
         system: SystemId,
@@ -61,7 +61,9 @@ impl Member {
                 return Ok(Err(MapDestinationsRefused::Home));
             }
             let listed = &state.map_destinations;
-            if listed.len() >= MAX_MAP_DESTINATIONS && !listed.contains_key(&system) {
+            // A home can have an entry left over, with no icon to remove it.
+            let count = listed.keys().filter(|s| !state.is_home(**s)).count();
+            if count >= MAX_MAP_DESTINATIONS && !listed.contains_key(&system) {
                 return Ok(Err(MapDestinationsRefused::TooMany));
             }
             doc.add_map_destination(system, at).map(Ok)

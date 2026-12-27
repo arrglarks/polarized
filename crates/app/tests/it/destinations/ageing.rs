@@ -2,7 +2,7 @@
 //! changes is tested in `core`.
 
 use super::*;
-use polarized_app::topic::UtcMillis;
+use polarized_app::topic::{EolStage, UtcMillis};
 
 const MINUTE: Duration = Duration::from_secs(60);
 const HOUR: Duration = Duration::from_secs(3600);
@@ -101,7 +101,7 @@ async fn a_connection_of_unknown_type_pushes_new_routes_once_48_hours_old() {
 }
 
 #[tokio::test]
-async fn an_edit_after_a_check_goes_by_the_time_of_the_check() {
+async fn an_edit_brings_back_nothing_that_a_later_check_took_away() {
     let world = World::new().await;
     let shell = world.open("a").await;
     let seen = SystemTime::now();
@@ -119,16 +119,61 @@ async fn an_edit_after_a_check_goes_by_the_time_of_the_check() {
     shell.shutdown().await;
 }
 
+// S4: the report is from after the last check.
+#[tokio::test]
+async fn an_eol_reported_while_the_check_runs_counts_from_the_first_push_after_it() {
+    let world = World::new().await;
+    let shell = world.open("a").await;
+    let seen = SystemTime::now();
+    let map = map_with_hole(&shell, seen, None).await;
+    shell.start_ageing_routes();
+    // Its own first one may be yet to come.
+    shell.age_routes_at(seen);
+    shell.pick_destination(Some(J123555)).unwrap();
+    pushed(&shell, "the pick", |d| d.picked.is_some()).await;
+    shell.sink().clear();
+
+    let hole = connection(JITA, J123555);
+    shell.report_eol(map, hole, EolStage::Eol1h).await.unwrap();
+
+    pushed(&shell, "the report", |_| true).await;
+    let first = &shell.sink().all::<Destinations>()[0];
+    assert_eq!(lines(first), [DOUBTFUL]);
+    assert_eq!(first.picked.as_ref().unwrap().main, None);
+    shell.shutdown().await;
+}
+
 #[tokio::test]
 async fn once_started_the_check_goes_by_the_time_now() {
     let world = World::new().await;
     let shell = world.open("a").await;
-    let now = SystemTime::now();
-    shell.age_routes_at(now - 2 * HOUR);
-    map_with_hole(&shell, now - 49 * HOUR, None).await;
+    let seen = SystemTime::now();
+    map_with_hole(&shell, seen, None).await;
+    shell.age_routes_at(seen + 100 * HOUR);
+    pushed(&shell, "no route", |d| lines(d) == [NO_ROUTE]).await;
 
     shell.start_ageing_routes();
 
-    pushed(&shell, "no route", |d| lines(d) == [NO_ROUTE]).await;
+    pushed(&shell, "the route", |d| lines(d) == [MAIN]).await;
+    shell.shutdown().await;
+}
+
+// S5: a search would keep the next change waiting for the window (S6).
+#[tokio::test]
+async fn a_check_searches_nothing_while_every_connection_stands_as_it_did() {
+    let world = World::new().await;
+    let shell = world.open("a").await;
+    let seen = SystemTime::now();
+    let map = map_with_hole(&shell, seen, None).await;
+    let shell = idle_for_a_window(&world, shell, map).await;
+
+    shell.age_routes_at(seen + HOUR);
+    // Time for a search that shouldn't come.
+    tokio::time::sleep(MOMENT).await;
+    let picked_at = Instant::now();
+    shell.pick_destination(Some(J123555)).unwrap();
+
+    pushed(&shell, "the pick", |d| d.picked.is_some()).await;
+    assert!(picked_at.elapsed() < WINDOW, "it waited for a search");
     shell.shutdown().await;
 }

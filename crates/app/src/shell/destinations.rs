@@ -2,13 +2,12 @@
 //! the `destinations` topic. What a route may use and which one is best is
 //! [`Routes`]' to decide. Here is which systems are listed
 //! ([`listed`]), where routes start ([`Shared::route_start`]), by
-//! which settings they are chosen ([`Shared::route_settings`]) and which
+//! which settings they are chosen ([`Kept::settings`]) and which
 //! destination is picked ([`Shell::pick_destination`]). The rule numbers are
 //! the spec's.
 //!
 //! The whole topic is worked out anew each time, and never from what was kept
-//! of the last time. As connections age, it is made for a time: the one of the
-//! last check for ageing connections (S5).
+//! of the last time. As connections age, it is made for a time: now.
 
 use super::*;
 use crate::topic::{
@@ -32,13 +31,18 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 #[derive(Debug, Default)]
 pub(super) struct Kept {
     /// The private destinations, as the installation's settings have them.
-    pub(super) private: BTreeSet<SystemId>,
+    private: BTreeSet<SystemId>,
+    /// By which settings routes are chosen, as the installation's settings
+    /// have them.
+    settings: RouteSettings,
     /// The `destinations` topic as last pushed.
     pushed: Option<Destinations>,
     /// The routes last searched for a push, to ask whether time has changed
     /// them. `None` without a start.
     routes: Option<Routes>,
-    /// The time now, for routes: when they were last checked, if ever.
+    /// The time the routes were last checked for, if ever. They are never
+    /// searched for an earlier one, which would bring back what that check
+    /// took away.
     checked_at: Option<Timestamp>,
     /// The destination whose route is shown (T5), on the active map.
     pub(super) picked: Option<SystemId>,
@@ -110,7 +114,8 @@ impl<S: Sink> Shell<S> {
             }
             room
         };
-        if !self.shared.installation.update_settings(add).await? {
+        let added = self.shared.change_settings(add, Change::Destinations);
+        if !added.await? {
             return Err(CommandError::new(
                 ErrorKind::InvalidArgument,
                 format!(
@@ -119,7 +124,6 @@ impl<S: Sink> Shell<S> {
                 ),
             ));
         }
-        self.shared.private_destinations_changed(&mut self.model());
         Ok(())
     }
 
@@ -133,19 +137,40 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let system = args::known_system(system)?;
         let remove = move |settings: &mut Settings| settings.private_destinations.remove(&system);
-        if !self.shared.installation.update_settings(remove).await? {
-            return Ok(());
-        }
-        let mut model = self.model();
-        self.shared.private_destinations_changed(&mut model);
-        if let Some(map) = self.shared.gone_from(&model, system).filter(|_| offer_undo) {
+        let removed = self.shared.change_settings(remove, Change::Destinations);
+        let removed = removed.await?;
+        // The undo belongs to the map that is shown.
+        let active = self.shared.active_member(&self.model());
+        if let Some(member) = active.filter(|_| removed && offer_undo) {
             let action = UndoAction::RemovedPrivateDestination {
                 system: map_view::system_name(system),
             };
             let undoable = undo::Undoable::PrivateDestination(system);
-            model.keep_for_undo(self.sink(), map, action, undoable);
+            self.offer_undo(&member, system, action, undoable).await;
         }
         Ok(())
+    }
+
+    /// Offers to undo that `system` was taken off a list, if its line has
+    /// left the list of `member`'s map with that, and that map is the active
+    /// one (L9). It stays if it is there for another reason.
+    async fn offer_undo(
+        &self,
+        member: &Member,
+        system: SystemId,
+        action: UndoAction,
+        undoable: undo::Undoable,
+    ) {
+        // As the edits so far left it: the model follows the document a
+        // moment later.
+        let Ok(state) = member.state().await else {
+            return;
+        };
+        let map = member.map_id();
+        let mut model = self.model();
+        if model.active == Some(map) && !listed(&model, &state).contains_key(&system) {
+            model.keep_for_undo(self.sink(), map, action, undoable);
+        }
     }
 
     /// Makes `system` a destination for every member of the map. One that is
@@ -177,17 +202,12 @@ impl<S: Sink> Shell<S> {
         let Some(removed) = member.remove_map_destination(system).await? else {
             return Ok(());
         };
-        // As the edit left it: the model follows the document a moment later.
-        let state = member.state().await?;
-        let id = member.map_id();
-        let mut model = self.model();
-        let gone = !listed(&model, &state).contains_key(&system);
-        if offer_undo && gone && model.active == Some(id) {
+        if offer_undo {
             let action = UndoAction::RemovedMapDestination {
                 system: map_view::system_name(system),
             };
             let undoable = undo::Undoable::MapDestination(removed);
-            model.keep_for_undo(self.sink(), id, action, undoable);
+            self.offer_undo(&member, system, action, undoable).await;
         }
         Ok(())
     }
@@ -208,20 +228,26 @@ impl<S: Sink> Shell<S> {
         &self,
         preference: RoutePreference,
     ) -> Result<(), CommandError> {
-        self.set_for_routes(move |s| s.route_preference = Some(preference.into()))
+        let set = move |s: &mut Settings| s.route_preference = Some(preference.into());
+        self.shared
+            .change_settings(set, Change::RouteSettings)
             .await
     }
 
     /// Chooses which connections near their end of life routes count on, on
     /// every map.
     pub async fn set_route_eol(&self, eol: RouteEol) -> Result<(), CommandError> {
-        self.set_for_routes(move |s| s.route_eol = Some(eol.into()))
+        let set = move |s: &mut Settings| s.route_eol = Some(eol.into());
+        self.shared
+            .change_settings(set, Change::RouteSettings)
             .await
     }
 
     /// Chooses which connections low on mass routes count on, on every map.
     pub async fn set_route_mass(&self, mass: RouteMass) -> Result<(), CommandError> {
-        self.set_for_routes(move |s| s.route_mass = Some(mass.into()))
+        let set = move |s: &mut Settings| s.route_mass = Some(mass.into());
+        self.shared
+            .change_settings(set, Change::RouteSettings)
             .await
     }
 
@@ -230,25 +256,45 @@ impl<S: Sink> Shell<S> {
         &self,
         smallest: SmallestHole,
     ) -> Result<(), CommandError> {
-        self.set_for_routes(move |s| s.route_smallest_hole = Some(smallest.into()))
+        let set = move |s: &mut Settings| s.route_smallest_hole = Some(smallest.into());
+        self.shared
+            .change_settings(set, Change::RouteSettings)
             .await
     }
+}
 
-    /// Keeps a setting that routes are chosen by, and works them out anew.
-    async fn set_for_routes(
-        &self,
-        set: impl FnOnce(&mut Settings) + Send + 'static,
-    ) -> Result<(), CommandError> {
-        self.shared.installation.update_settings(set).await?;
-        let mut model = self.model();
-        // Read with the model locked, as the settings for kills are.
-        model.route_settings = self.shared.route_settings().into();
-        self.shared.changed(&model, Change::RouteSettings);
-        Ok(())
+impl Model {
+    /// Keeps what the installation's `settings` say of destinations and
+    /// routes.
+    pub(super) fn keep_destination_settings(&mut self, settings: &Settings) {
+        (self.destinations.private).clone_from(&settings.private_destinations);
+        self.destinations.settings = settings.route_settings();
+        self.route_settings = settings.into();
     }
 }
 
 impl<S: Sink> Shared<S> {
+    /// Makes `change` to the settings `destinations` is made from, has the
+    /// model keep them and says that `happened` did. Gives what `change`
+    /// returned.
+    ///
+    /// These changes go one at a time, so that the model ends up with the
+    /// last one's. Reading the settings with the model locked would do that
+    /// too, but may wait for the disk.
+    async fn change_settings<T: Send + 'static>(
+        &self,
+        change: impl FnOnce(&mut Settings) -> T + Send + 'static,
+        happened: Change,
+    ) -> Result<T, CommandError> {
+        let _changing = self.changing_destination_settings.lock().await;
+        let and_read = move |settings: &mut Settings| (change(settings), settings.clone());
+        let (changed, settings) = self.installation.update_settings(and_read).await?;
+        let mut model = self.model();
+        model.keep_destination_settings(&settings);
+        self.changed(&model, happened);
+        Ok(changed)
+    }
+
     /// Undoes the removal of `system` from this installation's own list. It
     /// isn't held to the limit, and one that is listed again stays as it is
     /// (L10).
@@ -257,26 +303,8 @@ impl<S: Sink> Shared<S> {
         system: SystemId,
     ) -> Result<(), CommandError> {
         let put_back = move |settings: &mut Settings| settings.private_destinations.insert(system);
-        self.installation.update_settings(put_back).await?;
-        self.private_destinations_changed(&mut self.model());
+        self.change_settings(put_back, Change::Destinations).await?;
         Ok(())
-    }
-
-    /// The active map, if `system` has no line on its list now that it was
-    /// taken off for one reason: it isn't there for another. An undo of that
-    /// belongs to this map.
-    fn gone_from(&self, model: &Model, system: SystemId) -> Option<MapId> {
-        let (member, state) = self.active_map(model)?;
-        let gone = !listed(model, state).contains_key(&system);
-        gone.then(|| member.map_id())
-    }
-
-    /// The installation's settings have other private destinations now.
-    fn private_destinations_changed(&self, model: &mut Model) {
-        // Read with the model locked, so that the last push always says what
-        // the settings do.
-        model.destinations.private = self.installation.settings().private_destinations;
-        self.changed(model, Change::Destinations);
     }
 
     fn age_routes(&self, at: Timestamp) {
@@ -307,11 +335,13 @@ impl<S: Sink> Shared<S> {
         Some(kept.pushed.insert(topic))
     }
 
-    /// The `destinations` topic for `model`'s active map as of the last
-    /// check, and the routes it was made from if there is a start.
+    /// The `destinations` topic for `model`'s active map as of now, and the
+    /// routes it was made from if there is a start.
     fn destinations_topic(&self, model: &Model) -> (Destinations, Option<Routes>) {
-        let at = model.destinations.checked_at.unwrap_or_else(now);
-        let settings = self.route_settings();
+        let now = now();
+        let checked_at = model.destinations.checked_at;
+        let at = checked_at.map_or(now, |checked_at| checked_at.max(now));
+        let settings = &model.destinations.settings;
         let mut topic = Destinations {
             map_id: model.active.map(UiMapId::from),
             start: None,
@@ -328,7 +358,7 @@ impl<S: Sink> Shared<S> {
         topic.may_edit_map_wide = member.may_edit_homes();
         topic.start = self.route_start(model, &member, state, &on_map);
         let start = topic.start.as_ref().map(|start| SystemId(start.system_id));
-        let routes = start.map(|start| Routes::find(state, Sde::embedded(), &settings, start, at));
+        let routes = start.map(|start| Routes::find(state, Sde::embedded(), settings, start, at));
         let to = |system| match &routes {
             Some(routes) => routes.to(system),
             None => RoutesTo::default(),
@@ -365,11 +395,6 @@ impl<S: Sink> Shared<S> {
         topic.list = listed.into_iter().map(line).collect();
         topic.list.sort_by_cached_key(place);
         (topic, routes)
-    }
-
-    /// By which settings routes are chosen.
-    pub(super) fn route_settings(&self) -> RouteSettings {
-        self.installation.settings().route_settings()
     }
 
     /// Where routes start on `member`'s map, `state`, whose cards are
@@ -540,20 +565,20 @@ enum Reach {
 }
 
 /// Pushes `destinations` whenever it differs from the last push (S6). The
-/// first change is pushed at once; changes in the `window` after a push are
-/// combined into one push at its end.
+/// first change is looked at at once; changes in the `window` after that are
+/// combined and looked at together at its end, as for `active_map_view`, so
+/// that a peer's many small edits don't bring a search each.
 pub(super) async fn push_destinations<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
     loop {
         shared.wakes.destinations_changed().await;
-        let pushed = {
+        {
             let mut model = shared.model();
-            let renewed = shared.renew_destinations(&mut model);
-            renewed.inspect(|topic| shared.sink.emit(*topic)).is_some()
-        };
-        if pushed {
-            // A change during the sleep leaves a permit, so the next
-            // `destinations_changed()` returns at once.
-            tokio::time::sleep(window).await;
+            if let Some(topic) = shared.renew_destinations(&mut model) {
+                shared.sink.emit(topic);
+            }
         }
+        // A change during the sleep leaves a permit, so the next
+        // `destinations_changed()` returns at once.
+        tokio::time::sleep(window).await;
     }
 }

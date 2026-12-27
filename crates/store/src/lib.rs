@@ -229,12 +229,11 @@ impl Settings {
     /// By which settings routes are chosen: the user's choices, and the
     /// default for each they never made.
     pub fn route_settings(&self) -> RouteSettings {
-        let default = RouteSettings::default();
         RouteSettings {
-            preference: self.route_preference.unwrap_or(default.preference),
-            eol: self.route_eol.map_or(default.eol, Into::into),
-            mass: self.route_mass.map_or(default.mass, Into::into),
-            smallest_hole: (self.route_smallest_hole).map_or(default.smallest_hole, Into::into),
+            preference: self.route_preference.unwrap_or_default(),
+            eol: self.route_eol.unwrap_or_default().into(),
+            mass: self.route_mass.unwrap_or_default().into(),
+            smallest_hole: self.route_smallest_hole.unwrap_or_default().into(),
         }
     }
 }
@@ -253,11 +252,12 @@ pub enum KillsChoice {
 }
 
 /// Which connections near their end of life routes count on (spec #614, L13).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RouteEol {
     None,
     /// Those at EOL 4h.
+    #[default]
     Eol4h,
     /// Those at EOL 1h too.
     Eol1h,
@@ -274,11 +274,12 @@ impl From<RouteEol> for Option<EolStage> {
 }
 
 /// Which connections low on mass routes count on (spec #614, L13).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RouteMass {
     None,
     /// Those with reduced mass.
+    #[default]
     Reduced,
     /// Those with critical mass too.
     Critical,
@@ -295,10 +296,11 @@ impl From<RouteMass> for Option<MassState> {
 }
 
 /// The smallest hole a route may go through (spec #614, L13).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SmallestHole {
     /// Size plays no part, known or not.
+    #[default]
     Any,
     M,
     L,

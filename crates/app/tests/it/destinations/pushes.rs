@@ -83,6 +83,25 @@ async fn the_first_change_is_pushed_at_once() {
     shell.shutdown().await;
 }
 
+// As for `active_map_view`: many small edits don't bring a search each.
+#[tokio::test]
+async fn changes_after_a_search_that_found_nothing_new_are_combined_too() {
+    let world = World::new().await;
+    let shell = world.open("a").await;
+    let map = map(&shell, "Chain", &[PERIMETER, JITA]).await;
+    let shell = idle_for_a_window(&world, shell, map).await;
+
+    let searched_at = Instant::now();
+    shell.pick_destination(None).unwrap();
+    // Time for the search.
+    tokio::time::sleep(MOMENT).await;
+    shell.pick_destination(Some(PERIMETER)).unwrap();
+
+    pushed(&shell, "the pick", |d| d.picked.is_some()).await;
+    assert!(searched_at.elapsed() >= WINDOW);
+    shell.shutdown().await;
+}
+
 #[tokio::test]
 async fn changes_after_a_push_are_combined_until_the_window_is_over() {
     const WINDOW: Duration = Duration::from_millis(300);

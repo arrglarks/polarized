@@ -1,11 +1,15 @@
 //! Private destinations (D7): this installation's own, on every map and
 //! never in one.
 
+use std::future::{Future, poll_fn};
+use std::pin::pin;
+use std::task::Poll;
+
 use super::*;
 use crate::common::kill_world::files;
-use crate::log_privacy::{Tapped, map_history};
+use crate::common::map_history;
+use crate::log_privacy::Tapped;
 use polarized_app::ErrorKind;
-use polarized_app::topic::{ActiveMapView, Notice, UndoAction};
 
 /// The names of the lines that are private.
 fn private(destinations: &Destinations) -> Vec<&str> {
@@ -13,19 +17,10 @@ fn private(destinations: &Destinations) -> Vec<&str> {
     list.map(|line| line.system_name.as_str()).collect()
 }
 
-/// The undo toasts so far, each by its token and the system it names.
-fn undoables(shell: &Shell<Recorder>) -> Vec<(u32, String)> {
-    let notices = shell.sink().all::<Notice>().into_iter();
-    notices
-        .filter_map(|notice| match notice {
-            Notice::Undoable {
-                token,
-                action: UndoAction::RemovedPrivateDestination { system },
-                ..
-            } => Some((token, system)),
-            _ => None,
-        })
-        .collect()
+/// What the undo toast says of a private destination.
+fn removed(system: &str) -> UndoAction {
+    let system = system.into();
+    UndoAction::RemovedPrivateDestination { system }
 }
 
 /// Has installation `name`, not opened yet, keep these private destinations.
@@ -79,42 +74,22 @@ async fn a_home_that_is_private_too_has_one_line_and_stays_when_it_is_no_home() 
 async fn adding_and_removing_one_leaves_the_map_as_it_is() {
     let world = World::new().await;
     let shell = world.open("a").await;
-    let map = map(&shell, "Chain", &[JITA]).await;
-    shell.select_system(map.clone(), Some(JITA)).await.unwrap();
-    pushed(&shell, "the start", |d| d.start.is_some()).await;
-    eventually("the selection in the view", || async {
-        let view = shell.sink().last::<ActiveMapView>()?.map?;
-        view.selected
-    })
+    let shown = pushes_only_the_list(
+        &shell,
+        async |_| shell.add_private_destination(NEW_CALDARI).await.unwrap(),
+        async |_| {
+            let removed = shell.remove_private_destination(NEW_CALDARI, true);
+            removed.await.unwrap();
+        },
+    )
     .await;
-    shell.sink().clear();
-
-    shell.add_private_destination(NEW_CALDARI).await.unwrap();
-    let expected = [("Jita", Some(0), None), ("New Caldari", Some(1), None)];
-    let shown = pushed(&shell, "the route to it", |d| lines(d) == expected).await;
-    assert!(!shown.list[1].on_map);
-    shell
-        .remove_private_destination(NEW_CALDARI, true)
-        .await
-        .unwrap();
-    pushed(&shell, "the line gone", |d| d.list.len() == 1).await;
-
-    // The view after them is the next edit's.
-    let label = Some("Trade".to_owned());
-    (shell.set_label(map, JITA, label.clone())).await.unwrap();
-    eventually("the label in the view", || async {
-        let view = shell.sink().last::<ActiveMapView>()?.map?;
-        (view.systems[0].label == label).then_some(())
-    })
-    .await;
-    assert_eq!(shell.sink().all::<ActiveMapView>().len(), 1);
+    assert_eq!(private(&shown), ["New Caldari"]);
     shell.shutdown().await;
 }
 
 // 37, and D5: what this version doesn't know isn't shown, but counts.
 #[tokio::test]
 async fn past_a_hundred_an_add_is_refused_with_the_reason() {
-    const UNKNOWN: u32 = 39_999_999;
     let world = World::new().await;
     // Tanoo and the 98 systems after it.
     keep_private(&world, "a", (30_000_001..=30_000_099).chain([UNKNOWN]));
@@ -138,13 +113,9 @@ async fn past_a_hundred_an_add_is_refused_with_the_reason() {
         .unwrap();
     shell.add_private_destination(AMARR).await.unwrap();
     // The undo isn't held to the limit.
-    let toasts = undoables(&shell);
-    let [(token, system)] = toasts.as_slice() else {
-        panic!("expected one undo toast, got {toasts:?}");
-    };
-    assert_eq!(system, "Tanoo");
+    let token = only_undoable(&shell, &removed("Tanoo"));
     let map = shell.get_destinations().map_id.unwrap();
-    shell.undo(map, *token).await.unwrap();
+    shell.undo(map, token).await.unwrap();
     let shown = pushed(&shell, "one too many", |d| d.list.len() == 100).await;
     assert!(private(&shown).contains(&"Tanoo"));
     assert!(private(&shown).contains(&"Amarr"));
@@ -254,19 +225,52 @@ async fn removing_one_offers_an_undo_only_if_its_line_goes() {
 
     shell.remove_private_destination(AMARR, true).await.unwrap();
     pushed(&shell, "no line", |d| lines(d).len() == 1).await;
-    let toasts = undoables(&shell);
-    let [(token, system)] = toasts.as_slice() else {
-        panic!("expected one undo toast, got {toasts:?}");
-    };
-    assert_eq!(system, "Amarr");
+    let token = only_undoable(&shell, &removed("Amarr"));
 
-    shell.undo(map.clone(), *token).await.unwrap();
+    shell.undo(map.clone(), token).await.unwrap();
     pushed(&shell, "Amarr back", |d| private(d) == ["Amarr"]).await;
-    assert!(shell.undo(map, *token).await.is_err(), "undone twice");
+    assert!(shell.undo(map, token).await.is_err(), "undone twice");
 
     // Removing one that isn't listed takes no line away.
     shell.remove_private_destination(TAMA, true).await.unwrap();
     assert_eq!(undoables(&shell).len(), 1);
+    shell.shutdown().await;
+}
+
+// The shell reads the map again a moment after an edit to it. Its line goes
+// with the private removal, which has to see the edit before that.
+#[tokio::test]
+async fn one_taken_off_right_after_it_stopped_being_map_wide_can_be_undone() {
+    let world = World::new().await;
+    let shell = Arc::new(world.open("a").await);
+    let map = map(&shell, "Chain", &[JITA]).await;
+    (shell.add_map_destination(map.clone(), AMARR))
+        .await
+        .unwrap();
+    shell.add_private_destination(AMARR).await.unwrap();
+    pushed(&shell, "both sorts", |d| {
+        d.list.iter().any(|line| line.map_wide && line.private)
+    })
+    .await;
+
+    let both = Arc::clone(&shell);
+    // As a task of its own, it goes on before what the map's edit wakes has
+    // read the map.
+    tokio::spawn(async move {
+        let mut off_private = pin!(both.remove_private_destination(AMARR, true));
+        let begun = poll_fn(|cx| Poll::Ready(off_private.as_mut().poll(cx))).await;
+        assert!(begun.is_pending());
+        let off_map = both.remove_map_destination(map, AMARR, false);
+        off_map.await.unwrap();
+        // Nothing else runs meanwhile, but the settings are written.
+        std::thread::sleep(Duration::from_millis(100));
+        off_private.await.unwrap();
+    })
+    .await
+    .unwrap();
+
+    only_undoable(&shell, &removed("Amarr"));
+    pushed(&shell, "the home alone", |d| d.list.len() == 1).await;
     shell.shutdown().await;
 }
 
@@ -277,7 +281,7 @@ async fn an_undo_leaves_one_that_was_added_again() {
     let map = map(&shell, "Chain", &[]).await;
     shell.add_private_destination(AMARR).await.unwrap();
     shell.remove_private_destination(AMARR, true).await.unwrap();
-    let (token, _) = undoables(&shell)[0].clone();
+    let token = only_undoable(&shell, &removed("Amarr"));
     shell.add_private_destination(AMARR).await.unwrap();
 
     shell.undo(map, token).await.unwrap();

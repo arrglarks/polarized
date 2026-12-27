@@ -21,12 +21,14 @@ use std::time::{Duration, SystemTime};
 use crate::common::kill_world::released;
 use crate::common::{Recorder, eventually, invite, sso_login};
 use polarized_app::topic::{
-    Destination, Destinations, MassState, RouteCounts, RoutePreference, RouteStart, UiMapId,
+    ActiveMapView, Destination, Destinations, MassState, Notice, RouteCounts, RoutePreference,
+    RouteStart, UiMapId, UndoAction,
 };
 use polarized_app::{Network, OpenOptions, Shell, TorStatus};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 use polarized_runtime::{MemoryNetwork, Transport};
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 const JITA: u32 = 30_000_142;
 /// Next to Jita, as are Maurasi and New Caldari. All four are in high-sec.
@@ -49,6 +51,8 @@ const NOURVUKAIKEN: u32 = 30_001_376;
 const TAMA: u32 = 30_002_813;
 /// 1DQ1-A, in null-sec.
 const DELVE_STAGING: u32 = 30_004_759;
+/// A system that static data doesn't have.
+const UNKNOWN: u32 = 39_999_999;
 
 const ARR: u64 = 2_112_625_428;
 
@@ -164,6 +168,83 @@ async fn pushed(
         shell.sink().last::<Destinations>().filter(|d| check(d))
     })
     .await
+}
+
+/// Over which [`idle_for_a_window`] has pushes combined, and a time that is
+/// short beside it.
+const WINDOW: Duration = Duration::from_secs(10);
+const MOMENT: Duration = Duration::from_millis(1);
+
+/// `shell`, which is installation "a" with Jita on its only map `map`, opened
+/// again with [`WINDOW`]. Jita is the start, and it is longer than the window
+/// since the routes from there were searched. Time is simulated from here on.
+async fn idle_for_a_window(world: &World, shell: Shell<Recorder>, map: UiMapId) -> Shell<Recorder> {
+    shell.shutdown().await;
+    drop(shell);
+    let shell = world.open_with_window("a", WINDOW).await;
+    tokio::time::pause();
+    shell.select_system(map, Some(JITA)).await.unwrap();
+    pushed(&shell, "the start", |d| d.start.is_some()).await;
+    tokio::time::sleep(2 * WINDOW).await;
+    shell
+}
+
+/// The undo toasts so far, each by its token and what it undoes.
+fn undoables(shell: &Shell<Recorder>) -> Vec<(u32, UndoAction)> {
+    let notices = shell.sink().all::<Notice>().into_iter();
+    notices
+        .filter_map(|notice| match notice {
+            Notice::Undoable { token, action, .. } => Some((token, action)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The token of the only undo toast so far, which has to undo `expected`.
+fn only_undoable(shell: &Shell<Recorder>, expected: &UndoAction) -> u32 {
+    let toasts = undoables(shell);
+    let [(token, action)] = toasts.as_slice() else {
+        panic!("expected one undo toast, got {toasts:?}");
+    };
+    assert_eq!(action, expected);
+    *token
+}
+
+/// Has `add` put New Caldari on the list of a new map of `shell`'s and
+/// `remove` take it off, and fails the test if either pushes the map's view.
+/// Gives the list with it on.
+async fn pushes_only_the_list(
+    shell: &Shell<Recorder>,
+    add: impl AsyncFnOnce(UiMapId),
+    remove: impl AsyncFnOnce(UiMapId),
+) -> Destinations {
+    let map = map(shell, "Chain", &[JITA]).await;
+    shell.select_system(map.clone(), Some(JITA)).await.unwrap();
+    pushed(shell, "the start", |d| d.start.is_some()).await;
+    eventually("the selection in the view", || async {
+        let view = shell.sink().last::<ActiveMapView>()?.map?;
+        view.selected
+    })
+    .await;
+    shell.sink().clear();
+
+    add(map.clone()).await;
+    let expected = [("Jita", Some(0), None), ("New Caldari", Some(1), None)];
+    let shown = pushed(shell, "the route to it", |d| lines(d) == expected).await;
+    assert!(!shown.list[1].on_map);
+    remove(map.clone()).await;
+    pushed(shell, "the line gone", |d| d.list.len() == 1).await;
+
+    // The view after them is the next edit's.
+    let label = Some("Trade".to_owned());
+    (shell.set_label(map, JITA, label.clone())).await.unwrap();
+    eventually("the label in the view", || async {
+        let view = shell.sink().last::<ActiveMapView>()?.map?;
+        (view.systems[0].label == label).then_some(())
+    })
+    .await;
+    assert_eq!(shell.sink().all::<ActiveMapView>().len(), 1);
+    shown
 }
 
 /// The ID of the connection between `a` and `b` that has no founding

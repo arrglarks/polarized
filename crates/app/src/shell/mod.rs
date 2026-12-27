@@ -279,7 +279,11 @@ struct Shared<S> {
     /// `rereading` and the model's lock, and never while `jump_sources` is
     /// held.
     pasting: tokio::sync::Mutex<()>,
-    /// Wakes the view, presence, kill and destination pushers, and lets waiting scans go.
+    /// Held while a setting that `destinations` is made from is written and
+    /// the model takes it over. Taken before the model's lock.
+    changing_destination_settings: tokio::sync::Mutex<()>,
+    /// Wakes the view, presence, kill and destination pushers, and lets
+    /// waiting scans go.
     wakes: changes::Wakes,
     /// The clipboard text last read or pasted.
     clipboard_seen: Mutex<Seen>,
@@ -690,6 +694,7 @@ impl<S: Sink> Shell<S> {
             model: Mutex::new(model),
             rereading: tokio::sync::Mutex::new(()),
             pasting: tokio::sync::Mutex::new(()),
+            changing_destination_settings: tokio::sync::Mutex::new(()),
             wakes: changes::Wakes::default(),
             clipboard_seen: Mutex::default(),
             esi_names: Mutex::default(),
@@ -700,11 +705,10 @@ impl<S: Sink> Shell<S> {
             let mut model = shared.model();
             model.pushed_presence = Some(shared.presence_topic(&model));
             model.pushed_kills = Some(shared.kills_topic(&model));
-            model.destinations.private = shared.installation.settings().private_destinations;
+            model.keep_destination_settings(&shared.installation.settings());
             shared.renew_destinations(&mut model);
             model.updates = shared.updates_topic(&model);
             model.kill_settings = shared.kill_settings();
-            model.route_settings = shared.route_settings().into();
             model.eve_logs = shared.eve_logs_topic(&model);
         }
         let tasks = vec![

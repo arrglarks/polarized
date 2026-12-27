@@ -3360,6 +3360,11 @@ impl Reader<'_> {
             .iter()
             .filter_map(|(entity, fields)| {
                 let system = SystemId(entity.parse().ok()?);
+                // Written another way, such as "+30002187", it would show and
+                // no edit could remove it.
+                if system.to_string() != *entity {
+                    return None;
+                }
                 Some((system, Timestamp(int(fields, DESTINATION_ADDED_AT)?)))
             })
             .collect()

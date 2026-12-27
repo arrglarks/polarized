@@ -6,17 +6,21 @@ pub mod kill_world;
 pub mod timeline;
 
 use std::any::Any;
+use std::ffi::OsStr;
 use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use automerge::Automerge;
 use polarized_app::topic::{CharacterId, SwitchOutcome, UiMapId};
 use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_esi::fake::{FakeSso, MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, Keychain, SsoConfig};
 use polarized_runtime::MemoryNetwork;
 use tokio::sync::watch;
+
+use self::kill_world::files;
 
 /// A push: when it arrived, its event name and the event.
 pub type Push = (Instant, &'static str, Box<dyn Any + Send>);
@@ -150,6 +154,24 @@ pub async fn switch_on(shell: &Shell<Recorder>, character: u64, map: &UiMapId) {
         .await
         .unwrap();
     assert_eq!(outcome, SwitchOutcome::Switched);
+}
+
+/// Every change ever made to the map stored under `dir`, uncompressed.
+pub fn map_history(dir: &Path) -> Vec<u8> {
+    let mut map = Automerge::new();
+    for (path, content) in files(dir) {
+        if path.extension() == Some(OsStr::new("am")) {
+            // What Automerge writes starts so. A snapshot has the map's ID
+            // before it.
+            let start = content.windows(4).position(|b| b == b"\x85\x6f\x4a\x83");
+            map.load_incremental(&content[start.unwrap()..]).unwrap();
+        }
+    }
+    let changes = map.get_changes(&[]);
+    let changes = changes
+        .iter()
+        .map(|change| format!("{:?}", change.decode()));
+    changes.collect::<String>().into_bytes()
 }
 
 /// Polls `check` until it returns `Some`, failing the test after 20 s. The

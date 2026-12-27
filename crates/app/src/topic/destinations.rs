@@ -58,13 +58,13 @@ pub struct RouteSettings {
     pub smallest_hole: SmallestHole,
 }
 
-impl From<polarized_runtime::RouteSettings> for RouteSettings {
-    fn from(settings: polarized_runtime::RouteSettings) -> Self {
+impl From<&polarized_runtime::Settings> for RouteSettings {
+    fn from(settings: &polarized_runtime::Settings) -> Self {
         Self {
-            preference: settings.preference.into(),
-            eol: settings.eol.into(),
-            mass: settings.mass.into(),
-            smallest_hole: settings.smallest_hole.into(),
+            preference: settings.route_preference.unwrap_or_default().into(),
+            eol: settings.route_eol.unwrap_or_default().into(),
+            mass: settings.route_mass.unwrap_or_default().into(),
+            smallest_hole: settings.route_smallest_hole.unwrap_or_default().into(),
         }
     }
 }
@@ -72,7 +72,7 @@ impl From<polarized_runtime::RouteSettings> for RouteSettings {
 /// What they are until the user chooses, which the settings decide.
 impl Default for RouteSettings {
     fn default() -> Self {
-        polarized_runtime::RouteSettings::default().into()
+        (&polarized_runtime::Settings::default()).into()
     }
 }
 
@@ -118,13 +118,13 @@ pub enum RouteEol {
     Eol1h,
 }
 
-impl From<Option<polarized_runtime::EolStage>> for RouteEol {
-    fn from(value: Option<polarized_runtime::EolStage>) -> Self {
-        use polarized_runtime::EolStage as Runtime;
-        match value {
-            None => Self::None,
-            Some(Runtime::Eol4h) => Self::Eol4h,
-            Some(Runtime::Eol1h) => Self::Eol1h,
+impl From<polarized_runtime::RouteEol> for RouteEol {
+    fn from(choice: polarized_runtime::RouteEol) -> Self {
+        use polarized_runtime::RouteEol as Runtime;
+        match choice {
+            Runtime::None => Self::None,
+            Runtime::Eol4h => Self::Eol4h,
+            Runtime::Eol1h => Self::Eol1h,
         }
     }
 }
@@ -149,13 +149,13 @@ pub enum RouteMass {
     Critical,
 }
 
-impl From<Option<polarized_runtime::MassState>> for RouteMass {
-    fn from(value: Option<polarized_runtime::MassState>) -> Self {
-        use polarized_runtime::MassState as Runtime;
-        match value {
-            None => Self::None,
-            Some(Runtime::Reduced) => Self::Reduced,
-            Some(Runtime::Critical) => Self::Critical,
+impl From<polarized_runtime::RouteMass> for RouteMass {
+    fn from(choice: polarized_runtime::RouteMass) -> Self {
+        use polarized_runtime::RouteMass as Runtime;
+        match choice {
+            Runtime::None => Self::None,
+            Runtime::Reduced => Self::Reduced,
+            Runtime::Critical => Self::Critical,
         }
     }
 }
@@ -182,15 +182,14 @@ pub enum SmallestHole {
     Xl,
 }
 
-impl From<Option<polarized_runtime::Size>> for SmallestHole {
-    fn from(value: Option<polarized_runtime::Size>) -> Self {
-        use polarized_runtime::Size as Runtime;
-        match value {
-            // S is never set: every known size is at least that.
-            None | Some(Runtime::S) => Self::Any,
-            Some(Runtime::M) => Self::M,
-            Some(Runtime::L) => Self::L,
-            Some(Runtime::Xl) => Self::Xl,
+impl From<polarized_runtime::SmallestHole> for SmallestHole {
+    fn from(choice: polarized_runtime::SmallestHole) -> Self {
+        use polarized_runtime::SmallestHole as Runtime;
+        match choice {
+            Runtime::Any => Self::Any,
+            Runtime::M => Self::M,
+            Runtime::L => Self::L,
+            Runtime::Xl => Self::Xl,
         }
     }
 }

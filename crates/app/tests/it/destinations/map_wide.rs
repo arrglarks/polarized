@@ -4,12 +4,8 @@
 
 use super::gated::Gated;
 use super::*;
-use crate::log_privacy::map_history;
-use polarized_app::topic::{ActiveMapView, Notice, UndoAction};
+use crate::common::map_history;
 use polarized_app::{CommandError, ErrorKind};
-
-/// A system that static data doesn't have.
-const UNKNOWN: u32 = 39_999_999;
 
 /// The names of the lines that are map-wide.
 fn map_wide(destinations: &Destinations) -> Vec<&str> {
@@ -17,20 +13,10 @@ fn map_wide(destinations: &Destinations) -> Vec<&str> {
     list.map(|line| line.system_name.as_str()).collect()
 }
 
-/// The undo toasts so far for map-wide destinations, each by its token and
-/// the system it names.
-fn undoables(shell: &Shell<Recorder>) -> Vec<(u32, String)> {
-    let notices = shell.sink().all::<Notice>().into_iter();
-    notices
-        .filter_map(|notice| match notice {
-            Notice::Undoable {
-                token,
-                action: UndoAction::RemovedMapDestination { system },
-                ..
-            } => Some((token, system)),
-            _ => None,
-        })
-        .collect()
+/// What the undo toast says of a map-wide destination.
+fn removed(system: &str) -> UndoAction {
+    let system = system.into();
+    UndoAction::RemovedMapDestination { system }
 }
 
 /// Fails the test unless `outcome` is a refusal with this `reason`.
@@ -42,43 +28,23 @@ fn assert_refused(outcome: Result<(), CommandError>, reason: &str) {
 
 const NOT_PERMITTED: &str =
     "only the map's owner or a manager can change its map-wide destinations";
+const FULL: &str = "a map can have at most 100 map-wide destinations; remove one first";
 
 // 44
 #[tokio::test]
 async fn adding_and_removing_one_pushes_the_list_and_leaves_the_map_view() {
     let world = World::new().await;
     let shell = world.open("a").await;
-    let map = map(&shell, "Chain", &[JITA]).await;
-    shell.select_system(map.clone(), Some(JITA)).await.unwrap();
-    pushed(&shell, "the start", |d| d.start.is_some()).await;
-    eventually("the selection in the view", || async {
-        let view = shell.sink().last::<ActiveMapView>()?.map?;
-        view.selected
-    })
+    let shown = pushes_only_the_list(
+        &shell,
+        async |map| shell.add_map_destination(map, NEW_CALDARI).await.unwrap(),
+        async |map| {
+            let removed = shell.remove_map_destination(map, NEW_CALDARI, true);
+            removed.await.unwrap();
+        },
+    )
     .await;
-    shell.sink().clear();
-
-    (shell.add_map_destination(map.clone(), NEW_CALDARI))
-        .await
-        .unwrap();
-    let expected = [("Jita", Some(0), None), ("New Caldari", Some(1), None)];
-    let shown = pushed(&shell, "the route to it", |d| lines(d) == expected).await;
     assert_eq!(map_wide(&shown), ["New Caldari"]);
-    assert!(!shown.list[1].on_map);
-    (shell.remove_map_destination(map.clone(), NEW_CALDARI, true))
-        .await
-        .unwrap();
-    pushed(&shell, "the line gone", |d| d.list.len() == 1).await;
-
-    // The view after them is the next edit's.
-    let label = Some("Trade".to_owned());
-    (shell.set_label(map, JITA, label.clone())).await.unwrap();
-    eventually("the label in the view", || async {
-        let view = shell.sink().last::<ActiveMapView>()?.map?;
-        (view.systems[0].label == label).then_some(())
-    })
-    .await;
-    assert_eq!(shell.sink().all::<ActiveMapView>().len(), 1);
     shell.shutdown().await;
 }
 
@@ -123,12 +89,8 @@ async fn in_a_gated_map_only_the_owner_and_managers_edit_them() {
     assert_refused(refused, NOT_PERMITTED);
 
     // 50: the undo of what B removed as a manager needs the right too.
-    let toasts = undoables(b);
-    let [(token, system)] = toasts.as_slice() else {
-        panic!("expected one undo toast, got {toasts:?}");
-    };
-    assert_eq!(system, "Amarr");
-    assert_refused(b.undo(map.clone(), *token).await, NOT_PERMITTED);
+    let token = only_undoable(b, &removed("Amarr"));
+    assert_refused(b.undo(map.clone(), token).await, NOT_PERMITTED);
 
     // Whatever B had written would have come before this.
     b.pin_system(map.clone(), MAURASI).await.unwrap();
@@ -286,7 +248,6 @@ async fn a_signed_home_and_its_entry_go_in_one_push_whatever_else_is_signed() {
 // 37, and D5: what this version doesn't know isn't shown, but counts.
 #[tokio::test]
 async fn past_a_hundred_an_add_is_refused_and_those_of_two_members_at_once_all_show() {
-    const FULL: &str = "a map can have at most 100 map-wide destinations; remove one first";
     let world = World::new().await;
     let a = world.open("a").await;
     let map = map(&a, "Chain", &[]).await;
@@ -326,11 +287,30 @@ async fn past_a_hundred_an_add_is_refused_and_those_of_two_members_at_once_all_s
         .await
         .unwrap();
     assert_refused(a.add_map_destination(map.clone(), TAMA).await, FULL);
-    let (token, _) = undoables(&a)[0].clone();
+    let token = only_undoable(&a, &removed("Jita"));
     a.undo(map, token).await.unwrap();
     pushed(&a, "Jita back", |d| map_wide(d).contains(&"Jita")).await;
     a.shutdown().await;
     b.shutdown().await;
+}
+
+// The limit is for map-wide destinations, "homes not counted".
+#[tokio::test]
+async fn a_home_with_an_entry_doesnt_count_towards_the_hundred() {
+    let world = World::new().await;
+    let shell = world.open("a").await;
+    let map = map(&shell, "Chain", &[JITA]).await;
+    // Tanoo and the 98 systems after it.
+    let others = 30_000_001..=30_000_099;
+    (shell.write_map_destinations(&map, others.chain([JITA]).collect())).await;
+    pushed(&shell, "all but the home", |d| map_wide(d).len() == 99).await;
+
+    (shell.add_map_destination(map.clone(), AMARR))
+        .await
+        .unwrap();
+    pushed(&shell, "the hundredth", |d| map_wide(d).len() == 100).await;
+    assert_refused(shell.add_map_destination(map, TAMA).await, FULL);
+    shell.shutdown().await;
 }
 
 // 38
@@ -384,13 +364,11 @@ async fn one_that_is_private_too_is_one_line_and_each_comes_off_by_itself() {
     shows(&[(true, true)]).await;
     shell.remove_private_destination(AMARR, true).await.unwrap();
     shows(&[(true, false)]).await;
-    let toasts = || shell.sink().all::<Notice>();
-    assert_eq!(toasts(), []);
+    assert_eq!(undoables(&shell), []);
 
     remove().await;
     shows(&[]).await;
-    let (token, system) = undoables(&shell)[0].clone();
-    assert_eq!(system, "Amarr");
+    let token = only_undoable(&shell, &removed("Amarr"));
     shell.undo(map.clone(), token).await.unwrap();
     shows(&[(true, false)]).await;
 
@@ -398,7 +376,7 @@ async fn one_that_is_private_too_is_one_line_and_each_comes_off_by_itself() {
     (shell.remove_map_destination(map.clone(), TAMA, true))
         .await
         .unwrap();
-    assert_eq!(toasts().len(), 1);
+    assert_eq!(undoables(&shell).len(), 1);
     shell.shutdown().await;
 }
 

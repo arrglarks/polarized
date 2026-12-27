@@ -27,6 +27,12 @@ fn a_new_data_directory_starts_with_an_empty_installation_in_the_current_format(
 }
 
 #[test]
+fn routes_go_by_their_default_settings_until_the_user_chooses() {
+    let settings = Settings::default().route_settings();
+    assert_eq!(settings, polarized_core::RouteSettings::default());
+}
+
+#[test]
 fn data_with_a_newer_format_version_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(
