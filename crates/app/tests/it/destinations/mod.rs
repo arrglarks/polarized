@@ -3,6 +3,7 @@
 //! which one is best is tested in `core`. Whole shells against a fake EVE,
 //! on an in-memory network. The scenario numbers are the spec's.
 
+mod ageing;
 mod gated;
 mod homes;
 mod picked;
