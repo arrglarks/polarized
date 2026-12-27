@@ -29,15 +29,28 @@ pub struct FakeSso {
     server: JoinHandle<()>,
 }
 
+/// Who logged in, and what for.
+#[derive(Debug, Clone)]
+struct FakeLogin {
+    character_id: u64,
+    name: String,
+    /// The scopes the login asked for: none if it's a gate login.
+    scopes: Vec<String>,
+}
+
+impl FakeLogin {
+    fn is_gate(&self) -> bool {
+        self.scopes.is_empty()
+    }
+}
+
 #[derive(Default)]
 struct FakeState {
     next_login: Option<(u64, String)>,
-    /// Authorization code -> character, name, PKCE challenge, and the scopes
-    /// the login asked for: none if it's a gate login.
-    codes: BTreeMap<String, (u64, String, String, Vec<String>)>,
-    /// Live refresh token -> character, name, and its login's scopes: none
-    /// if it's a gate login's.
-    refresh: BTreeMap<String, (u64, String, Vec<String>)>,
+    /// Authorization code -> the login and its PKCE challenge.
+    codes: BTreeMap<String, (FakeLogin, String)>,
+    /// Live refresh token -> its login.
+    refresh: BTreeMap<String, FakeLogin>,
     issued: Vec<String>,
     opened: Vec<Url>,
     /// The status and page a fake browser got back from each callback.
@@ -279,11 +292,19 @@ impl FakeSso {
         self.lock().next_login = Some((character_id, name.into()));
     }
 
-    /// The refresh token of a login the character made earlier, with
+    /// Issues the refresh token of a login the character made earlier, with
     /// `scopes`, such as in a version of Polarized that asked for others.
-    pub fn logged_in_before(&self, character_id: u64, name: &str, scopes: &[&str]) -> RefreshToken {
-        let scopes = scopes.iter().map(|&s| s.into()).collect();
-        let login = (character_id, name.into(), scopes);
+    pub fn issue_earlier_login(
+        &self,
+        character_id: u64,
+        name: &str,
+        scopes: &[&str],
+    ) -> RefreshToken {
+        let login = FakeLogin {
+            character_id,
+            name: name.into(),
+            scopes: scopes.iter().map(|&s| s.into()).collect(),
+        };
         RefreshToken::new(issue_refresh_token(&mut self.lock(), login))
     }
 
@@ -291,7 +312,7 @@ impl FakeSso {
     pub fn revoke(&self, character_id: u64) {
         self.lock()
             .refresh
-            .retain(|_, (id, _, _)| *id != character_id);
+            .retain(|_, login| login.character_id != character_id);
     }
 
     /// Revokes every gate login refresh token issued for the character,
@@ -563,7 +584,7 @@ fn put_access_lifetime(state: &mut FakeState, get: Form) -> Result<(), String> {
 fn revoke_gate(state: &mut FakeState, character_id: u64) {
     state
         .refresh
-        .retain(|_, (id, _, scopes)| !(scopes.is_empty() && *id == character_id));
+        .retain(|_, login| !(login.is_gate() && login.character_id == character_id));
 }
 
 fn parse_param<T: std::str::FromStr>(get: Form, name: &str) -> Result<T, String> {
@@ -613,13 +634,13 @@ fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, Str
     }
     let (login, old_refresh) = match get("grant_type") {
         "authorization_code" => {
-            let Some((id, name, challenge, scopes)) = state.codes.remove(get("code")) else {
+            let Some((login, challenge)) = state.codes.remove(get("code")) else {
                 return refused("invalid_grant");
             };
             if Pkce::from_verifier(get("code_verifier").into()).challenge() != challenge {
                 return refused("invalid_grant");
             }
-            ((id, name, scopes), None)
+            (login, None)
         }
         "refresh_token" => match state.refresh.remove(get("refresh_token")) {
             Some(login) => (login, Some(get("refresh_token").to_string())),
@@ -627,8 +648,12 @@ fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, Str
         },
         _ => return refused("unsupported_grant_type"),
     };
-    let (id, name, scopes) = login.clone();
-    let gate = scopes.is_empty();
+    let gate = login.is_gate();
+    let id = login.character_id;
+    let mut claims = Claims::gate(FakeSso::CLIENT_ID, id, &login.name);
+    if !gate {
+        claims.scp = Some(login.scopes.clone().into());
+    }
     // A tracking login's refresh token rotates on every use, so callers must
     // keep the new one. A gate login's doesn't.
     let refresh_token = match old_refresh {
@@ -638,10 +663,6 @@ fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, Str
         }
         _ => issue_refresh_token(state, login),
     };
-    let mut claims = Claims::gate(FakeSso::CLIENT_ID, id, &name);
-    if !gate {
-        claims.scp = Some(scopes.into());
-    }
     let lifetime = state.access_lifetime.unwrap_or(ACCESS_TOKEN_LIFETIME);
     claims.exp = claims.iat + i64::from(lifetime);
     let access_token = claims.sign();
@@ -658,8 +679,8 @@ fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, Str
     ("200 OK", body.to_string())
 }
 
-/// Issues a new refresh token for a login: its character, name and scopes.
-fn issue_refresh_token(state: &mut FakeState, login: (u64, String, Vec<String>)) -> String {
+/// Issues a new refresh token for `login`.
+fn issue_refresh_token(state: &mut FakeState, login: FakeLogin) -> String {
     let new = format!("fake-refresh-{}", pkce::random_token());
     state.issued.push(new.clone());
     state.refresh.insert(new.clone(), login);
@@ -741,15 +762,19 @@ fn authorize(state: &mut FakeState, url: &Url, act: Act) -> Result<Vec<Url>, Str
             if let Act::OlderLoginThenLogIn = act {
                 callbacks.push(older_login());
             }
-            let (id, name) = state
+            let (character_id, name) = state
                 .next_login
                 .take()
                 .ok_or("the test didn't say who logs in")?;
             let code = pkce::random_token();
-            let scopes = param("scope").split_whitespace().map(Into::into).collect();
+            let login = FakeLogin {
+                character_id,
+                name,
+                scopes: param("scope").split_whitespace().map(Into::into).collect(),
+            };
             state
                 .codes
-                .insert(code.clone(), (id, name, param("code_challenge"), scopes));
+                .insert(code.clone(), (login, param("code_challenge")));
             callbacks.push(callback(&[("code", &code), ("state", &param("state"))]));
         }
     }

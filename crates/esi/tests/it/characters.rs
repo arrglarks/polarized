@@ -138,7 +138,7 @@ async fn a_character_logged_in_before_public_data_was_asked_for_needs_no_new_log
         "esi-location.read_ship_type.v1",
         "esi-location.read_online.v1",
     ];
-    let old_login = setup.sso.logged_in_before(7, "Seven", &location_scopes);
+    let old_login = setup.sso.issue_earlier_login(7, "Seven", &location_scopes);
     setup.keychain.save(7, &old_login).unwrap();
     setup
         .sso

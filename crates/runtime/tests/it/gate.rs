@@ -52,7 +52,7 @@ fn policy() -> AccessPolicy {
 struct World {
     /// Every character's corporation and alliance, as ESI has it.
     affiliations: BTreeMap<u64, (u32, Option<u32>)>,
-    /// Characters whose gate login hands out a token with scopes.
+    /// Characters whose gate login hands out a token with location scopes.
     scoped: BTreeSet<u64>,
     /// Characters whose gate login hands out no tokens, though it is there.
     no_tokens: BTreeSet<u64>,
@@ -82,7 +82,7 @@ struct World {
 
 /// One installation's ESI and SSO. A gate token is
 /// `gate:<character>:<exp>`, with `exp` in Unix seconds, or `scoped:…` for
-/// a token with scopes, which never verifies.
+/// a token with location scopes, which never verifies.
 #[derive(Clone)]
 struct FakeEsi(Arc<Mutex<World>>);
 

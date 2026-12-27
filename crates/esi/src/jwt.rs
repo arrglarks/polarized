@@ -158,7 +158,7 @@ pub fn verify_gate(token: &str, jwks: &Jwks, client_id: &str) -> Result<GateIden
     })
 }
 
-/// Whether `scp` grants nothing: absent, `""` or `[]`, or exactly
+/// Whether `scp` grants nothing: absent (or `null`), `""` or `[]`, or exactly
 /// [`PUBLIC_DATA`], as a string or a list of one. A string that holds more
 /// than that one scope isn't split up, so it is refused.
 fn grants_nothing(scp: Option<&serde_json::Value>) -> bool {

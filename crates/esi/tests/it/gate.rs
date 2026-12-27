@@ -31,8 +31,12 @@ fn a_tracking_token_with_location_scopes_is_refused() {
 }
 
 #[test]
-fn an_empty_scope_string_or_list_counts_as_no_scopes() {
-    for empty in [serde_json::json!(""), serde_json::json!([])] {
+fn an_empty_or_null_scope_claim_counts_as_no_scopes() {
+    for empty in [
+        serde_json::json!(""),
+        serde_json::json!([]),
+        serde_json::json!(null),
+    ] {
         let mut claims = Claims::gate(CLIENT_ID, 1, "A");
         claims.scp = Some(empty.clone());
 
