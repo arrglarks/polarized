@@ -33,3 +33,8 @@ export async function waitForDestinations(browser, start, ...lines) {
     { timeout: 20000 },
   );
 }
+
+/** The heading's link with which routes are preferred. */
+export function preferenceLink(browser) {
+  return browser.$(BOX).$("header button.link");
+}

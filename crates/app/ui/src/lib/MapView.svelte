@@ -572,7 +572,7 @@
     >
       <div class="destinations" bind:offsetHeight={destinationsHeight}>
         {#if destinationsState.open && shownDestinations}
-          <DestinationsBox destinations={shownDestinations} />
+          <DestinationsBox destinations={shownDestinations} {onError} />
         {/if}
       </div>
       <div class="stack">

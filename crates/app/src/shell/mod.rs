@@ -307,6 +307,8 @@ struct Model {
     updates: topic::Updates,
     /// The settings for kills, as last pushed.
     kill_settings: topic::KillSettings,
+    /// The settings routes are chosen by, as last pushed.
+    route_settings: topic::RouteSettings,
     /// What the last read of EVE's logs came to; `None` before the first
     /// and while they aren't read.
     log_status: Option<LogStatus>,
@@ -478,6 +480,7 @@ impl Model {
             eve_scout: self.eve_scout.clone(),
             updates: self.updates.clone(),
             kills: self.kill_settings,
+            routes: self.route_settings,
             eve_logs: self.eve_logs.clone(),
         }
     }
@@ -526,6 +529,7 @@ impl Model {
             newer: _,
             updates: _,
             kill_settings: _,
+            route_settings: _,
             log_status: _,
             log_notices: _,
             eve_logs: _,
@@ -692,6 +696,7 @@ impl<S: Sink> Shell<S> {
             model.destinations.pushed = Some(shared.destinations_topic(&model, now()));
             model.updates = shared.updates_topic(&model);
             model.kill_settings = shared.kill_settings();
+            model.route_settings = shared.route_settings().into();
             model.eve_logs = shared.eve_logs_topic(&model);
         }
         let tasks = vec![

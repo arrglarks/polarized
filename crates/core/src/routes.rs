@@ -14,6 +14,8 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
+use serde::{Deserialize, Serialize};
+
 use crate::connection::{Connection, EolStage, MassState};
 use crate::document::MapState;
 use crate::hole::shown_connections;
@@ -37,8 +39,10 @@ const POCHVEN_HOMES: [SystemId; 3] = [
 ];
 
 /// Which routes a member prefers (R2). None of them refuses a system: a
-/// destination has no route only when none exists at all (R3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+/// destination has no route only when none exists at all (R3). An installation
+/// stores the one its user chose by these names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Preference {
     /// The fewest jumps.
     #[default]

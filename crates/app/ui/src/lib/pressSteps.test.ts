@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { pressSteps } from "./pressSteps";
+import { pressesInOrder, pressSteps } from "./pressSteps";
 
 /** Writes that finish, or are refused, when the test says so. */
 function slowWrites() {
@@ -11,6 +11,57 @@ function slowWrites() {
   };
   return { written, answers, write };
 }
+
+describe("pressesInOrder", () => {
+  const ORDER = "abc";
+  const next = (letter: string) => ORDER[(ORDER.indexOf(letter) + 1) % ORDER.length];
+
+  test("a press goes on from the ones before it, whose push is still to come", async () => {
+    const write = vi.fn((_: string) => Promise.resolve());
+    const presses = pressesInOrder(() => "a", write, vi.fn());
+    await presses.press(next);
+    await presses.press(next);
+    expect(write.mock.calls).toEqual([["b"], ["c"]]);
+  });
+
+  test("a push on the way to what was pressed doesn't hold the next press back", async () => {
+    let pushed = "a";
+    const write = vi.fn((_: string) => Promise.resolve());
+    const presses = pressesInOrder(() => pushed, write, vi.fn());
+    await presses.press(next);
+    await presses.press(next);
+    pushed = "b";
+    presses.pushCame();
+    await presses.press(next);
+    expect(write.mock.calls).toEqual([["b"], ["c"], ["a"]]);
+  });
+
+  test("once its push came, a press goes on from what was changed elsewhere", async () => {
+    let pushed = "a";
+    const write = vi.fn((_: string) => Promise.resolve());
+    const presses = pressesInOrder(() => pushed, write, vi.fn());
+    await presses.press(next);
+    pushed = "b";
+    presses.pushCame();
+    pushed = "a";
+    presses.pushCame();
+    await presses.press(next);
+    expect(write.mock.calls).toEqual([["b"], ["b"]]);
+  });
+
+  test("presses back to where they began wait for no push", async () => {
+    let pushed = "a";
+    const write = vi.fn((_: string) => Promise.resolve());
+    const presses = pressesInOrder(() => pushed, write, vi.fn());
+    await Promise.all([presses.press(next), presses.press(next), presses.press(next)]);
+    expect(write.mock.calls).toEqual([["b"], ["a"]]);
+    // Changed elsewhere.
+    pushed = "c";
+    presses.pushCame();
+    await presses.press(next);
+    expect(write.mock.calls.at(-1)).toEqual(["a"]);
+  });
+});
 
 describe("pressSteps", () => {
   test("a press writes one more or less than was pushed", async () => {

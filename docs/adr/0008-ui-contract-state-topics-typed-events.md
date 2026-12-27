@@ -105,4 +105,6 @@ Which connections a route may use, which route is best and the order of the list
 
 It is apart from `active_map_view`, so a route never lays the map out again. The two are pushed apart, so for a moment the start can differ from the view's `selected`. That is why the topic carries its own start: the box always shows it with the counts that belong to it. The start can also be off the map, where `selected` is `null`, and it changes neither `selected` nor where a paste goes.
 
-The whole list is worked out anew on a new start, an edit to the map or its homes, a new role and another active map, whether the box is open or not. It is pushed only when it differs from the last push, with bursts combined as for `active_map_view`. Its command is `get_destinations`.
+The whole list is worked out anew on a new start, an edit to the map or its homes, a new role, a changed route setting and another active map, whether the box is open or not. It is pushed only when it differs from the last push, with bursts combined as for `active_map_view`. Its command is `get_destinations`.
+
+`set_route_preference(preference)` changes the setting for shorter, safer or less secure routes, which is in the `installation` topic under `routes`, as the kill settings are under `kills`. Settings shows it from there. The box shows the `preference` that came with its counts.

@@ -9,7 +9,7 @@
 //! last time but what was pushed. It is made for a time, as connections age.
 
 use super::*;
-use crate::topic::{Destination, Destinations, RouteCounts, RouteStart};
+use crate::topic::{Destination, Destinations, RouteCounts, RoutePreference, RouteStart};
 
 use polarized_runtime::{Route, RouteSettings, Routes, Security, Space, classify};
 
@@ -32,6 +32,26 @@ impl<S: Sink> Shell<S> {
     /// The `destinations` topic's current value.
     pub fn get_destinations(&self) -> Destinations {
         self.shared.destinations_topic(&self.model(), now())
+    }
+
+    /// Chooses which routes are preferred, on every map.
+    pub async fn set_route_preference(
+        &self,
+        preference: RoutePreference,
+    ) -> Result<(), CommandError> {
+        self.shared
+            .installation
+            .update_settings(move |s| s.route_preference = Some(preference.into()))
+            .await?;
+        self.route_settings_changed();
+        Ok(())
+    }
+
+    fn route_settings_changed(&self) {
+        let mut model = self.model();
+        // Read with the model locked, as the settings for kills are.
+        model.route_settings = self.shared.route_settings().into();
+        self.shared.changed(&model, Change::RouteSettings);
     }
 }
 
@@ -89,8 +109,8 @@ impl<S: Sink> Shared<S> {
     }
 
     /// By which settings routes are chosen.
-    fn route_settings(&self) -> RouteSettings {
-        RouteSettings::default()
+    pub(super) fn route_settings(&self) -> RouteSettings {
+        self.installation.settings().route_settings()
     }
 
     /// Where routes start on `member`'s map, `state`, whose cards are

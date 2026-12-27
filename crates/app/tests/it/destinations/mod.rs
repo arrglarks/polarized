@@ -6,6 +6,7 @@
 mod gated;
 mod homes;
 mod pushes;
+mod settings;
 mod start;
 
 use std::cell::Cell;

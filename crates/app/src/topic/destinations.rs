@@ -1,7 +1,7 @@
 //! Topic `destinations`: how far the systems on the Destinations list are
 //! from where the member is looking (spec #614).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
 
@@ -43,8 +43,25 @@ pub struct RouteStart {
     pub character: Option<String>,
 }
 
+/// The settings routes are chosen by, in the
+/// [`Installation`](super::Installation) topic: what the user chose, or the
+/// default until they do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Type)]
+pub struct RouteSettings {
+    /// As [`Destinations::preference`], which is the one its counts are for.
+    pub preference: RoutePreference,
+}
+
+impl From<polarized_runtime::RouteSettings> for RouteSettings {
+    fn from(settings: polarized_runtime::RouteSettings) -> Self {
+        Self {
+            preference: settings.preference.into(),
+        }
+    }
+}
+
 /// Which routes the member prefers. None of them refuses a system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub enum RoutePreference {
     /// The fewest jumps.
     Shorter,
@@ -61,6 +78,23 @@ impl From<polarized_runtime::Preference> for RoutePreference {
             polarized_runtime::Preference::Safer => Self::Safer,
             polarized_runtime::Preference::LessSecure => Self::LessSecure,
         }
+    }
+}
+
+impl From<RoutePreference> for polarized_runtime::Preference {
+    fn from(preference: RoutePreference) -> Self {
+        match preference {
+            RoutePreference::Shorter => Self::Shorter,
+            RoutePreference::Safer => Self::Safer,
+            RoutePreference::LessSecure => Self::LessSecure,
+        }
+    }
+}
+
+/// What it is until the user chooses, which the settings decide.
+impl Default for RoutePreference {
+    fn default() -> Self {
+        polarized_runtime::Preference::default().into()
     }
 }
 

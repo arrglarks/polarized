@@ -66,11 +66,12 @@ pub(super) enum Change {
     KillSettings,
     /// A kill warning was dismissed, or is over just because time passed.
     KillWarnings,
-    /// What is on the Destinations list changed, by which settings its routes
-    /// are chosen, or how a connection stands just because time passed: what
-    /// no topic but `destinations` shows.
-    // Private destinations (#619), the route settings (#620), the check for
-    // ageing connections (#617) and the pick (#624) are the first to say so.
+    /// The user changed a setting that routes are chosen by.
+    RouteSettings,
+    /// What is on the Destinations list changed, or how a connection stands
+    /// just because time passed: what no topic but `destinations` shows.
+    // Private destinations (#619), the check for ageing connections (#617)
+    // and the pick (#624) are the first to say so.
     #[expect(dead_code)]
     Destinations,
     /// What peers share about their characters may have changed.
@@ -250,6 +251,10 @@ impl<S: Sink> Shared<S> {
             Change::KillSettings => {
                 self.push_installation(model);
                 self.wakes.kills.notify_one();
+            }
+            Change::RouteSettings => {
+                self.push_installation(model);
+                self.wakes.destinations.notify_one();
             }
             Change::Destinations => self.wakes.destinations.notify_one(),
             Change::Roster => {

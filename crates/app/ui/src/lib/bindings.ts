@@ -74,6 +74,8 @@ export const commands = {
 	setKillSound: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_sound", { on }, options),
 	/**  Switches the desktop notification for a kill warning on or off. */
 	setKillNotification: (on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_kill_notification", { on }, options),
+	/**  Chooses whether routes are shorter, safer or less secure (#620). */
+	setRoutePreference: (preference: RoutePreference, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_route_preference", { preference }, options),
 	/**
 	 *  Chooses whether jumps are mapped from EVE's logs (#541). On a Mac it asks
 	 *  for the logs folder first if none is chosen. Returns whether the logs are
@@ -1131,6 +1133,11 @@ export type Installation = {
 	 *  themselves are in the [`Kills`] topic.
 	 */
 	kills: KillSettings,
+	/**
+	 *  The settings routes are chosen by. The routes themselves are in the
+	 *  [`Destinations`] topic.
+	 */
+	routes: RouteSettings,
 	/**  The setting that has jumps mapped from EVE's logs (#541). */
 	eve_logs: EveLogs,
 };
@@ -2218,6 +2225,16 @@ export type RoutePreference =
 "Safer" | 
 /**  Through as little high-sec and null-sec as there can be. */
 "LessSecure";
+
+/**
+ *  The settings routes are chosen by, in the
+ *  [`Installation`](super::Installation) topic: what the user chose, or the
+ *  default until they do.
+ */
+export type RouteSettings = {
+	/**  As [`Destinations::preference`], which is the one its counts are for. */
+	preference: RoutePreference,
+};
 
 /**  Where routes start, in the [`Destinations`] topic. */
 export type RouteStart = {
