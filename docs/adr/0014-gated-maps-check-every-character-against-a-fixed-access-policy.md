@@ -63,3 +63,35 @@ A member that switches its last character off disconnects, but often it does so 
 
 - **The disconnecting member** sends a `GateForget` for each character and an empty presence snapshot, then keeps reading until the peer hangs up, for at most 5 seconds, not counting time it spends handling a message itself. It doesn't shut down its side of the stream first: Tor has no half-open streams, so nothing more would arrive. From the moment it closes the session it takes in only signed snapshots, `GateForget` and `GateDrop`, and no edits, presence, kills or gate tokens.
 - **The peer** hangs up once the last character is switched off. If the ACL it holds had already taken that character off, it sends its `GateDrop` first.
+
+## Amendment: a gate token may carry only `publicData`
+
+A character on a gated map needs two EVE logins, but EVE SSO can narrow a token when it is refreshed, so one login could give both tokens ([#628](https://github.com/arrglarks/polarized/issues/628)). This comes in two releases, because a member that doesn't accept a narrowed token refuses the peer that shows one. The first release accepts such tokens and sends none ([#630](https://github.com/arrglarks/polarized/issues/630)).
+
+- **The rule:** `scp` is absent, `""` or `[]` as before, or is exactly `publicData`: the string `"publicData"` or the list `["publicData"]`. Anything else is still refused as `BadToken`, including `publicData` next to another scope, in a list or in a space-separated string.
+- **The tracking login** asks for the three location scopes and `publicData`, so that its tokens can later be narrowed to that one. A login made before this doesn't have `publicData`. It keeps tracking its character, and nobody is asked to log in again.
+- **Gate logins** still ask for no scopes, in the app and on the always-on member.
+
+**Why it's safe.** `publicData` opens nothing at ESI: in its OpenAPI spec, 119 of 197 operations need a login, each names a specific scope, and none names `publicData`. So a peer shown such a token can do no more with it than with a scopeless one. The tracking token itself is still refused, because it carries the location scopes.
+
+**What EVE SSO does**, tested on 2026-12-27 against the live SSO with our registered client and one real login with all four scopes. Each refresh used that login's refresh token:
+
+| `scope` in the refresh | `scp` in the new token | Location, ship and online at ESI |
+|---|---|---|
+| `publicData` | `publicData` (a string) | 401 for all three |
+| omitted, afterwards | all four (a list) | 200 for all three |
+| the three location scopes | those three (a list) | 200 for all three |
+
+- A narrowed token has what the other checks need: the expected `iss`, both audiences and the same `owner` as the login. It lasts 1200 s.
+- Narrowing doesn't affect the login: the refresh token wasn't rotated, and still gave all four scopes afterwards.
+- A **scopeless** token can't be had from a tracking login. In an earlier test, with a login that had only the three location scopes, a refresh with `scope` empty, a single space or omitted gave all three.
+- **Not tested:** what EVE SSO answers when a login made without `publicData` asks to be narrowed to it.
+
+## Amendment: the app's gate tokens come from the tracking login
+
+This is the second release of the amendment above ([#631](https://github.com/arrglarks/polarized/issues/631)). In the desktop app a character needs only its tracking login: its gate tokens are that login's, narrowed to `publicData` when it is refreshed. A member that runs a version from before the first release refuses them with `BadToken`. It can't say why, so the message shown for that refusal says the peer may need to update Polarized.
+
+- **A gate login is still used where there is one.** Characters that got one in an earlier version keep it, with no new login. If it is revoked, the tracking login takes over. The app no longer makes gate logins. The always-on member still makes them and has nothing else: it doesn't track characters, so it shouldn't hold location access.
+- **A token is checked before it is sent.** A narrowed one must have a `scp` of exactly `publicData`. EVE SSO answers a wrongly put request with every scope of the login, so a successful refresh proves nothing. A token that fails the check is dropped and never sent.
+- **A login made before `publicData` was asked for is never narrowed.** What EVE SSO answers to that is still not tested, and the app doesn't depend on it: the `scp` of the login's own tracking token says whether it has `publicData`, and that is read first. Without it, the character has to log in once more, in the normal way, to be shown on a gated map. It is tracked as before until then.
+- **Both uses share one refresh token.** Their access tokens are kept apart, but a new refresh token replaces the old one for both. So a character's refreshes run one at a time, and each runs to its end even if nobody waits for its token any more. Otherwise one use could spend or lose the refresh token of the other.

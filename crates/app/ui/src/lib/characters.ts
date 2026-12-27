@@ -119,7 +119,7 @@ function listInWords(names: string[]): string {
  * to a switch that needs asking first, in the switch's place.
  */
 export type SwitchQuestion = {
-  kind: "share" | "gateLogin" | "lastOff";
+  kind: "share" | "login" | "lastOff";
   message: string;
   detail: string;
   verb: string;
@@ -141,14 +141,15 @@ export function switchQuestion(outcome: SwitchOutcome): SwitchQuestion | null {
         busyVerb: "Switching on…",
         danger: false,
       };
-    case "NeedsGateLogin":
+    case "NeedsLogin":
       return {
-        kind: "gateLogin",
-        message: `Log in ${outcome.character} for gating on ${outcome.map}?`,
+        kind: "login",
+        message: `Log in ${outcome.character} again?`,
         detail:
           `${outcome.character} passes. Members of ${outcome.map} check it themselves, ` +
-          "so it needs a gate login: a second EVE login that proves who it is and grants no access.",
-        verb: "Log in for gating",
+          "but its EVE login is too old or has expired, so it can't prove who it is. " +
+          "Logging in again fixes that.",
+        verb: "Log in again",
         danger: false,
       };
     case "NeedsLastOffConfirmation":
@@ -176,16 +177,8 @@ export function logoutQuestion(character: string): { message: string; detail: st
 }
 
 /**
- * Whether the character is switched on for a gated map but holds no gate
- * login (it was revoked, say), so it can't be shown to that map's peers.
- */
-function needsGateLogin(character: CharacterEntry): boolean {
-  return !character.gate_login && character.switches.some((s) => s.on && s.gated);
-}
-
-/**
  * Whether the Characters menu gets its ! badge: a character needs attention
- * or a gate login, or a gated map has no character switched on
+ * or another login, or a gated map has no character switched on
  * (`gatedMapsWithoutCharacter`, from the `characters` topic).
  */
 export function menuNeedsAttention(
@@ -193,17 +186,17 @@ export function menuNeedsAttention(
   gatedMapsWithoutCharacter: string[],
 ): boolean {
   return (
-    characters.some((c) => needsAttention(c.status) || needsGateLogin(c)) ||
+    characters.some((c) => needsAttention(c.status) || c.needs_login_for_gating) ||
     gatedMapsWithoutCharacter.length > 0
   );
 }
 
 /**
- * The row's red line for a character switched on for a gated map without a
- * gate login, or `null` when it doesn't need one.
+ * The row's red line for a character switched on for a gated map whose
+ * login can't prove it to the map's members, or `null` when it can.
  */
-export function gateLoginExpiredText(character: CharacterEntry): string | null {
-  return needsGateLogin(character) ? "Gate login expired: log in again" : null;
+export function gatingLoginText(character: CharacterEntry): string | null {
+  return character.needs_login_for_gating ? "Log in again to sync gated maps" : null;
 }
 
 /** The red line for a gated map with no character switched on. */
@@ -216,18 +209,10 @@ export function checkMark(check: CheckVerdict | null): string {
   return check === null ? "" : verdictMark(check);
 }
 
-/** What a character's status line adds when it holds a gate login. */
-export function gateLoginText(gateLogin: boolean): string | null {
-  return gateLogin ? "gate login ✓" : null;
-}
-
 /** Shown in the row while a gated switch-on is being checked. */
 export function checkingText(character: string): string {
   return `Checking ${character}'s corp and alliance…`;
 }
-
-/** Shown in the row while the gate login is open in the browser. */
-export const GATE_LOGIN_WAITING = "Finish the gate login in your browser…";
 
 /**
  * The red line a gated switch row shows after `set_character_switch`

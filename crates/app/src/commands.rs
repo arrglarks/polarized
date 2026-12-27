@@ -506,18 +506,6 @@ pub async fn switch_off_last_character(
     shell.switch_off_last_character(character_id, map_id).await
 }
 
-/// Runs a character's gate login: a second EVE SSO login with no scopes,
-/// which proves the character to members of gated maps. Asked for by a
-/// `NeedsGateLogin`; switch the character on again afterwards.
-#[tauri::command]
-#[specta::specta]
-pub async fn gate_login_character(
-    shell: AppShell<'_>,
-    character_id: CharacterId,
-) -> Result<(), CommandError> {
-    shell.gate_login_character(character_id).await
-}
-
 /// Records that the user is fine with characters switched on in more than
 /// one map (shared characters). Asked once, after a `NeedsConfirmation`.
 #[tauri::command]

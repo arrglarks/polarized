@@ -13,12 +13,10 @@
   import { changeAtOnce, switchAtOnce } from "./atOnce";
   import { clock, useClock } from "./clock.svelte";
   import {
-    GATE_LOGIN_WAITING,
     checkMark,
     checkingText,
-    gateLoginExpiredText,
-    gateLoginText,
     gatedWithoutCharacterText,
+    gatingLoginText,
     loginText,
     logoutQuestion,
     menuNeedsAttention,
@@ -58,7 +56,8 @@
 
   /**
    * A gated switch row's state while it is worked on, by `character:map`:
-   * being checked, its gate login open in the browser, or what Rust said.
+   * being checked, its character's login open in the browser, or what Rust
+   * said.
    */
   type Pending = { kind: "checking" } | { kind: "browser" } | SwitchNote;
   let pending = $state.raw<Record<string, Pending>>({});
@@ -73,7 +72,7 @@
   const list = $derived(characters?.characters ?? []);
   const gatedWithoutCharacter = $derived(characters?.gated_maps_without_character ?? []);
   const trouble = $derived(menuNeedsAttention(list, gatedWithoutCharacter));
-  /** Characters whose gate login, asked for from their row, is in the browser. */
+  /** Characters whose new login, asked for from their row, is in the browser. */
   let renewing = $state.raw<CharacterId[]>([]);
   const mapName = (mapId: string) => maps?.maps.find((m) => m.map_id === mapId)?.name ?? "";
   /** The last phase the topic showed for the login this menu started. */
@@ -107,13 +106,16 @@
     };
   });
 
-  async function login() {
+  /** Logs in whichever character is picked in the browser; whether one was. */
+  async function login(): Promise<boolean> {
     lastPhase = null;
     loggingIn = true;
     try {
       await commands.loginCharacter();
+      return true;
     } catch (e) {
       if (!(isCommandError(e) && e.kind === "Cancelled")) onError(e);
+      return false;
     } finally {
       loggingIn = false;
     }
@@ -154,10 +156,10 @@
     switch (kind) {
       case "share":
         return commands.confirmSharedCharacters();
-      case "gateLogin":
+      case "login":
         // The login waits in the browser with its own working Cancel
         // (rule 20's exception), so the question closes as it starts.
-        void gateLogin(id, mapId);
+        void loginThenSwitch(id, mapId);
         return Promise.resolve();
       case "lastOff":
         return commands.switchOffLastCharacter(id, mapId);
@@ -175,31 +177,27 @@
     if (kind === "share") void setSwitch(id, mapId, true, gated);
   }
 
-  async function gateLogin(id: CharacterId, mapId: string) {
+  /**
+   * Logs a character in again, then switches it on. If another one was
+   * picked in the browser, Rust asks for the login again.
+   */
+  async function loginThenSwitch(id: CharacterId, mapId: string) {
     setPending(id, mapId, { kind: "browser" });
-    try {
-      await commands.gateLoginCharacter(id);
-    } catch (e) {
-      setPending(id, mapId, null);
-      if (!(isCommandError(e) && e.kind === "Cancelled")) onError(e);
-      return;
-    }
-    await setSwitch(id, mapId, true, true);
+    const loggedIn = await login();
+    // Cancel may come once the login is done, too late to stop it.
+    if (pending[key(id, mapId)]?.kind !== "browser") return;
+    if (loggedIn) await setSwitch(id, mapId, true, true);
+    else setPending(id, mapId, null);
   }
 
   /**
-   * Logs in again the gate login of a character already switched on for a
-   * gated map. It stays switched on, so nothing else is asked.
+   * Logs in again a character already switched on for a gated map. It stays
+   * switched on, so nothing else is asked.
    */
-  async function renewGateLogin(id: CharacterId) {
+  async function renewLogin(id: CharacterId) {
     renewing = [...renewing, id];
-    try {
-      await commands.gateLoginCharacter(id);
-    } catch (e) {
-      if (!(isCommandError(e) && e.kind === "Cancelled")) onError(e);
-    } finally {
-      renewing = renewing.filter((r) => r !== id);
-    }
+    await login();
+    renewing = renewing.filter((r) => r !== id);
   }
 
   /** The switch rows whose "Others see…" controls are open, by `character:map`. */
@@ -219,7 +217,7 @@
     { value: "Hidden", label: "hidden" },
   ];
 
-  async function cancelGateLogin(id: CharacterId, mapId: string) {
+  async function cancelLoginThenSwitch(id: CharacterId, mapId: string) {
     setPending(id, mapId, null);
     await cancelLogin();
   }
@@ -272,16 +270,13 @@
       {:else}
         <ul>
           {#each list as character (character.character_id)}
-            {@const expired = gateLoginExpiredText(character)}
+            {@const loginNeeded = gatingLoginText(character)}
             {@const leave = logoutQuestion(character.name)}
             {@const source = character.jump_source && jumpSourceText(character.jump_source)}
             <li bind:this={rows[character.character_id]} tabindex="-1">
               <span class="name">{character.name}</span>
               <span class="status" class:trouble={needsAttention(character.status)}>
-                {statusText(character.status, clock.now)}{#if gateLoginText(character.gate_login)}<span
-                    title="A separate login that proves this character to members of gated maps. It grants no access to your character."
-                  >{" · "}{gateLoginText(character.gate_login)}</span
-                  >{/if}
+                {statusText(character.status, clock.now)}
               </span>
               <FollowUpQuestion
                 message={leave.message}
@@ -303,16 +298,13 @@
               {/if}
               {#if renewing.includes(character.character_id)}
                 <div class="row-note">
-                  <p class="muted" role="status">{GATE_LOGIN_WAITING}</p>
+                  <p class="muted" role="status">{loginLabels.hint}</p>
                   <button onclick={cancelLogin}>Cancel</button>
                 </div>
-              {:else if expired}
+              {:else if loginNeeded}
                 <div class="row-note">
-                  <p class="trouble" role="alert">{expired}</p>
-                  <button
-                    onclick={() => renewGateLogin(character.character_id)}
-                    >Log in for gating</button
-                  >
+                  <p class="trouble" role="alert">{loginNeeded}</p>
+                  <button onclick={() => renewLogin(character.character_id)}>Log in again</button>
                 </div>
               {/if}
               {#each switchRows(character.switches, maps?.maps ?? []) as row (row.mapId)}
@@ -419,8 +411,8 @@
                   <p class="row-note muted" role="status">{checkingText(character.name)}</p>
                 {:else if state?.kind === "browser"}
                   <div class="row-note">
-                    <p class="muted" role="status">{GATE_LOGIN_WAITING}</p>
-                    <button onclick={() => cancelGateLogin(character.character_id, row.mapId)}
+                    <p class="muted" role="status">{loginLabels.hint}</p>
+                    <button onclick={() => cancelLoginThenSwitch(character.character_id, row.mapId)}
                       >Cancel</button
                     >
                   </div>

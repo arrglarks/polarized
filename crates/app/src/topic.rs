@@ -654,7 +654,7 @@ pub enum PeerRefusal {
     /// characters.
     TheirCharactersRefused { gate: GateRefusal },
     /// In a gated map, none of this member's characters switched on for it
-    /// could get a gate token (a revoked gate login, or EVE SSO out of
+    /// could get a gate token (its login revoked, or EVE SSO out of
     /// reach), so it showed the peer none. Not the peer's doing.
     NoGateToken,
 }
@@ -1009,8 +1009,10 @@ pub enum SwitchOutcome {
     /// answer, and no recent check applies. Trying again later may work.
     Unverifiable { character: String, map: String },
     /// Nothing changed: `character` passes the gated map `map`'s policy, but
-    /// has no gate login yet. Run `gate_login_character`, then switch again.
-    NeedsGateLogin { character: String, map: String },
+    /// its EVE login can't prove it to the map's members: it was made before
+    /// Polarized asked for `publicData`, or it has expired. Run
+    /// `login_character`, then switch again.
+    NeedsLogin { character: String, map: String },
     /// Nothing changed: `character` is the last one switched on for the
     /// gated map `map`, and switching it off disconnects this member from
     /// it (the local copy is kept). Ask, and on yes call
@@ -1116,10 +1118,11 @@ pub struct CharacterEntry {
     /// One per map, in the `maps` topic's order. While a switch is on, the
     /// character's jumps are auto-mapped into that map.
     pub switches: Vec<MapSwitch>,
-    /// Whether the character holds a gate login (ADR 0014), the second EVE
-    /// login that proves it to members of gated maps. Only looked for once
-    /// it is switched on, or about to be, for a gated map.
-    pub gate_login: bool,
+    /// Whether the character is switched on for a gated map, but its EVE
+    /// login can't prove it to the map's members, though it is tracked as
+    /// usual (ADR 0014). Logging it in again helps. `false` while its status
+    /// is `TokenExpired`, which asks for the same.
+    pub needs_login_for_gating: bool,
     /// What its jumps are taken from, as far as there is something to say:
     /// `null` unless it is known to be online, EVE's logs are read and a
     /// folder with them was found or chosen (N2 of #541).

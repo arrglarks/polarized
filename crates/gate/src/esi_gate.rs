@@ -1,8 +1,9 @@
 //! The runtime's [`GateServices`] over ESI and EVE SSO: what a gated map's
 //! handshake needs (ADR 0014).
 //!
-//! - Own tokens come from each character's gate login
-//!   ([`Characters::gate_token`]), refreshed without the browser.
+//! - Own tokens come from each character's login ([`Characters::gate_token`]:
+//!   its tracking login, or its gate login if it has one), refreshed without
+//!   the browser.
 //! - Peers' tokens are checked by a [`GateVerifier`] against CCP's keys, one
 //!   [`GateSession`] per peer session so owner hashes stay pinned.
 //! - Affiliations come from ESI's `/characters/affiliation` through the
@@ -21,7 +22,7 @@ use polarized_esi::{
     Browser, Characters, GateSession, GateTokenError, GateVerifier, Keychain, Poller, SsoConfig,
 };
 use polarized_runtime::{
-    AffiliationLookup, BoxFuture, GateLoginsUnreadable, GateServices, GateTokenCheck, Installation,
+    AffiliationLookup, BoxFuture, GateServices, GateTokenCheck, Installation, LoginsUnreadable,
     OwnToken, RecheckTiming, TokenRejected, VerifiedToken,
 };
 
@@ -109,7 +110,7 @@ impl GateServices for EsiGate {
     fn own_token(&self, character_id: u64) -> BoxFuture<'_, Option<OwnToken>> {
         Box::pin(async move {
             let characters = self.characters().await?;
-            // No gate login, or it can't be refreshed now: no token.
+            // No login that gives one, or it can't be refreshed now: no token.
             let (token, expires_at) = characters.gate_token_expiring(character_id).await.ok()?;
             Some(OwnToken {
                 token: token.secret().to_owned(),
@@ -118,18 +119,15 @@ impl GateServices for EsiGate {
         })
     }
 
-    fn has_gate_login(
-        &self,
-        character_id: u64,
-    ) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+    fn can_prove(&self, character_id: u64) -> BoxFuture<'_, Result<bool, LoginsUnreadable>> {
         Box::pin(async move {
             let Some(characters) = self.characters().await else {
                 return Ok(false);
             };
             characters
-                .has_gate_login(character_id)
+                .can_prove(character_id)
                 .await
-                .map_err(|e| GateLoginsUnreadable(e.to_string()))
+                .map_err(|e| LoginsUnreadable(e.to_string()))
         })
     }
 

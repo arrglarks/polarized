@@ -80,7 +80,7 @@ describe("refusalText", () => {
       "A peer refused: none of your characters switched on for this map is in an allowed corporation or alliance.",
     );
     expect(ours("BadToken")).toBe(
-      "A peer refused: it couldn't verify your characters' gate logins.",
+      "A peer refused: it couldn't verify your characters; it may need to update Polarized.",
     );
     expect(ours("Unverifiable")).toBe(
       "A peer refused: it couldn't check your characters with EVE's servers; trying again.",
@@ -95,7 +95,7 @@ describe("refusalText", () => {
       "none of its characters is in an allowed corporation or alliance",
     );
     expect(refusalText({ kind: "TheirCharactersRefused", gate: "BadToken" })).toBe(
-      "its characters' gate logins didn't verify",
+      "its characters couldn't be verified",
     );
     expect(refusalText({ kind: "TheirCharactersRefused", gate: "Unverifiable" })).toBe(
       "its characters couldn't be checked with EVE's servers",
@@ -105,7 +105,7 @@ describe("refusalText", () => {
     );
   });
 
-  it("blames this member's own gate logins, not a peer, when it had no token to show", () => {
+  it("blames this member's own logins, not a peer, when it had no token to show", () => {
     expect(mapRefusalText({ kind: "NoGateToken" })).toBe(
       "None of your characters switched on for this map could get a gate token from EVE's login server; trying again.",
     );

@@ -35,7 +35,7 @@ fn entry(id: u64, name: &str, status: CharacterStatus) -> CharacterEntry {
         name: name.into(),
         status,
         switches: vec![],
-        gate_login: false,
+        needs_login_for_gating: false,
         jump_source: None,
     }
 }

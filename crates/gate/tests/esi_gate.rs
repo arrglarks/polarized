@@ -16,7 +16,7 @@ async fn a_token_asked_for_before_the_characters_are_handed_over_comes_once_they
     let sso = FakeSso::start().await;
     let keychain = Arc::new(MemoryKeychain::default());
     let browser = Arc::new(sso.browser());
-    // ARR's gate login is in the keychain, as a run before left it.
+    // ARR's login is in the keychain, as a run before left it.
     let earlier = Characters::new(
         sso.config(),
         keychain.clone(),
@@ -24,7 +24,7 @@ async fn a_token_asked_for_before_the_characters_are_handed_over_comes_once_they
         [(ARR, "Arr Glarks".to_owned())],
     );
     sso.will_log_in(ARR, "Arr Glarks");
-    earlier.gate_login(ARR).await.unwrap();
+    earlier.login().await.unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let installation = Installation::open(tmp.path(), MemoryNetwork::new().transport())
         .await

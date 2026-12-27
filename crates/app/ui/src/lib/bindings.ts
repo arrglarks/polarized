@@ -152,12 +152,6 @@ export const commands = {
 	 */
 	switchOffLastCharacter: (characterId: CharacterId, mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<SwitchOutcome>("switch_off_last_character", { characterId, mapId }, options),
 	/**
-	 *  Runs a character's gate login: a second EVE SSO login with no scopes,
-	 *  which proves the character to members of gated maps. Asked for by a
-	 *  `NeedsGateLogin`; switch the character on again afterwards.
-	 */
-	gateLoginCharacter: (characterId: CharacterId, options?: InvokeOptions) => __TAURI_INVOKE<null>("gate_login_character", { characterId }, options),
-	/**
 	 *  Records that the user is fine with characters switched on in more than
 	 *  one map (shared characters). Asked once, after a `NeedsConfirmation`.
 	 */
@@ -575,11 +569,12 @@ export type CharacterEntry = {
 	 */
 	switches: MapSwitch[],
 	/**
-	 *  Whether the character holds a gate login (ADR 0014), the second EVE
-	 *  login that proves it to members of gated maps. Only looked for once
-	 *  it is switched on, or about to be, for a gated map.
+	 *  Whether the character is switched on for a gated map, but its EVE
+	 *  login can't prove it to the map's members, though it is tracked as
+	 *  usual (ADR 0014). Logging it in again helps. `false` while its status
+	 *  is `TokenExpired`, which asks for the same.
 	 */
-	gate_login: boolean,
+	needs_login_for_gating: boolean,
 	/**
 	 *  What its jumps are taken from, as far as there is something to say:
 	 *  `null` unless it is known to be online, EVE's logs are read and a
@@ -1904,7 +1899,7 @@ export type PeerRefusal =
 { kind: "TheirCharactersRefused"; gate: GateRefusal } | 
 /**
  *  In a gated map, none of this member's characters switched on for it
- *  could get a gate token (a revoked gate login, or EVE SSO out of
+ *  could get a gate token (its login revoked, or EVE SSO out of
  *  reach), so it showed the peer none. Not the peer's doing.
  */
 { kind: "NoGateToken" };
@@ -2561,9 +2556,11 @@ export type SwitchOutcome =
 { kind: "Unverifiable"; character: string; map: string } | 
 /**
  *  Nothing changed: `character` passes the gated map `map`'s policy, but
- *  has no gate login yet. Run `gate_login_character`, then switch again.
+ *  its EVE login can't prove it to the map's members: it was made before
+ *  Polarized asked for `publicData`, or it has expired. Run
+ *  `login_character`, then switch again.
  */
-{ kind: "NeedsGateLogin"; character: string; map: string } | 
+{ kind: "NeedsLogin"; character: string; map: string } | 
 /**
  *  Nothing changed: `character` is the last one switched on for the
  *  gated map `map`, and switching it off disconnects this member from

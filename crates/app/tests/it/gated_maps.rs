@@ -462,12 +462,7 @@ async fn night_ops_with_two_characters(setup: &Setup, dir: &Path) -> (Shell<Reco
         .create_gated_map("Night Ops".into(), policy(&[CORP, NPC_CORP], &[]))
         .await
         .unwrap();
-    for (character, name) in [(ARR, "Arr Glarks"), (BEE, "Bee Scout")] {
-        setup.sso.will_log_in(character, name);
-        shell
-            .gate_login_character(CharacterId(character))
-            .await
-            .unwrap();
+    for character in [ARR, BEE] {
         switch_on(&shell, character, &map).await;
     }
     (shell, map)

@@ -125,8 +125,6 @@ async fn a_gated_map_takes_imports_only_with_a_passing_gate_character_on() {
         "no gate character is switched on"
     );
 
-    setup.sso.will_log_in(ARR, "Arr Glarks");
-    shell.gate_login_character(CharacterId(ARR)).await.unwrap();
     let switched = shell
         .set_character_switch(CharacterId(ARR), map.clone(), true)
         .await

@@ -32,8 +32,8 @@
 //! another application's, set `POLARIZED_SSO_CLIENT_ID`, either when running
 //! the app or when building it (the run-time value wins). That application
 //! must have the callback `http://localhost:52746/callback` and the scopes
-//! `esi-location.read_location.v1`, `esi-location.read_ship_type.v1` and
-//! `esi-location.read_online.v1`.
+//! `esi-location.read_location.v1`, `esi-location.read_ship_type.v1`,
+//! `esi-location.read_online.v1` and `publicData`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -114,7 +114,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_character_switch,
             commands::set_presence_shown,
             commands::switch_off_last_character,
-            commands::gate_login_character,
             commands::confirm_shared_characters,
             commands::get_presence,
             commands::get_kills,

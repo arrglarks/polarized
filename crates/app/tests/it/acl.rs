@@ -5,9 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::common::{
-    Recorder, eventually, invite, log_in_with_gate, open_on_network, sso_login, switch_on,
-};
+use crate::common::{Recorder, eventually, invite, log_in, open_on_network, sso_login, switch_on};
 use polarized_app::topic::{
     AclCharacter, AclEditOutcome, ActiveMapPeers, CharacterCheck, CharacterId, CheckVerdict,
     EntityName, PeersAcl, RoleMember, UiAclEdit, UiMapId,
@@ -73,7 +71,7 @@ fn arrived(shell: &Shell<Recorder>, map: &UiMapId) -> bool {
 /// once, without waiting for the redial interval or a restart.
 async fn join_with(setup: &Setup, b: &Node, invite: String, character: u64) -> Shell<Recorder> {
     let shell = setup.open(b).await;
-    log_in_with_gate(&shell, &setup.sso, character, "Joiner").await;
+    log_in(&shell, &setup.sso, character, "Joiner").await;
     join(&shell, invite, character).await;
     shell
 }
@@ -106,7 +104,7 @@ const CEE: u64 = 2112000003;
 /// on the roster: the map's owner is named by it.
 async fn owned_map(setup: &Setup, a_node: &Node) -> (Shell<Recorder>, UiMapId) {
     let a = setup.open(a_node).await;
-    log_in_with_gate(&a, &setup.sso, ARR, "Arr Glarks").await;
+    log_in(&a, &setup.sso, ARR, "Arr Glarks").await;
     let map = a
         .create_gated_map(
             "Night Ops".into(),

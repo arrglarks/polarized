@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::common::kill_world::KillWorld;
 use crate::common::timeline::Timeline;
 use crate::common::{
-    Recorder, eventually, invite, log_in_with_gate, offline_login, open_on_network, switch_on,
+    Recorder, eventually, invite, log_in, offline_login, open_on_network, switch_on,
 };
 use polarized_app::topic::{
     ActiveMapView, CharacterId, Kills, MapView, PolicyIds, Presence, PresenceEntry, UiMapId,
@@ -287,7 +287,7 @@ async fn a_character_moves_when_the_system_its_held_jump_leads_to_becomes_a_gate
     time.start_log(ARR);
     time.log(ARR, "J123555");
     (time.sso).set_character(ARR, FakeCharacter::in_space(J123555));
-    log_in_with_gate(&shell, &time.sso, ARR, "Arr Glarks").await;
+    log_in(&shell, &time.sso, ARR, "Arr Glarks").await;
     switch_on(&shell, ARR, &map).await;
     time.run_to(&shell, 5).await;
     time.log(ARR, "Jita");

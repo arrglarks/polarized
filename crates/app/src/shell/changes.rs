@@ -79,14 +79,14 @@ pub(super) enum Change {
         /// The only map it can matter to; `None` if that is every map.
         map: Option<MapId>,
     },
-    /// A character got or lost its gate login, was checked against a gated
-    /// map's policy or had its presence shown set, or a login got further
-    /// or failed, or its jump source is shown now or isn't any more, by
-    /// whether EVE's logs are read. Who is logged in and switched on stays
-    /// the same.
+    /// It turned out whether a character can be proven to peers, it was
+    /// checked against a gated map's policy or had its presence shown set, or
+    /// a login got further or failed, or its jump source is shown now or
+    /// isn't any more, by whether EVE's logs are read. Who is logged in and
+    /// switched on stays the same.
     CharacterDetails,
     /// Our characters were polled, their Local chat logs told something, or
-    /// their logins were checked at start-up.
+    /// their logins were checked, at start-up or for a gated map.
     Polled {
         /// A character's status changed, or may have, or what is said of its
         /// jump source did.
@@ -97,6 +97,16 @@ pub(super) enum Change {
         /// A held jump was settled.
         settled: bool,
     },
+}
+
+impl Change {
+    /// Characters' logins were checked. One found expired is no longer
+    /// shared with peers (#61).
+    pub const LOGINS_CHECKED: Self = Self::Polled {
+        statuses: true,
+        moved: false,
+        settled: false,
+    };
 }
 
 /// What reading a map's document again found.

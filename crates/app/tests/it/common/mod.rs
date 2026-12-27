@@ -136,15 +136,10 @@ pub async fn invite(shell: &Shell<Recorder>, map: &UiMapId) -> String {
     clipboard.text().expect("the invite is on the clipboard")
 }
 
-/// Logs `character` in through `sso`, with its gate login.
-pub async fn log_in_with_gate(shell: &Shell<Recorder>, sso: &FakeSso, character: u64, name: &str) {
+/// Logs `character` in through `sso`.
+pub async fn log_in(shell: &Shell<Recorder>, sso: &FakeSso, character: u64, name: &str) {
     sso.will_log_in(character, name);
     shell.login_character().await.unwrap();
-    sso.will_log_in(character, name);
-    shell
-        .gate_login_character(CharacterId(character))
-        .await
-        .unwrap();
 }
 
 /// Switches `character` on for the gated `map`, failing the test if the

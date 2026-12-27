@@ -10,10 +10,9 @@ use crate::common::*;
 use polarized_core::{AccessPolicy, ActorId, MapDocument};
 use polarized_net::MapSecret;
 use polarized_runtime::{
-    AffiliationLookup, BoxFuture, CharacterAffiliation, GateLoginsUnreadable, GateServices,
-    GateTokenCheck, Installation, Invite, LookedUp, LookupUnreachable, MemberError, MemoryNetwork,
-    OwnToken, PeerState, REDIAL_INTERVAL, RefusalReason, Status, TokenRejected, Transport,
-    VerifiedToken,
+    AffiliationLookup, BoxFuture, CharacterAffiliation, GateServices, GateTokenCheck, Installation,
+    Invite, LoginsUnreadable, LookedUp, LookupUnreachable, MemberError, MemoryNetwork, OwnToken,
+    PeerState, REDIAL_INTERVAL, RefusalReason, Status, TokenRejected, Transport, VerifiedToken,
 };
 use polarized_store::{DataDir, MapRecord};
 use tokio::sync::Barrier;
@@ -476,8 +475,8 @@ async fn an_ungated_map_has_no_policy() {
     b.installation.shutdown().await.unwrap();
 }
 
-/// Gate services that find every character in one corporation, with a gate
-/// login: enough to join a gated map with one switched on.
+/// Gate services that find every character in one corporation, with a login
+/// that can prove it: enough to join a gated map with one switched on.
 struct InCorp(u32);
 
 impl AffiliationLookup for InCorp {
@@ -512,7 +511,7 @@ impl GateServices for InCorp {
         Box::pin(async { None })
     }
 
-    fn has_gate_login(&self, _: u64) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+    fn can_prove(&self, _: u64) -> BoxFuture<'_, Result<bool, LoginsUnreadable>> {
         Box::pin(async { Ok(true) })
     }
 

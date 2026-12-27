@@ -1,20 +1,17 @@
 //! Two installations sync a gated map through the handshake's gate step,
-//! with the app's own gate services: gate tokens from each character's gate
+//! with the app's own gate services: gate tokens from each character's
 //! login, checked against a fake EVE SSO's keys, and affiliations from its
 //! fake ESI.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::common::{
-    Recorder, eventually, invite, log_in_with_gate, open_on_network, sso_login, switch_on,
-};
+use crate::common::{Recorder, eventually, invite, log_in, open_on_network, sso_login, switch_on};
 use polarized_app::Shell;
 use polarized_app::topic::{
-    ActiveMapPeers, CharacterId, Characters, CheckVerdict, EntityName, GateStanding, PeerLine,
-    PeersGate, PolicyIds, PolicyKind, PolicyName, UiMapId,
+    ActiveMapPeers, CharacterId, CharacterStatus, Characters, CheckVerdict, EntityName,
+    GateStanding, PeerLine, PeersGate, PolicyIds, PolicyKind, PolicyName, UiMapId,
 };
-use polarized_esi::Keychain;
 use polarized_esi::fake::{FakeCategory, FakeSso, MemoryKeychain};
 use polarized_runtime::MemoryNetwork;
 
@@ -75,7 +72,7 @@ fn arrived(shell: &Shell<Recorder>, map: &UiMapId) -> bool {
 /// once, without waiting for the redial interval or a restart.
 async fn join_with(setup: &Setup, b: &Node, invite: String, character: u64) -> Shell<Recorder> {
     let shell = setup.open(b).await;
-    log_in_with_gate(&shell, &setup.sso, character, "Joiner").await;
+    log_in(&shell, &setup.sso, character, "Joiner").await;
     join(&shell, invite, character).await;
     shell
 }
@@ -107,7 +104,7 @@ async fn members_whose_characters_pass_sync_a_gated_map() {
     let setup = Setup::new().await;
     let (a_node, b_node) = (node(), node());
     let a = setup.open(&a_node).await;
-    log_in_with_gate(&a, &setup.sso, ARR, "Arr Glarks").await;
+    log_in(&a, &setup.sso, ARR, "Arr Glarks").await;
     let map = a
         .create_gated_map(
             "Night Ops".into(),
@@ -131,7 +128,7 @@ async fn a_gated_map_left_and_joined_again_shows_no_earlier_check() {
     let setup = Setup::new().await;
     let (a_node, b_node) = (node(), node());
     let a = setup.open(&a_node).await;
-    log_in_with_gate(&a, &setup.sso, ARR, "Arr Glarks").await;
+    log_in(&a, &setup.sso, ARR, "Arr Glarks").await;
     let map = a
         .create_gated_map(
             "Night Ops".into(),
@@ -145,7 +142,7 @@ async fn a_gated_map_left_and_joined_again_shows_no_earlier_check() {
     switch_on(&a, ARR, &map).await;
     let invite = invite(&a, &map).await;
     let b = setup.open(&b_node).await;
-    log_in_with_gate(&b, &setup.sso, BEE, "Joiner").await;
+    log_in(&b, &setup.sso, BEE, "Joiner").await;
     b.join_map(invite.clone()).await.unwrap();
     // BEE's check in the map in each push that lists the map, in order.
     let checks = || {
@@ -170,11 +167,11 @@ async fn a_gated_map_left_and_joined_again_shows_no_earlier_check() {
 }
 
 #[tokio::test]
-async fn a_gate_login_revoked_during_a_session_is_forgotten_and_the_character_stays_on() {
+async fn a_login_revoked_during_a_session_shows_as_expired_and_the_character_stays_on() {
     let setup = Setup::new().await;
     let (a_node, b_node) = (node(), node());
     let a = setup.open(&a_node).await;
-    log_in_with_gate(&a, &setup.sso, ARR, "Arr Glarks").await;
+    log_in(&a, &setup.sso, ARR, "Arr Glarks").await;
     let map = a
         .create_gated_map(
             "Night Ops".into(),
@@ -187,16 +184,10 @@ async fn a_gate_login_revoked_during_a_session_is_forgotten_and_the_character_st
         .unwrap();
     switch_on(&a, ARR, &map).await;
     let invite = invite(&a, &map).await;
-    let b = setup.open(&b_node).await;
-    setup.sso.will_log_in(BEE, "Joiner");
-    b.login_character().await.unwrap();
-    // Only BEE's gate token lives under a minute, so B renews it within
-    // seconds of the handshake. A's tokens keep their usual lifetime, as in
-    // the end-to-end test, so A's side of the handshake refreshes nothing.
+    // Tokens now live under a minute, so B renews BEE's gate token within
+    // seconds of the handshake.
     setup.sso.set_access_token_lifetime(40);
-    setup.sso.will_log_in(BEE, "Joiner");
-    b.gate_login_character(CharacterId(BEE)).await.unwrap();
-    join(&b, invite, BEE).await;
+    let b = join_with(&setup, &b_node, invite, BEE).await;
     wait_for_arrival(&b, &map).await;
     let bee = |topic: Characters| {
         topic
@@ -205,25 +196,22 @@ async fn a_gate_login_revoked_during_a_session_is_forgotten_and_the_character_st
             .find(|c| c.character_id == CharacterId(BEE))
             .unwrap()
     };
-    assert!(bee(b.get_characters()).gate_login);
+    assert_eq!(bee(b.get_characters()).status, CharacterStatus::Ok);
 
-    setup.sso.revoke_gate(BEE);
+    // Nothing polls ESI here: asking for a gate token finds it out.
+    setup.sso.revoke(BEE);
 
-    eventually("B to forget BEE's gate login", || async {
+    eventually("B to say that BEE's login expired", || async {
         b.sink()
             .last::<Characters>()
-            .is_some_and(|t| !bee(t).gate_login)
+            .is_some_and(|t| bee(t).status == CharacterStatus::TokenExpired)
             .then_some(())
     })
     .await;
     let pushed = bee(b.sink().last::<Characters>().unwrap());
     let switch = pushed.switches.iter().find(|s| s.map_id == map).unwrap();
     assert!(switch.on && switch.gated, "it stays switched on");
-    assert!(node_has_no_gate_login(&b_node, BEE));
-}
-
-fn node_has_no_gate_login(node: &Node, character: u64) -> bool {
-    node.keychain.load_gate(character).unwrap().is_none()
+    assert!(!pushed.needs_login_for_gating, "one problem, not two");
 }
 
 #[tokio::test]
@@ -231,7 +219,7 @@ async fn a_member_whose_character_fails_never_gets_a_gated_map() {
     let setup = Setup::new().await;
     let (a_node, b_node) = (node(), node());
     let a = setup.open(&a_node).await;
-    log_in_with_gate(&a, &setup.sso, ARR, "Arr Glarks").await;
+    log_in(&a, &setup.sso, ARR, "Arr Glarks").await;
     let map = a
         .create_gated_map(
             "Night Ops".into(),
@@ -247,7 +235,7 @@ async fn a_member_whose_character_fails_never_gets_a_gated_map() {
     // The scout passes on B's side (its cache says so), but A looks it up.
     setup.sso.set_affiliation(SCOUT, CORP, None);
     let b = setup.open(&b_node).await;
-    log_in_with_gate(&b, &setup.sso, SCOUT, "Scout").await;
+    log_in(&b, &setup.sso, SCOUT, "Scout").await;
     let joined = b.join_map(invite).await.unwrap();
     b.confirm_shared_characters().await.unwrap();
     switch_on(&b, SCOUT, &joined).await;
@@ -272,7 +260,7 @@ async fn logging_out_a_gate_character_pushes_that_you_are_no_longer_shown_as_it(
     let setup = Setup::new().await;
     let a_node = node();
     let a = setup.open(&a_node).await;
-    log_in_with_gate(&a, &setup.sso, ARR, "Arr Glarks").await;
+    log_in(&a, &setup.sso, ARR, "Arr Glarks").await;
     let map = a
         .create_gated_map(
             "Night Ops".into(),
@@ -308,7 +296,7 @@ async fn the_network_menu_shows_the_policy_who_you_are_shown_as_and_each_peers_g
         .set_name(BEE, FakeCategory::Character, "Bee Joiner");
     let (a_node, b_node) = (node(), node());
     let a = setup.open(&a_node).await;
-    log_in_with_gate(&a, &setup.sso, ARR, "Arr Glarks").await;
+    log_in(&a, &setup.sso, ARR, "Arr Glarks").await;
     let map = a
         .create_gated_map(
             "Night Ops".into(),

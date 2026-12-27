@@ -15,7 +15,7 @@ use super::public::{self, FakeCategory, PublicRequest, PublicState};
 use super::{ACCESS_TOKEN_LIFETIME, Claims, JWKS};
 use crate::http;
 use crate::pkce::{self, Pkce};
-use crate::{Browser, EsiConfig, SsoConfig};
+use crate::{Browser, EsiConfig, RefreshToken, SsoConfig};
 
 /// A fake EVE SSO on a local port: a token endpoint and a JWKS, plus fake
 /// browsers that play the user's part of a login. It also serves the ESI
@@ -26,18 +26,50 @@ pub struct FakeSso {
     state: Arc<Mutex<FakeState>>,
     /// The characters whose ESI requests hang, and how many do so far.
     hanging: watch::Sender<BTreeMap<u64, usize>>,
+    answers: watch::Sender<TokenAnswers>,
     server: JoinHandle<()>,
+}
+
+/// Whether the token endpoint's answers go out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TokenAnswers {
+    Flowing,
+    HoldNext,
+    /// One is held back: it was worked out, so a refresh token it replaced
+    /// is spent.
+    Holding,
+}
+
+/// Who logged in, and what for.
+#[derive(Debug, Clone)]
+struct FakeLogin {
+    character_id: u64,
+    name: String,
+    /// The scopes the login got: none if it's a gate login.
+    scopes: Vec<String>,
+}
+
+impl FakeLogin {
+    fn is_gate(&self) -> bool {
+        self.scopes.is_empty()
+    }
+}
+
+/// Who logs in next through a fake browser.
+struct NextLogin {
+    character_id: u64,
+    name: String,
+    /// The only scopes the login gets of those it asks for; `None` for all.
+    granted: Option<Vec<String>>,
 }
 
 #[derive(Default)]
 struct FakeState {
-    next_login: Option<(u64, String)>,
-    /// Authorization code -> character, name, PKCE challenge, and whether
-    /// it's a gate login (one asking for no scopes).
-    codes: BTreeMap<String, (u64, String, String, bool)>,
-    /// Live refresh token -> character, name, and whether it's a gate
-    /// login's.
-    refresh: BTreeMap<String, (u64, String, bool)>,
+    next_login: Option<NextLogin>,
+    /// Authorization code -> the login and its PKCE challenge.
+    codes: BTreeMap<String, (FakeLogin, String)>,
+    /// Live refresh token -> its login.
+    refresh: BTreeMap<String, FakeLogin>,
     issued: Vec<String>,
     opened: Vec<Url>,
     /// The status and page a fake browser got back from each callback.
@@ -45,6 +77,9 @@ struct FakeState {
     /// Callbacks a browser was sent to but couldn't load.
     unloaded: Vec<Url>,
     down: bool,
+    /// Every refresh answers with all of its login's scopes, whichever it
+    /// asked for.
+    never_narrows: bool,
     /// How long access tokens issued from now live, in seconds, if not
     /// [`ACCESS_TOKEN_LIFETIME`].
     access_lifetime: Option<u32>,
@@ -66,9 +101,11 @@ impl FakeSso {
         let port = listener.local_addr().expect("a bound address").port();
         let state = Arc::new(Mutex::new(FakeState::default()));
         let hanging = watch::Sender::new(BTreeMap::new());
+        let answers = watch::Sender::new(TokenAnswers::Flowing);
         let server = tokio::spawn({
             let state = state.clone();
             let hanging = hanging.clone();
+            let answers = answers.clone();
             async move {
                 loop {
                     let Ok((mut stream, _)) = listener.accept().await else {
@@ -76,6 +113,7 @@ impl FakeSso {
                     };
                     let state = state.clone();
                     let hanging = hanging.clone();
+                    let answers = answers.clone();
                     tokio::spawn(async move {
                         let Ok(request) = http::read_request(&mut stream).await else {
                             return;
@@ -104,6 +142,9 @@ impl FakeSso {
                             return;
                         }
                         let (status, body) = serve(&state, &request);
+                        if request.path() == "/v2/oauth/token" {
+                            hold(&answers).await;
+                        }
                         let _ = http::respond(&mut stream, status, "application/json", &body).await;
                     });
                 }
@@ -113,6 +154,7 @@ impl FakeSso {
             port,
             state,
             hanging,
+            answers,
             server,
         }
     }
@@ -218,6 +260,23 @@ impl FakeSso {
         });
     }
 
+    /// Holds back the answer to the next login or refresh, until
+    /// [`send_held_answer`](Self::send_held_answer). Later ones go out.
+    pub fn hold_next_token_answer(&self) {
+        self.answers.send_replace(TokenAnswers::HoldNext);
+    }
+
+    /// Waits until an answer is held back.
+    pub async fn wait_until_holding(&self) {
+        let mut answers = self.answers.subscribe();
+        let _ = answers.wait_for(|a| *a == TokenAnswers::Holding).await;
+    }
+
+    /// Sends the answer held back.
+    pub fn send_held_answer(&self) {
+        self.answers.send_replace(TokenAnswers::Flowing);
+    }
+
     /// Sets the `X-ESI-Error-Limit-Remain` and `-Reset` headers sent from now.
     pub fn set_error_limit(&self, remain: u32, reset_secs: u32) {
         self.lock().esi.error_limit = (remain, reset_secs);
@@ -276,20 +335,57 @@ impl FakeSso {
 
     /// The next login through a fake browser logs in this character.
     pub fn will_log_in(&self, character_id: u64, name: &str) {
-        self.lock().next_login = Some((character_id, name.into()));
+        self.lock().next_login = Some(NextLogin {
+            character_id,
+            name: name.into(),
+            granted: None,
+        });
+    }
+
+    /// The next login through a fake browser logs in this character, but
+    /// gets only `granted` of the scopes it asks for: a login as an earlier
+    /// version of Polarized made it, which asked for no others.
+    pub fn will_log_in_with_only(&self, character_id: u64, name: &str, granted: &[&str]) {
+        self.lock().next_login = Some(NextLogin {
+            character_id,
+            name: name.into(),
+            granted: Some(granted.iter().map(|&s| s.into()).collect()),
+        });
+    }
+
+    /// Issues the refresh token of a login the character made earlier, with
+    /// `scopes`, such as in a version of Polarized that asked for others.
+    pub fn issue_earlier_login(
+        &self,
+        character_id: u64,
+        name: &str,
+        scopes: &[&str],
+    ) -> RefreshToken {
+        let login = FakeLogin {
+            character_id,
+            name: name.into(),
+            scopes: scopes.iter().map(|&s| s.into()).collect(),
+        };
+        RefreshToken::new(issue_refresh_token(&mut self.lock(), login))
     }
 
     /// Revokes every refresh token issued for the character.
     pub fn revoke(&self, character_id: u64) {
-        self.lock()
-            .refresh
-            .retain(|_, (id, _, _)| *id != character_id);
+        revoke(&mut self.lock(), character_id);
     }
 
     /// Revokes every gate login refresh token issued for the character,
     /// leaving its tracking login's.
     pub fn revoke_gate(&self, character_id: u64) {
-        revoke_gate(&mut self.lock(), character_id);
+        self.lock()
+            .refresh
+            .retain(|_, login| !(login.is_gate() && login.character_id == character_id));
+    }
+
+    /// From now on a refresh that asks for a narrower token gets one with all
+    /// of its login's scopes, as if EVE SSO ignored `scope`.
+    pub fn never_narrow(&self) {
+        self.lock().never_narrows = true;
     }
 
     /// Access tokens issued from now live `secs`. Under a minute, every use
@@ -440,6 +536,21 @@ async fn hang(hanging: &watch::Sender<BTreeMap<u64, usize>>, character_id: u64) 
     }
 }
 
+/// Holds back a token endpoint's answer, if the next one is to be.
+async fn hold(answers: &watch::Sender<TokenAnswers>) {
+    let holds = answers.send_if_modified(|a| {
+        let holds = *a == TokenAnswers::HoldNext;
+        if holds {
+            *a = TokenAnswers::Holding;
+        }
+        holds
+    });
+    if holds {
+        let mut answers = answers.subscribe();
+        let _ = answers.wait_for(|a| *a == TokenAnswers::Flowing).await;
+    }
+}
+
 fn serve(state: &Mutex<FakeState>, request: &http::Request) -> (&'static str, String) {
     match (request.method.as_str(), request.path()) {
         ("GET", "/oauth/jwks") => {
@@ -452,7 +563,7 @@ fn serve(state: &Mutex<FakeState>, request: &http::Request) -> (&'static str, St
         ("POST", "/fake/affiliation") => control(state, &request.form(), put_affiliation),
         ("POST", "/fake/name") => control(state, &request.form(), put_name),
         ("POST", "/fake/public-down") => control(state, &request.form(), put_public_down),
-        ("POST", "/fake/revoke-gate") => control(state, &request.form(), put_revoke_gate),
+        ("POST", "/fake/revoke") => control(state, &request.form(), put_revoke),
         ("POST", "/fake/access-lifetime") => control(state, &request.form(), put_access_lifetime),
         _ => ("404 Not Found", "{}".into()),
     }
@@ -465,7 +576,7 @@ type Form<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// steering the fake as [`FakeSso::will_log_in`],
 /// [`FakeSso::set_character`], [`FakeSso::set_affiliation`],
 /// [`FakeSso::set_name`], [`FakeSso::set_public_down`],
-/// [`FakeSso::revoke_gate`] and [`FakeSso::set_access_token_lifetime`] do.
+/// [`FakeSso::revoke`] and [`FakeSso::set_access_token_lifetime`] do.
 fn control(
     state: &Mutex<FakeState>,
     form: &[(String, String)],
@@ -481,11 +592,15 @@ fn control(
     }
 }
 
-/// `id` and `name`: the next login logs in this character.
+/// `id`, `name` and optionally `granted` (scopes with spaces between): the
+/// next login logs in this character, with only those scopes if given, as
+/// [`FakeSso::will_log_in_with_only`] does.
 fn will_log_in(state: &mut FakeState, get: Form) -> Result<(), String> {
-    let id = parse_param(get, "id")?;
-    let name = get("name").ok_or("no name")?;
-    state.next_login = Some((id, name));
+    state.next_login = Some(NextLogin {
+        character_id: parse_param(get, "id")?,
+        name: get("name").ok_or("no name")?,
+        granted: get("granted").map(|s| s.split_whitespace().map(Into::into).collect()),
+    });
     Ok(())
 }
 
@@ -538,10 +653,9 @@ fn put_public_down(state: &mut FakeState, get: Form) -> Result<(), String> {
     Ok(())
 }
 
-/// `id`: revokes the character's gate login, as
-/// [`FakeSso::revoke_gate`] does.
-fn put_revoke_gate(state: &mut FakeState, get: Form) -> Result<(), String> {
-    revoke_gate(state, parse_param(get, "id")?);
+/// `id`: revokes the character's logins, as [`FakeSso::revoke`] does.
+fn put_revoke(state: &mut FakeState, get: Form) -> Result<(), String> {
+    revoke(state, parse_param(get, "id")?);
     Ok(())
 }
 
@@ -552,10 +666,10 @@ fn put_access_lifetime(state: &mut FakeState, get: Form) -> Result<(), String> {
     Ok(())
 }
 
-fn revoke_gate(state: &mut FakeState, character_id: u64) {
+fn revoke(state: &mut FakeState, character_id: u64) {
     state
         .refresh
-        .retain(|_, (id, _, gate)| !(*gate && *id == character_id));
+        .retain(|_, login| login.character_id != character_id);
 }
 
 fn parse_param<T: std::str::FromStr>(get: Form, name: &str) -> Result<T, String> {
@@ -603,45 +717,53 @@ fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, Str
     if get("client_id") != FakeSso::CLIENT_ID {
         return refused("invalid_client");
     }
-    let (id, name, gate, old_refresh) = match get("grant_type") {
+    let (login, old_refresh) = match get("grant_type") {
         "authorization_code" => {
-            let Some((id, name, challenge, gate)) = state.codes.remove(get("code")) else {
+            let Some((login, challenge)) = state.codes.remove(get("code")) else {
                 return refused("invalid_grant");
             };
             if Pkce::from_verifier(get("code_verifier").into()).challenge() != challenge {
                 return refused("invalid_grant");
             }
-            (id, name, gate, None)
+            (login, None)
         }
         "refresh_token" => match state.refresh.remove(get("refresh_token")) {
-            Some((id, name, gate)) => (id, name, gate, Some(get("refresh_token").to_string())),
+            Some(login) => (login, Some(get("refresh_token").to_string())),
             None => return refused("invalid_grant"),
         },
         _ => return refused("unsupported_grant_type"),
     };
+    let gate = login.is_gate();
+    let id = login.character_id;
+    let mut claims = Claims::gate(FakeSso::CLIENT_ID, id, &login.name);
+    // As the real one narrows (#628): no `scope`, or an empty one, means all
+    // of the login's, and a token with a single scope has it as a string.
+    // What it answers when asked for a scope the login doesn't have isn't
+    // known: this answers with all it has, which peers must never see.
+    let asked: Vec<String> = get("scope").split_whitespace().map(Into::into).collect();
+    let narrows =
+        !asked.is_empty() && !state.never_narrows && asked.iter().all(|s| login.scopes.contains(s));
+    let scopes = if narrows { asked } else { login.scopes.clone() };
+    let reads_esi = scopes.iter().any(|s| s.starts_with("esi-"));
+    claims.scp = match scopes.as_slice() {
+        [] => None,
+        [only] => Some(only.clone().into()),
+        _ => Some(scopes.into()),
+    };
     // A tracking login's refresh token rotates on every use, so callers must
     // keep the new one. A gate login's doesn't.
     let refresh_token = match old_refresh {
-        Some(old) if gate => old,
-        _ => {
-            let new = format!("fake-refresh-{}", pkce::random_token());
-            state.issued.push(new.clone());
-            new
+        Some(old) if gate => {
+            state.refresh.insert(old.clone(), login);
+            old
         }
-    };
-    state
-        .refresh
-        .insert(refresh_token.clone(), (id, name.clone(), gate));
-    let mut claims = if gate {
-        Claims::gate(FakeSso::CLIENT_ID, id, &name)
-    } else {
-        Claims::new(FakeSso::CLIENT_ID, id, &name)
+        _ => issue_refresh_token(state, login),
     };
     let lifetime = state.access_lifetime.unwrap_or(ACCESS_TOKEN_LIFETIME);
     claims.exp = claims.iat + i64::from(lifetime);
     let access_token = claims.sign();
-    if !gate {
-        // A gate token grants nothing, so ESI refuses it.
+    if reads_esi {
+        // ESI refuses any other: it grants nothing.
         state.access.insert(access_token.clone(), id);
     }
     let body = serde_json::json!({
@@ -651,6 +773,14 @@ fn token(state: &mut FakeState, form: &[(String, String)]) -> (&'static str, Str
         "refresh_token": refresh_token,
     });
     ("200 OK", body.to_string())
+}
+
+/// Issues a new refresh token for `login`.
+fn issue_refresh_token(state: &mut FakeState, login: FakeLogin) -> String {
+    let new = format!("fake-refresh-{}", pkce::random_token());
+    state.issued.push(new.clone());
+    state.refresh.insert(new.clone(), login);
+    new
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -728,15 +858,24 @@ fn authorize(state: &mut FakeState, url: &Url, act: Act) -> Result<Vec<Url>, Str
             if let Act::OlderLoginThenLogIn = act {
                 callbacks.push(older_login());
             }
-            let (id, name) = state
+            let next = state
                 .next_login
                 .take()
                 .ok_or("the test didn't say who logs in")?;
             let code = pkce::random_token();
-            let gate = !query.contains_key("scope");
+            let mut scopes: Vec<String> =
+                param("scope").split_whitespace().map(Into::into).collect();
+            if let Some(granted) = next.granted {
+                scopes.retain(|s| granted.contains(s));
+            }
+            let login = FakeLogin {
+                character_id: next.character_id,
+                name: next.name,
+                scopes,
+            };
             state
                 .codes
-                .insert(code.clone(), (id, name, param("code_challenge"), gate));
+                .insert(code.clone(), (login, param("code_challenge")));
             callbacks.push(callback(&[("code", &code), ("state", &param("state"))]));
         }
     }
