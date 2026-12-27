@@ -233,9 +233,9 @@ export class OpenPanel {
     });
   }
 
-  /** "In X" in a Connection panel: selects X, focus on its panel's heading
-   * (rule 34). */
-  async followConnection(system: number): Promise<void> {
+  /** "In X" in a Connection panel, or the link to a conflicting claim's row in
+   * X: selects X, focus on its panel's heading (rule 34). */
+  async follow(system: number): Promise<void> {
     const moves = this.#focusMovesOn();
     if ((await this.select(system)) && moves) this.#host.moveFocus({ kind: "heading" });
   }

@@ -16,21 +16,19 @@
   import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
   import { checkedText, EVE_SCOUT_WEBSITE, openEveScout } from "./eveScout";
   import FieldWarning from "./FieldWarning.svelte";
+  import HoleTypeFacts from "./HoleTypeFacts.svelte";
   import HoleTypeField from "./HoleTypeField.svelte";
   import PossibleTypes from "./PossibleTypes.svelte";
   import RemovalQuestion from "./RemovalQuestion.svelte";
   import SeenInGame from "./SeenInGame.svelte";
   import SignatureSelect from "./SignatureSelect.svelte";
   import ValueSelect from "./ValueSelect.svelte";
-  import ClassTag from "./ClassTag.svelte";
   import {
     NO_TYPE_FITS,
     connectionLabel,
     eolReportText,
     firstSeenAt,
     lifeState,
-    lifetimeText,
-    massText,
     overriddenText,
     toLocalInput,
   } from "./wormhole";
@@ -182,14 +180,7 @@
         </p>
       {/if}
       {#if w.details}
-        <p class="facts">
-          {lifetimeText(w.details.lifetime_minutes)}
-          · {massText(w.details.max_mass_kg)}
-          · jump {massText(w.details.max_jump_mass_kg)} ({w.details.size})
-          {#if w.details.class}
-            · to <ClassTag cls={w.details.class} />
-          {/if}
-        </p>
+        <HoleTypeFacts details={w.details} />
       {/if}
     </section>
   {/each}
@@ -360,12 +351,6 @@
     width: 6.5rem;
   }
 
-  .facts {
-    margin: 0.3rem 0 0;
-    color: var(--muted);
-    font-size: 0.85rem;
-  }
-
   .size {
     justify-self: start;
   }
@@ -386,9 +371,11 @@
     font-size: 0.85rem;
   }
 
-  /* An end's chips and warnings (#259, #261) sit just under its fields. */
+  /* An end's chips, warnings (#259, #261) and facts sit just under its
+     fields. */
   .end > :global(.chips),
-  .end > :global(.warn) {
+  .end > :global(.warn),
+  .end > :global(.facts) {
     margin-top: 0.3rem;
   }
 

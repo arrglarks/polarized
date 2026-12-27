@@ -33,9 +33,6 @@ export interface RowHost {
   holdsFocus(slot: string): boolean;
   /** Focuses `to` once it is on the page. */
   moveFocus(to: RowFocus): void;
-  /** Claims a signature for a connection's end in `system`; the ID of the
-   * connection that replaces it, if one does. */
-  claimSignature(connection: string, system: number, sigId: string | null): Promise<string | null>;
 }
 
 /** A connection whose signature is being claimed. On its founding side that
@@ -92,9 +89,10 @@ export class OpenRow {
     this.#host.moveFocus({ kind: "row", slot });
   }
 
-  /** Claims `sigId`, or none, for the open connection's end in `system`. The
-   * row stays with the connection, or the one that takes its place. */
-  async claim(system: number, sigId: string | null): Promise<void> {
+  /** Sends `claim`: a signature claimed for either end of the open connection,
+   * or un-claimed there. It answers with the ID of the connection that
+   * replaces that one, if one does. The row stays with whichever it is. */
+  async claim(claim: () => Promise<string | null>): Promise<void> {
     const hole = this.#in(this.#slot, this.rows)?.hole;
     if (hole?.kind !== "connection") return;
     this.#follows = "connection";
@@ -102,7 +100,7 @@ export class OpenRow {
     this.#switching = asked;
     let to: string | null = null;
     try {
-      to = await this.#host.claimSignature(asked.from, system, sigId);
+      to = await claim();
     } finally {
       // A later claim has its own.
       if (this.#switching === asked) {

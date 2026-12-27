@@ -1,0 +1,104 @@
+// What a member can change about a wormhole from its row in the System panel
+// (spec #585 §7, W15). A connection keeps its facts itself and an unknown
+// system keeps them on its signature, so each edit has two commands: which
+// one a wormhole takes is chosen here and nowhere else. A connection is
+// reached by its ID, so it needs no signature on this side.
+
+import {
+  commands,
+  type EolStage,
+  type HoleTypeEnd,
+  type MapId,
+  type MassState,
+  type Size,
+  type WormholeLine,
+} from "./bindings";
+import type { Hole } from "./systemWormholes";
+
+/** The edits of one side of a wormhole, as `WormholeEdits`. */
+export interface SideEdits {
+  /** The end its hole type field suggests types for. */
+  end: HoleTypeEnd;
+  /** Sets its hole type; `""` clears it. */
+  setHoleType: (code: string) => Promise<unknown>;
+  /** Claims a signature for it, or with `null` un-claims the one there;
+   * answers with the ID of the connection that replaces its own, if one does
+   * (ADR 0010). An unknown system is on its signature for good. */
+  claim: ((sigId: string | null) => Promise<string | null>) | null;
+  /** Clears the class set by hand on its signature, which the known far
+   * system overrides. */
+  clearClass: (() => Promise<unknown>) | null;
+}
+
+/** One wormhole's edits. Each writes only itself, and rejects if Rust refuses
+ * it. `null` in place of a value clears it; an edit that is `null` itself
+ * doesn't apply to the wormhole. */
+export interface WormholeEdits {
+  /** The side in the row's system. */
+  near: SideEdits;
+  /** The side in the system it leads to, once that is known. */
+  far: SideEdits | null;
+  /** Sets the class it leads into by hand. A connection's far system gives
+   * its class. */
+  setClass: ((value: string | null) => Promise<unknown>) | null;
+  /** Sets its size by hand. */
+  setSize: (value: Size | null) => Promise<unknown>;
+  /** Reports its end of life, seen now. */
+  setEol: (stage: EolStage | null) => Promise<unknown>;
+  /** Reports its mass left, seen now. */
+  setMass: (mass: MassState | null) => Promise<unknown>;
+  /** Marks it collapsed. An unknown system can't be. */
+  markCollapsed: (() => Promise<unknown>) | null;
+}
+
+/** The edits of `hole` on the map `mapId`, or `null` while the map doesn't
+ * show it as one wormhole: its claim conflicts, or its connection was
+ * removed. */
+export function wormholeEdits(mapId: MapId, hole: Hole): WormholeEdits | null {
+  switch (hole.kind) {
+    case "connection": {
+      const { id } = hole.line;
+      const sideOf = ({ system, sig_id: sig }: WormholeLine): SideEdits => ({
+        end: { kind: "Connection", connection: id, system_id: system },
+        setHoleType: (code) => commands.setHoleType(mapId, id, system, code),
+        claim: (sigId) => commands.claimSignature(mapId, id, system, sigId),
+        clearClass: sig === null ? null : () => commands.setSignatureClass(mapId, system, sig, null),
+      });
+      return {
+        near: sideOf(hole.near),
+        far: sideOf(hole.far),
+        setClass: null,
+        setSize: (size) => commands.setConnectionSize(mapId, id, size),
+        setEol: (stage) => (stage ? commands.reportEol(mapId, id, stage) : commands.clearEol(mapId, id)),
+        setMass: (mass) => (mass ? commands.reportMass(mapId, id, mass) : commands.clearMass(mapId, id)),
+        markCollapsed: () => commands.markCollapsed(mapId, id),
+      };
+    }
+    case "unknown": {
+      const { system, sig_id: sig } = hole.unknown;
+      return {
+        near: {
+          end: { kind: "Unknown", system_id: system, sig_id: sig },
+          setHoleType: (code) => commands.setSignatureHole(mapId, system, sig, code),
+          claim: null,
+          clearClass: null,
+        },
+        far: null,
+        setClass: (value) => commands.setSignatureClass(mapId, system, sig, value),
+        setSize: (size) => commands.setSignatureSize(mapId, system, sig, size),
+        setEol: (stage) =>
+          stage
+            ? commands.reportSignatureEol(mapId, system, sig, stage)
+            : commands.clearSignatureEol(mapId, system, sig),
+        setMass: (mass) =>
+          mass
+            ? commands.reportSignatureMass(mapId, system, sig, mass)
+            : commands.clearSignatureMass(mapId, system, sig),
+        markCollapsed: null,
+      };
+    }
+    case "conflict":
+    case "removed":
+      return null;
+  }
+}

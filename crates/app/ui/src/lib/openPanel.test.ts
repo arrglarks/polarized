@@ -225,7 +225,7 @@ describe("a field being edited (ADR 0016 rule 5)", () => {
     ["opening another connection", (panel) => panel.openConnection("c2")],
     ["opening an unknown system", (panel) => panel.openUnknown(ghost(JITA, "ABC-123"))],
     ["closing the panel", (panel) => panel.close()],
-    ["following the connection", (panel) => panel.followConnection(AMARR)],
+    ["following the connection", (panel) => panel.follow(AMARR)],
   ];
 
   test.each(changes)("%s waits until it has committed", async (_name, change) => {
@@ -492,13 +492,13 @@ describe("focus (ADR 0016 rules 21 and 34)", () => {
     const { panel, page, showing, seen } = setUp({ selected: JITA });
     await panel.openConnection("c1");
     page.focusIn = "elsewhere";
-    await panel.followConnection(AMARR);
+    await panel.follow(AMARR);
     expect(showing()).toBe(AMARR);
     expect(seen.focus).toEqual([]);
 
     await panel.openConnection("c1");
     page.focusIn = "panel";
-    await panel.followConnection(JITA);
+    await panel.follow(JITA);
     expect(showing()).toBe(JITA);
     expect(seen.focus).toEqual([{ kind: "heading" }]);
   });

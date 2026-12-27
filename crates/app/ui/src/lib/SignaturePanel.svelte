@@ -31,6 +31,7 @@
     run,
     onError,
     onOutline,
+    onSelectSystem,
     commitPanel,
     editing = $bindable(false),
   }: {
@@ -45,6 +46,9 @@
     /** Outlines a wormhole's connection and far system on the map while its
      * row is hovered or holds focus; `null` clears it. */
     onOutline: (outline: Outline | null) => void;
+    /** Selects a system, showing its panel, once a field being edited has
+     * committed: the fix for a far signature claimed twice is there. */
+    onSelectSystem: (system: number) => void;
     /** Commits the panel's fields, this section's names too, as opening the Add
      * box does (spec #316 §16.1). */
     commitPanel: () => Promise<boolean>;
@@ -130,8 +134,6 @@
     commit: async (slot) => (await holes[slot]?.commit()) ?? true,
     holdsFocus: (slot) => !!rows[slot] && heldControl(rows[slot]) !== null,
     moveFocus: (to) => void tick().then(() => focusIfLost(placeOf(to))),
-    claimSignature: (connection, system, sigId) =>
-      commands.claimSignature(mapId, connection, system, sigId),
   });
 
   /** Every row in section order, each by its slot. One list, so a row that
@@ -334,7 +336,8 @@
             onPress={() => openRow.press(slot)}
             onEsc={() => openRow.close()}
             onKind={(kind) => setKind(sigId, kind)}
-            onClaim={(system, claimed) => openRow.claim(system, claimed)}
+            onClaim={(claim) => openRow.claim(claim)}
+            {onSelectSystem}
             onLeading={() => openRow.leading()}
             {onError}
             afterRemoval={() => {

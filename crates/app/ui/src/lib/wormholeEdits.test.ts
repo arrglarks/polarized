@@ -1,0 +1,140 @@
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import type { ConnectionLine, UnknownSystem, WormholeLine } from "./bindings";
+import type { Hole } from "./systemWormholes";
+import { wormholeEdits } from "./wormholeEdits";
+
+const MAP = "map-1";
+const JITA = 30000142;
+const FAR = 31000001;
+
+/** The commands Rust was sent, as `[command, arguments]`. */
+let sent: [string, unknown][];
+/** What Rust answers. */
+let answer: unknown;
+
+beforeEach(() => {
+  sent = [];
+  answer = null;
+  const invoke = async (command: string, args: unknown) => {
+    sent.push([command, args]);
+    return answer;
+  };
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+});
+
+function connection({ sig = null as string | null, farSig = null as string | null, collapsed = false } = {}): Hole {
+  const near = { system: JITA, sig_id: sig } as WormholeLine;
+  const far = { system: FAR, sig_id: farSig } as WormholeLine;
+  const line = { id: "c1", collapsed, a_wormhole: near, b_wormhole: far } as ConnectionLine;
+  return { kind: "connection", line, near, far };
+}
+
+const unknown: Hole = { kind: "unknown", unknown: { system: JITA, sig_id: "ABC-123" } as UnknownSystem };
+
+describe("a connection's edits write to the connection", () => {
+  test.each([
+    ["with a signature here", connection({ sig: "ABC-123" })],
+    ["without one", connection()],
+  ])("%s", async (_, hole) => {
+    const edits = wormholeEdits(MAP, hole)!;
+    await edits.setSize("L");
+    await edits.setSize(null);
+    await edits.setEol("Eol1h");
+    await edits.setEol(null);
+    await edits.setMass("Reduced");
+    await edits.setMass(null);
+    await edits.markCollapsed!();
+    const to = { mapId: MAP, connection: "c1" };
+    expect(sent).toEqual([
+      ["set_connection_size", { ...to, size: "L" }],
+      ["set_connection_size", { ...to, size: null }],
+      ["report_eol", { ...to, stage: "Eol1h" }],
+      ["clear_eol", to],
+      ["report_mass", { ...to, mass: "Reduced" }],
+      ["clear_mass", to],
+      ["mark_collapsed", to],
+    ]);
+  });
+
+  test("its far system gives its class, so that can't be set", () => {
+    expect(wormholeEdits(MAP, connection())!.setClass).toBeNull();
+  });
+});
+
+test("an unknown system's edits write to its signature, and it can't be collapsed", async () => {
+  const edits = wormholeEdits(MAP, unknown)!;
+  await edits.setClass!("C3");
+  await edits.setClass!(null);
+  await edits.setSize("XL");
+  await edits.setSize(null);
+  await edits.setEol("Eol4h");
+  await edits.setEol(null);
+  await edits.setMass("Critical");
+  await edits.setMass(null);
+  const to = { mapId: MAP, systemId: JITA, sigId: "ABC-123" };
+  expect(sent).toEqual([
+    ["set_signature_class", { ...to, targetClass: "C3" }],
+    ["set_signature_class", { ...to, targetClass: null }],
+    ["set_signature_size", { ...to, size: "XL" }],
+    ["set_signature_size", { ...to, size: null }],
+    ["report_signature_eol", { ...to, stage: "Eol4h" }],
+    ["clear_signature_eol", to],
+    ["report_signature_mass", { ...to, mass: "Critical" }],
+    ["clear_signature_mass", to],
+  ]);
+  expect(edits.markCollapsed).toBeNull();
+});
+
+describe("each side of a connection writes to its own end", () => {
+  const hole = connection({ sig: "ABC-123", farSig: "ZZZ-999" });
+
+  test("its hole type", async () => {
+    const { near, far } = wormholeEdits(MAP, hole)!;
+    expect(near.end).toEqual({ kind: "Connection", connection: "c1", system_id: JITA });
+    expect(far!.end).toEqual({ kind: "Connection", connection: "c1", system_id: FAR });
+    await near.setHoleType("B274");
+    await far!.setHoleType("");
+    expect(sent).toEqual([
+      ["set_hole_type", { mapId: MAP, connection: "c1", systemId: JITA, holeType: "B274" }],
+      ["set_hole_type", { mapId: MAP, connection: "c1", systemId: FAR, holeType: "" }],
+    ]);
+  });
+
+  test("its signature, and the answer says which connection took its place", async () => {
+    const { near, far } = wormholeEdits(MAP, hole)!;
+    answer = "c2";
+    expect(await near.claim!("DEF-456")).toBe("c2");
+    await far!.claim!(null);
+    expect(sent).toEqual([
+      ["claim_signature", { mapId: MAP, connection: "c1", systemId: JITA, sigId: "DEF-456" }],
+      ["claim_signature", { mapId: MAP, connection: "c1", systemId: FAR, sigId: null }],
+    ]);
+  });
+
+  test("the class set by hand on its signature, if it has one", async () => {
+    const { near, far } = wormholeEdits(MAP, hole)!;
+    await near.clearClass!();
+    await far!.clearClass!();
+    expect(sent).toEqual([
+      ["set_signature_class", { mapId: MAP, systemId: JITA, sigId: "ABC-123", targetClass: null }],
+      ["set_signature_class", { mapId: MAP, systemId: FAR, sigId: "ZZZ-999", targetClass: null }],
+    ]);
+    expect(wormholeEdits(MAP, connection())!.near.clearClass).toBeNull();
+  });
+});
+
+test("an unknown system has one side: its signature, with a hole type to set", async () => {
+  const { near, far } = wormholeEdits(MAP, unknown)!;
+  expect(far).toBeNull();
+  expect(near.claim).toBeNull();
+  expect(near.end).toEqual({ kind: "Unknown", system_id: JITA, sig_id: "ABC-123" });
+  await near.setHoleType("K162");
+  expect(sent).toEqual([
+    ["set_signature_hole", { mapId: MAP, systemId: JITA, sigId: "ABC-123", holeType: "K162" }],
+  ]);
+});
+
+test("a wormhole that isn't settled or shown has no edits", () => {
+  expect(wormholeEdits(MAP, { kind: "conflict", claimants: [] })).toBeNull();
+  expect(wormholeEdits(MAP, { kind: "removed" })).toBeNull();
+});
