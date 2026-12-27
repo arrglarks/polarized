@@ -16,10 +16,10 @@ import {
   waitForTor,
 } from "../lib/ui.js";
 
-/** The header's controls, in order, as their kind or text. */
+/** The app header's controls, in order, as their kind or text. */
 function headerControls(browser) {
   return browser.execute(() =>
-    [...document.querySelectorAll("header select, header button")].map((el) =>
+    [...document.querySelectorAll(".shell > header :is(select, button)")].map((el) =>
       el.matches("select") ? "switcher" : (el.getAttribute("aria-label") ?? el.textContent.trim().split(/[\s(:]/)[0]),
     ),
   );

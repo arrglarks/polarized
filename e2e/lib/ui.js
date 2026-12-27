@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { paste, wormholeScan } from "./scans.js";
+import { waitForWritten } from "./storage.js";
 
 /**
  * `browser.waitUntil` with a message made when it gives up, so that it can
@@ -845,8 +846,17 @@ export async function setTextSize(browser, percent) {
   await (await gear(browser)).click();
 }
 
-/** What the Settings panel saves, by its key in the webview's storage. */
-const SETTINGS = ["textSize", "theme", "panelSide", "notificationCorner", "treeDirection"];
+/** What the UI saves, by its key in the webview's storage: the Settings
+ * panel's, and how the Destinations box was left. */
+const SETTINGS = [
+  "textSize",
+  "theme",
+  "panelSide",
+  "notificationCorner",
+  "treeDirection",
+  "destinationsOpen",
+  "destinationsFolded",
+];
 
 /** Runs `body`, then puts the settings back: tests share what is saved. */
 export async function restoringSettings(app, body) {
@@ -857,6 +867,9 @@ export async function restoringSettings(app, body) {
       ?.execute((keys) => keys.forEach((k) => localStorage.removeItem(`polarized.${k}`)), SETTINGS)
       .catch(() => {});
     await app.browser?.pause(1000);
+    // Longer on a busy machine: the next test would start with them.
+    const gone = Object.fromEntries(SETTINGS.map((k) => [k, null]));
+    if (app.browser) await waitForWritten(app.browser, gone).catch(() => {});
   }
 }
 

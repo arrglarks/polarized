@@ -5,7 +5,7 @@
 // controls.
 
 import { appTest } from "../lib/harness.js";
-import { BOX, destinationsButton, waitForDestinations } from "../lib/destinations.js";
+import { BOX, destinationsButton, FOLD, showMany, waitForDestinations } from "../lib/destinations.js";
 import { paste, wormholeScan } from "../lib/scans.js";
 import {
   addHome,
@@ -15,6 +15,7 @@ import {
   connectionId,
   createMap,
   fitView,
+  focusOn,
   ghost,
   invoke,
   openCharacters,
@@ -109,55 +110,39 @@ appTest("the box follows a character off the map", "destinations-character", asy
 });
 
 appTest("the toolbar opens and closes the box, and Esc doesn't", "destinations-toggle", async (app, browser) => {
-  await createMap(browser, "First");
-  await addHome(browser, "Jita", JITA);
-  await waitForDestinations(browser, SELECT, "Jita");
-  const box = await browser.$(BOX);
-  const button = await destinationsButton(browser);
-  assert.equal(await button.getText(), "Hide destinations");
+  await restoringSettings(app, async () => {
+    await createMap(browser, "First");
+    await addHome(browser, "Jita", JITA);
+    await waitForDestinations(browser, SELECT, "Jita");
+    const box = await browser.$(BOX);
+    const button = await destinationsButton(browser);
+    assert.equal(await button.getText(), "Hide destinations");
 
-  // Esc with the pointer's focus in the box, and on its button.
-  await (await box.$("h2")).click();
-  await browser.keys("Escape");
-  await browser.execute((el) => el.focus(), button);
-  await browser.keys("Escape");
-  await browser.pause(300);
-  assert.ok(await box.isDisplayed(), "Esc closed the box");
+    // Esc after a press in the box, and with focus on its buttons.
+    await (await box.$("p")).click();
+    await browser.keys("Escape");
+    for (const focus of [await browser.$(FOLD), button]) {
+      await focusOn(browser, focus);
+      await browser.keys("Escape");
+    }
+    await browser.pause(300);
+    assert.ok(await box.isDisplayed(), "Esc closed the box");
 
-  await button.click();
-  await box.waitForExist({ reverse: true });
-  assert.equal(await button.getText(), "Destinations");
+    await button.click();
+    await box.waitForExist({ reverse: true });
+    assert.equal(await button.getText(), "Destinations");
 
-  // It stays closed on another map, and opens with what is there now.
-  await createMap(browser, "Second");
-  await waitForSwitcher(browser, ["First", "Second"], "Second");
-  await addHome(browser, "Maurasi", MAURASI);
-  assert.ok(!(await (await browser.$(BOX)).isExisting()), "the box opened with the other map");
-  await (await destinationsButton(browser)).click();
-  await waitForDestinations(browser, SELECT, "Maurasi");
-  await switchTo(browser, "First");
-  await waitForDestinations(browser, SELECT, "Jita");
-});
-
-/** Shows a stand-in list of `n` destinations, longer than any window. */
-async function showMany(browser, n) {
-  await browser.execute(async (n) => {
-    const { invoke } = window.__TAURI_INTERNALS__;
-    const topic = await invoke("get_destinations");
-    const list = [...Array(n).keys()].map((i) => ({
-      ...topic.list[0],
-      system_id: i + 1,
-      system_name: `S${i + 1}`,
-      is_start: false,
-      main: { jumps: i + 1, high_sec: i % 3, low_sec: i % 4, null_sec: i % 5, j_space: i % 6 },
-      doubtful: i % 7 === 0 ? { jumps: i, high_sec: 0, low_sec: 0, null_sec: 0, j_space: i } : null,
-    }));
-    await invoke("plugin:event|emit", { event: "destinations", payload: { ...topic, list } });
-  }, n);
-  await browser.waitUntil(async () => (await browser.$$(`${BOX} li`).length) === n, {
-    timeoutMsg: "the stand-in list never showed",
+    // It stays closed on another map, and opens with what is there now.
+    await createMap(browser, "Second");
+    await waitForSwitcher(browser, ["First", "Second"], "Second");
+    await addHome(browser, "Maurasi", MAURASI);
+    assert.ok(!(await (await browser.$(BOX)).isExisting()), "the box opened with the other map");
+    await (await destinationsButton(browser)).click();
+    await waitForDestinations(browser, SELECT, "Maurasi");
+    await switchTo(browser, "First");
+    await waitForDestinations(browser, SELECT, "Jita");
   });
-}
+});
 
 appTest("a long list scrolls inside the box, beside either side panel", "destinations-long", async (app, browser) => {
   await restoringSettings(app, async () => {
@@ -188,7 +173,7 @@ appTest("a long list scrolls inside the box, beside either side panel", "destina
           if (overlap(box, other)) found.push(`over ${all[i]}: ${name}`);
         }
         const scrolls = await browser.execute((box) => {
-          const list = document.querySelector(`${box} ul`);
+          const list = document.querySelector(`${box} .body`);
           const last = list.querySelector("li:last-child");
           last.scrollIntoView({ block: "nearest" });
           const [l, r] = [list.getBoundingClientRect(), last.getBoundingClientRect()];
