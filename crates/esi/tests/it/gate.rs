@@ -1,5 +1,5 @@
-//! Gate tokens: the access tokens of a character's scopeless gate login,
-//! which a peer shows to prove the character (ADR 0014).
+//! Gate tokens: the access tokens a peer shows to prove a character, which
+//! carry no scopes or only `publicData` (ADR 0014).
 
 use polarized_esi::fake::{self, Claims};
 use polarized_esi::jwt::{self, Jwks, JwtError};
@@ -31,8 +31,12 @@ fn a_tracking_token_with_location_scopes_is_refused() {
 }
 
 #[test]
-fn an_empty_scope_string_or_list_counts_as_no_scopes() {
-    for empty in [serde_json::json!(""), serde_json::json!([])] {
+fn an_empty_or_null_scope_claim_counts_as_no_scopes() {
+    for empty in [
+        serde_json::json!(""),
+        serde_json::json!([]),
+        serde_json::json!(null),
+    ] {
         let mut claims = Claims::gate(CLIENT_ID, 1, "A");
         claims.scp = Some(empty.clone());
 
@@ -44,14 +48,44 @@ fn an_empty_scope_string_or_list_counts_as_no_scopes() {
 }
 
 #[test]
-fn a_single_scope_string_is_refused() {
-    let mut claims = Claims::gate(CLIENT_ID, 1, "A");
-    claims.scp = Some(serde_json::json!("publicData"));
+fn a_token_that_carries_only_public_data_passes() {
+    // EVE SSO sends a single scope as a string; a list is allowed too.
+    for only in [
+        serde_json::json!("publicData"),
+        serde_json::json!(["publicData"]),
+    ] {
+        let mut claims = Claims::gate(CLIENT_ID, 2112625428, "Arr Glarks");
+        claims.scp = Some(only.clone());
 
-    assert_eq!(
-        jwt::verify_gate(&claims.sign(), &jwks(), CLIENT_ID).unwrap_err(),
-        JwtError::Scoped
-    );
+        let verified = jwt::verify_gate(&claims.sign(), &jwks(), CLIENT_ID);
+
+        assert_eq!(verified.map(|v| v.character_id), Ok(2112625428), "{only}");
+    }
+}
+
+#[test]
+fn any_other_scope_is_refused_even_next_to_public_data() {
+    for scp in [
+        serde_json::json!("esi-location.read_online.v1"),
+        serde_json::json!(["esi-location.read_online.v1"]),
+        serde_json::json!("publicData esi-location.read_location.v1"),
+        serde_json::json!("esi-location.read_location.v1 publicData"),
+        serde_json::json!(["publicData", "esi-location.read_location.v1"]),
+        serde_json::json!(["esi-location.read_location.v1", "publicData"]),
+        serde_json::json!(["publicData esi-location.read_location.v1"]),
+        serde_json::json!("publicdata"),
+        serde_json::json!({ "publicData": true }),
+        serde_json::json!(true),
+    ] {
+        let mut claims = Claims::gate(CLIENT_ID, 1, "A");
+        claims.scp = Some(scp.clone());
+
+        assert_eq!(
+            jwt::verify_gate(&claims.sign(), &jwks(), CLIENT_ID).unwrap_err(),
+            JwtError::Scoped,
+            "{scp}"
+        );
+    }
 }
 
 #[test]
@@ -153,6 +187,25 @@ mod checking_a_peers_token {
             .unwrap_err();
 
         assert_eq!(err, GateTokenError::BadToken(JwtError::Scoped));
+    }
+
+    #[tokio::test]
+    async fn a_token_narrowed_to_public_data_passes_but_not_with_a_location_scope() {
+        let sso = FakeSso::start().await;
+        let session = GateVerifier::new(&sso.config()).session();
+        let mut narrowed = Claims::gate(CLIENT_ID, 7, "Seven");
+        narrowed.scp = Some("publicData".into());
+        let mut with_location = narrowed.clone();
+        with_location.scp = Some("publicData esi-location.read_location.v1".into());
+
+        assert_eq!(
+            session.check(&narrowed.sign()).await.unwrap().character_id,
+            7
+        );
+        assert_eq!(
+            session.check(&with_location.sign()).await.unwrap_err(),
+            GateTokenError::BadToken(JwtError::Scoped)
+        );
     }
 
     #[tokio::test]

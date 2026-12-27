@@ -103,7 +103,7 @@ Alternatives considered:
 
 ## 4. EVE integration (planned features)
 
-- **SSO:** EVE SSO v2, OAuth2 Authorization Code with **PKCE** (no client secret), loopback redirect to `http://localhost:<port>/callback`. Scopes: `esi-location.read_location.v1`, `esi-location.read_ship_type.v1`, `esi-location.read_online.v1`. Store refresh tokens in the OS keychain. Verify JWTs against CCP's JWKS.
+- **SSO:** EVE SSO v2, OAuth2 Authorization Code with **PKCE** (no client secret), loopback redirect to `http://localhost:<port>/callback`. Scopes: `esi-location.read_location.v1`, `esi-location.read_ship_type.v1`, `esi-location.read_online.v1`, and `publicData` (ADR 0014). Store refresh tokens in the OS keychain. Verify JWTs against CCP's JWKS.
 - **ESI versioning:** since 2025, ESI uses routes without version numbers plus an `X-Compatibility-Date: YYYY-MM-DD` header. Pin a date and bump it deliberately. Respect cache expiry, error limits and rate limits (420/429 responses with Retry-After). Poll only online characters, and back off when they're docked or offline. Set a proper User-Agent with contact information.
 - **ESI and SSO traffic go over the normal internet, not Tor.** That's fine, because CCP already knows the player's IP; the rule is only that **peers** must never learn it.
 - **Auto-mapping:** watch each character's location. When the system changes and either end is J-space, or the two systems aren't gate neighbours, add the system and the connection. J-space system IDs are in the 31,000,000 range; Thera is 31000005.

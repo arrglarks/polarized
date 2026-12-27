@@ -322,7 +322,8 @@ impl Sso {
     }
 
     /// Swaps a gate login's `refresh_token` for new tokens, as
-    /// [`refresh`](Self::refresh) does; the access token must carry no scopes.
+    /// [`refresh`](Self::refresh) does; the access token must
+    /// pass the check peers make ([`jwt::verify_gate`]).
     pub async fn refresh_gate(
         &self,
         refresh_token: &RefreshToken,
@@ -448,7 +449,7 @@ impl Sso {
 /// Which of a character's two logins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Login {
-    /// With the location scopes in [`SCOPES`].
+    /// With [`SCOPES`].
     Tracking,
     /// With no scopes.
     Gate,

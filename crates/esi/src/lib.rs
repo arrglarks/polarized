@@ -55,8 +55,8 @@
 //! `POLARIZED_SSO_CLIENT_ID` environment variable when the app runs, else the
 //! same variable when it was built, else [`REGISTERED_CLIENT_ID`]. A different
 //! client ID must be registered with the callback
-//! `http://localhost:52746/callback` and the three location scopes in
-//! [`SCOPES`].
+//! `http://localhost:52746/callback` and the scopes in [`SCOPES`]: the three
+//! location scopes and `publicData`.
 //!
 //! # Secrets
 //!
@@ -100,12 +100,16 @@ pub use sso::{
 };
 pub use token::{AccessToken, RefreshToken};
 
-/// The scopes Polarized asks for: where a character is, in what ship, and
-/// whether it's online.
-pub const SCOPES: [&str; 3] = [
+/// The scopes a tracking login asks for: where a character is, in what ship,
+/// and whether it's online, and `publicData`, which grants nothing. Its
+/// tokens can later be narrowed to that one, for showing to peers (ADR 0014).
+/// Logins made before `publicData` was asked for don't have it, and need
+/// not be made again to be tracked.
+pub const SCOPES: [&str; 4] = [
     "esi-location.read_location.v1",
     "esi-location.read_ship_type.v1",
     "esi-location.read_online.v1",
+    jwt::PUBLIC_DATA,
 ];
 
 /// An HTTP client with Polarized's [`USER_AGENT`] that gives up on a request

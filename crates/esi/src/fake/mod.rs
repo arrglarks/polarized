@@ -174,7 +174,7 @@ pub fn now_secs() -> i64 {
 pub struct Claims {
     #[serde(skip)]
     pub kid: String,
-    /// The scopes: a list in a tracking token, left out of a gate token.
+    /// The scopes: a list in a tracking token, left out of a gate login's.
     /// Tests may set any JSON here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scp: Option<serde_json::Value>,

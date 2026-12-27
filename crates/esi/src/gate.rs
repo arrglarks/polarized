@@ -1,5 +1,5 @@
-//! Checking the gate tokens peers show: the access tokens of their
-//! characters' scopeless gate logins (ADR 0014).
+//! Checking the gate tokens peers show, which carry no scopes or only
+//! `publicData` (ADR 0014).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -68,7 +68,8 @@ impl std::error::Error for GateTokenError {}
 impl GateSession {
     /// Checks a gate token: its signature against CCP's JWKS, issuer,
     /// audience (our client ID and `"EVE Online"`), expiry (60 s of skew),
-    /// no scopes, and the owner this session saw before for its character.
+    /// no scopes or only `publicData`, and the owner this session saw before
+    /// for its character.
     pub async fn check(&self, token: &str) -> Result<GateIdentity, GateTokenError> {
         let verifier = &self.verifier;
         let identity = verifier
