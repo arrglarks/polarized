@@ -1,7 +1,7 @@
 // #111: a conflicting claim. Two apps on the local test network (never
 // Tor) share a map; each, while the other is shut down, names a different
 // system for the same wormhole signature. Once they sync, the signature's
-// row asks "Conflict: leads to … or …?", and its picker keeps one claim:
+// row asks "… or …?", and the picker in it keeps one claim:
 // the other connection, founded on that signature, is removed.
 //
 // #346: when neither connection was founded on the signature, keeping one
@@ -20,12 +20,14 @@ import {
   leadToFromRow,
   openJoin,
   openMapMenu,
+  openWormhole,
   panel,
   searchAndPick,
   signatureRow,
   waitForCard,
   waitForConnection,
   waitForGhosts,
+  waitForLeadsTo,
   waitForNotice,
   waitForSwitcher,
   waitForSyncedCard,
@@ -36,7 +38,7 @@ const JITA = 30000142;
 const J214534 = 31000100;
 const J120335 = 31000200;
 const VIA = { system: JITA, sig: "ABC-123" };
-const CONFLICT = /Conflict: leads to (J214534 or J120335|J120335 or J214534)\?/;
+const CONFLICT = /^(J214534 or J120335|J120335 or J214534)\?$/;
 
 /** Selects Jita in `browser`, showing its signatures. */
 async function selectJita(browser) {
@@ -99,7 +101,7 @@ async function claimFor(browser, name, id) {
 
 /** Picks `choice` in "Which hole" on ABC-123's row, and presses Keep. */
 async function keepHole(browser, choice) {
-  const fix = await (await signatureRow(browser, "ABC-123")).$(".argument[role=group]");
+  const fix = await (await openWormhole(browser, "ABC-123")).$(".argument[role=group]");
   const keep = await fix.$("button=Keep");
   assert.equal(await keep.isEnabled(), false, "Keep waits for a hole to be chosen");
   await (await fix.$("select[aria-label='Which hole ABC-123 is']")).selectByVisibleText(choice);
@@ -126,32 +128,34 @@ sharedTest("a conflicting claim is shown on the row and resolved", "conflicting-
   bb = await b.open();
 
   // Once they sync, both see the conflict on the row.
-  await waitForText(ba, await signatureRow(ba, "ABC-123"), CONFLICT, 90000);
+  await waitForLeadsTo(ba, "ABC-123", CONFLICT, 90000);
   await a.shot("conflict");
   await selectJita(bb);
-  await waitForText(bb, await signatureRow(bb, "ABC-123"), CONFLICT, 30000);
+  await waitForLeadsTo(bb, "ABC-123", CONFLICT, 30000);
   await b.shot("conflict");
 
   // A keeps J214534: J120335's connection, founded on ABC-123, is
   // previewed for removal and removed.
   // "Which hole" and Keep are one unit, and Keep waits for a choice (#341).
-  const row = await signatureRow(ba, "ABC-123");
+  const row = await openWormhole(ba, "ABC-123");
   const fix = await row.$(".argument[role=group]");
   assert.match(await fix.getText(), /Which hole/i);
   await keepHole(ba, "J214534");
   // The question takes Keep's place (#337).
+  assert.match(await row.getText(), /Conflict: leads to J\d+ or J\d+\?/);
+  assert.equal(await (await row.$('input[placeholder="Leads to"]')).isExisting(), false, "it offers Leads to");
   const question = await row.$(".ask[role=group]");
   await question.waitForDisplayed({ timeoutMsg: "the losing founding claim showed no removal question" });
   assert.match(await question.getText(), /Point ABC-123 at J214534\?/);
   await a.shot("resolve-preview");
   await (await question.$("button=Point at J214534")).click();
   await question.waitForExist({ reverse: true });
-  await waitForText(ba, row, /^(?![\s\S]*Conflict)[\s\S]*→ J214534/);
+  await waitForLeadsTo(ba, "ABC-123", "J214534");
   await waitForConnection(ba, JITA, J120335, { via: VIA, gone: true });
   await a.shot("resolved");
 
   // And B follows.
-  await waitForText(bb, await signatureRow(bb, "ABC-123"), /^(?![\s\S]*Conflict)[\s\S]*→ J214534/, 30000);
+  await waitForLeadsTo(bb, "ABC-123", "J214534", 30000);
   await b.shot("resolved");
 });
 
@@ -173,8 +177,7 @@ sharedTest("a conflict with no founding claim is resolved at once, and undone", 
 
   // Once they sync, the row shows the conflict.
   await selectJita(ba);
-  const row = await signatureRow(ba, "ABC-123");
-  await waitForText(ba, row, CONFLICT, 90000);
+  await waitForLeadsTo(ba, "ABC-123", CONFLICT, 90000);
   await a.shot("conflict");
 
   const toast = await ba.$(".toast");
@@ -189,12 +192,12 @@ sharedTest("a conflict with no founding claim is resolved at once, and undone", 
   await keepHole(ba, "J214534");
   await waitForText(ba, toast, /Kept ABC-123 as the hole to J214534/);
   await noQuestion();
-  await waitForText(ba, row, /^(?![\s\S]*Conflict)[\s\S]*→ J214534/);
+  await waitForLeadsTo(ba, "ABC-123", "J214534");
   await bothConnected();
   await a.shot("kept");
   await (await toast.$("button=Undo")).click();
   await toast.waitForExist({ reverse: true });
-  await waitForText(ba, row, CONFLICT);
+  await waitForLeadsTo(ba, "ABC-123", CONFLICT);
   await bothConnected();
   await a.shot("kept-undone");
 
@@ -203,13 +206,13 @@ sharedTest("a conflict with no founding claim is resolved at once, and undone", 
   await keepHole(ba, "Neither (unknown)");
   await waitForText(ba, toast, /Set ABC-123 back to unknown/);
   await noQuestion();
-  await waitForText(ba, row, /^(?![\s\S]*(Conflict|→))/);
+  await waitForLeadsTo(ba, "ABC-123", "?");
   await waitForGhosts(ba, [`${JITA}/ABC-123`]);
   await bothConnected();
   await a.shot("neither");
   await ba.keys(["Control", "z"]);
   await toast.waitForExist({ reverse: true });
-  await waitForText(ba, row, CONFLICT);
+  await waitForLeadsTo(ba, "ABC-123", CONFLICT);
   await waitForGhosts(ba, []);
   await bothConnected();
   await a.shot("neither-undone");

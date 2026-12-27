@@ -19,13 +19,13 @@ import {
   leadToFromRow,
   panel,
   searchAndPick,
-  signatureRow,
   waitForCard,
   waitForConnection,
   waitForGhosts,
+  waitForLeadsTo,
   waitForNotice,
   waitForOnlyConnection,
-  waitForText,
+  wormholeButton,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -51,7 +51,7 @@ appTest("Leads to names an unknown system, or claims onto an open hole", "leads-
   });
   await waitForCard(browser, J214534);
   await waitForGhosts(browser, [`${JITA}/GHI-789`, `${JITA}/JKL-012`]);
-  await waitForText(browser, await signatureRow(browser, "ABC-123"), /→ J214534/);
+  await waitForLeadsTo(browser, "ABC-123", "J214534");
   await fitView(browser);
   await app.shot("named-from-row");
 
@@ -73,7 +73,7 @@ appTest("Leads to names an unknown system, or claims onto an open hole", "leads-
       String(JITA),
     { timeoutMsg: "focus didn't go to Jita's card when the claim closed the panel" },
   );
-  await waitForText(browser, await signatureRow(browser, "GHI-789"), /→ J120335/);
+  await waitForLeadsTo(browser, "GHI-789", "J120335");
   await fitView(browser);
   await app.shot("named-from-panel");
 
@@ -82,7 +82,7 @@ appTest("Leads to names an unknown system, or claims onto an open hole", "leads-
   await searchAndPick(browser, "Connect to a system", "Amarr", await panel(browser));
   await waitForCard(browser, AMARR);
   await leadToFromRow(browser, "JKL-012", "Amarr");
-  await waitForText(browser, await signatureRow(browser, "JKL-012"), /→ Amarr/);
+  await waitForLeadsTo(browser, "JKL-012", "Amarr");
   await waitForGhosts(browser, []);
   await waitForOnlyConnection(browser, JITA, AMARR);
   await fitView(browser);
@@ -105,9 +105,9 @@ appTest("With several open holes, Leads to asks which one", "leads-to-which-hole
   await paste(browser, wormholeScan("MNO-345", "PQR-678"));
   await waitForNotice(browser, "Scan pasted into Amarr: 2 added");
   await leadToFromRow(browser, "MNO-345", "Jita");
-  await waitForText(browser, await signatureRow(browser, "MNO-345"), /→ (⌂ )?Jita/);
+  await waitForLeadsTo(browser, "MNO-345", "Jita");
   await leadToFromRow(browser, "PQR-678", "Jita");
-  await waitForText(browser, await signatureRow(browser, "PQR-678"), /→ (⌂ )?Jita/);
+  await waitForLeadsTo(browser, "PQR-678", "Jita");
   const founded = connectionId(JITA, AMARR, { system: AMARR, sig: "PQR-678" });
   await waitForConnection(browser, JITA, AMARR, { via: { system: AMARR, sig: "PQR-678" } });
 
@@ -135,7 +135,7 @@ appTest("With several open holes, Leads to asks which one", "leads-to-which-hole
   await app.shot("which-hole");
 
   // Esc cancels it and returns to the search, with focus in the field;
-  // Leads to stays open.
+  // the row stays open.
   await browser.keys("Escape");
   await question.waitForExist({ reverse: true, timeoutMsg: "Esc didn't cancel the question" });
   await browser.waitUntil(
@@ -143,9 +143,9 @@ appTest("With several open holes, Leads to asks which one", "leads-to-which-hole
     { timeoutMsg: "Esc didn't return focus to the search" },
   );
   assert.equal(
-    await (await row.$("button.leads-to-toggle")).getAttribute("aria-expanded"),
+    await (await wormholeButton(browser, "JKL-012")).getAttribute("aria-expanded"),
     "true",
-    "Esc in the question closed Leads to too",
+    "Esc in the question closed the row too",
   );
 
   // Picking an option answers it: JKL-012 goes onto the hole founded on
@@ -153,7 +153,7 @@ appTest("With several open holes, Leads to asks which one", "leads-to-which-hole
   await searchAndPick(browser, "Leads to", "Amarr", row);
   await question.waitForDisplayed({ timeoutMsg: "naming Amarr again asked nothing" });
   await (await question.$(`.//*[@role="option"][contains(., "far side PQR-678")]`)).click();
-  await waitForText(browser, await signatureRow(browser, "JKL-012"), /→ Amarr/);
+  await waitForLeadsTo(browser, "JKL-012", "Amarr");
   await browser.waitUntil(
     async () =>
       (await connectionsBetween(browser, JITA, AMARR)).sort().join() ===

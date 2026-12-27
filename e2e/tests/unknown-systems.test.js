@@ -16,7 +16,7 @@ import {
   ghostLine,
   createMap,
   hasClass,
-  signatureRow,
+  openWormhole,
   waitForColours,
   waitForGhosts,
   waitForNotice,
@@ -145,14 +145,14 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await waitForGhosts(browser, [`${JITA}/ABC-123`, `${JITA}/GHI-789`]);
   assert.ok(await unknownPanel.isDisplayed(), "the unknown system's panel stays open");
 
-  // The panel's link goes back to Jita's, where × removes the signature
+  // The panel's link goes back to Jita's, where Remove takes the signature
   // and its ghost at once: no preview, and an undo.
   await (await unknownPanel.$("button=Jita")).click();
   await systemPanel.waitForDisplayed();
 
-  // The signature's row offers Clear EOL too, for when its report has
+  // The signature's opened row offers Clear EOL too, for when its report has
   // expired the ghost and its panel can't be opened (#113).
-  const row = await signatureRow(browser, "ABC-123");
+  const row = await openWormhole(browser, "ABC-123");
   await waitForText(browser, row, /EOL 4h reported/);
   await (await row.$("button[aria-label='Clear EOL on ABC-123']")).click();
   await browser.waitUntil(async () => !/EOL \dh reported/.test(await row.getText()), {
