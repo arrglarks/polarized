@@ -15,7 +15,8 @@
   import { claimedTooText } from "./conflict";
   import EditableField from "./EditableField.svelte";
   import { closesOnEsc, panelSurface, reportingRun } from "./sidePanel";
-  import { checkedText, EVE_SCOUT_WEBSITE, openEveScout } from "./eveScout";
+  import { checkedText } from "./eveScout";
+  import EveScoutSource from "./EveScoutSource.svelte";
   import FieldWarning from "./FieldWarning.svelte";
   import HoleTypeFacts from "./HoleTypeFacts.svelte";
   import HoleTypeField from "./HoleTypeField.svelte";
@@ -213,10 +214,7 @@
   {#if line.eve_scout_entry !== null}
     <dl class="source">
       <dt>Source</dt>
-      <dd>
-        <a href={EVE_SCOUT_WEBSITE} onclick={(e) => openEveScout(e, onError)}>EVE-Scout</a>
-        entry {line.eve_scout_entry}
-      </dd>
+      <dd><EveScoutSource entry={line.eve_scout_entry} {onError} /></dd>
       <dt>Checked</dt>
       <dd>{checkedText(eveScout, clock.now)}</dd>
     </dl>
@@ -317,10 +315,6 @@
 
   .source dd {
     margin: 0;
-  }
-
-  .source a {
-    color: var(--es);
   }
 
   .status {

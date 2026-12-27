@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     commands,
+    type EveScoutState,
     type MapId,
     type MapView,
     type SystemCard,
@@ -20,6 +21,7 @@
     mapId,
     card,
     view,
+    eveScout,
     kills,
     mayEditHomes,
     onClose,
@@ -33,6 +35,8 @@
     card: SystemCard;
     /** The map's view, for the system's wormholes. */
     view: MapView;
+    /** How fresh EVE-Scout's feed is here, for an imported connection. */
+    eveScout: EveScoutState;
     /** Its recent kills, if it had any. */
     kills: SystemKills | undefined;
     /** Whether this member can add and remove homes (ADR 0018); if not, the
@@ -159,6 +163,7 @@
     {mapId}
     {card}
     {view}
+    {eveScout}
     {run}
     {onError}
     {onOutline}

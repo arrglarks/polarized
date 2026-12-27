@@ -8,6 +8,7 @@
   import {
     commands,
     type EolStage,
+    type EveScoutState,
     type MapId,
     type MassState,
     type RemovalTrigger,
@@ -20,6 +21,8 @@
   import { claimantsText } from "./conflict";
   import ConflictFix from "./ConflictFix.svelte";
   import EditableField from "./EditableField.svelte";
+  import { checkedText } from "./eveScout";
+  import EveScoutSource from "./EveScoutSource.svelte";
   import FieldWarning from "./FieldWarning.svelte";
   import { focusIfLost, heldControl, type Focusable } from "./focusFallback";
   import KindIcon from "./KindIcon.svelte";
@@ -35,10 +38,12 @@
   import {
     connectionLabel,
     eolStageText,
+    firstSeenAt,
     MASS_LEFT,
     overriddenText,
     reportedText,
     shortState,
+    toLocalInput,
   } from "./wormhole";
   import { wormholeEdits } from "./wormholeEdits";
   import WormholeSide from "./WormholeSide.svelte";
@@ -58,6 +63,7 @@
     row,
     classes,
     sizes,
+    eveScout,
     open,
     offered,
     run,
@@ -79,6 +85,8 @@
     classes: string[];
     /** The sizes that can be set by hand, from the view (`MapView.sizes`). */
     sizes: Size[];
+    /** How fresh EVE-Scout's feed is here: an import's Checked. */
+    eveScout: EveScoutState;
     /** Whether its fields show. */
     open: boolean;
     /** Its signature is offered for removal (`RemovalOffers`). */
@@ -110,8 +118,10 @@
   const sig = $derived(row.sig);
   const edits = $derived(wormholeEdits(mapId, row.hole));
   const collapsed = $derived(row.hole.kind === "connection" && row.hole.line.collapsed);
+  /** The EVE-Scout entry it is imported from, if it is. */
+  const entry = $derived(row.hole.kind === "connection" ? row.hole.line.eve_scout_entry : null);
   /** Which of its fields are being edited. */
-  const fieldsEditing = $state({ name: false, near: false, far: false });
+  const fieldsEditing = $state({ name: false, near: false, far: false, firstSeen: false });
   $effect(() => {
     editing = Object.values(fieldsEditing).some(Boolean);
   });
@@ -346,6 +356,30 @@
             />
             {#if mass}<small>{reportedText(when(mass.at))}</small>{/if}
           </div>
+        {/if}
+        {#if row.line && edits}
+          {@const { setFirstSeen } = edits}
+          <span class="label" aria-hidden={setFirstSeen !== null}>First seen</span>
+          {#if setFirstSeen}
+            <div class="date">
+              <EditableField
+                label="First seen"
+                labelHidden
+                type="datetime-local"
+                value={toLocalInput(row.line.first_seen)}
+                onCommit={(text) => setFirstSeen(firstSeenAt(text))}
+                bind:editing={fieldsEditing.firstSeen}
+              />
+            </div>
+          {:else}
+            <span>{when(row.line.first_seen)}</span>
+          {/if}
+        {/if}
+        {#if entry !== null}
+          <span class="label">Source</span>
+          <EveScoutSource {entry} {onError} />
+          <span class="label">Checked</span>
+          <span>{checkedText(eveScout, clock.now)}</span>
         {/if}
       {/if}
 

@@ -670,6 +670,7 @@
         mapId={view.map_id}
         {card}
         {view}
+        {eveScout}
         kills={systemKills.get(card.id)}
         mayEditHomes={view.may_edit_homes}
         onClose={() => openPanel.close()}

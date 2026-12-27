@@ -6,6 +6,7 @@
   // wormhole's row is one line that opens onto its fields (spec #585).
   import {
     commands,
+    type EveScoutState,
     type MapId,
     type MapView,
     type SystemCard,
@@ -29,6 +30,7 @@
     mapId,
     card,
     view,
+    eveScout,
     run,
     onError,
     onOutline,
@@ -41,6 +43,8 @@
     /** The map's view, for the system's wormholes and what can be set on
      * them by hand. */
     view: WormholesView & Pick<MapView, "classes" | "sizes">;
+    /** How fresh EVE-Scout's feed is here, for an imported connection. */
+    eveScout: EveScoutState;
     /** Runs an edit, reporting a refused one; says whether it worked. */
     run: (edit: () => Promise<unknown>) => Promise<boolean>;
     /** Reports a refused at-once change in the notices. */
@@ -334,6 +338,7 @@
             row={wormhole}
             classes={view.classes}
             sizes={view.sizes}
+            {eveScout}
             open={openRow.slot === slot}
             {offered}
             {run}
