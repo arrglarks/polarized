@@ -108,3 +108,20 @@ fn undoing_collapsed_clears_only_the_mark() {
 
     assert_eq!(a.state().unwrap().connections[&id], before);
 }
+
+#[test]
+fn undoing_a_mass_report_cleared_since_writes_nothing() {
+    let (mut a, _, id) = two_members();
+    a.report_mass(id, MassState::Reduced, t(3_000)).unwrap();
+    let written = a
+        .report_mass(id, MassState::Critical, t(4_000))
+        .unwrap()
+        .unwrap();
+    a.clear_mass(id).unwrap();
+    let heads = a.heads();
+
+    a.undo_report(&written).unwrap();
+
+    assert_eq!(a.heads(), heads);
+    assert_eq!(a.state().unwrap().connections[&id].mass, None);
+}

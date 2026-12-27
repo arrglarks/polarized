@@ -307,6 +307,8 @@ export const commands = {
 	clearEol: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_eol", { mapId, connection }, options),
 	/**  Records that a connection's mass was seen reduced or critical just now. */
 	reportMass: (mapId: MapId, connection: string, mass: MassState, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_mass", { mapId, connection, mass }, options),
+	/**  Clears a connection's mass report, whoever made it (#587). */
+	clearMass: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_mass", { mapId, connection }, options),
 	/**
 	 *  Sets the hole type seen on an unknown system's wormhole signature
 	 *  (`sig_id` in `system_id`). Blank clears it; it must be a real type.
@@ -339,6 +341,11 @@ export const commands = {
 	 *  `system_id`) was seen with its mass reduced or critical just now.
 	 */
 	reportSignatureMass: (mapId: MapId, systemId: number, sigId: string, mass: MassState, options?: InvokeOptions) => __TAURI_INVOKE<null>("report_signature_mass", { mapId, systemId, sigId, mass }, options),
+	/**
+	 *  Clears the mass report on an unknown system's wormhole (signature
+	 *  `sig_id` in `system_id`), whoever made it (#587).
+	 */
+	clearSignatureMass: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("clear_signature_mass", { mapId, systemId, sigId }, options),
 	/**  Marks a connection collapsed. It stays on the map with no estimate. */
 	markCollapsed: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("mark_collapsed", { mapId, connection }, options),
 	/**  Overrides when a connection was first seen. */

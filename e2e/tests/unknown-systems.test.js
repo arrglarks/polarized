@@ -139,6 +139,17 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
     "aside[aria-label='Unknown system through ABC-123'] [role=status]",
   ]);
 
+  // A mass report is cleared from the panel too, beside Clear EOL (#587).
+  const clearMass = await unknownPanel.$("button=Clear mass");
+  assert.equal(await clearMass.isExisting(), false, "no mass report to clear yet");
+  await (await unknownPanel.$("button=Mass reduced")).click();
+  await waitForText(browser, unknownPanel, /Mass\s+reduced, reported/);
+  await app.shot("mass-reported");
+  await (await unknownPanel.$("button=Clear mass")).click();
+  await waitForText(browser, unknownPanel, /Mass\s+not reported/);
+  await clearMass.waitForExist({ reverse: true });
+  assert.ok(await (await unknownPanel.$("button=Clear EOL")).isExisting(), "the EOL report stays");
+
   // A paste still goes to Jita, the selected system.
   await paste(browser, FULL_SCAN + wormholeScan("GHI-789"));
   await waitForNotice(browser, "Scan pasted into Jita: 1 added");
