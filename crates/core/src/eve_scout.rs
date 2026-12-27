@@ -325,7 +325,8 @@ pub enum EntryAction {
     ScoutEol { entry: Entry, report: bool },
     /// Turning the import on again restores its imported connection, which
     /// the switch retired (§9.3): clear `removed_at` and `/source_off_at`,
-    /// and add its ends the switch removed again.
+    /// add its ends the switch removed again, and claim its hub signature
+    /// again if it gave that up meanwhile (#597).
     Restore(Entry),
     /// Leave the map alone for it.
     Skip(EntryId, Skip),

@@ -1114,14 +1114,17 @@ impl MapDocument {
     /// Corrects founding signature `key` (spec #100 §8), in this one edit: a
     /// cascade removal from the connection founded on it (and its merged
     /// twin) that keeps the signature, worked out by [`repoint_cascade`].
+    /// That hole gives the signature up, so it can stand for an unknown
+    /// system again later (#597).
     ///
     /// - [`Repoint::To`] then names `target` as where it leads: claimed onto
     ///   `onto`, which must be one of the open ends "Leads to" offers
     ///   ([`EditError::NotOpen`] otherwise), or with `onto` `None` written
     ///   as a new hole founded on it ([`MapDocument::name_unknown_system`]).
     ///   Re-pointing it to the system it already leads to writes nothing.
-    /// - [`Repoint::Unknown`] also clears the sig on the removed
-    ///   connection's end, so its unknown system comes back.
+    /// - [`Repoint::Unknown`] names nothing, so its unknown system comes
+    ///   back. Every hidden connection still claiming the signature gives it
+    ///   up too.
     ///
     /// Returns what was written, for [`MapDocument::undo_removal`]. The
     /// cascade's refusal ([`CascadeError::NotClaimed`] if no shown
@@ -1188,19 +1191,17 @@ impl MapDocument {
         };
         let mut removed = self.remove_dismissing(&cascade.starts, &removal, at)?;
         removed.old_hole = cascade.starts.iter().copied().collect();
+        self.give_up_claims(&mut removed, &state, cascade.starts, key)?;
         match repoint {
             Repoint::Unknown => {
-                let connections = self.collection(CONNECTIONS)?;
-                for &id in &cascade.starts {
-                    let holds = state.connections[&id]
-                        .wormhole_in(key.system_id)
-                        .is_some_and(|w| w.sig_id == Some(key.sig_id));
-                    if holds {
-                        let side = side_of(id, key.system_id)?;
-                        self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
-                        removed.cleared_claims.push((id, *key));
-                    }
-                }
+                // Earlier versions left a re-pointed hole claiming it.
+                let hidden: Vec<ConnectionId> = state
+                    .connections
+                    .values()
+                    .filter(|c| !is_shown(&state, c) && holds_claim(&state, c, key))
+                    .map(|c| c.id)
+                    .collect();
+                self.give_up_claims(&mut removed, &state, hidden, key)?;
             }
             Repoint::To { onto: Some(id), .. } => {
                 let signatures = self.require_signature(key)?;
@@ -1369,13 +1370,11 @@ impl MapDocument {
                     .wormhole_in(end)
                     .and_then(|w| w.sig_id);
                 if let Some(sig_id) = held {
-                    let side = side_of(h, end)?;
-                    self.put_opt(&connections, &format!("{h}/{side}_sig"), None);
                     let key = SignatureKey {
                         system_id: end,
                         sig_id,
                     };
-                    removed.cleared_claims.push((h, key));
+                    self.give_up_claims(&mut removed, &state, [h], &key)?;
                 }
             }
         }
@@ -1433,12 +1432,11 @@ impl MapDocument {
     /// Fixes conflicting claim `key` (spec #100 §9.5), in this one edit,
     /// keeping the claim of `keep` (either entry of a hole the view
     /// merges), or with `None` none of them ("Neither (unknown)"). Every
-    /// other visible claimant gives the sig up as if re-pointed by hand: one
-    /// founded on `key` gets the cascade removal that keeps the signature
-    /// ([`conflict_cascade`]) and goes on claiming it, removed; every other
-    /// loser's end, both entries of a merged hole, has the sig cleared
-    /// (§6.4). With `None`, the founding losers' ends are cleared too, so
-    /// the unknown system comes back (§8.2).
+    /// other visible claimant gives the sig up as if re-pointed by hand: its
+    /// end, on both entries of a merged hole, has the sig cleared (§6.4),
+    /// and one founded on `key` also gets the cascade removal that keeps the
+    /// signature ([`conflict_cascade`]). With `None`, the unknown system
+    /// comes back (§8.2).
     ///
     /// Returns what was written, for [`MapDocument::undo_removal`]: with no
     /// founding loser it has no marks, as there is nothing to undo but plain
@@ -1459,15 +1457,16 @@ impl MapDocument {
             });
         };
         let mut removed = match conflict_cascade(&state, key, keep) {
-            Ok(cascade) => self.remove_dismissing(
-                &cascade.starts,
-                &Removal {
+            Ok(cascade) => {
+                let removal = Removal {
                     systems: cascade.systems,
                     connections: cascade.connections,
                     signatures: Default::default(),
-                },
-                at,
-            )?,
+                };
+                let mut removed = self.remove_dismissing(&cascade.starts, &removal, at)?;
+                removed.old_hole = cascade.starts.into_iter().collect();
+                removed
+            }
             Err(CascadeError::NotClaimed { .. }) => Removed {
                 epoch: self.id.epoch,
                 marks: Vec::new(),
@@ -1484,23 +1483,9 @@ impl MapDocument {
             },
             Err(refused) => return Ok(Err(refused)),
         };
-        // A founding loser keeps the sig when a claim is kept, as
-        // re-pointing it would (§8.1); with "Neither" every loser gives it
-        // up, so its unknown system comes back (§8.2).
-        let un_claimed = losers
-            .into_iter()
-            .filter(|id| keep.is_none() || id.founding_signature() != Some(key));
-        let connections = self.collection(CONNECTIONS)?;
-        for id in with_merged_twins(&state, un_claimed) {
-            let holds = state.connections[&id]
-                .wormhole_in(key.system_id)
-                .is_some_and(|w| w.sig_id == Some(key.sig_id));
-            if holds {
-                let side = side_of(id, key.system_id)?;
-                self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
-                removed.cleared_claims.push((id, *key));
-            }
-        }
+        let losers = with_merged_twins(&state, losers);
+        self.give_up_claims(&mut removed, &state, losers, key)?;
+        removed.after = Some(self.heads());
         Ok(Ok(removed))
     }
 
@@ -1548,9 +1533,12 @@ impl MapDocument {
     ///   since, as its signature has been re-pointed again, maybe back
     ///   onto the same hole, or the hole removed (#569), and if another
     ///   connection has claimed that signature since (#572). Choosing
-    ///   "Unknown" and switching a founding signature follow the same rule;
+    ///   "Unknown", switching a founding signature and fixing a conflicting
+    ///   claim that a founding claimant loses follow the same rule;
     /// - a claim the edit cleared goes back only where the end is still
-    ///   empty and no other connection has claimed the signature since;
+    ///   empty and no other connection has claimed the signature since, and
+    ///   not onto a connection that stays removed by the edit, was hidden
+    ///   since, or was hidden then and has been shown again since;
     /// - a connection a re-point added is marked removed and gives up every
     ///   claim it holds; one it brought back from removed is instead put
     ///   back as it was, field by field, where nothing changed it since;
@@ -1682,8 +1670,20 @@ impl MapDocument {
                 .and_then(|c| c.wormhole_in(key.system_id))
                 .map(|w| w.sig_id)
         };
+        // One the edit removed gets its claim back only if undo brought it
+        // back. Any other does only while it is shown or hidden as it was:
+        // hidden since, it would go on claiming the signature out of sight,
+        // and shown again since, it is a new hole.
+        let gets_back = |id: &ConnectionId| {
+            let c = &present.connections[id];
+            let marked = |m: &Mark| m.target == Marked::Connection(*id);
+            if removed.marks.iter().any(marked) {
+                return c.removed_at.is_none();
+            }
+            after.is_none_or(|then| is_shown(then, &then.connections[id]) == is_shown(present, c))
+        };
         for (id, key) in &removed.cleared_claims {
-            if holds(id, key) == Some(None) && !claimed_since(after, before, key) {
+            if holds(id, key) == Some(None) && gets_back(id) && !claimed_since(after, before, key) {
                 let side = side_of(*id, key.system_id)?;
                 self.put(
                     &connections,
@@ -2144,8 +2144,9 @@ impl MapDocument {
     /// Restores `entry`'s imported connection, which the switch retired
     /// (spec #131 §9.3): clears its `removed_at` and `/source_off_at`, and
     /// adds again each end the switch removed (its mark equals the
-    /// connection's `/source_off_at`). `state` is the map before the
-    /// import.
+    /// connection's `/source_off_at`). It claims its hub signature again if
+    /// a member's "Unknown" made it give that up meanwhile (#597). `state`
+    /// is the map before the import.
     fn write_restore(&mut self, state: &MapState, entry: &Entry) -> Result<(), EditError> {
         let source = source_of(entry.id);
         let hub_key = entry.hub_key();
@@ -2166,6 +2167,12 @@ impl MapDocument {
         let connections = self.collection(CONNECTIONS)?;
         self.restore(&connections, id);
         self.put_opt(&connections, &format!("{id}/source_off_at"), None);
+        let side = side_of(id, hub_key.system_id)?;
+        self.put_if_changed(
+            &connections,
+            &format!("{id}/{side}_sig"),
+            hub_key.sig_id.as_str(),
+        );
         Ok(())
     }
 
@@ -2620,6 +2627,29 @@ impl MapDocument {
         Ok(with_merged_twin(&state, id))
     }
 
+    /// Clears `key` on the end of each of `ids` that has it claimed in
+    /// `state`, and notes each on `removed`, so undo can put it back.
+    fn give_up_claims(
+        &mut self,
+        removed: &mut Removed,
+        state: &MapState,
+        ids: impl IntoIterator<Item = ConnectionId>,
+        key: &SignatureKey,
+    ) -> Result<(), EditError> {
+        let connections = self.collection(CONNECTIONS)?;
+        for id in ids {
+            let holds = state.connections[&id]
+                .wormhole_in(key.system_id)
+                .is_some_and(|w| w.sig_id == Some(key.sig_id));
+            if holds {
+                let side = side_of(id, key.system_id)?;
+                self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
+                removed.cleared_claims.push((id, *key));
+            }
+        }
+        Ok(())
+    }
+
     /// Notes on `removed` that a claim it wrote replaced connection `id`'s
     /// EOL report `was` (ADR 0012), so undo can put it back.
     fn note_replaced_eol(
@@ -2880,9 +2910,9 @@ impl MapDocument {
     /// Puts connection `id`, which an edit brought back from removed and
     /// left as at `after`, back as it was (ADR 0011): each field in
     /// `fields` that still holds what the edit left there, judged by value,
-    /// not op. The founding side always gets back what it held, as it held
-    /// it beside the old hole: the founding signature, unless an earlier
-    /// undo had made it give that up. A claim on the far end written since
+    /// not op. The founding side always gets back what it held: nothing if
+    /// it had given the founding signature up, as a hole re-pointed off it
+    /// does, else that signature. A claim on the far end written since
     /// is cleared, and the old one goes back only where no other
     /// connection, shown or removed, holds it now; its merged twin isn't
     /// another.

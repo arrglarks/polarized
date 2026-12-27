@@ -13,8 +13,9 @@ use crate::wormhole::{HoleTypes, SystemClasses, seen_class, seen_expires_at};
 /// Whether a connection's wormhole in `key`'s system claims `key`'s sig ID.
 /// Collapsed and removed connections count: they keep claiming their
 /// signatures (ADR 0009, ADR 0011). A connection founded on it (ADR 0010)
-/// claims it the same way, until choosing "Unknown" clears its end (spec
-/// #100 §8.2).
+/// claims it the same way, until correcting that signature (a re-point,
+/// "Unknown", a switch, or losing a conflicting claim) clears its end
+/// (#597).
 ///
 /// A hidden connection's claim lapses for a signature added after the
 /// connection was hidden ([`holds_claim`]).

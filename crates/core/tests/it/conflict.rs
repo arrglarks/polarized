@@ -225,20 +225,104 @@ fn keeping_a_later_claim_removes_the_founding_loser_and_keeps_the_sig() {
     }
     assert_eq!(
         state.connections[&c.founded].wormhole_in(S).unwrap().sig_id,
-        Some(c.abc.sig_id),
-        "the removed founding loser keeps claiming the sig, as re-pointing it would (§8.1)"
+        None,
+        "the removed founding loser gives the sig up, as re-pointing it would"
     );
-    assert!(removed.cleared_claims.is_empty());
 
     c.a.undo_removal(&removed).unwrap();
 
     let state = c.a.state().unwrap();
     assert!(is_conflicting(&state, &c.abc));
     assert_eq!(state.connections[&c.founded].removed_at, None);
-    assert_eq!(
-        state.connections[&id(S, Y)].wormhole_in(S).unwrap().sig_id,
-        Some(c.abc.sig_id)
-    );
+    assert_eq!(claimants(&state, &c.abc), [c.founded, id(S, Y)]);
+}
+
+#[test]
+fn un_claiming_the_kept_claim_brings_the_unknown_system_back() {
+    let mut c = conflict();
+    c.a.resolve_conflict(&c.abc, Some(id(S, Y)), t(9_000))
+        .unwrap()
+        .unwrap();
+
+    c.a.unclaim_signature(id(S, Y), S).unwrap();
+
+    assert!(unknown_systems(&c.a.state().unwrap()).any(|sig| sig.key() == c.abc));
+}
+
+#[test]
+fn undoing_a_fix_another_member_made_too_leaves_the_removed_loser_without_the_sig() {
+    // Both fixes mark the founding loser, so undo can't bring it back:
+    // claiming the sig, removed, it would keep it from being unknown again.
+    let mut c = conflict();
+    let removed =
+        c.a.resolve_conflict(&c.abc, Some(id(S, Y)), t(9_000))
+            .unwrap()
+            .unwrap();
+    c.b.resolve_conflict(&c.abc, Some(id(S, Y)), t(9_100))
+        .unwrap()
+        .unwrap();
+    sync(&mut c.a, &mut c.b);
+
+    c.a.undo_removal(&removed).unwrap();
+    c.a.unclaim_signature(id(S, Y), S).unwrap();
+
+    let state = c.a.state().unwrap();
+    assert!(state.connections[&c.founded].removed_at.is_some());
+    assert!(unknown_systems(&state).any(|sig| sig.key() == c.abc));
+}
+
+#[test]
+fn undoing_a_fix_leaves_the_sig_where_it_was_named_since() {
+    let mut c = conflict();
+    let removed =
+        c.a.resolve_conflict(&c.abc, None, t(9_000))
+            .unwrap()
+            .unwrap();
+    let named = c.a.name_unknown_system(&c.abc, H, t(9_100)).unwrap();
+
+    c.a.undo_removal(&removed).unwrap();
+
+    let state = c.a.state().unwrap();
+    assert_eq!(claimants(&state, &c.abc), [named]);
+    assert!(state.connections[&c.founded].removed_at.is_some());
+    assert_eq!(state.systems[&U].removed_at, None, "the rest is undone");
+}
+
+#[test]
+fn undoing_a_fix_gives_nothing_back_to_a_loser_removed_since() {
+    // Neither claimant is founded on the sig, so the fix removes nothing.
+    // S – Y, removed since, would go on claiming it out of sight.
+    let (mut a, mut b, abc) = two_members();
+    a.add_system(T, t(3_000)).unwrap();
+    let other = a.add_connection(S, T, t(3_000)).unwrap();
+    a.claim_signature(other, &abc).unwrap();
+    b.claim_signature(id(S, Y), &abc).unwrap();
+    sync(&mut a, &mut b);
+    let removed = a.resolve_conflict(&abc, None, t(9_000)).unwrap().unwrap();
+    a.mark_connection_removed(id(S, Y), t(9_100)).unwrap();
+
+    a.undo_removal(&removed).unwrap();
+
+    assert_eq!(claimants(&a.state().unwrap(), &abc), [other]);
+    a.unclaim_signature(other, S).unwrap();
+    assert!(unknown_systems(&a.state().unwrap()).any(|sig| sig.key() == abc));
+}
+
+#[test]
+fn undoing_a_fix_another_member_made_too_gives_the_sig_back_to_no_loser() {
+    let mut c = conflict();
+    let removed =
+        c.a.resolve_conflict(&c.abc, None, t(9_000))
+            .unwrap()
+            .unwrap();
+    c.b.resolve_conflict(&c.abc, None, t(9_100))
+        .unwrap()
+        .unwrap();
+    sync(&mut c.a, &mut c.b);
+
+    c.a.undo_removal(&removed).unwrap();
+
+    assert!(unknown_systems(&c.a.state().unwrap()).any(|sig| sig.key() == c.abc));
 }
 
 #[test]

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
-    ImportSwitch, MapDocument, MapId, MapName, PeerSyncState, Retire, SigId, Skip, System,
-    SystemId, Timestamp, import_on,
+    ImportSwitch, MapDocument, MapId, MapName, PeerSyncState, Repoint, Retire, SigId, Skip, System,
+    SystemId, Timestamp, claimants, import_on, is_claimed,
 };
 
 const MAP: MapId = MapId([9; 16]);
@@ -379,4 +379,30 @@ fn concurrent_fetches_converge_on_one_time() {
     let noted = a.state().unwrap().eve_scout_fetched_at;
     assert!(noted.is_some());
     assert_eq!(noted, b.state().unwrap().eve_scout_fetched_at);
+}
+
+#[test]
+fn a_restored_import_claims_its_hub_signature_even_if_that_was_set_to_unknown_since() {
+    // Thera is on the map without the import, so a member can correct
+    // THE-001 while the import is off. "Unknown" makes the hidden import
+    // give it up; restored without it, the hole would show beside its own
+    // unknown system.
+    let (mut a, _, e) = two_members();
+    a.add_connection(HOME, THERA, t(10)).unwrap();
+    a.set_eve_scout_import(false, OFF).unwrap();
+    a.name_unknown_system(&e.hub_key(), J2, OFF).unwrap();
+    a.repoint_founding(&e.hub_key(), Repoint::Unknown, OFF)
+        .unwrap()
+        .unwrap();
+    assert!(!is_claimed(&a.state().unwrap(), &e.hub_key()));
+
+    a.set_eve_scout_import(true, t(4 * HOUR)).unwrap();
+    a.import_eve_scout(std::slice::from_ref(&e), t(4 * HOUR))
+        .unwrap();
+
+    assert_eq!(removed_at(&a, e.connection_id()), None);
+    assert_eq!(
+        claimants(&a.state().unwrap(), &e.hub_key()),
+        [e.connection_id()]
+    );
 }
