@@ -1484,9 +1484,10 @@ pub struct MapView {
     /// in a map with an owner key: there, only the owner and the managers
     /// (ADR 0018).
     pub may_edit_homes: bool,
-    /// The systems shown, ordered by ID: every home, every pinned system and
-    /// every system with a connection. A system that is none of these stays
-    /// in the map but isn't shown.
+    /// The systems shown, ordered by ID: every home, every pinned system,
+    /// every system with a connection, and every J-space system with an
+    /// online character in it, whether or not the map has it (#607). A system
+    /// that is none of these stays in the map but isn't shown.
     pub systems: Vec<SystemCard>,
     /// Every connection, ordered by ID, collapsed ones included.
     pub connections: Vec<ConnectionLine>,
@@ -1769,7 +1770,8 @@ pub struct SystemCard {
     /// Dimmed with the imports (spec #131 §12.2).
     pub import_only: bool,
     /// Whether `remove_system` takes it off the view: it isn't a home or
-    /// pinned, and no connection at it is shown (#582).
+    /// pinned, no connection at it is shown (#582), and no online character
+    /// keeps it there (#607).
     pub can_remove: bool,
     /// The system's signatures, ordered by sig ID.
     pub signatures: Vec<SignatureLine>,

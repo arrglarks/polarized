@@ -29,10 +29,9 @@ const SEARCH_LIMIT: usize = 20;
 /// The view of the map `map_id` in `state`, with `selected` as the selected
 /// system and `followed` as the followed character (each if its system is
 /// shown), `offers` as the signatures offered for removal in each system, and
-/// `present` as the systems with an online character in them (#400). With
-/// it come the view's dead ends, whether grouped or kept out of their
-/// group by a character in `present`. What isn't in `state`, such as
-/// `may_edit_homes`, is for the caller to set.
+/// `present` as the systems with an online character in them (#400, #607).
+/// With it comes what would have a card of its own without `present`. What
+/// isn't in `state`, such as `may_edit_homes`, is for the caller to set.
 pub(crate) fn build(
     map_id: MapId,
     state: &MapState,
@@ -40,31 +39,32 @@ pub(crate) fn build(
     followed: Option<FollowedCharacter>,
     offers: &BTreeMap<SystemId, RemovalOffer>,
     present: &BTreeSet<SystemId>,
-) -> (MapView, BTreeSet<SystemId>) {
+) -> (MapView, WithoutPresence) {
     let homes: Vec<SystemId> = state
         .homes
         .as_ref()
         .map(|h| h.as_slice().to_vec())
         .unwrap_or_default();
-    let systems = state
-        .systems
-        .values()
-        .filter(|s| on_view(state, s.id))
-        .map(|s| {
-            let mut card = card(s.id);
-            card.label = s.label.clone();
-            card.notes = s.notes.clone();
-            card.home = homes.contains(&s.id);
-            card.pinned = s.pinned;
-            card.can_remove = stands_alone(state, s.id);
+    let systems = drawn(state, present)
+        .into_iter()
+        .map(|id| {
+            let mut card = card(id);
+            if let Some(s) = state.systems.get(&id) {
+                card.label = s.label.clone();
+                card.notes = s.notes.clone();
+                // A removed system's pin keeps it nowhere.
+                card.pinned = s.pinned && s.removed_at.is_none();
+            }
+            card.home = homes.contains(&id);
+            card.can_remove = stands_alone(state, id) && !gives_card(present, id);
             card.signatures = state
                 .signatures
                 .values()
-                .filter(|sig| sig.system_id == s.id)
+                .filter(|sig| sig.system_id == id)
                 .map(|sig| {
                     let unknown =
                         sig.group == SignatureGroup::Wormhole && !is_claimed(state, &sig.key());
-                    let far_end = far_end(state, &homes, s.id, &sig.sig_id);
+                    let far_end = far_end(state, &homes, id, &sig.sig_id);
                     let can_lead_to = (unknown || far_end.is_some())
                         && check_lead_to(state, &sig.key(), None).is_ok();
                     let known = if unknown {
@@ -97,7 +97,7 @@ pub(crate) fn build(
                     }
                 })
                 .collect();
-            card.offered_for_removal = offers.get(&s.id).cloned();
+            card.offered_for_removal = offers.get(&id).cloned();
             card
         })
         .collect::<Vec<_>>();
@@ -111,7 +111,10 @@ pub(crate) fn build(
         .collect();
     let systems = mark_imports(systems, &shown);
     let all_dead_ends = dead_ends(&systems, &shown);
-    let dead_end_ids = all_dead_ends.keys().copied().collect();
+    let without_presence = WithoutPresence {
+        dead_ends: all_dead_ends.keys().copied().collect(),
+        drawn: drawn(state, &BTreeSet::new()),
+    };
     let dead_ends = group_dead_ends(&all_dead_ends, present);
     let connections = shown.iter().map(|c| connection_line(state, c)).collect();
     let selected = selected
@@ -143,7 +146,28 @@ pub(crate) fn build(
             changed_at: state.eve_scout_import.changed_at.map(UtcMillis::from),
         },
     };
-    (view, dead_end_ids)
+    (view, without_presence)
+}
+
+/// What a view would show if no character were online.
+#[derive(Debug)]
+pub(crate) struct WithoutPresence {
+    /// The view's dead ends, all of them in their groups (spec #131 §12.3).
+    dead_ends: BTreeSet<SystemId>,
+    /// The systems on it, dead ends too.
+    drawn: BTreeSet<SystemId>,
+}
+
+impl WithoutPresence {
+    /// The systems that have a card of their own only because an online
+    /// character is in them, with online characters in `present`: dead ends
+    /// (#400), and systems that nothing else keeps on the view (#607).
+    pub(crate) fn cards_from(&self, present: &BTreeSet<SystemId>) -> BTreeSet<SystemId> {
+        let only_from_presence = |id: &SystemId| {
+            self.dead_ends.contains(id) || (gives_card(present, *id) && !self.drawn.contains(id))
+        };
+        present.iter().copied().filter(only_from_presence).collect()
+    }
 }
 
 /// The preview of removing connection `start` by hand, keeping `keep` if
@@ -935,13 +959,34 @@ pub(crate) fn open_connection(
     })
 }
 
-/// The name of `id`, or the ID itself when static data doesn't know it.
-/// Whether `system` shows on the view of `state`: a home, or not removed
+/// The systems the view of `state` has cards for or groups, with online
+/// characters in `present`: those [`on_view`]. A signed home may not have
+/// reached the document yet: nothing but a character in it draws it then.
+pub(crate) fn drawn(state: &MapState, present: &BTreeSet<SystemId>) -> BTreeSet<SystemId> {
+    let kept = (state.systems.keys().copied()).filter(|id| kept_by_map(state, *id));
+    let occupied = (present.iter().copied()).filter(|id| gives_card(present, *id));
+    kept.chain(occupied).collect()
+}
+
+/// Whether `system` shows on the view of `state`, with online characters in
+/// `present`: the map keeps it there, or a character in it does.
+pub(crate) fn on_view(state: &MapState, present: &BTreeSet<SystemId>, system: SystemId) -> bool {
+    kept_by_map(state, system) || gives_card(present, system)
+}
+
+/// Whether an online character, being in one of the systems `present`,
+/// keeps `system` on the view whatever the map says of it (#607): in
+/// J-space, Thera included, even if it isn't on the map or is removed.
+pub(crate) fn gives_card(present: &BTreeSet<SystemId>, system: SystemId) -> bool {
+    present.contains(&system) && matches!(classify(system), Space::JSpace | Space::Thera)
+}
+
+/// Whether `state` alone keeps `system` on the view: a home, or not removed
 /// and pinned or connected. Removed systems and connections are hidden (ADR
 /// 0011). A connection counts towards keeping its ends on the view even
 /// when it is hidden, so an unmarked system left without visible
 /// connections is an island.
-pub(crate) fn on_view(state: &MapState, system: SystemId) -> bool {
+fn kept_by_map(state: &MapState, system: SystemId) -> bool {
     let home = state
         .homes
         .as_ref()
@@ -958,6 +1003,7 @@ pub(crate) fn on_view(state: &MapState, system: SystemId) -> bool {
         .is_some_and(|s| s.removed_at.is_none() && (s.pinned || connected()))
 }
 
+/// The name of `id`, or the ID itself when static data doesn't know it.
 pub(crate) fn system_name(id: SystemId) -> String {
     Sde::embedded()
         .system(id)
@@ -1180,6 +1226,61 @@ mod tests {
         assert!(shown(&v).contains(&HOME.0));
         assert!(card_of(&v, HOME).home);
         assert!(!links(&v).contains(&(A.0, HOME.0)), "as an island");
+    }
+
+    // Systems with an online character in them (#607).
+
+    /// In J-space and in K-space, and never on the map.
+    const OFF_MAP: SystemId = SystemId(31001827);
+    const K_OFF_MAP: SystemId = SystemId(30002187);
+
+    #[test]
+    fn a_character_gives_a_j_space_system_off_the_map_a_card() {
+        for system in [OFF_MAP, SystemId(31000005)] {
+            let v = view_with(&chain(), Some(system), None, &[system, HOME, K_OFF_MAP]);
+            assert!(shown(&v).contains(&system.0));
+            assert_eq!(v.systems.len(), 5, "none for the one in K-space");
+            assert_eq!(v.selected, Some(system.0));
+            let card = v.systems.iter().find(|s| s.id == system.0).unwrap();
+            assert!(!card.pinned && !card.home && !card.can_remove);
+        }
+    }
+
+    #[test]
+    fn a_character_keeps_the_card_of_a_removed_system_but_not_its_connections() {
+        let mut doc = chain();
+        for system in [B, C] {
+            doc.put_system(&System {
+                label: Some("Staging".into()),
+                pinned: true,
+                ..System::new(system, T)
+            })
+            .unwrap();
+            doc.mark_system_removed(system, T).unwrap();
+        }
+        doc.mark_connection_removed(id(A, B), T).unwrap();
+        doc.mark_connection_removed(id(B, C), T).unwrap();
+
+        // C is in K-space.
+        let v = view_with(&doc, None, None, &[B, C]);
+        assert_eq!(shown(&v), [A.0, B.0, HOME.0]);
+        assert_eq!(links(&v), [(A.0, HOME.0)]);
+        let card = v.systems.iter().find(|s| s.id == B.0).unwrap();
+        assert_eq!(card.label.as_deref(), Some("Staging"));
+        assert!(!card.pinned, "the pin doesn't keep it");
+        assert!(!card.can_remove, "it already is removed");
+    }
+
+    #[test]
+    fn a_system_left_alone_can_not_be_removed_while_a_character_keeps_its_card() {
+        let mut doc = chain();
+        doc.mark_connection_removed(id(A, B), T).unwrap();
+        doc.mark_connection_removed(id(B, C), T).unwrap();
+        for (present, can_remove) in [(vec![], true), (vec![B], false)] {
+            let v = view_with(&doc, None, None, &present);
+            let card = v.systems.iter().find(|s| s.id == B.0).unwrap();
+            assert_eq!(card.can_remove, can_remove);
+        }
     }
 
     #[test]
@@ -2218,17 +2319,15 @@ mod tests {
     }
 
     #[test]
-    fn the_dead_ends_come_with_the_view_grouped_or_not() {
+    fn dead_ends_and_systems_off_the_map_owe_their_cards_to_who_is_in_them() {
         let state = fanned().state().unwrap();
-        let present = BTreeSet::from([D, HOME]);
-        let (_, dead_ends) = build(
-            state.meta.id,
-            &state,
-            None,
-            None,
-            &BTreeMap::new(),
-            &present,
-        );
-        assert_eq!(dead_ends, BTreeSet::from([LS, NS, D, WH, LS2]));
+        // Whoever was there when the view was built makes no difference.
+        for built_with in [BTreeSet::new(), BTreeSet::from([D, OFF_MAP])] {
+            let offers = BTreeMap::new();
+            let (_, without) = build(state.meta.id, &state, None, None, &offers, &built_with);
+            let present = BTreeSet::from([D, HOME, OFF_MAP, K_OFF_MAP]);
+            assert_eq!(without.cards_from(&present), BTreeSet::from([D, OFF_MAP]));
+            assert_eq!(without.cards_from(&BTreeSet::new()), BTreeSet::new());
+        }
     }
 }

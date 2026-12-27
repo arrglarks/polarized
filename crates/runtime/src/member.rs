@@ -295,6 +295,9 @@ pub struct Member {
     /// actor.
     switches: Arc<Mutex<Switches>>,
     net: Arc<NetShared>,
+    /// The system this handle's edits add first, and when: see
+    /// [`Member::adding`].
+    adds: Option<(SystemId, Timestamp)>,
 }
 
 /// Which characters are switched on for one map (from its `map.json`).
@@ -1139,6 +1142,20 @@ impl Member {
             .map(Some)
     }
 
+    /// A handle for editing `system` when it may not be on the map: each
+    /// edit made through it first adds `system`, with `at` as its
+    /// `added_at`, or restores it if it is removed (ADR 0011), in the same
+    /// commit. One that changes nothing else adds nothing (see
+    /// [`MapDocument::adding`]).
+    ///
+    /// Only for edits in a system itself: its label, notes and signatures.
+    pub fn adding(&self, system: SystemId, at: Timestamp) -> Self {
+        Self {
+            adds: Some((system, at)),
+            ..self.clone()
+        }
+    }
+
     /// Pins `system`, first adding it to the map if it isn't there
     /// (or restoring it if removed).
     pub async fn pin_system(&self, system: SystemId, at: Timestamp) -> Result<(), MemberError> {
@@ -1720,8 +1737,12 @@ impl Member {
         f: impl FnOnce(&mut MapDocument) -> Result<T, EditError> + Send + 'static,
     ) -> Result<T, MemberError> {
         let (tx, rx) = oneshot::channel();
+        let adds = self.adds;
         let job = move |doc: &mut MapDocument| -> Reply {
-            let outcome = f(doc);
+            let outcome = match adds {
+                Some((system, at)) => doc.adding(system, at, f),
+                None => f(doc),
+            };
             Box::new(move |persisted: Result<(), MemberError>| {
                 let result = persisted.and(outcome.map_err(MemberError::Edit));
                 let _ = tx.send(result);
@@ -2080,6 +2101,7 @@ pub(crate) fn spawn(
         status: status.clone(),
         switches: Arc::new(Mutex::new(Switches::of(record))),
         net: net.clone(),
+        adds: None,
     };
     let mut actor = Actor {
         doc,

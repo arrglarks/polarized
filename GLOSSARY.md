@@ -37,7 +37,7 @@ The link between two systems through a wormhole pair. It joins the two systems r
 _Avoid_: Edge, link, jump
 
 **Jumps away**:
-How far a system is from a character on a map: the fewest open connections between the character's current system and that system, 0 for the system it is in. Stargates don't count. A system that open connections don't reach, or any system while the character is somewhere not on the map, has no distance.
+How far a system is from a character on a map: the fewest open connections between the character's current system and that system, 0 for the system it is in. Stargates don't count. A system that open connections don't reach, or any system while the character is in known space that isn't on the map, has no distance.
 _Avoid_: Range (that is the **warning range**), hops, distance in light years
 
 **Route**:
@@ -61,7 +61,7 @@ Taking a connection off the map together with everything beyond it that no home 
 _Avoid_: Cascade delete, prune, subtree (what it takes need not be a tree)
 
 **Removed**:
-The state of a system or connection that a cascade removal took off the map, or of a system a member removed by itself because it had no connections left and was neither a home nor pinned. It is hidden from view, comes back if it is added again, and is left out at the next re-base.
+The state of a system or connection that a cascade removal took off the map, or of a system a member removed by itself because it had no connections left and was neither a home nor pinned. It is hidden from view, comes back if it is added again, and is left out at the next re-base. A removed system in J-space still shows while an online character is in it (see **Presence**), without its removed connections.
 _Avoid_: Deleted, hidden, pruned (pruning is what the re-base does to it)
 
 **Wormhole**:
@@ -263,7 +263,7 @@ The exchange at the start of every connection where both peers prove they hold t
 _Avoid_: Login, authentication (when meaning this exchange specifically)
 
 **Presence**:
-Which character is where, in which ship, and whether online. It is short-lived and never part of the map. Presence from a member that hasn't been heard from recently is stale: still shown, marked with its age, until it is dropped.
+Which character is where, in which ship, and whether online. It is short-lived and never part of the map. An online character in J-space, Thera included, keeps its system on the view, even one that isn't on the map or is removed. That writes nothing: the first edit in the system, such as a pasted scan, adds or restores it. Presence from a member that hasn't been heard from recently is stale: still shown, marked with its age, until it is dropped.
 _Avoid_: Location (when meaning the shared, live state)
 
 **Kill**:
@@ -295,7 +295,7 @@ Every character that has been switched on in a map, with the member it belongs t
 _Avoid_: Member list, character list, offline list
 
 **Layout**:
-Where each system sits in the map view. It is worked out automatically from the map, comes out the same for every member with the same **tree direction**, and is never part of the map.
+Where each system sits in the map view. It is worked out automatically from the systems and connections shown, comes out the same for every member who sees the same ones with the same **tree direction**, and is never part of the map.
 _Avoid_: Positions (when meaning something members set or share)
 
 **Tree direction**:

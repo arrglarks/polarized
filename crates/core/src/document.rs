@@ -775,6 +775,27 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Runs `edit` on the map with `system` [added](MapDocument::add_system)
+    /// first, in the same commit. If `edit` writes nothing, `system` isn't
+    /// added either. `edit` must not commit part of what it writes, as
+    /// [`MapDocument::heads`] would.
+    pub fn adding<T>(
+        &mut self,
+        system: SystemId,
+        at: Timestamp,
+        edit: impl FnOnce(&mut Self) -> Result<T, EditError>,
+    ) -> Result<T, EditError> {
+        // Commits, so that nothing written earlier is taken back below.
+        self.heads();
+        self.add_system(system, at)?;
+        let added = self.doc.pending_ops();
+        let edited = edit(self);
+        if self.doc.pending_ops() == added {
+            self.doc.rollback();
+        }
+        edited
+    }
+
     /// Pins or unpins a system that's on the map.
     pub fn set_pinned(&mut self, system: SystemId, pinned: bool) -> Result<(), EditError> {
         let systems = self.require_system(system)?;

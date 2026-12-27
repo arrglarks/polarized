@@ -16,9 +16,12 @@ const ARR: u64 = 2112625428;
 const BEE: u64 = 2112625429;
 const J105443: u32 = 31000007;
 const J123555: u32 = 31000709;
+const THERA: u32 = 31000005;
 const JITA: u32 = 30000142;
 /// Jita IV - Moon 4 - Caldari Navy Assembly Plant.
 const JITA_STATION: u64 = 60003760;
+/// Thera XII - The Sanctuary Institute of Paleocybernetics.
+const THERA_STATION: u64 = 60015148;
 const CAPSULE: u32 = 670;
 
 const SCAN: &str = "ABC-123\tCosmic Signature\tWormhole\tUnstable Wormhole\t100.0%\t4.21 AU\n\
@@ -244,6 +247,33 @@ async fn a_waiting_scan_is_ignored_if_the_held_jump_was_a_respawn() {
     assert_eq!(told, [waiting(), ignored("Jita isn't on the map")]);
     assert_eq!(sig_ids(&shell, J123555).await, Some(vec![]));
     assert_eq!(sig_ids(&shell, JITA).await, None);
+    shell.shutdown().await;
+}
+
+/// P2 in Thera, the only J-space system to respawn in: Arr gives it a card
+/// without a jump (#607).
+#[tokio::test]
+async fn a_waiting_scan_goes_in_after_a_respawn_in_thera() {
+    let setup = Setup::new().await;
+    let time = &setup.time;
+    let (shell, home) = setup.arr_at_home().await;
+    time.log(ARR, "Thera");
+    time.run_to(&shell, 6).await;
+    ctrl_v(&shell, &home, J123555, SCAN).await;
+    assert!(matches!(notices(&shell)[..], [Notice::PasteWaiting { .. }]));
+
+    time.sso.update_character(ARR, |arr| {
+        arr.solar_system_id = THERA;
+        arr.station_id = Some(THERA_STATION);
+        arr.ship_type_id = CAPSULE;
+    });
+    time.run_to(&shell, 24).await;
+
+    notices_reach(&shell, 2).await;
+    let ids = sig_ids(&shell, THERA).await.unwrap();
+    assert_eq!(ids, ["ABC-123", "DEF-456"]);
+    assert_eq!(sig_ids(&shell, J123555).await, Some(vec![]));
+    assert_eq!(view(&shell).await.connections, vec![], "no jump");
     shell.shutdown().await;
 }
 

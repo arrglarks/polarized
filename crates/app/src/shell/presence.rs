@@ -161,6 +161,41 @@ impl<S: Sink> Shared<S> {
         characters
     }
 
+    /// The systems with an online character in them, ours and peers', on
+    /// `member`'s map, `map`.
+    pub(super) fn present(
+        &self,
+        model: &Model,
+        member: &Member,
+        map: Option<&MapState>,
+    ) -> BTreeSet<SystemId> {
+        present(&self.presence_characters(model, member, map))
+    }
+
+    /// Whether `system` shows on the view of `member`'s map, now `map`.
+    pub(super) fn on_view(
+        &self,
+        model: &Model,
+        member: &Member,
+        map: &MapState,
+        system: SystemId,
+    ) -> bool {
+        map_view::on_view(map, &self.present(model, member, Some(map)), system)
+    }
+
+    /// `member`, for an edit in `system` itself. If an online character
+    /// keeps that system on the view, the map may not have it: the edit then
+    /// adds it or restores it (#607).
+    pub(super) fn editing_in(&self, member: &Member, system: SystemId) -> Member {
+        let model = self.model();
+        let map = model.maps.get(&member.map_id());
+        if map_view::gives_card(&self.present(&model, member, map), system) {
+            member.adding(system, now())
+        } else {
+            member.clone()
+        }
+    }
+
     /// The followed character of `member`'s map, `map`, named, as its view
     /// shows it.
     pub(super) fn followed_character(
@@ -300,10 +335,11 @@ impl Model {
     }
 }
 
-/// Whether `system` has a card on `map`. A signed home may not have reached
-/// the document yet: no card then.
-pub(super) fn is_drawn(map: &MapState, system: SystemId) -> bool {
-    map.systems.contains_key(&system) && map_view::on_view(map, system)
+/// Whether `map` itself has a card for `system`, whoever is in it. A held
+/// jump depends on this: the character that made it must not be what puts
+/// its new system on the map.
+pub(super) fn is_on_map(map: &MapState, system: SystemId) -> bool {
+    map_view::drawn(map, &BTreeSet::new()).contains(&system)
 }
 
 /// Those of our characters, `list`, that are switched on for `member`'s map,
@@ -333,14 +369,15 @@ pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>, interval: Dur
             let mut model = shared.model();
             let presence = shared.presence_topic(&model);
             let changed = model.pushed_presence.as_ref() != Some(&presence);
-            // A dead end with an online character in it has a card of its
-            // own, so the view follows presence (#400). Checked even when
+            // A system can have a card because an online character is in it,
+            // so the view follows presence (#400, #607). Checked even when
             // the topic is as last pushed: the view may have been built
             // from presence since.
-            if let Some(folding) = &model.folding
-                && folding.is_outdated(model.active, &present(&presence.characters))
+            if !shared.wakes.view_is_coming()
+                && let Some(cards) = &model.presence_cards
+                && cards.is_outdated(model.active, &present(&presence.characters))
             {
-                shared.changed(&model, Change::Shown(folding.map));
+                shared.changed(&model, Change::Shown(cards.map));
             }
             if changed {
                 shared.sink.emit(&presence);

@@ -20,10 +20,14 @@ const BEE: u64 = 2112625429;
 const CORP: u32 = 109299958;
 const J123555: u32 = 31000709;
 const J105443: u32 = 31000007;
+/// The only J-space system a character can respawn in.
+const THERA: u32 = 31000005;
 const JITA: u32 = 30000142;
 const AMARR: u32 = 30002187;
 /// Jita IV - Moon 4 - Caldari Navy Assembly Plant.
 const JITA_STATION: u64 = 60003760;
+/// Thera XII - The Sanctuary Institute of Paleocybernetics.
+const THERA_STATION: u64 = 60015148;
 const CAPSULE: u32 = 670;
 
 /// What the active map shows.
@@ -485,4 +489,42 @@ async fn logging_a_character_out_and_in_again_forgets_its_held_jump() {
 
     assert_eq!(arr_is_in(&shell), Some(JITA));
     shell.shutdown().await;
+}
+
+/// M1 where the character itself would give the new system a card (#607).
+/// Another character there does, but doesn't settle the jump either.
+#[tokio::test]
+async fn a_held_jump_to_thera_shows_nothing_there_until_it_settles() {
+    let setup = Setup::new().await;
+    let time = &setup.time;
+    let (shell, home) = setup.arr_at_home().await;
+    let peer = setup.peer(&shell, &home).await;
+
+    time.log(ARR, "Thera");
+    time.run_to(&shell, 6).await;
+    let shown = view(&shell).await;
+    assert_eq!(drawn(&shown), (vec![J123555], vec![]));
+    assert_eq!(followed(&shown), (Some(J123555), Some(J123555)));
+
+    time.start_log(BEE);
+    time.log(BEE, "Thera");
+    time.log_in(&shell, BEE, "Bee", THERA).await;
+    time.run_to(&shell, 12).await;
+    let shown = view(&shell).await;
+    assert_eq!(drawn(&shown), (vec![THERA, J123555], vec![]), "Bee's");
+    assert_eq!(followed(&shown), (Some(J123555), Some(J123555)));
+    assert_eq!(arr_is_in(&shell), Some(J123555));
+
+    time.sso.update_character(ARR, |arr| {
+        arr.solar_system_id = THERA;
+        arr.station_id = Some(THERA_STATION);
+        arr.ship_type_id = CAPSULE;
+    });
+    time.run_to(&shell, 24).await;
+    arr_shows_in(&peer, THERA).await;
+    let shown = view(&shell).await;
+    assert_eq!(drawn(&shown), (vec![THERA, J123555], vec![]), "a respawn");
+    assert_eq!(followed(&shown), (Some(THERA), Some(THERA)));
+    shell.shutdown().await;
+    peer.shutdown().await;
 }

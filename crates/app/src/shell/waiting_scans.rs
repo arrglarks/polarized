@@ -25,7 +25,7 @@ pub(super) struct WaitingScan {
     system: SystemId,
     text: String,
     /// Once the jump isn't held any more: why the scan is ignored if the
-    /// system isn't on the map by now.
+    /// system isn't on the view by now.
     over: Option<String>,
 }
 
@@ -133,7 +133,8 @@ impl<S: Sink> Shared<S> {
         self.wakes.scan_waits();
     }
 
-    /// Lets every waiting scan go in whose system is on its map by now, in
+    /// Lets every waiting scan go in whose system is on its map by now, or,
+    /// once its jump is over, has a character's card there (#607), in
     /// the order they were pasted, and says why of those that never will.
     /// The caller holds [`pasting`](Shared::pasting).
     pub(super) async fn release_scans(&self) {
@@ -147,10 +148,14 @@ impl<S: Sink> Shared<S> {
             };
             let state = member.state().await;
             for scan in waiting.iter().filter(|scan| scan.map == map) {
-                let is_on_map =
-                    (state.as_ref()).is_ok_and(|state| presence::is_drawn(state, scan.system));
-                let ignored = scan.over.as_ref().filter(|_| !is_on_map);
-                let still_waits = !is_on_map && ignored.is_none();
+                // While the jump is held, only the map itself can have the
+                // system. Once it is over, a character in it counts too.
+                let may_go_in = state.as_ref().is_ok_and(|state| match scan.over {
+                    None => presence::is_on_map(state, scan.system),
+                    Some(_) => self.on_view(&self.model(), &member, state, scan.system),
+                });
+                let ignored = scan.over.as_ref().filter(|_| !may_go_in);
+                let still_waits = !may_go_in && ignored.is_none();
                 if still_waits || !self.model().stop_waiting(scan.number) {
                     continue;
                 }

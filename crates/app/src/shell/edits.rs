@@ -38,8 +38,9 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Takes `system` off the map's home list. The map's only home can't be
-    /// removed. It leaves the view unless it is pinned or connected; when it
-    /// leaves, the selection is cleared if it was selected.
+    /// removed. It leaves the view unless it is pinned or connected, or an
+    /// online character keeps it there; when it leaves, the selection is
+    /// cleared if it was selected.
     pub async fn remove_home(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
@@ -53,10 +54,10 @@ impl<S: Sink> Shell<S> {
             )
         })?;
         let state = member.state().await?;
-        if map_view::on_view(&state, system) {
+        let mut model = self.model();
+        if self.shared.on_view(&model, &member, &state, system) {
             return Ok(());
         }
-        let mut model = self.model();
         model.deselect(&member, &state, system);
         self.shared.changed(&model, Change::Shown(member.map_id()));
         Ok(())
@@ -70,20 +71,21 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Unpins `system`. It leaves the view unless it is a home or connected.
-    /// When it leaves, the selection is cleared if it was selected, and the
-    /// Unpin gets the undo toast (spec #316 §3.1): a [`Notice::Undoable`]
-    /// carries its token (see [`Shell::undo`]).
+    /// Unpins `system`. It leaves the view unless it is a home or connected,
+    /// or an online character keeps it there. When it leaves, the selection
+    /// is cleared if it was selected, and the Unpin gets the undo toast (spec
+    /// #316 §3.1): a [`Notice::Undoable`] carries its token (see
+    /// [`Shell::undo`]).
     pub async fn unpin_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
         let unpinned = member.unpin_system(system).await?;
         let state = member.state().await?;
-        if map_view::on_view(&state, system) {
-            return Ok(());
-        }
         let id = member.map_id();
         let mut model = self.model();
+        if self.shared.on_view(&model, &member, &state, system) {
+            return Ok(());
+        }
         model.deselect(&member, &state, system);
         let action = topic::UndoAction::Unpinned {
             system: map_view::system_name(system),
@@ -94,9 +96,9 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Removes `system` by itself. Refused unless it stands alone: a home, a
-    /// pin or a shown connection keeps it on the map. The selection is
-    /// cleared if it was selected, and the removal gets the undo toast
-    /// (#582).
+    /// pin or a shown connection keeps it on the map. An online character in
+    /// it only keeps its card. If that goes, the selection is cleared if it
+    /// was selected. The removal gets the undo toast (#582).
     pub async fn remove_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
@@ -111,15 +113,19 @@ impl<S: Sink> Shell<S> {
         })?;
         let id = member.map_id();
         let mut model = self.model();
-        model.deselect(&member, &before, system);
+        // Nothing but a character in it keeps a removed system on the view.
+        if !map_view::gives_card(&self.shared.present(&model, &member, Some(&before)), system) {
+            model.deselect(&member, &before, system);
+        }
         let action = UndoAction::RemovedSystem { system: name };
         model.keep_for_undo(self.sink(), id, action, undo::Undoable::Removal(removed));
         self.shared.changed(&model, Change::Shown(id));
         Ok(())
     }
 
-    /// Sets the label of `system`, which must be on the map, leaving its
-    /// notes. Text is trimmed, and blank text clears it.
+    /// Sets the label of `system`, which must be on the map or have an
+    /// online character's card, leaving its notes. Text is trimmed, and blank
+    /// text clears it.
     pub async fn set_label(
         &self,
         map_id: UiMapId,
@@ -127,14 +133,16 @@ impl<S: Sink> Shell<S> {
         label: Option<String>,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        member
-            .set_label(args::known_system(system)?, args::blank_to_none(label))
+        let system = args::known_system(system)?;
+        (self.shared.editing_in(&member, system))
+            .set_label(system, args::blank_to_none(label))
             .await?;
         Ok(())
     }
 
-    /// Sets the notes of `system`, which must be on the map, leaving its
-    /// label. Text is trimmed, and blank text clears them.
+    /// Sets the notes of `system`, which must be on the map or have an
+    /// online character's card, leaving its label. Text is trimmed, and blank
+    /// text clears them.
     pub async fn set_notes(
         &self,
         map_id: UiMapId,
@@ -142,8 +150,9 @@ impl<S: Sink> Shell<S> {
         notes: Option<String>,
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
-        member
-            .set_notes(args::known_system(system)?, args::blank_to_none(notes))
+        let system = args::known_system(system)?;
+        (self.shared.editing_in(&member, system))
+            .set_notes(system, args::blank_to_none(notes))
             .await?;
         Ok(())
     }
@@ -173,7 +182,7 @@ impl<S: Sink> Shell<S> {
         let system = args::known_system(system)?;
         let sig_id = SigId::parse(sig_id.trim())?;
         let name = args::blank_to_none(name);
-        let added = member
+        let added = (self.shared.editing_in(&member, system))
             .add_signature(system, sig_id, scan_group.into(), group.into(), name, now())
             .await?;
         if added {
@@ -402,7 +411,7 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
-        member
+        (self.shared.editing_in(&member, key.system_id))
             .set_signature_kind(key, scan_group.into(), group.into())
             .await?;
         Ok(())
@@ -419,7 +428,7 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
-        member
+        (self.shared.editing_in(&member, key.system_id))
             .set_signature_name(key, args::blank_to_none(name))
             .await?;
         Ok(())
@@ -440,7 +449,8 @@ impl<S: Sink> Shell<S> {
         let hole_type = args::blank_to_none(hole_type)
             .map(|t| args::known_hole_type(&t))
             .transpose()?;
-        member.set_signature_hole(key, hole_type).await?;
+        let editing = self.shared.editing_in(&member, key.system_id);
+        editing.set_signature_hole(key, hole_type).await?;
         Ok(())
     }
 
@@ -458,7 +468,8 @@ impl<S: Sink> Shell<S> {
         let class = args::blank_to_none(class)
             .map(|c| args::target_class(&c))
             .transpose()?;
-        member.set_signature_class(key, class).await?;
+        let editing = self.shared.editing_in(&member, key.system_id);
+        editing.set_signature_class(key, class).await?;
         Ok(())
     }
 
@@ -475,7 +486,10 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
-        member.set_signature_size(key, size.map(Into::into)).await?;
+        let editing = self.shared.editing_in(&member, key.system_id);
+        editing
+            .set_signature_size(key, size.map(Into::into))
+            .await?;
         Ok(())
     }
 
@@ -516,7 +530,8 @@ impl<S: Sink> Shell<S> {
                 .repoint_founding(&member, &state, key, founded, target, choice)
                 .await;
         }
-        match member.lead_to(key, target, choice, now()).await? {
+        let editing = self.shared.editing_in(&member, key.system_id);
+        match editing.lead_to(key, target, choice, now()).await? {
             LedTo::Claimed(_) | LedTo::Founded(_) => Ok(topic::LeadsTo::Done),
             LedTo::Choose(ids) => Ok(choose(&member.state().await?, key, ids)),
         }
@@ -601,7 +616,7 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
-        member
+        (self.shared.editing_in(&member, key.system_id))
             .report_signature_eol(key, stage.into(), now())
             .await?;
         Ok(())
@@ -617,7 +632,8 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
-        member.clear_signature_eol(key).await?;
+        let editing = self.shared.editing_in(&member, key.system_id);
+        editing.clear_signature_eol(key).await?;
         Ok(())
     }
 
@@ -632,7 +648,7 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
-        let written = member
+        let written = (self.shared.editing_in(&member, key.system_id))
             .report_signature_mass(key, mass.into(), now())
             .await?;
         let action = UndoAction::ReportedMass {
@@ -653,7 +669,8 @@ impl<S: Sink> Shell<S> {
     ) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let key = args::signature_key(system, &sig_id)?;
-        member.clear_signature_mass(key).await?;
+        let editing = self.shared.editing_in(&member, key.system_id);
+        editing.clear_signature_mass(key).await?;
         Ok(())
     }
 
