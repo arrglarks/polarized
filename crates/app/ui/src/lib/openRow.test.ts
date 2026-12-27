@@ -3,11 +3,15 @@ import { OpenRow, type RowFocus } from "./openRow.svelte";
 import type { WormholeRow } from "./systemWormholes";
 
 const JITA = 30000142;
+const AMARR = 30002187;
+const DODIXIE = 30002659;
 const [ABC, DEF, GHI] = ["ABC-123", "DEF-456", "GHI-789"];
 
 /** An unknown system's row, or with a connection the row of that. */
-function rowOf(sigId: string | null, connection?: string) {
-  const hole = connection ? { kind: "connection", line: { id: connection } } : { kind: "unknown" };
+function rowOf(sigId: string | null, connection?: string, far = AMARR) {
+  const hole = connection
+    ? { kind: "connection", line: { id: connection }, far: { system: far } }
+    : { kind: "unknown" };
   return { key: sigId ?? connection, sigId, hole } as WormholeRow;
 }
 /** A connection's row, with the signature claimed for it here, if any. */
@@ -288,6 +292,33 @@ describe("the open row follows its wormhole", () => {
     expect(seen.commits).toEqual([]);
     push(jumped("c1", DEF), ABC, GHI);
     expect(seen.commits).toEqual([ABC]);
+  });
+
+  test("a field its new state doesn't have commits first", async () => {
+    const conflict: WormholeRow = { ...rowOf(ABC), hole: { kind: "conflict", claimants: [] } };
+    const removed: WormholeRow = { ...rowOf(ABC), hole: { kind: "removed" } };
+    // Its hole type, and a connection's far side.
+    const losing: [WormholeRow, WormholeRow][] = [
+      [rowOf(ABC), conflict],
+      [jumped("c1", ABC), conflict],
+      [jumped("c1", ABC), removed],
+      [jumped("c1", ABC), rowOf(ABC)],
+      [jumped("c1", ABC), rowOf(ABC, "c2", DODIXIE)],
+    ];
+    for (const [from, to] of losing) {
+      const { row, seen, push } = setUp(from, DEF);
+      await row.press(ABC);
+      push(to, DEF);
+      expect(seen.commits).toEqual([ABC]);
+    }
+  });
+
+  test("a field it keeps stays as it is", async () => {
+    const { row, seen, push } = setUp(ABC, DEF);
+    await row.press(ABC);
+    push(jumped("c1", ABC), DEF);
+    push(jumped("c2", ABC), DEF);
+    expect(seen.commits).toEqual([]);
   });
 
   test("every row has a slot of its own, and another can open", async () => {

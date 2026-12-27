@@ -122,8 +122,8 @@ export class OpenRow {
    * Call before the page is updated for changed rows. The open row follows
    * its wormhole, and closes for good once that has left the section (W17):
    * focus in it then moves on. Either way a field being edited in it commits
-   * if its signature is no longer the row's, as the signature may still be
-   * there under another kind (rule 5).
+   * if what the field is about is no longer the row's: its signature, which
+   * may still be there under another kind, or a side of its wormhole (rule 5).
    */
   rowsChanged(): void {
     const rows = this.#host.rows();
@@ -147,7 +147,7 @@ export class OpenRow {
     if (open && this.#slot !== null) {
       const slot = this.#slot;
       const still = now(open);
-      if (still?.sigId !== open.sigId) void this.#host.commit(slot);
+      if (still?.sigId !== open.sigId || !keepsSides(open, still)) void this.#host.commit(slot);
       if (still) {
         this.#keepSlot(slot, still);
       } else {
@@ -218,4 +218,13 @@ export class OpenRow {
 /** Whether `row` is of the connection with this ID. */
 function isOf({ hole }: WormholeRow, connection: string | null | undefined): boolean {
   return hole.kind === "connection" && hole.line.id === connection;
+}
+
+/** Whether every side of its wormhole that `row` has fields for, `next` still
+ * has. */
+function keepsSides({ hole: was }: WormholeRow, { hole: is }: WormholeRow): boolean {
+  if (was.kind === "connection") {
+    return is.kind === "connection" && is.far.system === was.far.system;
+  }
+  return was.kind !== "unknown" || is.kind === "unknown" || is.kind === "connection";
 }
