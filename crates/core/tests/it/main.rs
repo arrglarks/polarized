@@ -8,6 +8,7 @@ mod eve_scout;
 mod eve_scout_readd;
 mod eve_scout_retirement;
 mod eve_scout_switch;
+mod hidden_claim;
 mod home_list;
 mod jump;
 mod jumps;

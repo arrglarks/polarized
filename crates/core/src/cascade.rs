@@ -598,7 +598,8 @@ pub struct AddedSystem {
 pub struct AddedConnection {
     pub connection: ConnectionId,
     /// What it was before the edit. Undo marks one that was removed with
-    /// the time it had, as claims lapse against it.
+    /// the time it had: a signature added after it is a new sighting that
+    /// the connection doesn't claim.
     pub was: AddedFrom,
     /// For one that was removed or shown, the fields the edit cleared or overwrote,
     /// as they were: undo writes back each that still holds what the edit
@@ -615,7 +616,7 @@ pub enum AddedFrom {
     /// Not on the map at all.
     Absent,
     /// On the map, removed at this time (ADR 0011). Undo marks it with the
-    /// same time, as claims lapse against it.
+    /// same time.
     Removed(Timestamp),
     /// On the map and shown: the edit only started it afresh (switching a
     /// founding signature to none, #397). Undo writes no mark.

@@ -138,7 +138,7 @@ fn only_visible_claimants_count_and_one_that_comes_back_brings_the_conflict_back
 }
 
 #[test]
-fn a_sig_whose_claimants_are_all_removed_stays_claimed_and_is_not_flagged() {
+fn a_sig_whose_claimants_are_all_removed_is_unknown_and_not_flagged() {
     let mut c = conflict();
     let removal = Removal {
         systems: [T, U, Y].into(),
@@ -150,7 +150,7 @@ fn a_sig_whose_claimants_are_all_removed_stays_claimed_and_is_not_flagged() {
     let state = c.a.state().unwrap();
     assert!(claimants(&state, &c.abc).is_empty());
     assert!(!is_conflicting(&state, &c.abc));
-    assert!(is_claimed(&state, &c.abc), "no unknown system comes back");
+    assert!(!is_claimed(&state, &c.abc), "its unknown system comes back");
 }
 
 #[test]
@@ -251,8 +251,8 @@ fn un_claiming_the_kept_claim_brings_the_unknown_system_back() {
 
 #[test]
 fn undoing_a_fix_another_member_made_too_leaves_the_removed_loser_without_the_sig() {
-    // Both fixes mark the founding loser, so undo can't bring it back:
-    // claiming the sig, removed, it would keep it from being unknown again.
+    // Both fixes mark the founding loser, so undo can't bring it back, nor
+    // write the sig on it.
     let mut c = conflict();
     let removed =
         c.a.resolve_conflict(&c.abc, Some(id(S, Y)), t(9_000))
@@ -267,7 +267,9 @@ fn undoing_a_fix_another_member_made_too_leaves_the_removed_loser_without_the_si
     c.a.unclaim_signature(id(S, Y), S).unwrap();
 
     let state = c.a.state().unwrap();
-    assert!(state.connections[&c.founded].removed_at.is_some());
+    let loser = &state.connections[&c.founded];
+    assert!(loser.removed_at.is_some());
+    assert_eq!(loser.wormhole_in(S).unwrap().sig_id, None);
     assert!(unknown_systems(&state).any(|sig| sig.key() == c.abc));
 }
 
@@ -291,7 +293,7 @@ fn undoing_a_fix_leaves_the_sig_where_it_was_named_since() {
 #[test]
 fn undoing_a_fix_gives_nothing_back_to_a_loser_removed_since() {
     // Neither claimant is founded on the sig, so the fix removes nothing.
-    // S – Y, removed since, would go on claiming it out of sight.
+    // S – Y, removed since, would claim it again once shown again.
     let (mut a, mut b, abc) = two_members();
     a.add_system(T, t(3_000)).unwrap();
     let other = a.add_connection(S, T, t(3_000)).unwrap();
@@ -303,7 +305,10 @@ fn undoing_a_fix_gives_nothing_back_to_a_loser_removed_since() {
 
     a.undo_removal(&removed).unwrap();
 
-    assert_eq!(claimants(&a.state().unwrap(), &abc), [other]);
+    let state = a.state().unwrap();
+    assert_eq!(claimants(&state, &abc), [other]);
+    let loser = &state.connections[&id(S, Y)];
+    assert_eq!(loser.wormhole_in(S).unwrap().sig_id, None);
     a.unclaim_signature(other, S).unwrap();
     assert!(unknown_systems(&a.state().unwrap()).any(|sig| sig.key() == abc));
 }

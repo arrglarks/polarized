@@ -162,7 +162,7 @@ describe("which wormholes have a row", () => {
     expect(rowsOf([gas])).toEqual([]);
   });
 
-  test("a wormhole signature that only a removed connection claims keeps its row", () => {
+  test("a wormhole signature that only a removed import claims keeps its row", () => {
     expect(rowsOf([sig("ABC-123")])).toMatchObject([
       { key: "ABC-123", onMap: { kind: "removed" }, holeType: null, far: null, lifeline: null },
     ]);
@@ -358,7 +358,7 @@ describe("what a wormhole's row still misses", () => {
     expect(missingFromUnknown({ expires_at: 9_000 }, 9_000)).toEqual([]);
   });
 
-  test("nothing from a conflicting claim, nor from one only a removed connection claims", () => {
+  test("nothing from a conflicting claim, nor from one only a removed import claims", () => {
     const claimants = [claimedFor(J1, "J211936"), claimedFor(J2, "J105934")];
     const rows = rowsOf([sig("ABC-123", { conflict: claimants }), sig("DEF-456")]);
     expect(rows.map((r) => [r.onMap.kind, missingFrom(r, NOW)])).toEqual([

@@ -338,9 +338,9 @@ pub struct Connection {
     /// When and by whom the connection was reported collapsed. Written once.
     pub collapsed: Option<Report>,
     /// When a cascade removal took the connection off the map, if it is
-    /// removed (ADR 0011). A removed connection is hidden, not deleted, and
-    /// still claims its signatures, unless correcting one made it give that
-    /// up (#597). Last writer wins; no author.
+    /// removed (ADR 0011). A removed connection is hidden, not deleted. It
+    /// keeps its fields but claims no signature until it is shown again
+    /// ([`holds_claim`](crate::holds_claim)). Last writer wins; no author.
     #[serde(default)]
     pub removed_at: Option<Timestamp>,
     /// Where an imported connection came from: `eve-scout/<id>` for an

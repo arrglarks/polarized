@@ -97,7 +97,7 @@ What a signature is at a glance: its scan group and group taken together, e.g. w
 _Avoid_: Type (that is a wormhole's hole type), group when the scan group counts too
 
 **Claimed signature**:
-A wormhole signature that a connection's wormhole has been matched to, by a jump that resolves its unknown system, by naming where it leads, or by hand for a connection already on the map. A signature is claimed by at most one connection; when members' edits claim it for more, that is a conflicting claim. An unclaimed wormhole signature stands for an unknown system instead.
+A wormhole signature that a connection's wormhole has been matched to, by a jump that resolves its unknown system, by naming where it leads, or by hand for a connection already on the map. A signature is claimed by at most one connection; when members' edits claim it for more, that is a conflicting claim. A removed connection claims nothing while it is off the map, except a signature its EVE-Scout import wrote and nobody has edited. An unclaimed wormhole signature stands for an unknown system instead.
 _Avoid_: Root signature, linked signature
 
 **Founding signature**:
@@ -109,7 +109,7 @@ Pointing a founding signature at a different system, onto a new hole or onto an 
 _Avoid_: Re-target, re-link
 
 **Conflicting claim**:
-A wormhole signature that members, without seeing each other's edits, have claimed for more than one connection still on the map. The map shows it to every member until one of them keeps one claim or none.
+A wormhole signature claimed for more than one connection still on the map: members claimed it without seeing each other's edits, or undo brought a removed connection back after its signature was claimed for another. The map shows it to every member until one of them keeps one claim or none.
 _Avoid_: Duplicate claim, double claim
 
 ## Wormhole state
