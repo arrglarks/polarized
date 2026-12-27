@@ -4,33 +4,32 @@
 // all of them together, and that they fit the narrowest panel.
 
 import { appTest } from "../lib/harness.js";
-import { paste, wormholeScan } from "../lib/scans.js";
 import {
-  addHome,
   assert,
   card,
   clickConnection,
   connectionId,
-  createMap,
   cutOff,
   fitView,
   focused,
   focusOn,
   invoke,
   leadToFromRow,
+  narrowPanel,
   openWormhole,
   pickKind,
   resetPanelWidth,
   restoringSettings,
-  searchAndPick,
   setTextSize,
+  startWithWormholes,
   waitForConnection,
   waitForFocus,
-  waitForGhosts,
+  waitForLabel,
   waitForLeadsTo,
   waitForLine,
   waitForMarks,
   waitForPanel,
+  waitForSelected,
   waitForText,
   waitUntil,
   wormholeButton,
@@ -40,17 +39,6 @@ const JITA = 30000142;
 /** A C2 whose static is a B274 to high-sec, which is L. */
 const J164417 = 31000355;
 const VIA = { system: JITA, sig: "ABC-123" };
-
-/** Creates a map with Jita as home, selected, and its wormhole ABC-123. */
-async function startWithHole(browser, name) {
-  await createMap(browser, name);
-  await addHome(browser, "Jita", JITA);
-  await (await card(browser, JITA)).click();
-  await waitForPanel(browser, "System Jita");
-  await paste(browser, wormholeScan("ABC-123"));
-  await waitForGhosts(browser, [`${JITA}/ABC-123`]);
-  await resetPanelWidth(browser);
-}
 
 /** What the opened row names its fields, in order. */
 const labels = (browser) =>
@@ -107,21 +95,6 @@ const press = async (browser, row, name) => {
   await browser.keys("Enter");
 };
 
-/** Waits until the map's label says this. */
-async function waitForLabel(browser, pattern) {
-  let last;
-  await waitUntil(
-    browser,
-    async () => {
-      last = await browser.execute(
-        () => document.querySelector(".connection-label")?.textContent.replace(/\s+/g, " ").trim() ?? "",
-      );
-      return pattern.test(last);
-    },
-    () => `the map's label never was ${pattern}; last: ${last}`,
-  );
-}
-
 /** Pushes the map's view with its connections as an EVE-Scout import has them,
  * and the feed as last fetched five minutes ago: the tests' app has no feed. */
 function pushImported(browser) {
@@ -138,7 +111,7 @@ function pushImported(browser) {
 }
 
 appTest("an unknown system is filled in completely from its row, ending as a connection", "wormhole-whole-job", async (app, browser) => {
-  await startWithHole(browser, "Whole job");
+  await startWithWormholes(browser, "Whole job", "ABC-123");
   const row = await openWormhole(browser, "ABC-123");
   await waitForLabels(browser, "Leads to", "Class", "This side", "Size", "EOL", "Mass left", "First seen", "Name", "Kind");
   assert.match(await beside(browser, "First seen"), /\d:\d\d/);
@@ -212,7 +185,7 @@ appTest("an unknown system is filled in completely from its row, ending as a con
 });
 
 appTest("a connection's first seen is edited in its row, and an import's source shows", "wormhole-first-seen", async (app, browser) => {
-  await startWithHole(browser, "First seen");
+  await startWithWormholes(browser, "First seen", "ABC-123");
   await openWormhole(browser, "ABC-123");
   await leadToFromRow(browser, "ABC-123", "J164417");
   await waitForLeadsTo(browser, "ABC-123", "J164417");
@@ -225,16 +198,17 @@ appTest("a connection's first seen is edited in its row, and an import's source 
     await waitUntil(browser, async () => (last = await field.getValue()) === value, () => `First seen never was ${value}; last: ${last}`);
   };
 
-  // Leaving it commits it. A date that isn't whole stays, with why.
-  await typeFirstSeen(browser, field, await ago(browser, 21 * 60));
+  // Leaving it commits it. A date that isn't whole stays, with why, until Esc
+  // puts the committed one back.
+  const committed = await ago(browser, 21 * 60);
+  await typeFirstSeen(browser, field, committed);
   await focusOn(browser, await wormholeButton(browser, "ABC-123"));
   await waitForLine(browser, "ABC-123", /J164417 L · (2h|3h)$/);
   await typeFirstSeen(browser, field, "");
   await browser.keys("Enter");
   await waitForText(browser, await browser.$("aside .opened .failure"), /Enter a date and a time\./);
   await browser.keys("Escape");
-  await shows(await browser.execute((el) => el.value, field));
-  assert.notEqual(await field.getValue(), "");
+  await shows(committed);
 
   // While it is edited, a peer's change is offered, and your character's jump
   // waits for it (rules 6 and 7).
@@ -248,7 +222,7 @@ appTest("a connection's first seen is edited in its row, and an import's source 
     const { map } = await invoke("get_active_map_view");
     await invoke("plugin:event|emit", { event: "active-map-view", payload: { map: { ...map, selected } } });
   }, J164417);
-  await browser.pause(300);
+  await waitForSelected(browser, J164417);
   await waitForPanel(browser, "System Jita");
   await (await note.$("button=Use theirs")).click();
   await waitForPanel(browser, "System J164417");
@@ -294,7 +268,7 @@ async function tabTo(browser, name, most = 40) {
 }
 
 appTest("a wormhole is reached and edited with the keyboard alone", "wormhole-keyboard", async (app, browser) => {
-  await startWithHole(browser, "Keyboard");
+  await startWithWormholes(browser, "Keyboard", "ABC-123");
   await openWormhole(browser, "ABC-123");
   await leadToFromRow(browser, "ABC-123", "J164417");
   await waitForLeadsTo(browser, "ABC-123", "J164417");
@@ -367,19 +341,6 @@ appTest("a wormhole is reached and edited with the keyboard alone", "wormhole-ke
   );
 });
 
-/** The panel as narrow as it goes. */
-async function narrowest(browser) {
-  await browser.execute(() => {
-    const edge = document.querySelector("[role=separator][aria-label='Resize panel']");
-    for (let i = 0; i < 40; i++) edge.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-  });
-  await waitUntil(
-    browser,
-    () => browser.execute(() => Math.round(document.querySelector("aside").getBoundingClientRect().width) === 240),
-    () => "the panel never was at its narrowest",
-  );
-}
-
 /** For each wormhole's closed line, by sig ID: how many lines it takes, and
  * what is wrong with it. Its name may be cut off, but not to nothing. */
 const closedLines = (browser) =>
@@ -434,9 +395,7 @@ const dateFits = (browser) =>
 
 appTest("with the panel at its narrowest, and with text at 200%, only names are cut off", "wormhole-narrowest", async (app, browser) => {
   await restoringSettings(app, async () => {
-    await startWithHole(browser, "Narrowest");
-    await paste(browser, wormholeScan("ABC-123", "GHI-789", "JKL-012", "MNO-345"));
-    await waitForGhosts(browser, ["ABC-123", "GHI-789", "JKL-012", "MNO-345"].map((sig) => `${JITA}/${sig}`));
+    await startWithWormholes(browser, "Narrowest", "ABC-123", "GHI-789", "JKL-012", "MNO-345");
     // All a closed line can say at once: a warning, size XL, minutes left,
     // mass and a dot, with a long name or the longest class.
     for (const [sig, name, id] of [["ABC-123", "Sentinel MZ", 31000001], ["GHI-789", "Niarja", 30003504]]) {
@@ -472,11 +431,15 @@ appTest("with the panel at its narrowest, and with text at 200%, only names are 
 
     const found = [];
     const look = async (step, lines) => {
-      await browser.pause(300);
-      for (const [sig, { lines: taken, wrong }] of Object.entries(await closedLines(browser))) {
-        found.push(...wrong.map((what) => `${step}, ${sig}: ${what}`));
-        if (sig === "MNO-345") assert.equal(taken, lines, `${step}: MNO-345 takes ${taken} lines`);
-      }
+      let last;
+      await waitUntil(
+        browser,
+        async () => {
+          last = await closedLines(browser);
+          return last["MNO-345"].lines === lines && Object.values(last).every(({ wrong }) => wrong.length === 0);
+        },
+        () => `${step}: MNO-345 never took ${lines} lines with nothing wrong in any; last: ${JSON.stringify(last)}`,
+      );
       // Each kind of row opened, with an import's fields too.
       for (const sig of ["ABC-123", "GHI-789", "JKL-012"]) {
         const line = await wormholeButton(browser, sig);
@@ -491,7 +454,7 @@ appTest("with the panel at its narrowest, and with text at 200%, only names are 
       }
     };
     await look("default", 1);
-    await narrowest(browser);
+    await narrowPanel(browser);
     await look("narrowest", 2);
     await setTextSize(browser, 200);
     await look("narrowest-200", 2);

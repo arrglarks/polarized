@@ -4,29 +4,28 @@
 // label and the row's own line follow.
 
 import { appTest } from "../lib/harness.js";
-import { paste, wormholeScan } from "../lib/scans.js";
 import {
-  addHome,
   assert,
-  card,
   connectionId,
-  createMap,
   cutOff,
   fitView,
   focused,
   invoke,
   leadToFromRow,
+  narrowPanel,
   openWormhole,
   resetPanelWidth,
   restoringSettings,
   searchAndPick,
   setTextSize,
+  startInJita,
+  startWithWormholes,
   waitForConnection,
   waitForFocus,
   waitForGhosts,
+  waitForLabel,
   waitForLeadsTo,
   waitForLine,
-  waitForPanel,
   waitForText,
   waitUntil,
 } from "../lib/ui.js";
@@ -34,17 +33,6 @@ import {
 const JITA = 30000142;
 /** A C14: only an S877, which is L, leads there from high-sec. */
 const SENTINEL_MZ = 31000001;
-
-/** Creates a map with Jita as home, selected, and its wormhole ABC-123. */
-async function startWithHole(browser, name) {
-  await createMap(browser, name);
-  await addHome(browser, "Jita", JITA);
-  await (await card(browser, JITA)).click();
-  await waitForPanel(browser, "System Jita");
-  await paste(browser, wormholeScan("ABC-123"));
-  await waitForGhosts(browser, [`${JITA}/ABC-123`]);
-  await resetPanelWidth(browser);
-}
 
 /** Leads ABC-123 to the C14, and returns the connection's ID. */
 async function connect(browser) {
@@ -112,21 +100,6 @@ function offersCollapsed(browser) {
   );
 }
 
-/** Waits until the one line's label on the map says this; `null` for none. */
-async function waitForLabel(browser, pattern) {
-  let last;
-  await waitUntil(
-    browser,
-    async () => {
-      last = await browser.execute(
-        () => document.querySelector(".connection-label")?.textContent.replace(/\s+/g, " ").trim() ?? null,
-      );
-      return pattern === null ? last === null : last !== null && pattern.test(last);
-    },
-    () => `the map's label never was ${pattern}; last: ${last}`,
-  );
-}
-
 /** What the opened row says beside the strip `name`. */
 function besideStrip(browser, name) {
   return browser.execute(
@@ -152,7 +125,7 @@ async function dismissToast(browser, pattern) {
 }
 
 appTest("a connection's EOL and mass are toggled on and off from its row", "wormhole-toggles", async (app, browser) => {
-  await startWithHole(browser, "Toggles");
+  await startWithWormholes(browser, "Toggles", "ABC-123");
   await connect(browser);
   await waitForLabel(browser, /^L$/);
   await waitForStrip(browser, "EOL", ["EOL 4h", "EOL 1h"]);
@@ -204,10 +177,7 @@ appTest("a connection's EOL and mass are toggled on and off from its row", "worm
 });
 
 appTest("a connection with no signature here is toggled from its row too", "wormhole-toggles-no-signature", async (app, browser) => {
-  await createMap(browser, "No signature");
-  await addHome(browser, "Jita", JITA);
-  await (await card(browser, JITA)).click();
-  await waitForPanel(browser, "System Jita");
+  await startInJita(browser, "No signature");
   await searchAndPick(browser, "Connect to a system", "Sentinel MZ", await browser.$("aside"));
   await waitForConnection(browser, JITA, SENTINEL_MZ);
   await openWormhole(browser, "no sig");
@@ -226,7 +196,7 @@ appTest("a connection with no signature here is toggled from its row too", "worm
 });
 
 appTest("a connection's size is set from its row, and Collapsed marks it", "wormhole-size", async (app, browser) => {
-  await startWithHole(browser, "Sizes");
+  await startWithWormholes(browser, "Sizes", "ABC-123");
   const connection = await connect(browser);
 
   // An inferred size is marked, not pressed: pressing it sets it by hand.
@@ -269,7 +239,7 @@ appTest("a connection's size is set from its row, and Collapsed marks it", "worm
 });
 
 appTest("an unknown system's class, EOL and mass are set from its row", "wormhole-toggles-unknown", async (app, browser) => {
-  await startWithHole(browser, "Unknown toggles");
+  await startWithWormholes(browser, "Unknown toggles", "ABC-123");
   await fitView(browser);
   await openWormhole(browser, "ABC-123");
   assert.equal(await offersCollapsed(browser), false, "an unknown system can't be collapsed");
@@ -337,24 +307,14 @@ appTest("an unknown system's class, EOL and mass are set from its row", "wormhol
 
 appTest("at the panel's narrowest, with text at 200%, the toggles fit", "wormhole-toggles-narrow", async (app, browser) => {
   await restoringSettings(app, async () => {
-    await startWithHole(browser, "Narrow");
+    await startWithWormholes(browser, "Narrow", "ABC-123");
     const connection = await connect(browser);
     await invoke(browser, "set_hole_type", { connection, systemId: JITA, holeType: "S877" });
     await press(browser, "EOL 1h");
     await press(browser, "Mass critical");
     await waitForLine(browser, "ABC-123", /<10%$/);
-    await browser.execute(() => {
-      const edge = document.querySelector("[role=separator][aria-label='Resize panel']");
-      for (let i = 0; i < 40; i++) edge.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    });
+    await narrowPanel(browser);
     await setTextSize(browser, 200);
-    let width;
-    await waitUntil(
-      browser,
-      async () =>
-        (width = await browser.execute(() => Math.round(document.querySelector("aside").getBoundingClientRect().width))) === 240,
-      () => `the panel never was at its narrowest; last: ${width}`,
-    );
     assert.deepEqual(await cutOff(browser), []);
     const past = await browser.execute(() =>
       [...document.querySelectorAll("aside .opened .toggles")]

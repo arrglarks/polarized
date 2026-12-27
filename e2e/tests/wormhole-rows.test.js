@@ -6,15 +6,13 @@
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, paste, wormholeScan } from "../lib/scans.js";
 import {
-  addHome,
   assert,
-  card,
   connectionId,
-  createMap,
   focused,
   focusOn,
   invoke,
   leadToFromRow,
+  narrowPanel,
   openLeadsTo,
   openWormhole,
   pickKind,
@@ -25,6 +23,7 @@ import {
   setTextSize,
   signatureLine,
   signatureRow,
+  startInJita,
   waitForConnection,
   waitForFocus,
   waitForGhosts,
@@ -42,15 +41,6 @@ const JITA = 30000142;
 const AMARR = 30002187;
 const J214534 = 31000100;
 const SIGNATURES = "aside section[aria-label=Signatures]";
-
-/** Creates a map with Jita as home, selected, and pastes `scan` there. */
-async function startWith(browser, name, scan) {
-  await createMap(browser, name);
-  await addHome(browser, "Jita", JITA);
-  await (await card(browser, JITA)).click();
-  await waitForPanel(browser, "System Jita");
-  await paste(browser, scan);
-}
 
 /** Waits until the section lists exactly these: headings and sig IDs. */
 async function waitForSections(browser, want) {
@@ -112,7 +102,7 @@ const nameField = async (browser, sig) =>
   (await signatureRow(browser, sig)).$(`.//label[normalize-space(.)="Name of ${sig}"]/input`);
 
 appTest("a wormhole's row opens onto its fields, one at a time", "wormhole-rows", async (app, browser) => {
-  await startWith(browser, "Rows", FULL_SCAN + wormholeScan("GHI-789"));
+  await startInJita(browser, "Rows", FULL_SCAN + wormholeScan("GHI-789"));
   await waitForSections(browser, ["Unknown (1)", "DEF-456", "Wormholes (2)", "ABC-123", "GHI-789"]);
   await waitForText(browser, await browser.$(`${SIGNATURES} h3`), /^Signatures \(3\)$/);
   assert.deepEqual(await openRows(browser), [], "a row is open when the panel opens");
@@ -152,7 +142,7 @@ appTest("a wormhole's row opens onto its fields, one at a time", "wormhole-rows"
 });
 
 appTest("a wormhole's row stays open with a name that didn't commit", "wormhole-row-refused", async (app, browser) => {
-  await startWith(browser, "Refused", wormholeScan("ABC-123"));
+  await startInJita(browser, "Refused", wormholeScan("ABC-123"));
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   // XYZ-999 is in the view but not in Rust, as when a peer has just removed
   // it: Rust refuses its name.
@@ -179,10 +169,18 @@ appTest("a wormhole's row stays open with a name that didn't commit", "wormhole-
   await waitForOpen(browser, "XYZ-999");
   assert.equal(await (await nameField(browser, "XYZ-999")).getValue(), "Mine");
   await app.shot("refused");
-  // Nor does it close by its own button. Esc puts the old name back, and then
-  // closes it.
+  // Nor does it close by its own button, once Rust has refused the name again
+  // and the error shows anew. Esc puts the old name back, and then closes it.
+  await browser.execute(() => (document.querySelector("aside .opened .failure").seen = true));
   await (await wormholeButton(browser, "XYZ-999")).click();
-  await browser.pause(300);
+  await browser.waitUntil(
+    () =>
+      browser.execute(() => {
+        const failure = document.querySelector("aside .opened .failure");
+        return failure !== null && !failure.seen;
+      }),
+    { timeoutMsg: "the press never tried the name again" },
+  );
   assert.deepEqual(await openRows(browser), ["XYZ-999"]);
   await focusOn(browser, await nameField(browser, "XYZ-999"));
   await browser.keys("Escape");
@@ -193,7 +191,7 @@ appTest("a wormhole's row stays open with a name that didn't commit", "wormhole-
 });
 
 appTest("a wormhole's row stays open as where it leads changes", "wormhole-row-leads", async (app, browser) => {
-  await startWith(browser, "Leads", wormholeScan("ABC-123", "GHI-789"));
+  await startInJita(browser, "Leads", wormholeScan("ABC-123", "GHI-789"));
   await waitForSections(browser, ["Wormholes (2)", "ABC-123", "GHI-789"]);
   await waitForLine(browser, "ABC-123", /^ABC-123 — \?$/);
 
@@ -265,10 +263,7 @@ appTest("a wormhole's row stays open as where it leads changes", "wormhole-row-l
 });
 
 appTest("a connection with no signature is listed, and claims one in its row", "wormhole-row-claims", async (app, browser) => {
-  await createMap(browser, "Claims");
-  await addHome(browser, "Jita", JITA);
-  await (await card(browser, JITA)).click();
-  await waitForPanel(browser, "System Jita");
+  await startInJita(browser, "Claims");
   await searchAndPick(browser, "Connect to a system", "J214534", await browser.$("aside"));
   await waitForConnection(browser, JITA, J214534);
   await waitForSections(browser, ["Wormholes (1)", "no sig"]);
@@ -364,7 +359,7 @@ appTest("a connection with no signature is listed, and claims one in its row", "
 });
 
 appTest("a wormhole's row follows a switch of its founding signature", "wormhole-row-switch", async (app, browser) => {
-  await startWith(browser, "Switch", wormholeScan("ABC-123", "GHI-789"));
+  await startInJita(browser, "Switch", wormholeScan("ABC-123", "GHI-789"));
   await waitForSections(browser, ["Wormholes (2)", "ABC-123", "GHI-789"]);
   await leadToFromRow(browser, "ABC-123", "J214534");
   await waitForLeadsTo(browser, "ABC-123", "J214534");
@@ -402,7 +397,7 @@ appTest("a wormhole's row follows a switch of its founding signature", "wormhole
 });
 
 appTest("two founding signatures picked at once leave the row on the last", "wormhole-row-switch-twice", async (app, browser) => {
-  await startWith(browser, "Switch twice", wormholeScan("ABC-123", "GHI-789", "JKL-012"));
+  await startInJita(browser, "Switch twice", wormholeScan("ABC-123", "GHI-789", "JKL-012"));
   await waitForSections(browser, ["Wormholes (3)", "ABC-123", "GHI-789", "JKL-012"]);
   await leadToFromRow(browser, "ABC-123", "J214534");
   await waitForLeadsTo(browser, "ABC-123", "J214534");
@@ -430,7 +425,7 @@ appTest("two founding signatures picked at once leave the row on the last", "wor
 });
 
 appTest("a wormhole's row goes with its wormhole, and only then", "wormhole-row-leaves", async (app, browser) => {
-  await startWith(browser, "Leaves", wormholeScan("ABC-123", "GHI-789", "JKL-012"));
+  await startInJita(browser, "Leaves", wormholeScan("ABC-123", "GHI-789", "JKL-012"));
   await waitForSections(browser, ["Wormholes (3)", "ABC-123", "GHI-789", "JKL-012"]);
   await leadToFromRow(browser, "ABC-123", "J214534");
   await waitForLeadsTo(browser, "ABC-123", "J214534");
@@ -477,7 +472,7 @@ appTest("a wormhole's row goes with its wormhole, and only then", "wormhole-row-
 });
 
 appTest("a claimed signature's removal asks in its row", "wormhole-row-removal", async (app, browser) => {
-  await startWith(browser, "Removal", wormholeScan("ABC-123", "GHI-789"));
+  await startInJita(browser, "Removal", wormholeScan("ABC-123", "GHI-789"));
   await leadToFromRow(browser, "ABC-123", "J214534");
   await waitForLeadsTo(browser, "ABC-123", "J214534");
   const row = await openWormhole(browser, "ABC-123");
@@ -505,7 +500,7 @@ appTest("a claimed signature's removal asks in its row", "wormhole-row-removal",
 });
 
 appTest("a wormhole's line says its state, and an open row lets the panel go", "wormhole-row-state", async (app, browser) => {
-  await startWith(browser, "States", wormholeScan("ABC-123", "GHI-789"));
+  await startInJita(browser, "States", wormholeScan("ABC-123", "GHI-789"));
   await searchAndPick(browser, "Pin a system", "Amarr");
   await waitForSections(browser, ["Wormholes (2)", "ABC-123", "GHI-789"]);
   await resetPanelWidth(browser);
@@ -549,7 +544,7 @@ appTest("a wormhole's line says its state, and an open row lets the panel go", "
 
 appTest("in a narrow panel a wormhole takes two lines, and only its system is cut off", "wormhole-row-narrow", async (app, browser) => {
   await restoringSettings(app, async () => {
-    await startWith(browser, "Narrow", wormholeScan("ABC-123", "GHI-789"));
+    await startInJita(browser, "Narrow", wormholeScan("ABC-123", "GHI-789"));
     await leadToFromRow(browser, "ABC-123", "J214534");
     await waitForLeadsTo(browser, "ABC-123", "J214534");
     const connection = connectionId(JITA, J214534, { system: JITA, sig: "ABC-123" });
@@ -559,10 +554,7 @@ appTest("in a narrow panel a wormhole takes two lines, and only its system is cu
     // Its ⚠ takes room too.
     await pickKind(browser, "ABC-123", "Gas");
     await waitForMarks(browser, "ABC-123", { warned: "Its kind is Gas, but it leads to J214534." });
-    await browser.execute(() => {
-      const edge = document.querySelector("[role=separator][aria-label='Resize panel']");
-      for (let i = 0; i < 40; i++) edge.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    });
+    await narrowPanel(browser);
     await setTextSize(browser, 200);
     const measure = () =>
       browser.execute((line) => {
@@ -581,7 +573,6 @@ appTest("in a narrow panel a wormhole takes two lines, and only its system is cu
         };
       }, wormholeLine);
     const wormholeLine = await wormholeButton(browser, "ABC-123");
-    await browser.waitUntil(async () => (await measure()).panel === 240, { timeoutMsg: "the panel never was at its narrowest" });
     assert.deepEqual(await measure(), { panel: 240, twoLines: true, besideType: true, dotAfterType: true, inside: true, cut: [] });
     await browser.execute((line) => line.scrollIntoView(), wormholeLine);
     await browser.pause(500); // The screenshot shows what is painted.

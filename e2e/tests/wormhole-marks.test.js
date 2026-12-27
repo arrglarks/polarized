@@ -4,27 +4,22 @@
 // what a member sees, and how the marks go away.
 
 import { appTest } from "../lib/harness.js";
-import { paste, wormholeScan } from "../lib/scans.js";
 import {
-  addHome,
   assert,
-  card,
   connectionId,
-  createMap,
   invoke,
   leadToFromRow,
   openWormhole,
   pickKind,
-  resetPanelWidth,
   signatureLine,
   signatureRow,
+  startWithWormholes,
   waitForConnection,
   waitForFocus,
-  waitForGhosts,
+  waitForLabel,
   waitForLeadsTo,
   waitForLine,
   waitForMarks,
-  waitForPanel,
   waitForText,
   waitUntil,
 } from "../lib/ui.js";
@@ -33,17 +28,6 @@ const JITA = 30000142;
 /** A C1. */
 const J214534 = 31000100;
 
-/** Creates a map with Jita as home, selected, and wormholes `sigs` there. */
-async function startWith(browser, name, ...sigs) {
-  await createMap(browser, name);
-  await addHome(browser, "Jita", JITA);
-  await (await card(browser, JITA)).click();
-  await waitForPanel(browser, "System Jita");
-  await paste(browser, wormholeScan(...sigs));
-  await waitForGhosts(browser, sigs.map((sig) => `${JITA}/${sig}`));
-  await resetPanelWidth(browser);
-}
-
 /** Leads ABC-123 to J214534, and returns the connection's ID. */
 async function connect(browser) {
   await leadToFromRow(browser, "ABC-123", "J214534");
@@ -51,21 +35,8 @@ async function connect(browser) {
   return connectionId(JITA, J214534, { system: JITA, sig: "ABC-123" });
 }
 
-/** Waits until the one connection's label on the map says this. */
-async function waitForLabel(browser, want) {
-  let last;
-  await waitUntil(
-    browser,
-    async () =>
-      (last = await browser.execute(
-        () => document.querySelector(".connection-label")?.textContent.replace(/\s+/g, " ").trim() ?? null,
-      )) === want,
-    () => `the map's label never was ${want}; last: ${last}`,
-  );
-}
-
 appTest("a wormhole's row marks what is still to fill in", "wormhole-missing", async (app, browser) => {
-  await startWith(browser, "Missing", "ABC-123", "GHI-789");
+  await startWithWormholes(browser, "Missing", "ABC-123", "GHI-789");
   await waitForMarks(browser, "ABC-123", { missing: "Missing: type, system, size" });
   const connection = await connect(browser);
   await waitForMarks(browser, "ABC-123", { missing: "Missing: type" });
@@ -102,7 +73,7 @@ appTest("a wormhole's row marks what is still to fill in", "wormhole-missing", a
 });
 
 appTest("a claimed signature that isn't a wormhole is warned about in its row", "wormhole-kind-warning", async (app, browser) => {
-  await startWith(browser, "Kinds", "ABC-123");
+  await startWithWormholes(browser, "Kinds", "ABC-123");
   await connect(browser);
   await waitForLabel(browser, "M");
   await waitForMarks(browser, "ABC-123", { missing: "Missing: type" });
@@ -156,7 +127,7 @@ appTest("a claimed signature that isn't a wormhole is warned about in its row", 
 });
 
 appTest("a wormhole whose facts can't all be true says which in its row", "wormhole-warning", async (app, browser) => {
-  await startWith(browser, "Warnings", "ABC-123", "GHI-789");
+  await startWithWormholes(browser, "Warnings", "ABC-123", "GHI-789");
   // An H296 leads to a C5, and J214534 is a C1.
   const connection = await connect(browser);
   await invoke(browser, "set_hole_type", { connection, systemId: JITA, holeType: "H296" });
