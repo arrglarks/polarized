@@ -112,11 +112,8 @@ impl GateServices for Logged {
         })
     }
 
-    fn has_gate_login(
-        &self,
-        character_id: u64,
-    ) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
-        self.0.has_gate_login(character_id)
+    fn can_prove(&self, character_id: u64) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+        self.0.can_prove(character_id)
     }
 
     fn token_checker(&self) -> Box<dyn GateTokenCheck> {

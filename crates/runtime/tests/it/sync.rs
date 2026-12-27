@@ -512,7 +512,7 @@ impl GateServices for InCorp {
         Box::pin(async { None })
     }
 
-    fn has_gate_login(&self, _: u64) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+    fn can_prove(&self, _: u64) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
         Box::pin(async { Ok(true) })
     }
 

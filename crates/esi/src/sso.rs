@@ -8,7 +8,7 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::callback;
-use crate::jwt::{self, Jwks, JwtError, VerifiedToken};
+use crate::jwt::{self, Jwks, JwtError, PUBLIC_DATA, VerifiedToken};
 use crate::pkce::{self, Pkce};
 use crate::token::{AccessToken, RefreshToken};
 use crate::{KeychainError, SCOPES};
@@ -89,6 +89,10 @@ pub struct Session {
     pub access_token: AccessToken,
     /// Unix seconds.
     pub expires_at: i64,
+    /// Whether the access token carries [`PUBLIC_DATA`]. A tracking login's
+    /// carries every scope of the login, so then the login can be narrowed
+    /// ([`Sso::narrow`]).
+    pub has_public_data: bool,
     pub refresh_token: RefreshToken,
 }
 
@@ -116,19 +120,11 @@ pub enum LoginError {
     /// The refresh token couldn't be stored, so the character wasn't logged
     /// in.
     Keychain(KeychainError),
-    /// A gate login was asked for a character that isn't logged in.
-    UnknownCharacter,
     /// The redirect URL pasted back was from another login: its `state`
     /// wasn't the one this login sent.
     PastedStateMismatch,
     /// What was pasted back isn't a redirect URL from EVE SSO.
     NotARedirect,
-    /// A gate login for `expected` came back as another character, `got`:
-    /// the user picked the wrong one in the browser.
-    WrongCharacter {
-        expected: u64,
-        got: u64,
-    },
 }
 
 impl fmt::Display for LoginError {
@@ -150,7 +146,6 @@ impl fmt::Display for LoginError {
             Self::Denied(why) => write!(f, "EVE SSO refused the login: {why}"),
             Self::Token(why) => write!(f, "EVE SSO didn't issue tokens: {why}"),
             Self::Jwt(e) => e.fmt(f),
-            Self::UnknownCharacter => f.write_str("that character isn't logged in"),
             Self::PastedStateMismatch => f.write_str(
                 "the pasted URL is from another login (its state doesn't match this one's); \
                  log in again and paste the URL this login's tab was sent to",
@@ -158,9 +153,6 @@ impl fmt::Display for LoginError {
             Self::NotARedirect => f.write_str(
                 "that isn't the URL EVE SSO sent the browser to; paste the whole address \
                  from the tab that failed to load, starting with http://localhost",
-            ),
-            Self::WrongCharacter { .. } => f.write_str(
-                "the gate login was for another character; log in as the same character again",
             ),
             Self::Keychain(e) => {
                 let next = match e {
@@ -193,6 +185,13 @@ pub enum RefreshError {
         reason: String,
         retry_after: Duration,
     },
+    /// EVE SSO answered, but with an access token that can't be used, so it
+    /// is dropped. The refresh token from the same answer replaces the old
+    /// one, which may no longer work.
+    Unusable {
+        reason: JwtError,
+        refresh_token: RefreshToken,
+    },
 }
 
 impl fmt::Display for RefreshError {
@@ -200,6 +199,7 @@ impl fmt::Display for RefreshError {
         match self {
             Self::Revoked => f.write_str("the login has expired or was revoked"),
             Self::Failed { reason, .. } => write!(f, "EVE SSO refresh failed: {reason}"),
+            Self::Unusable { reason, .. } => reason.fmt(f),
         }
     }
 }
@@ -207,7 +207,7 @@ impl fmt::Display for RefreshError {
 impl std::error::Error for RefreshError {}
 
 /// How long to wait after a failed refresh that gave no `Retry-After`.
-const DEFAULT_RETRY: Duration = Duration::from_secs(60);
+pub(crate) const DEFAULT_RETRY: Duration = Duration::from_secs(60);
 
 /// An EVE SSO client.
 #[derive(Debug)]
@@ -248,17 +248,12 @@ impl Sso {
     /// redirect to the loopback callback, exchanges the code (with the PKCE
     /// verifier) for tokens and verifies the access token.
     pub async fn login(&self, browser: &dyn Browser) -> Result<Session, LoginError> {
-        self.login_as(browser, Login::Tracking).await
+        self.login_as(browser, Token::Tracking, None).await
     }
 
     /// Logs a character's gate login in: as [`login`](Self::login), but with
     /// `scope` left out, so its access tokens grant nothing and carry no
-    /// `scp` (ADR 0014).
-    pub async fn login_gate(&self, browser: &dyn Browser) -> Result<Session, LoginError> {
-        self.login_as(browser, Login::Gate).await
-    }
-
-    /// [`login_gate`](Self::login_gate) on a box with no browser of its
+    /// `scp` (ADR 0014). It is for a box with no browser of its
     /// own (the always-on member, ADR 0001). `browser` shows the URL to the
     /// user, who opens it elsewhere. The login completes with whichever
     /// comes first: the redirect reaching the loopback listener (through
@@ -271,23 +266,19 @@ impl Sso {
         browser: &dyn Browser,
         pasted: &mut tokio::sync::mpsc::Receiver<String>,
     ) -> Result<Session, LoginError> {
-        self.login_with(browser, Login::Gate, Some(pasted)).await
+        self.login_as(browser, Token::Gate, Some(pasted)).await
     }
 
-    async fn login_as(&self, browser: &dyn Browser, login: Login) -> Result<Session, LoginError> {
-        self.login_with(browser, login, None).await
-    }
-
-    async fn login_with(
+    async fn login_as(
         &self,
         browser: &dyn Browser,
-        login: Login,
+        wanted: Token,
         pasted: Option<&mut tokio::sync::mpsc::Receiver<String>>,
     ) -> Result<Session, LoginError> {
         let listener = callback::Listener::bind(self.config.callback_port).await?;
         let pkce = Pkce::generate();
         let state = pkce::random_token();
-        let url = self.authorize_url(&listener.redirect_uri(), &pkce, &state, login);
+        let url = self.authorize_url(&listener.redirect_uri(), &pkce, &state, wanted);
         browser.open(&url).map_err(LoginError::Browser)?;
         let code = listener
             .wait_for_code(&state, self.config.login_timeout, pasted)
@@ -309,16 +300,29 @@ impl Sso {
                 TokenRequestError::Failed(why, _) => LoginError::Token(why),
             })?;
         let verified = self
-            .verify(&tokens.access_token, login)
+            .verify(&tokens.access_token, wanted)
             .await
             .map_err(LoginError::Jwt)?;
         Ok(session(verified, tokens))
     }
 
     /// Swaps `refresh_token` for new tokens. The response may carry a new
-    /// refresh token, which replaces the old one.
+    /// refresh token, which replaces the old one. The access token has every
+    /// scope of the login.
     pub async fn refresh(&self, refresh_token: &RefreshToken) -> Result<Session, RefreshError> {
-        self.refresh_as(refresh_token, Login::Tracking).await
+        self.refresh_as(refresh_token, Token::Tracking).await
+    }
+
+    /// Swaps a tracking login's `refresh_token` for an access token narrowed
+    /// to [`PUBLIC_DATA`], for showing to peers (ADR 0014). One that carries
+    /// anything else is [`RefreshError::Unusable`] and is never handed out.
+    /// The login keeps its scopes. As with [`refresh`](Self::refresh), a new
+    /// refresh token replaces the old one, for both uses.
+    ///
+    /// Only for a login that [has `publicData`](Session::has_public_data):
+    /// what EVE SSO answers for another isn't known.
+    pub async fn narrow(&self, refresh_token: &RefreshToken) -> Result<Session, RefreshError> {
+        self.refresh_as(refresh_token, Token::Narrowed).await
     }
 
     /// Swaps a gate login's `refresh_token` for new tokens, as
@@ -328,51 +332,51 @@ impl Sso {
         &self,
         refresh_token: &RefreshToken,
     ) -> Result<Session, RefreshError> {
-        self.refresh_as(refresh_token, Login::Gate).await
+        self.refresh_as(refresh_token, Token::Gate).await
     }
 
     async fn refresh_as(
         &self,
         refresh_token: &RefreshToken,
-        login: Login,
+        wanted: Token,
     ) -> Result<Session, RefreshError> {
-        let tokens = self
-            .token_request(&[
-                ("grant_type", "refresh_token"),
-                ("refresh_token", refresh_token.secret()),
-                ("client_id", &self.config.client_id),
-            ])
-            .await
-            .map_err(|e| match e {
-                TokenRequestError::Rejected { status, error }
-                    if status == 401
-                        || matches!(error.as_deref(), Some("invalid_grant" | "invalid_token")) =>
-                {
-                    RefreshError::Revoked
-                }
-                TokenRequestError::Rejected { status, error } => RefreshError::Failed {
-                    reason: format!(
-                        "HTTP {status}{}",
-                        error.map(|e| format!(" ({e})")).unwrap_or_default()
-                    ),
-                    retry_after: DEFAULT_RETRY,
-                },
-                TokenRequestError::Failed(reason, retry_after) => RefreshError::Failed {
-                    reason,
-                    retry_after: retry_after.unwrap_or(DEFAULT_RETRY),
-                },
-            })?;
-        let verified = self
-            .verify(&tokens.access_token, login)
-            .await
-            .map_err(|e| RefreshError::Failed {
-                reason: e.to_string(),
+        let mut form = vec![
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token.secret()),
+            ("client_id", &self.config.client_id),
+        ];
+        if wanted == Token::Narrowed {
+            form.push(("scope", PUBLIC_DATA));
+        }
+        let tokens = self.token_request(&form).await.map_err(|e| match e {
+            TokenRequestError::Rejected { status, error }
+                if status == 401
+                    || matches!(error.as_deref(), Some("invalid_grant" | "invalid_token")) =>
+            {
+                RefreshError::Revoked
+            }
+            TokenRequestError::Rejected { status, error } => RefreshError::Failed {
+                reason: format!(
+                    "HTTP {status}{}",
+                    error.map(|e| format!(" ({e})")).unwrap_or_default()
+                ),
                 retry_after: DEFAULT_RETRY,
-            })?;
-        Ok(session(verified, tokens))
+            },
+            TokenRequestError::Failed(reason, retry_after) => RefreshError::Failed {
+                reason,
+                retry_after: retry_after.unwrap_or(DEFAULT_RETRY),
+            },
+        })?;
+        match self.verify(&tokens.access_token, wanted).await {
+            Ok(verified) => Ok(session(verified, tokens)),
+            Err(reason) => Err(RefreshError::Unusable {
+                reason,
+                refresh_token: RefreshToken::new(tokens.refresh_token),
+            }),
+        }
     }
 
-    fn authorize_url(&self, redirect_uri: &str, pkce: &Pkce, state: &str, login: Login) -> Url {
+    fn authorize_url(&self, redirect_uri: &str, pkce: &Pkce, state: &str, wanted: Token) -> Url {
         let mut url = self.config.authorize_url.clone();
         {
             let mut query = url.query_pairs_mut();
@@ -380,7 +384,7 @@ impl Sso {
                 .append_pair("response_type", "code")
                 .append_pair("redirect_uri", redirect_uri)
                 .append_pair("client_id", &self.config.client_id);
-            if login == Login::Tracking {
+            if wanted == Token::Tracking {
                 query.append_pair("scope", &SCOPES.join(" "));
             }
             query
@@ -428,13 +432,15 @@ impl Sso {
 
     /// Verifies an access token, fetching the JWKS when it isn't cached or
     /// doesn't have the token's key (CCP may have rotated it).
-    async fn verify(&self, token: &str, login: Login) -> Result<VerifiedToken, JwtError> {
+    async fn verify(&self, token: &str, wanted: Token) -> Result<VerifiedToken, JwtError> {
         let client_id = &self.config.client_id;
         self.jwks
             .check(|jwks| {
                 let verified = jwt::verify(token, jwks, client_id)?;
-                if login == Login::Gate {
-                    jwt::verify_gate(token, jwks, client_id)?;
+                match wanted {
+                    Token::Tracking => {}
+                    Token::Gate => drop(jwt::verify_gate(token, jwks, client_id)?),
+                    Token::Narrowed => jwt::verify_narrowed(token, jwks, client_id)?,
                 }
                 Ok(verified)
             })
@@ -446,13 +452,15 @@ impl Sso {
     }
 }
 
-/// Which of a character's two logins.
+/// What an access token is wanted for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Login {
-    /// With [`SCOPES`].
+enum Token {
+    /// Tracking: from a login that asked for [`SCOPES`], with all it has.
     Tracking,
-    /// With no scopes.
+    /// Showing to peers, from a gate login: no scopes.
     Gate,
+    /// Showing to peers, from a tracking login: only [`PUBLIC_DATA`].
+    Narrowed,
 }
 
 /// The HTTP client for EVE SSO.
@@ -523,6 +531,7 @@ impl JwksCache {
 fn session(verified: VerifiedToken, tokens: TokenResponse) -> Session {
     Session {
         character_id: verified.character_id,
+        has_public_data: verified.scopes.iter().any(|s| s == PUBLIC_DATA),
         name: verified.name,
         access_token: AccessToken::new(tokens.access_token),
         expires_at: verified.expires_at,

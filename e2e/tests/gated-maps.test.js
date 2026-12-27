@@ -1,9 +1,9 @@
 // #201, #203 and #211: gated maps (ADR 0014). Creating one with the policy
-// picker, joining from a gated invite, switching characters on through
-// their gate login, two members syncing through the gate, an outsider
-// refused, a character dropped at the re-check once it leaves the allowed
-// corp, a revoked gate login flagged and logged in again, and what shows
-// while ESI's public routes are down.
+// picker, joining from a gated invite, switching characters on, two members
+// syncing through the gate, an outsider refused, a character dropped at the
+// re-check once it leaves the allowed corp, a login that is too old or was
+// revoked flagged and made again, and what shows while ESI's public routes
+// are down.
 //
 // What ESI says about who is where is set on every app's fake at once
 // (`setUpEve`, `setAffiliation`), so the members agree.
@@ -30,7 +30,7 @@ import {
   peerItem,
   rowQuestion,
   setUpEve,
-  switchOnWithGateLogin,
+  switchOnGated,
   waitForCheckMark,
   waitForChips,
 } from "../lib/gated.js";
@@ -157,7 +157,7 @@ appTest(
 );
 
 sharedTest(
-  "a gated invite is joined, a character switched on through its gate login, and the map synced through the gate",
+  "a gated invite is joined, a character switched on, and the map synced through the gate",
   "gated-sync",
   async (a, b) => {
     const [ba, bb] = [a.browser, b.browser];
@@ -203,17 +203,17 @@ sharedTest(
     await waitForCheckMark(bb, scout, MAP, "✗");
     const scoutSwitch = await mapSwitch(scout, MAP);
     const failure = await scout.$("[role=alert]");
-    await clickSwitch(bb, panel, SCOUT, MAP, failure);
+    await clickSwitch(bb, panel, SCOUT, MAP, () => failure.isDisplayed());
     await failure.waitForDisplayed({ timeoutMsg: "no red line for a character that fails" });
     assert.equal(await failure.getText(), `${SCOUT.name} isn't in an allowed corp or alliance of ${MAP}.`);
     assert.equal(await scoutSwitch.isSelected(), false, "SCOUT stays off");
     await b.shot("not-allowed");
 
-    // BEE passes, and is switched on through its gate login.
+    // BEE passes, and is switched on with no other login.
     await waitForCheckMark(bb, await characterRow(panel, BEE.name), MAP, "✓");
-    const bee = await switchOnWithGateLogin(b, BEE, MAP);
-    assert.match(await (await bee.$(".status")).getText(), /^Logged in · gate login ✓$/);
-    await b.shot("gate-login");
+    const bee = await switchOnGated(b, BEE, MAP);
+    assert.match(await (await bee.$(".status")).getText(), /^Logged in$/);
+    await b.shot("switched-on");
     await closeCharacters(bb);
 
     // The map arrives through the gate.
@@ -279,7 +279,7 @@ sharedTest(
     const invite = await gatedMapWithArr(a, MAP);
     await joinWith(b, invite, MAP);
     await logIn(b, BEE);
-    await switchOnWithGateLogin(b, BEE, MAP);
+    await switchOnGated(b, BEE, MAP);
     await closeCharacters(bb);
     await waitForSyncedCard(bb, JITA);
 
@@ -320,50 +320,70 @@ sharedTest(
 );
 
 sharedTest(
-  "a revoked gate login is flagged in the Characters menu, and logging in again syncs once more",
+  "a revoked login is flagged once in the Characters menu, and logging in again syncs once more",
   "gated-revoked",
   async (a, b) => {
     const [ba, bb] = [a.browser, b.browser];
     await setUpEve(a);
     const invite = await gatedMapWithArr(a, MAP);
     await joinWith(b, invite, MAP);
-    await logIn(b, BEE);
-    // B's gate tokens are renewed within seconds, so a revocation shows soon.
+    // B's tokens are renewed within seconds, so a revocation shows soon.
     await b.eve.setAccessTokenLifetime(40);
-    await switchOnWithGateLogin(b, BEE, MAP);
+    await logIn(b, BEE);
+    await switchOnGated(b, BEE, MAP);
     await closeCharacters(bb);
     await waitForSyncedCard(bb, JITA);
 
-    await b.eve.revokeGate(BEE.id);
+    await b.eve.revoke(BEE.id);
 
     // The next renewal finds it revoked: the badge, and the row says so.
     const badge = await bb.$("//button[starts-with(normalize-space(.), 'Characters')]/span[contains(@class, 'badge')]");
     await badge.waitForDisplayed({ timeout: 60000, timeoutMsg: "the menu never got its ! badge" });
-    await waitInRow(
-      bb,
-      BEE,
-      "[role=alert]",
-      "Gate login expired: log in again",
-      "BEE's row never said its gate login expired",
-    );
     const panel = await openCharacters(bb);
     let row = await characterRow(panel, BEE.name);
-    assert.doesNotMatch(await (await row.$(".status")).getText(), /gate login ✓/);
+    await waitForText(bb, await row.$(".status"), /^Login expired: log in again$/);
+    assert.equal(await (await row.$("[role=alert]")).isExisting(), false, "one problem, not two");
     assert.equal(await (await mapSwitch(row, MAP)).isSelected(), true, "BEE stays switched on");
-    await b.shot("gate-login-expired");
+    await b.shot("login-expired");
 
-    // Logging in again, right from the row, clears the flag.
-    await b.eve.willLogIn(BEE.id, BEE.name);
-    await (await row.$("button=Log in for gating")).click();
-    row = await characterRow(panel, BEE.name);
-    await waitForText(bb, await row.$(".status"), /gate login ✓/);
+    // Logging in again clears the flag.
+    row = await logIn(b, BEE);
     await badge.waitForExist({ reverse: true, timeoutMsg: "the badge stayed" });
-    assert.equal(await (await row.$("[role=alert]")).isExisting(), false, "the red line is gone");
     await closeCharacters(bb);
 
     // The two sync again.
     await addHome(ba, "Amarr", AMARR);
     await waitForSyncedCard(bb, AMARR);
+  },
+);
+
+appTest(
+  "a character whose login is from before publicData logs in once more to be switched on",
+  "gated-older-login",
+  async (app) => {
+    const browser = app.browser;
+    await setUpEve(app);
+    await createGatedMap(browser, MAP, [DWELLERS.name]);
+    await waitForSwitcher(browser, [MAP], MAP);
+    await app.eve.putCharacter(ARR.id, JITA);
+    await app.eve.willLogInAsBefore(ARR.id, ARR.name);
+    const panel = await openCharacters(browser);
+    await (await panel.$("button=Log in a character")).click();
+    const row = await characterRow(panel, ARR.name);
+    await waitForText(browser, await row.$(".status"), /^Logged in$/);
+
+    const question = await rowQuestion(row, "Log in again");
+    await clickSwitch(browser, panel, ARR, MAP, () => question.isDisplayed());
+    assert.match(await question.getText(), new RegExp(`Log in ${ARR.name} once more\\?`));
+    await app.shot("asked");
+
+    await app.eve.willLogIn(ARR.id, ARR.name);
+    await (await question.$("button=Log in again")).click();
+    await question.waitForExist({ reverse: true });
+    await browser.waitUntil(async () => (await mapSwitch(row, MAP)).isSelected(), {
+      timeoutMsg: `${ARR.name} was never switched on`,
+    });
+    await app.shot("switched-on");
   },
 );
 
@@ -467,12 +487,11 @@ appTest(
 
     // ARR was checked as it logged in, so it passes on that check while ESI
     // is down (ADR 0014's grace).
-    await switchOnWithGateLogin(app, ARR, MAP);
+    await switchOnGated(app, ARR, MAP);
 
-    // Once ESI is back, BEE is checked, passes, and gets as far as its gate
-    // login.
+    // Once ESI is back, BEE is checked and passes.
     await app.eve.setPublicDown(false);
-    await switchOnWithGateLogin(app, BEE, MAP);
+    await switchOnGated(app, BEE, MAP);
 
     // Switching BEE off asks nothing: ARR is still on.
     const panel2 = await openCharacters(browser);

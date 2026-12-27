@@ -52,13 +52,13 @@ fn policy() -> AccessPolicy {
 struct World {
     /// Every character's corporation and alliance, as ESI has it.
     affiliations: BTreeMap<u64, (u32, Option<u32>)>,
-    /// Characters whose gate login hands out a token with location scopes.
+    /// Characters whose login hands out a gate token with location scopes.
     scoped: BTreeSet<u64>,
-    /// Characters whose gate login hands out no tokens, though it is there.
+    /// Characters whose login hands out no gate tokens, though it is there.
     no_tokens: BTreeSet<u64>,
-    /// Characters with no gate login.
+    /// Characters with no login that gives gate tokens.
     no_gate_login: BTreeSet<u64>,
-    /// The keychain with the gate logins can't be read.
+    /// The keychain with the logins can't be read.
     keychain_locked: bool,
     /// Characters ESI leaves out of its answers, neither found nor invalid.
     left_out: BTreeSet<u64>,
@@ -137,13 +137,13 @@ impl FakeEsi {
         self.set_affiliation(DEE, CORP, None);
     }
 
-    /// `character`'s gate login stops handing out tokens, as while EVE SSO
+    /// `character`'s login stops handing out gate tokens, as while EVE SSO
     /// can't be reached.
     fn stop_tokens(&self, character: u64) {
         self.world().no_tokens.insert(character);
     }
 
-    /// `character`'s gate login hands out tokens again.
+    /// `character`'s login hands out gate tokens again.
     fn resume_tokens(&self, character: u64) {
         self.world().no_tokens.remove(&character);
     }
@@ -266,10 +266,7 @@ impl GateServices for FakeEsi {
         })
     }
 
-    fn has_gate_login(
-        &self,
-        character_id: u64,
-    ) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
+    fn can_prove(&self, character_id: u64) -> BoxFuture<'_, Result<bool, GateLoginsUnreadable>> {
         let world = self.world();
         let has = if world.keychain_locked {
             Err(GateLoginsUnreadable("the keychain is locked".into()))
@@ -1043,7 +1040,7 @@ async fn a_member_none_of_whose_characters_gets_a_gate_token_says_so_and_syncs_o
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
-    // As when BEE's gate login is revoked or EVE SSO can't be reached.
+    // As when BEE's login is revoked or EVE SSO can't be reached.
     b.esi.stop_tokens(BEE);
     let map_b = join(&b, &map_a, &[BEE]).await;
     let addr_a = address(&map_a).await;

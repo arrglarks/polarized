@@ -162,7 +162,7 @@
 //!
 //! The runtime decides which of this member's own characters may be on:
 //! [`Member::set_switch`] switches one on only if it is on the ACL, passes
-//! the access policy and has a gate login, or says why not
+//! the access policy and has a login to prove it with, or says why not
 //! ([`SwitchError`]). It switches off a character that a re-check finds
 //! outside the policy or a new ACL leaves out, and reports it
 //! ([`Status::CharacterSwitchedOff`]); one that only can't be checked stays
@@ -697,7 +697,8 @@ impl Installation {
     /// gate character this way (ADR 0001), and tests use it too.
     ///
     /// In a gated map each is checked first, as switching it on would: it
-    /// must pass the invite's access policy and have a gate login, or
+    /// must pass the invite's access policy and have a login that gives gate
+    /// tokens, or
     /// nothing is written and [`JoinError::Refused`] says why
     /// ([`check_to_join`]). The map's ACL can't be checked yet: it arrives
     /// with the first sync, and a character it doesn't list is switched off

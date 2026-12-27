@@ -1,11 +1,9 @@
 import { describe, expect, test } from "vitest";
 import type { CharacterEntry, EsiReason, MapEntry, PresenceShown } from "./bindings";
 import {
-  GATE_LOGIN_WAITING,
   checkMark,
   checkingText,
-  gateLoginExpiredText,
-  gateLoginText,
+  gatingLoginText,
   gatedWithoutCharacterText,
   loginText,
   menuNeedsAttention,
@@ -113,14 +111,14 @@ describe("switchQuestion", () => {
     ).toBe("Switch Arr on in A, B and C?");
   });
 
-  test("asks for the gate login a passing character needs, with a plain Log in for gating", () => {
-    expect(switchQuestion({ kind: "NeedsGateLogin", character: "Arr", map: "Night Ops" })).toEqual({
-      kind: "gateLogin",
-      message: "Log in Arr for gating on Night Ops?",
+  test("asks to log a passing character in once more if its login can't prove it", () => {
+    expect(switchQuestion({ kind: "NeedsLogin", character: "Arr", map: "Night Ops" })).toEqual({
+      kind: "login",
+      message: "Log in Arr once more?",
       detail:
-        "Arr passes. Members of Night Ops check it themselves, so it needs a gate login: " +
-        "a second EVE login that proves who it is and grants no access.",
-      verb: "Log in for gating",
+        "Arr passes. Members of Night Ops check it themselves, but its EVE login is too old " +
+        "or has expired, so it can't prove who it is. Logging in again fixes that.",
+      verb: "Log in again",
       danger: false,
     });
   });
@@ -215,12 +213,8 @@ describe("gated switches", () => {
     });
   });
 
-  test("says where the gate login is waiting", () => {
-    expect(GATE_LOGIN_WAITING).toBe("Finish the gate login in your browser…");
-  });
-
   test("has no red line for a question", () => {
-    expect(switchNote({ kind: "NeedsGateLogin", character: "Arr", map: "Night Ops" })).toBeNull();
+    expect(switchNote({ kind: "NeedsLogin", character: "Arr", map: "Night Ops" })).toBeNull();
     expect(
       switchNote({ kind: "NeedsLastOffConfirmation", character: "Arr", map: "Night Ops" }),
     ).toBeNull();
@@ -235,11 +229,6 @@ describe("gated switches", () => {
         maps: ["A", "B"],
       }),
     ).toBeNull();
-  });
-
-  test("shows a held gate login in the status line", () => {
-    expect(gateLoginText(true)).toBe("gate login ✓");
-    expect(gateLoginText(false)).toBeNull();
   });
 
   test("flags the menu when a gated map has no character on", () => {
@@ -261,35 +250,17 @@ test("jumps from EVE's servers are nothing to look at, whatever the reason", () 
   }
 });
 
-describe("a character on for a gated map without a gate login", () => {
-  const gated = {
-    map_id: "g",
-    on: true,
-    gated: true,
-    check: "Passes" as const,
-    presence_shown: EVERYTHING,
-  };
-  const ungated = { map_id: "u", on: true, gated: false, check: null, presence_shown: EVERYTHING };
-
+describe("a character on for a gated map whose login can't prove it", () => {
   test("flags the menu and its row", () => {
-    const arr = character({ gate_login: false, switches: [ungated, gated] });
+    const arr = character({ needs_login_for_gating: true });
     expect(menuNeedsAttention([arr], [])).toBe(true);
-    expect(gateLoginExpiredText(arr)).toBe("Gate login expired: log in again");
+    expect(gatingLoginText(arr)).toBe("Log in once more to sync gated maps");
   });
 
-  test("is fine when only on for ungated maps", () => {
-    const arr = character({
-      gate_login: false,
-      switches: [ungated, { ...gated, on: false }],
-    });
+  test("is fine once it has logged in again", () => {
+    const arr = character({ needs_login_for_gating: false });
     expect(menuNeedsAttention([arr], [])).toBe(false);
-    expect(gateLoginExpiredText(arr)).toBeNull();
-  });
-
-  test("is fine once it holds a gate login", () => {
-    const arr = character({ gate_login: true, switches: [gated] });
-    expect(menuNeedsAttention([arr], [])).toBe(false);
-    expect(gateLoginExpiredText(arr)).toBeNull();
+    expect(gatingLoginText(arr)).toBeNull();
   });
 });
 
@@ -299,7 +270,7 @@ function character(fields: Partial<CharacterEntry>): CharacterEntry {
     name: "Arr",
     status: { kind: "Ok" },
     switches: [],
-    gate_login: false,
+    needs_login_for_gating: false,
     jump_source: null,
     ...fields,
   };

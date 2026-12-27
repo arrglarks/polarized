@@ -86,3 +86,12 @@ A character on a gated map needs two EVE logins, but EVE SSO can narrow a token 
 - Narrowing doesn't affect the login: the refresh token wasn't rotated, and still gave all four scopes afterwards.
 - A **scopeless** token can't be had from a tracking login. In an earlier test, with a login that had only the three location scopes, a refresh with `scope` empty, a single space or omitted gave all three.
 - **Not tested:** what EVE SSO answers when a login made without `publicData` asks to be narrowed to it.
+
+## Amendment: the app's gate tokens come from the tracking login
+
+This is the second release of the amendment above ([#631](https://github.com/arrglarks/polarized/issues/631)). In the desktop app a character needs only its tracking login: its gate tokens are that login's, narrowed to `publicData` when it is refreshed. A member that runs a version from before the first release refuses them with `BadToken`. It can't say why, so the message shown for that refusal says the peer may need to update Polarized.
+
+- **A gate login is still used where there is one.** Characters that got one in an earlier version keep it, with no new login. If it is revoked, the tracking login takes over. The app no longer makes gate logins. The always-on member still makes them and has nothing else: it doesn't track characters, so it shouldn't hold location access.
+- **A token is checked before it is sent.** A narrowed one must have a `scp` of exactly `publicData`. EVE SSO answers a wrongly put request with every scope of the login, so a successful refresh proves nothing. A token that fails the check is dropped and never sent.
+- **A login made before `publicData` was asked for is never narrowed.** What EVE SSO answers to that is still not tested, and the app doesn't depend on it: the `scp` of the login's own tracking token says whether it has `publicData`, and that is read first. Without it, the character has to log in once more, in the normal way, to be shown on a gated map. It is tracked as before until then.
+- **Both uses share one refresh token.** Their access tokens are kept apart, but a new refresh token replaces the old one for both. So a character's refreshes run one at a time, and each runs to its end even if nobody waits for its token any more. Otherwise one use could spend or lose the refresh token of the other.

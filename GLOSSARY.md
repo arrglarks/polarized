@@ -255,7 +255,7 @@ A character switched on for a gated map. It must be in the map's access policy, 
 _Avoid_: Main, proof character
 
 **Gate login**:
-A character's second EVE login, which proves to peers who the character is and grants no access to anything. It is separate from the login the app tracks the character with.
+An EVE login that only proves to peers who a character is and grants no access to anything. The always-on member uses one for each of its characters. The app needs none: the login it tracks a character with proves the character too. It keeps using the gate logins that its earlier versions made.
 _Avoid_: Auth token, gate token (when meaning the login rather than one token from it)
 
 **Membership handshake**:

@@ -1,6 +1,6 @@
 //! Switching a character on and off for a gated map (#191): the local check
-//! against the map's policy, through its affiliation cache, then the gate
-//! login, and asking before the last character is switched off. Against a
+//! against the map's policy, through its affiliation cache, then whether its
+//! login can prove it to the map's members, and asking before the last character is switched off. Against a
 //! fake EVE SSO and ESI.
 
 use std::path::Path;
@@ -9,8 +9,10 @@ use std::sync::Arc;
 use crate::common::{Recorder, sso_login};
 use polarized_app::Shell;
 use polarized_app::topic::{
-    CharacterEntry, CharacterId, CheckVerdict, MapSwitch, PolicyIds, SwitchOutcome, UiMapId,
+    CharacterEntry, CharacterId, CharacterStatus, CheckVerdict, MapSwitch, PolicyIds,
+    SwitchOutcome, UiMapId,
 };
+use polarized_esi::Keychain;
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
 
 const ARR: u64 = 2112625428;
@@ -48,13 +50,16 @@ impl Setup {
         shell
     }
 
-    /// Runs `character`'s gate login through the fake browser.
-    async fn gate_login(&self, shell: &Shell<Recorder>, character: u64, name: &str) {
-        self.sso.will_log_in(character, name);
-        shell
-            .gate_login_character(CharacterId(character))
-            .await
-            .unwrap();
+    /// Logs `character` in as before the app asked for `publicData`.
+    async fn log_in_as_before(&self, shell: &Shell<Recorder>, character: u64, name: &str) {
+        let location_scopes = [
+            "esi-location.read_location.v1",
+            "esi-location.read_ship_type.v1",
+            "esi-location.read_online.v1",
+        ];
+        self.sso
+            .will_log_in_with_only(character, name, &location_scopes);
+        shell.login_character().await.unwrap();
     }
 }
 
@@ -168,7 +173,6 @@ async fn the_check_rests_on_the_map_s_cache_while_esi_is_unreachable() {
     let setup = Setup::new().await;
     let shell = setup.open(dir.path(), &[(ARR, "Arr Glarks")]).await;
     let map = gated_map(&shell).await;
-    setup.gate_login(&shell, ARR, "Arr Glarks").await;
     setup.sso.set_public_down(true);
 
     let outcome = set(&shell, ARR, &map, true).await;
@@ -178,25 +182,44 @@ async fn the_check_rests_on_the_map_s_cache_while_esi_is_unreachable() {
 }
 
 #[tokio::test]
-async fn a_passing_character_needs_its_gate_login_before_it_is_switched_on() {
+async fn a_passing_character_is_switched_on_with_no_other_login() {
     let dir = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;
     let shell = setup.open(dir.path(), &[(ARR, "Arr Glarks")]).await;
     let map = gated_map(&shell).await;
-    assert!(!entry(&shell, ARR).gate_login);
+
+    let outcome = set(&shell, ARR, &map, true).await;
+
+    assert_eq!(outcome, SwitchOutcome::Switched);
+    assert!(switch(&shell, ARR, &map).on);
+    assert!(!entry(&shell, ARR).needs_login_for_gating);
+    assert_eq!(setup.sso.opened_urls().len(), 1, "only the first login");
+}
+
+#[tokio::test]
+async fn a_character_with_an_older_login_logs_in_once_more_to_be_switched_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(dir.path(), &[]).await;
+    setup.log_in_as_before(&shell, ARR, "Arr Glarks").await;
+    let map = gated_map(&shell).await;
 
     let first = set(&shell, ARR, &map, true).await;
+
     assert_eq!(
         first,
-        SwitchOutcome::NeedsGateLogin {
+        SwitchOutcome::NeedsLogin {
             character: "Arr Glarks".into(),
             map: "Night Ops".into(),
         }
     );
     assert!(!switch(&shell, ARR, &map).on);
+    let arr = entry(&shell, ARR);
+    assert_eq!(arr.status, CharacterStatus::Ok, "tracked as before");
+    assert!(!arr.needs_login_for_gating, "it isn't on for a gated map");
 
-    setup.gate_login(&shell, ARR, "Arr Glarks").await;
-    assert!(entry(&shell, ARR).gate_login);
+    setup.sso.will_log_in(ARR, "Arr Glarks");
+    shell.login_character().await.unwrap();
     let second = set(&shell, ARR, &map, true).await;
 
     assert_eq!(second, SwitchOutcome::Switched);
@@ -204,28 +227,82 @@ async fn a_passing_character_needs_its_gate_login_before_it_is_switched_on() {
 }
 
 #[tokio::test]
-async fn a_gate_login_is_remembered_across_a_restart() {
+async fn a_character_with_a_gate_login_keeps_using_it_with_no_new_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(dir.path(), &[]).await;
+    setup.log_in_as_before(&shell, ARR, "Arr Glarks").await;
+    let gate_login = setup.sso.issue_earlier_login(ARR, "Arr Glarks", &[]);
+    setup.keychain.save_gate(ARR, &gate_login).unwrap();
+    let map = gated_map(&shell).await;
+
+    let outcome = set(&shell, ARR, &map, true).await;
+
+    assert_eq!(outcome, SwitchOutcome::Switched);
+    shell.shutdown().await;
+    drop(shell);
+    let shell = setup.open(dir.path(), &[]).await;
+    shell.check_characters().await;
+    assert!(switch(&shell, ARR, &map).on);
+    assert!(!entry(&shell, ARR).needs_login_for_gating);
+}
+
+#[tokio::test]
+async fn a_character_left_with_an_older_login_is_flagged_until_it_logs_in_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let map = {
+        let shell = setup.open(dir.path(), &[]).await;
+        setup.log_in_as_before(&shell, ARR, "Arr Glarks").await;
+        let gate_login = setup.sso.issue_earlier_login(ARR, "Arr Glarks", &[]);
+        setup.keychain.save_gate(ARR, &gate_login).unwrap();
+        let map = gated_map(&shell).await;
+        set(&shell, ARR, &map, true).await;
+        shell.shutdown().await;
+        map
+    };
+    // Its gate login goes, as when it was found revoked.
+    setup.keychain.delete_gate(ARR).unwrap();
+
+    let shell = setup.open(dir.path(), &[]).await;
+    shell.check_characters().await;
+
+    let arr = entry(&shell, ARR);
+    assert!(arr.needs_login_for_gating);
+    assert_eq!(arr.status, CharacterStatus::Ok);
+    assert!(switch(&shell, ARR, &map).on, "it stays switched on");
+
+    setup.sso.will_log_in(ARR, "Arr Glarks");
+    shell.login_character().await.unwrap();
+    assert!(!entry(&shell, ARR).needs_login_for_gating);
+}
+
+#[tokio::test]
+async fn a_revoked_login_is_one_problem_not_two() {
     let dir = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;
     {
         let shell = setup.open(dir.path(), &[(ARR, "Arr Glarks")]).await;
         let map = gated_map(&shell).await;
-        setup.gate_login(&shell, ARR, "Arr Glarks").await;
         set(&shell, ARR, &map, true).await;
         shell.shutdown().await;
     }
+    setup.sso.revoke(ARR);
 
     let shell = setup.open(dir.path(), &[]).await;
     shell.check_characters().await;
 
-    assert!(entry(&shell, ARR).gate_login);
+    let arr = entry(&shell, ARR);
+    assert_eq!(arr.status, CharacterStatus::TokenExpired);
+    assert!(!arr.needs_login_for_gating, "its status says it already");
 }
 
 #[tokio::test]
-async fn sharing_a_character_into_a_gated_map_asks_first_then_needs_its_gate_login() {
+async fn sharing_a_character_into_a_gated_map_asks_first_then_checks_its_login() {
     let dir = tempfile::tempdir().unwrap();
     let setup = Setup::new().await;
-    let shell = setup.open(dir.path(), &[(ARR, "Arr Glarks")]).await;
+    let shell = setup.open(dir.path(), &[]).await;
+    setup.log_in_as_before(&shell, ARR, "Arr Glarks").await;
     shell.create_map("Chain".into()).await.unwrap();
     let map = gated_map(&shell).await;
 
@@ -234,7 +311,7 @@ async fn sharing_a_character_into_a_gated_map_asks_first_then_needs_its_gate_log
     shell.confirm_shared_characters().await.unwrap();
     let then = set(&shell, ARR, &map, true).await;
 
-    assert!(matches!(then, SwitchOutcome::NeedsGateLogin { .. }));
+    assert!(matches!(then, SwitchOutcome::NeedsLogin { .. }));
 }
 
 #[tokio::test]
@@ -243,7 +320,6 @@ async fn switching_off_the_last_character_on_a_gated_map_asks_first() {
     let setup = Setup::new().await;
     let shell = setup.open(dir.path(), &[(ARR, "Arr Glarks")]).await;
     let map = gated_map(&shell).await;
-    setup.gate_login(&shell, ARR, "Arr Glarks").await;
     set(&shell, ARR, &map, true).await;
 
     let asked = set(&shell, ARR, &map, false).await;
@@ -272,8 +348,7 @@ async fn switching_off_one_of_two_characters_doesn_t_ask() {
         .open(dir.path(), &[(ARR, "Arr Glarks"), (BEE, "Bee")])
         .await;
     let map = gated_map(&shell).await;
-    for (id, name) in [(ARR, "Arr Glarks"), (BEE, "Bee")] {
-        setup.gate_login(&shell, id, name).await;
+    for id in [ARR, BEE] {
         assert_eq!(set(&shell, id, &map, true).await, SwitchOutcome::Switched);
     }
 
@@ -295,7 +370,6 @@ async fn a_gated_map_with_no_character_on_is_flagged() {
         vec![map.clone()]
     );
 
-    setup.gate_login(&shell, ARR, "Arr Glarks").await;
     shell.confirm_shared_characters().await.unwrap();
     set(&shell, ARR, &map, true).await;
 
@@ -334,9 +408,6 @@ async fn a_character_not_on_the_map_s_acl_can_t_be_switched_on() {
         .open(dir.path(), &[(ARR, "Arr Glarks"), (BEE, "Bee")])
         .await;
     let map = gated_map(&shell).await;
-    for (id, name) in [(ARR, "Arr Glarks"), (BEE, "Bee")] {
-        setup.gate_login(&shell, id, name).await;
-    }
     // Bee is in the allowed corp, but the ACL lists only Arr.
     shell.sign_acl_fixture(&map, true, vec![ARR]).await;
 

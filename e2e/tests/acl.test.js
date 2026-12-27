@@ -30,7 +30,7 @@ import {
   peerItem,
   rowQuestion,
   setUpEve,
-  switchOnWithGateLogin,
+  switchOnGated,
   waitForCheckMark,
 } from "../lib/gated.js";
 import {
@@ -124,11 +124,11 @@ async function aclOnWith(a, characters) {
   await closeNetwork(a.browser);
 }
 
-/** `app` joins, logs `character` in and switches it on with its gate login. */
+/** `app` joins, logs `character` in and switches it on. */
 async function joinWithCharacter(app, invite, character) {
   await joinWith(app, invite, MAP);
   await logIn(app, character);
-  await switchOnWithGateLogin(app, character, MAP);
+  await switchOnGated(app, character, MAP);
   await closeCharacters(app.browser);
 }
 
@@ -216,7 +216,7 @@ sharedTest(
     const panel = await openCharacters(bb);
     const row = await characterRow(panel, BEE.name);
     const failure = await row.$("[role=alert]");
-    await clickSwitch(bb, panel, BEE, MAP, failure);
+    await clickSwitch(bb, panel, BEE, MAP, () => failure.isDisplayed());
     await failure.waitForDisplayed({ timeoutMsg: "no red line for a character not on the ACL" });
     assert.equal(await failure.getText(), "Not on this map's ACL; ask a manager to add it.");
     assert.equal(await (await mapSwitch(row, MAP)).isSelected(), false, "BEE stays off");
@@ -253,7 +253,7 @@ sharedTest(
     const scout = await characterRow(panel, SCOUT.name);
     await waitForCheckMark(bb, scout, MAP, "✗");
     const failure = await scout.$("[role=alert]");
-    await clickSwitch(bb, panel, SCOUT, MAP, failure);
+    await clickSwitch(bb, panel, SCOUT, MAP, () => failure.isDisplayed());
     await failure.waitForDisplayed({ timeoutMsg: "no red line for a listed outsider" });
     assert.equal(await failure.getText(), `${SCOUT.name} isn't in an allowed corp or alliance of ${MAP}.`);
     await closeCharacters(bb);
@@ -400,7 +400,6 @@ sharedTest(
 
     // BEE back on: B reconnects. A keeps its ACL on; B learns it's no
     // longer a manager, and goes back to A's ACL.
-    // Its gate login still holds, so it switches straight on.
     const toggle = await mapSwitch(await characterRow(await openCharacters(bb), BEE.name), MAP);
     await toggle.click();
     await bb.waitUntil(async () => toggle.isSelected(), { timeoutMsg: `${BEE.name} never switched back on` });

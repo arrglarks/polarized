@@ -7,7 +7,7 @@
 // A is the map's owner, with ARR; B joins with BEE.
 
 import { sharedTest } from "../lib/harness.js";
-import { BEE, gatedMapWithArr, joinWith, closeCharacters, logIn, setUpEve, switchOnWithGateLogin } from "../lib/gated.js";
+import { BEE, gatedMapWithArr, joinWith, closeCharacters, logIn, setUpEve, switchOnGated } from "../lib/gated.js";
 import {
   assert,
   mapMenuToggle,
@@ -55,7 +55,7 @@ sharedTest("only the owner and managers rename a gated map, live", "gated-rename
   await setUpEve(a);
   await joinWith(b, await gatedMapWithArr(a, "Night Ops"), "Night Ops");
   await logIn(b, BEE);
-  await switchOnWithGateLogin(b, BEE, "Night Ops");
+  await switchOnGated(b, BEE, "Night Ops");
   await closeCharacters(bb);
   await waitForSyncedCard(bb, JITA);
 

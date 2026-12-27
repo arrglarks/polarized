@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::common::kill_world::{
     J150625, KillWorld, MINUTE, SECOND, connected, create, feed, join, shows,
 };
-use crate::common::{Recorder, eventually, invite, log_in_with_gate, sso_login, switch_on};
+use crate::common::{Recorder, eventually, invite, log_in, sso_login, switch_on};
 use polarized_app::Shell;
 use polarized_app::topic::{CharacterId, KillFeedState, Kills, KillsChoice, PolicyIds, UiMapId};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
@@ -53,7 +53,7 @@ impl Gated {
         let zkillboard = Some(self.world.zkillboard.config());
         let login = sso_login(&self.sso, Arc::new(MemoryKeychain::default()));
         let shell = self.world.open_with(name, zkillboard, spread, login).await;
-        log_in_with_gate(&shell, &self.sso, character, name).await;
+        log_in(&shell, &self.sso, character, name).await;
         // It may be on in several maps.
         shell.confirm_shared_characters().await.unwrap();
         shell

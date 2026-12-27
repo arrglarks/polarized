@@ -98,6 +98,16 @@ export class FakeEve {
     return this.#post("fake/will-log-in", { id, name });
   }
 
+  /**
+   * The next login logs in this character, with the scopes a login got
+   * before Polarized asked for `publicData`.
+   */
+  willLogInAsBefore(id, name) {
+    const granted =
+      "esi-location.read_location.v1 esi-location.read_ship_type.v1 esi-location.read_online.v1";
+    return this.#post("fake/will-log-in", { id, name, granted });
+  }
+
   /** ESI reports the character online, in space in `system`. */
   putCharacter(id, system) {
     return this.#post("fake/character", { id, system });
@@ -124,9 +134,9 @@ export class FakeEve {
     );
   }
 
-  /** This fake revokes the character's gate login; its tracking login stays. */
-  revokeGate(id) {
-    return this.#post("fake/revoke-gate", { id });
+  /** This fake revokes the character's logins. */
+  revoke(id) {
+    return this.#post("fake/revoke", { id });
   }
 
   /**

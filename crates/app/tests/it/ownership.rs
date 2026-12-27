@@ -5,9 +5,7 @@
 
 use std::sync::Arc;
 
-use crate::common::{
-    Recorder, eventually, invite, log_in_with_gate, open_on_network, sso_login, switch_on,
-};
+use crate::common::{Recorder, eventually, invite, log_in, open_on_network, sso_login, switch_on};
 use polarized_app::topic::{
     ActiveMapPeers, ActiveMapView, LeaveOutcome, Maps, OwnershipControls, PolicyIds, RoleMember,
     UiMapId,
@@ -45,7 +43,7 @@ impl Setup {
     /// A creates the gated map "Night Ops" with Arr Glarks switched on.
     async fn owner(&self, dir: &tempfile::TempDir) -> (Shell<Recorder>, UiMapId) {
         let a = self.open(dir).await;
-        log_in_with_gate(&a, &self.sso, ARR, "Arr Glarks").await;
+        log_in(&a, &self.sso, ARR, "Arr Glarks").await;
         let map = a
             .create_gated_map(
                 "Night Ops".into(),
@@ -69,7 +67,7 @@ impl Setup {
         map: &UiMapId,
     ) -> Shell<Recorder> {
         let b = self.open(dir).await;
-        log_in_with_gate(&b, &self.sso, BEE, "Bee Joiner").await;
+        log_in(&b, &self.sso, BEE, "Bee Joiner").await;
         b.join_map(invite(a, map).await).await.unwrap();
         b.confirm_shared_characters().await.unwrap();
         switch_on(&b, BEE, map).await;

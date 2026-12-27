@@ -17,7 +17,7 @@ import {
   joinWith,
   logIn,
   setUpEve,
-  switchOnWithGateLogin,
+  switchOnGated,
 } from "../lib/gated.js";
 import {
   addHome,
@@ -41,7 +41,7 @@ sharedTest("only the owner and managers get the home controls, live", "gated-hom
   await createGatedMap(ba, MAP, [DWELLERS.name]);
   await waitForSwitcher(ba, [MAP], MAP);
   await logIn(a, ARR);
-  await switchOnWithGateLogin(a, ARR, MAP);
+  await switchOnGated(a, ARR, MAP);
   await closeCharacters(ba);
   await waitForTor(ba);
 
@@ -49,7 +49,7 @@ sharedTest("only the owner and managers get the home controls, live", "gated-hom
   await waitForText(ba, await ba.$("p.hint"), /^Add a home to start the map/);
   await joinWith(b, await copyInvite(a), MAP);
   await logIn(b, BEE);
-  await switchOnWithGateLogin(b, BEE, MAP);
+  await switchOnGated(b, BEE, MAP);
   await closeCharacters(bb);
   const hint = await bb.$("p.hint");
   await hint.waitForDisplayed({ timeout: 60000, timeoutMsg: "the map never arrived" });

@@ -381,8 +381,10 @@ struct Model {
     /// Each character's last check against each gated map's access policy,
     /// by map and character.
     gate_checks: BTreeMap<(MapId, u64), topic::CheckVerdict>,
-    /// The characters known to hold a gate login.
-    gate_logins: BTreeSet<u64>,
+    /// The characters found to have no login that can prove them to members
+    /// of gated maps. Only looked for once one is switched on, or about to
+    /// be, for a gated map.
+    unproven: BTreeSet<u64>,
 }
 
 /// What a map view takes from the map's signed snapshots (ADR 0018).
@@ -550,7 +552,7 @@ impl Model {
             undo,
             undo_tokens: _,
             gate_checks,
-            gate_logins: _,
+            unproven: _,
         } = self;
         names.remove(&id);
         waiting.remove(&id);
@@ -695,7 +697,7 @@ impl<S: Sink> Shell<S> {
             tokio::spawn(waiting_scans::release_waiting_scans(shared.clone())),
             tokio::spawn(sharing::push_tor(shared.clone(), network.tor)),
             tokio::spawn(characters::push_login_phase(shared.clone())),
-            tokio::spawn(characters::forget_revoked_gate_logins(shared.clone())),
+            tokio::spawn(characters::note_unproven(shared.clone())),
             tokio::spawn(names::resolve_names(shared.clone())),
         ];
         let watchers = members

@@ -110,21 +110,14 @@ impl World {
         shell.poll_characters_at(SystemTime::now()).await;
     }
 
-    /// A gated map Arr and Bee are allowed on, with both gate logins done.
+    /// A gated map Arr and Bee are allowed on.
     async fn gated_map(&self, shell: &Shell<Recorder>) -> UiMapId {
         let policy = PolicyIds {
             corp_ids: vec![CORP],
             alliance_ids: vec![],
         };
-        let map = shell
-            .create_gated_map("Night Ops".into(), policy)
-            .await
-            .unwrap();
-        for (id, name) in [(ARR, "Arr Glarks"), (BEE, "Bee")] {
-            self.sso.will_log_in(id, name);
-            shell.gate_login_character(CharacterId(id)).await.unwrap();
-        }
-        map
+        let created = shell.create_gated_map("Night Ops".into(), policy);
+        created.await.unwrap()
     }
 }
 
