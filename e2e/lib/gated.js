@@ -11,7 +11,7 @@ import {
   openCharacters,
   openMapMenu,
   pressMapButton,
-  waitForSaved,
+  waitForMapSaved,
   waitForSwitcher,
   waitForText,
   waitForTor,
@@ -114,7 +114,7 @@ export async function createGatedMap(browser, name, exactNames) {
     });
   }
   await (await dialog.$("button=Create")).click();
-  await waitForSaved(dialog);
+  await waitForMapSaved(dialog);
 }
 
 /** The characters panel's row for `name`. */
@@ -156,7 +156,7 @@ export async function closeCharacters(browser) {
 
 /**
  * Logs `character` in through the fake SSO, and returns its row in the
- * (open) characters menu. The row says so once the app has saved who it is.
+ * (open) characters menu.
  */
 export async function logIn(app, character) {
   const browser = app.browser;
@@ -165,8 +165,8 @@ export async function logIn(app, character) {
   const panel = await openCharacters(browser);
   await (await panel.$("button=Log in a character")).click();
   const row = await characterRow(panel, character.name);
-  await row.waitForDisplayed({ timeout: WRITE_TIMEOUT, timeoutMsg: `${character.name} never showed up` });
-  await waitForText(browser, await row.$(".status"), /^Logged in/, WRITE_TIMEOUT);
+  await row.waitForDisplayed({ timeoutMsg: `${character.name} never showed up` });
+  await waitForText(browser, await row.$(".status"), /^Logged in/);
   return row;
 }
 

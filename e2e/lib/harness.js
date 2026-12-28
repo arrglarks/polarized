@@ -427,6 +427,25 @@ async function withFakes({ kills = false, ...options }) {
 }
 
 /**
+ * Runs `body`, then stops every one of `harnesses`, to which it can add. If it
+ * fails, that leaves a screenshot of each.
+ */
+async function stoppingAfterwards(harnesses, body) {
+  const failures = [];
+  try {
+    await body();
+  } catch (e) {
+    failures.push(e);
+    for (const harness of harnesses) await harness.shot("failed").catch(() => {});
+  }
+  for (const harness of harnesses) await harness.stop().catch((e) => failures.push(e));
+  if (failures.length === 0) return;
+  // Only said, as throwing them would hide why `body` failed.
+  for (const e of failures.slice(1)) console.error("not stopped cleanly either:", e);
+  throw failures[0];
+}
+
+/**
  * A test against its own fresh app: `body` gets the opened harness.
  * Everything is stopped afterwards; a failure leaves a screenshot.
  * `options` are `Harness.start`'s, or `kills: true` for a fake zKillboard.
@@ -438,15 +457,10 @@ export function appTest(title, name, body, { skip = false, ...options } = {}) {
     const startOptions = await withFakes(options);
     try {
       const harness = await Harness.start(name, null, startOptions);
-      try {
+      await stoppingAfterwards([harness], async () => {
         await harness.open();
         await body(harness, harness.browser);
-      } catch (e) {
-        await harness.shot("failed").catch(() => {});
-        throw e;
-      } finally {
-        await harness.stop();
-      }
+      });
     } finally {
       startOptions.zkillboard?.stop();
     }
@@ -468,13 +482,6 @@ export function sharedTest3(title, name, body, options = {}) {
   appsTest(["a", "b", "c"], title, name, body, options);
 }
 
-/** Stops every harness, then throws the first failure to stop one. */
-async function stopAll(harnesses) {
-  const failures = [];
-  for (const harness of harnesses) await harness.stop().catch((e) => failures.push(e));
-  if (failures.length > 0) throw failures[0];
-}
-
 /** A test with one fresh app per letter in `apps`, on one test network. */
 function appsTest(apps, title, name, body, { skip = false, ...options }) {
   test(title, { skip }, async () => {
@@ -482,21 +489,16 @@ function appsTest(apps, title, name, body, { skip = false, ...options }) {
     const startOptions = await withFakes(options);
     const harnesses = [];
     try {
-      for (const app of apps) {
-        harnesses.push(await Harness.start(`${name}-${app}`, network, startOptions));
-      }
-      for (const harness of harnesses) await harness.open();
-      await body(...harnesses);
-    } catch (e) {
-      for (const harness of harnesses) await harness.shot("failed").catch(() => {});
-      throw e;
+      await stoppingAfterwards(harnesses, async () => {
+        for (const app of apps) {
+          harnesses.push(await Harness.start(`${name}-${app}`, network, startOptions));
+        }
+        for (const harness of harnesses) await harness.open();
+        await body(...harnesses);
+      });
     } finally {
-      try {
-        await stopAll(harnesses);
-      } finally {
-        startOptions.zkillboard?.stop();
-        rmSync(network, { recursive: true, force: true });
-      }
+      startOptions.zkillboard?.stop();
+      rmSync(network, { recursive: true, force: true });
     }
   });
 }

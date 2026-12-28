@@ -1,5 +1,6 @@
 // Child processes of the end-to-end tests: started, stopped, and never left
-// behind when the test run ends.
+// behind when the test run ends. The app is WebKitWebDriver's child, not
+// ours; it and the processes under it are found and waited for through /proc.
 
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -32,8 +33,8 @@ export async function stop(child) {
   clearTimeout(timeout);
 }
 
-/** What Linux says of the process `pid`, or null once it has ended. */
-function look(pid) {
+/** The process `pid` as Linux has it, or null once it has ended. */
+function runningProcess(pid) {
   let stat;
   try {
     stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -53,10 +54,13 @@ function look(pid) {
  * runs: once it has ended, those under it have another parent.
  */
 export function processTree(pid) {
-  const all = readdirSync("/proc").filter((name) => /^\d+$/.test(name)).map((name) => look(Number(name)));
-  const tree = all.filter((process) => process?.pid === pid);
+  const all = readdirSync("/proc")
+    .filter((name) => /^\d+$/.test(name))
+    .map((name) => runningProcess(Number(name)))
+    .filter((found) => found !== null);
+  const tree = all.filter((found) => found.pid === pid);
   // It grows while it is gone through.
-  for (const { pid } of tree) tree.push(...all.filter((process) => process?.parent === pid));
+  for (const parent of tree) tree.push(...all.filter((found) => found.parent === parent.pid));
   return tree;
 }
 
@@ -65,7 +69,7 @@ export async function stillRunning(processes, ms) {
   const deadline = Date.now() + ms;
   for (;;) {
     // By when it started too, as a later process can get the same ID.
-    const running = processes.filter(({ pid, started }) => look(pid)?.started === started);
+    const running = processes.filter(({ pid, started }) => runningProcess(pid)?.started === started);
     if (running.length === 0 || Date.now() > deadline) return running;
     await sleep(20);
   }

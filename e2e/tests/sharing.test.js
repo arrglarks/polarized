@@ -13,7 +13,7 @@ import {
   openMapMenu,
   openNetwork,
   waitForNotice,
-  waitForSaved,
+  waitForMapSaved,
   waitForSwitcher,
   waitForSyncedCard,
   waitForText,
@@ -58,7 +58,7 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   assert.ok(await dialog.isDisplayed(), "Enter doesn't join");
   await b.shot("join-dialog");
   await bb.keys(["Control", "Enter"]);
-  await waitForSaved(dialog);
+  await waitForMapSaved(dialog);
   await waitForSwitcher(bb, ["Shared chain"], "Shared chain");
   // Before waitForSyncedCard, whose Fit View click takes focus.
   await bb.waitUntil(

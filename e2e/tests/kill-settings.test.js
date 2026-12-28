@@ -23,6 +23,7 @@ import {
   waitForCard,
   waitForPanel,
   waitForText,
+  WRITE_TIMEOUT,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -43,6 +44,7 @@ const options = (browser) =>
 async function waitForOptions(browser, expected) {
   let last;
   await browser.waitUntil(async () => String((last = await options(browser))) === String(expected), {
+    timeout: WRITE_TIMEOUT,
     timeoutMsg: `the options never were ${expected}`,
   });
   return last;
@@ -126,7 +128,7 @@ appTest(
 /** The warning range in the open Settings panel, once it reads `expected`. */
 async function waitForRange(browser, expected) {
   const range = await browser.$("[role=group][aria-label='Warning range'] output");
-  await waitForText(browser, range, new RegExp(`^${expected}$`));
+  await waitForText(browser, range, new RegExp(`^${expected}$`), WRITE_TIMEOUT);
 }
 
 appTest(
@@ -198,7 +200,10 @@ appTest(
       return [settings.kill_sound_off, settings.kill_notification_off];
     };
     const waitForSaved = (expected) =>
-      browser.waitUntil(() => String(saved()) === String(expected), { timeoutMsg: `never saved ${expected}` });
+      browser.waitUntil(() => String(saved()) === String(expected), {
+        timeout: WRITE_TIMEOUT,
+        timeoutMsg: `never saved ${expected}`,
+      });
 
     await pressesLikeMacWebKit(browser);
     await openSettings(browser);

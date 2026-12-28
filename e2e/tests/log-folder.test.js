@@ -5,7 +5,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { appTest } from "../lib/harness.js";
-import { assert, openSettings, waitForText } from "../lib/ui.js";
+import { assert, openSettings, waitForText, WRITE_TIMEOUT } from "../lib/ui.js";
 
 appTest(
   "the chosen folder of EVE's logs is kept, whatever comes after",
@@ -19,7 +19,7 @@ appTest(
     const press = async (label) => (await group.$(`button=${label}`)).click();
     /** Waits until the group says just `status` between its fixed text and `buttons`. */
     const says = (status, buttons) =>
-      waitForText(browser, group, new RegExp(`third-party tools\\.\\s+${status}\\s+${buttons}$`));
+      waitForText(browser, group, new RegExp(`third-party tools\\.\\s+${status}\\s+${buttons}$`), WRITE_TIMEOUT);
     const CHOSEN = "Choose folder…\\s+Use the default folders";
     await says(`Reading ${app.eveLogs}`, "Choose folder…");
 
@@ -39,7 +39,7 @@ appTest(
     // Off and on.
     const box = await group.$("input");
     await box.click();
-    await waitForText(browser, group, new RegExp(`third-party tools\\.\\s+${CHOSEN}$`));
+    await waitForText(browser, group, new RegExp(`third-party tools\\.\\s+${CHOSEN}$`), WRITE_TIMEOUT);
     assert.equal(await box.isSelected(), false);
     await box.click();
     await says(`Reading ${logs}`, CHOSEN);

@@ -72,7 +72,7 @@ export async function openMapName(browser) {
 }
 
 /** Renames the active map in the Map menu's Map name field, and closes
- * the menu, which commits it. */
+ * the menu, which commits it: it closes once the name is on disk. */
 export async function renameActiveMap(browser, name) {
   const input = await openMapName(browser);
   await input.waitForEnabled();
@@ -81,6 +81,7 @@ export async function renameActiveMap(browser, name) {
   const toggle = await mapMenuToggle(browser);
   await toggle.click();
   await browser.waitUntil(async () => (await toggle.getAttribute("aria-expanded")) === "false", {
+    timeout: WRITE_TIMEOUT,
     timeoutMsg: "the Map menu didn't close after renaming",
   });
 }
@@ -92,12 +93,12 @@ async function submitName(browser, name, submit) {
   await input.clearValue();
   await input.setValue(name);
   await (await dialog.$(`button=${submit}`)).click();
-  await waitForSaved(dialog);
+  await waitForMapSaved(dialog);
 }
 
 /** Waits until a create or join dialog has closed, which it does once the
  * map is on disk. */
-export async function waitForSaved(dialog) {
+export async function waitForMapSaved(dialog) {
   await dialog.waitForExist({ reverse: true, timeout: WRITE_TIMEOUT });
 }
 
@@ -309,6 +310,7 @@ export async function waitForLabel(browser, want) {
       return want instanceof RegExp ? last !== null && want.test(last) : last === want;
     },
     () => `the map's label never was ${want}; last: ${last}`,
+    { timeout: WRITE_TIMEOUT },
   );
 }
 
@@ -320,6 +322,7 @@ export async function waitForOnlyConnection(browser, a, b, via = null) {
     browser,
     async () => (last = await connectionsBetween(browser, a, b)).join() === id,
     () => `the only line was never ${id}; last: ${last.join() || "none"}`,
+    { timeout: WRITE_TIMEOUT },
   );
 }
 
@@ -479,7 +482,7 @@ export async function openLeadsTo(browser, sig) {
  * its question. What else the row says, a search or a question, doesn't
  * count.
  */
-export async function waitForLeadsTo(browser, sig, expected, timeout = 10000) {
+export async function waitForLeadsTo(browser, sig, expected, timeout = WRITE_TIMEOUT) {
   let last;
   await waitUntil(
     browser,
@@ -510,6 +513,7 @@ export async function waitForLine(browser, sig, pattern) {
       return pattern.test(last);
     },
     () => `${sig}'s line never matched ${pattern}; last: "${last}"`,
+    { timeout: WRITE_TIMEOUT },
   );
 }
 
@@ -590,6 +594,7 @@ export async function waitForMarks(browser, sig, { warned = null, missing = null
       return last === want;
     },
     () => `${sig}'s line never was marked ${want}; last: ${last}`,
+    { timeout: WRITE_TIMEOUT },
   );
 }
 
@@ -772,7 +777,7 @@ export async function joinMap(browser, invite) {
   const dialog = await openJoin(browser);
   await (await dialog.$("textarea")).setValue(invite);
   await (await dialog.$("button=Join")).click();
-  await waitForSaved(dialog);
+  await waitForMapSaved(dialog);
 }
 
 /** Adds a home, and fits the view to it once the edit is on disk: without a

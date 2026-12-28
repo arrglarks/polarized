@@ -2,7 +2,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 
-import { focusOn, searchAndPick, waitUntil } from "./ui.js";
+import { focusOn, searchAndPick, waitUntil, WRITE_TIMEOUT } from "./ui.js";
 
 /** The box, by CSS. */
 export const BOX = "section[aria-labelledby='destinations-heading']";
@@ -91,7 +91,7 @@ export async function waitForDestinations(browser, start, ...lines) {
     browser,
     async () => (last = JSON.stringify(await destinations(browser))) === want,
     () => `the box never said ${want}; last: ${last}`,
-    { timeout: 20000 },
+    { timeout: WRITE_TIMEOUT },
   );
 }
 

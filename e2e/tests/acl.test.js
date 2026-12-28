@@ -76,7 +76,7 @@ async function waitForAclNames(browser, section, characters) {
       return JSON.stringify(last) === JSON.stringify(want);
     },
     () => `the ACL never listed ${want}; last: ${last}`,
-    { timeout: 30000 },
+    { timeout: WRITE_TIMEOUT },
   );
 }
 
@@ -84,7 +84,7 @@ async function waitForAclNames(browser, section, characters) {
 async function waitForAclOn(browser, section, on) {
   const state = await section.$("p.acl-state");
   await browser.waitUntil(async () => (await state.getAttribute("data-on")) === String(on), {
-    timeout: 30000,
+    timeout: WRITE_TIMEOUT,
     timeoutMsg: `the ACL never showed as ${on ? "on" : "off"}`,
   });
 }
@@ -174,7 +174,7 @@ async function waitForSwitchedOff(browser, character) {
   const panel = await openCharacters(browser);
   const toggle = await mapSwitch(await characterRow(panel, character.name), MAP);
   await browser.waitUntil(async () => !(await toggle.isSelected()), {
-    timeout: 30000,
+    timeout: WRITE_TIMEOUT,
     timeoutMsg: `${character.name} was never switched off`,
   });
   return panel;

@@ -21,6 +21,7 @@ import {
   waitForSwitcher,
   waitForSyncedCard,
   waitForText,
+  WRITE_TIMEOUT,
 } from "../lib/ui.js";
 
 const PILOT = 90000055;
@@ -66,6 +67,7 @@ async function toggleSwitch(a) {
   const was = await input.isSelected();
   await input.click();
   await a.browser.waitUntil(async () => (await input.isSelected()) !== was, {
+    timeout: WRITE_TIMEOUT,
     timeoutMsg: "the switch never flipped",
   });
   await closeCharacters(a.browser);
@@ -166,11 +168,9 @@ sharedTest("a peer's character shows on the map, moves, goes stale and goes", "p
     { timeout: 90000, timeoutMsg: "the character never came back fresh after A restarted" },
   );
 
-  // A quits cleanly: the character goes from B at once.
-  const quitting = Date.now();
-  await a.quit();
-  await waitForPilotGone(bb, 5000, "A quit but its character stayed in B");
-  assert.ok(Date.now() - quitting < 15000);
+  // A quits cleanly: the character goes from B at once. Watched while A
+  // quits, as that takes until WebKit's processes have ended too.
+  await Promise.all([a.quit(), waitForPilotGone(bb, 15000, "A quit but its character stayed in B")]);
 
   // Who it was, when it joined and when B last saw it stay in the list.
   const offline = await openPresence(bb, "offline");
