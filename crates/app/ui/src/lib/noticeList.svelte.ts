@@ -1,11 +1,19 @@
-// The window's notices: problems, good news that goes by itself, and those
-// that stand in the `installation` topic: a new version of Polarized (#474),
-// and what there is to say about EVE's logs (#541). One list for the whole
-// window, so `Notices` can be drawn where it fits: next to the undo toast in a
-// corner of the map area, beside the panel (spec #316 §1.8, #447), or in that
-// corner of the window when no map shows.
+// The window's notices: problems, good news that goes by itself, those that
+// ask to switch a character on for a gated map, which go once one is (#639),
+// and those that stand in the `installation` topic: a new version of Polarized
+// (#474), and what there is to say about EVE's logs (#541). One list for the
+// whole window, so `Notices` can be drawn where it fits: next to the undo toast
+// in a corner of the map area, beside the panel (spec #316 §1.8, #447), or in
+// that corner of the window when no map shows.
 
-import { commands, events, type LogNotice, type NewVersion, type Notice } from "./bindings";
+import {
+  commands,
+  events,
+  type LogNotice,
+  type MapId,
+  type NewVersion,
+  type Notice,
+} from "./bindings";
 import { logNoticeText } from "./eveLogs";
 import { noticeText } from "./paste";
 
@@ -15,6 +23,8 @@ export interface Shown {
   info: boolean;
   /** Set on a notice that Rust keeps in the `installation` topic. */
   standing?: Standing;
+  /** The gated map it asks to switch a character on for: it goes once one is. */
+  needsCharacter?: MapId;
 }
 
 /** A notice that stays until the topic says otherwise. It has a button, and
@@ -33,6 +43,8 @@ export const INFO_MS = 6000;
 export class NoticeList {
   shown = $state<Shown[]>([]);
   #next = 0;
+  /** The gated maps with no character switched on, once known. */
+  #withoutCharacter: MapId[] | null = null;
 
   /** Shows a notice; the app can also call this for its own failures. */
   show = (message: string, info = false): void => {
@@ -45,6 +57,14 @@ export class NoticeList {
   /** Takes notice `id` away. */
   dismiss = (id: number): void => {
     this.shown = this.shown.filter((n) => n.id !== id);
+  };
+
+  /** Takes in the `characters` topic's gated maps with no character switched
+   * on. The notice that asks for one goes once its map isn't among them. */
+  needCharacter = (maps: MapId[]): void => {
+    this.#withoutCharacter = maps;
+    const done = (n: Shown) => n.needsCharacter !== undefined && !maps.includes(n.needsCharacter);
+    if (this.shown.some(done)) this.shown = this.shown.filter((n) => !done(n));
   };
 
   /** Announces the `installation` topic's new version. */
@@ -91,6 +111,18 @@ export class NoticeList {
   /** A notice from Rust. The undo toast shows the undoable ones. */
   received = (notice: Notice): void => {
     if (notice.kind === "Undoable") return;
+    if (notice.kind === "GatedMapCreated" || notice.kind === "GatedMapJoined") {
+      const { map_id } = notice;
+      // Rust pushes the topic with the new map before this notice. If the map
+      // isn't in it any more, a character was switched on in the meantime.
+      if (this.#withoutCharacter?.includes(map_id) === false) return;
+      const id = this.#next++;
+      this.shown = [
+        ...this.shown,
+        { id, text: noticeText(notice), info: false, needsCharacter: map_id },
+      ];
+      return;
+    }
     // A waiting scan is no problem either: another notice says what became
     // of it.
     const info = notice.kind === "PasteAccepted" || notice.kind === "PasteWaiting";

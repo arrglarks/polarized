@@ -55,7 +55,7 @@
     void run(standing.act);
   }
 
-  // Good news goes by itself, and a standing notice when Rust says so: if it
+  // Good news goes by itself, and other notices when a topic says so: if one
   // had focus, focus moves on too.
   $effect.pre(() => {
     void notices.shown;
