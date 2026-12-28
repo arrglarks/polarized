@@ -344,10 +344,12 @@ async fn settings_survive_shutdown_and_reopen() {
 async fn shutdown_waits_for_a_change_to_the_settings_that_is_being_written() {
     let tmp = tempfile::tempdir().unwrap();
     let installation = Installation::open(tmp.path(), Offline).await.unwrap();
+    installation.create_map(name("Map")).await.unwrap();
     let (begin, begun) = tokio::sync::oneshot::channel();
+    let (finish, finished) = std::sync::mpsc::channel();
     let slow_change = installation.update_settings(move |s| {
         begin.send(()).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        finished.recv().unwrap();
         s.update_check_off = true;
     });
     let shutdown = async {
@@ -355,7 +357,13 @@ async fn shutdown_waits_for_a_change_to_the_settings_that_is_being_written() {
         installation.shutdown().await.unwrap();
         assert!(installation.settings().update_check_off);
     };
-    let (changed, ()) = tokio::join!(slow_change, shutdown);
+    let finish_during_shutdown = async {
+        while !installation.members().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        finish.send(()).unwrap();
+    };
+    let (changed, (), ()) = tokio::join!(slow_change, shutdown, finish_during_shutdown);
     changed.unwrap();
 }
 

@@ -101,9 +101,7 @@ impl<S: Sink> Shell<S> {
             model.set_active(Some(id));
             self.shared.changed(&model, Change::MapAddedOrLeft);
         }
-        if let Err(e) = self.remember_active().await {
-            self.not_remembered("the joined map", &e);
-        }
+        self.remember_active_or_say("the joined map").await;
         if gated {
             self.check_gate_characters(&member, &self.character_ids())
                 .await;

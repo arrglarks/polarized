@@ -851,7 +851,8 @@ impl Installation {
     /// a change to the settings or characters that is being written; later
     /// calls on any [`Member`] fail with [`MemberError::Stopped`].
     ///
-    /// Releases the data directory's `LOCK` once every actor has stopped.
+    /// Releases the data directory's `LOCK` once every actor has stopped and
+    /// that change is written.
     /// Calling it again does nothing.
     pub async fn shutdown(&self) -> Result<(), ShutdownError> {
         let (mut members, dir) = {

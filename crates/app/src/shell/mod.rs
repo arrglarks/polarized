@@ -823,10 +823,7 @@ impl<S: Sink> Shell<S> {
             model.set_active(Some(id));
             self.shared.changed(&model, Change::MapAddedOrLeft);
         }
-        if let Err(e) = self.remember_active().await {
-            // The map exists and is shown; only remembering it failed.
-            self.not_remembered("the new map", &e);
-        }
+        self.remember_active_or_say("the new map").await;
         id.into()
     }
 
@@ -837,19 +834,16 @@ impl<S: Sink> Shell<S> {
         let id = map_id.as_str().parse()?;
         {
             let mut model = self.model();
-            if !model.names.contains_key(&id) {
+            // A map that is being left is still listed, but has no member.
+            let has_member = self.shared.installation.member(id).is_some();
+            if !model.names.contains_key(&id) || !has_member {
                 return Err(unknown_map(&map_id));
             }
             model.set_active(Some(id));
             self.shared.changed(&model, Change::ActiveMap);
         }
-        match self.remember_active().await {
-            Err(e) if e.kind != ErrorKind::ShutDown => {
-                self.not_remembered("the map you switched to", &e);
-                Ok(())
-            }
-            remembered => remembered,
-        }
+        self.remember_active_or_say("the map you switched to").await;
+        Ok(())
     }
 
     /// Test fixture: holds up every later save of the settings, as a slow disk
@@ -970,11 +964,15 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Says that `map`, the active map, won't be after a restart.
-    fn not_remembered(&self, map: &str, e: &CommandError) {
-        self.sink().emit(&Notice::BackgroundFailure {
-            message: format!("{map} couldn't be remembered as active: {e}"),
-        });
+    /// [`remember_active`](Self::remember_active) for a map that is shown,
+    /// whether or not this works. `which` map that is, for the notice that it
+    /// didn't.
+    async fn remember_active_or_say(&self, which: &str) {
+        if let Err(e) = self.remember_active().await {
+            self.sink().emit(&Notice::BackgroundFailure {
+                message: format!("{which} couldn't be remembered as active: {e}"),
+            });
+        }
     }
 
     fn known_map(&self, map_id: &UiMapId) -> Result<MapId, CommandError> {

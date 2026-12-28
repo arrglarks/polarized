@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::common::kill_world::released;
 use crate::common::{Recorder, eventually, offline_login};
 use polarized_app::topic::{self, Notice, UiMapId};
 use polarized_app::{CommandError, ErrorKind, Shell};
@@ -39,6 +40,7 @@ async fn active_is_pushed(shell: &Shell<Recorder>, map: &UiMapId) {
 async fn active_after_restart(shell: Arc<Shell<Recorder>>, dir: &Path) -> Option<UiMapId> {
     shell.shutdown().await;
     drop(shell);
+    released(dir).await;
     let reopened = open(dir).await;
     let active = reopened.get_installation().active_map;
     reopened.shutdown().await;
@@ -111,15 +113,26 @@ async fn a_switch_that_can_t_be_saved_stays_with_a_notice_until_a_restart() {
     assert_eq!(active_after_restart(shell, tmp.path()).await, Some(alt));
 }
 
+/// Leaving can take seconds, while the peers are told (#638).
 #[tokio::test]
-async fn a_switch_after_shutdown_fails_as_shut_down() {
+async fn a_map_that_is_being_left_can_t_be_picked() {
     let tmp = tempfile::tempdir().unwrap();
     let shell = open(tmp.path()).await;
     let home = shell.create_map("Home".into()).await.unwrap();
-    shell.shutdown().await;
+    shell.create_map("Alt".into()).await.unwrap();
+    let third = shell.create_map("Third".into()).await.unwrap();
 
-    let err = shell.set_active_map(home).await.unwrap_err();
-    assert_eq!(err.kind, ErrorKind::ShutDown);
+    let (left, picked) = tokio::join!(shell.leave_map(home.clone()), async {
+        // Leaving has begun by the next time this runs, and needs many more
+        // turns to finish.
+        tokio::task::yield_now().await;
+        assert_eq!(shell.list_maps().len(), 3, "still being left");
+        shell.set_active_map(home.clone()).await
+    });
+    assert_eq!(picked.unwrap_err().kind, ErrorKind::UnknownMap);
+    left.unwrap();
+    assert_eq!(shell.get_installation().active_map, Some(third));
+    shell.shutdown().await;
 }
 
 #[tokio::test]
