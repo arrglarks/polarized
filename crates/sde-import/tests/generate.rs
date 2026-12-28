@@ -7,6 +7,8 @@ use polarized_core::{HoleSpawns, HoleType, HoleTypes, SpawnClass, SystemId, Targ
 use polarized_sde::{Effect, EffectKind, Sde};
 use polarized_sde_import::{Error, Generated, Wanderer, generate, tripwire_disagreements};
 
+const POITOT: SystemId = SystemId(30_003_271);
+
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
@@ -125,6 +127,69 @@ fn system_names_come_in_all_eight_client_languages() {
         assert_eq!(named(&sde, name), [31_000_001], "{name}");
     }
     assert_eq!(named(&sde, "Théra"), [31_000_005]);
+}
+
+// The SDE gives Syndicate no class: not the region, nor anything in it.
+#[test]
+fn a_system_with_a_stargate_but_no_class_gets_one_from_its_security_status() {
+    let sde = generated();
+    // Poitot and X-BV98, both ends of the gate between them.
+    for id in [POITOT, SystemId(30_003_274)] {
+        let class = sde.system(id).unwrap().class;
+        assert_eq!(class, Some(TargetClass::NullSec), "{id:?}");
+    }
+
+    for (security, expected) in [
+        ("1.0", TargetClass::HighSec),
+        ("0.45", TargetClass::HighSec),
+        ("0.449999", TargetClass::LowSec),
+        ("0.000001", TargetClass::LowSec),
+        ("0.0", TargetClass::NullSec),
+        ("-1.0", TargetClass::NullSec),
+    ] {
+        let out = generate_with_systems(
+            "class-from-security",
+            "\"securityStatus\": -0.019552",
+            &format!("\"securityStatus\": {security}"),
+        )
+        .unwrap();
+        let class = generated_from(&out).system(POITOT).unwrap().class;
+        assert_eq!(class, Some(expected), "{security}");
+    }
+}
+
+// Jove space.
+#[test]
+fn a_system_with_neither_a_class_nor_a_stargate_gets_no_class() {
+    assert_eq!(
+        generated().system(SystemId(30_000_326)).unwrap().class,
+        None
+    );
+}
+
+#[test]
+fn a_class_in_the_sde_wins_over_the_security_status() {
+    // Perimeter, high-sec by its region.
+    let out = generate_with_systems(
+        "class-over-security",
+        "\"securityStatus\": 0.935",
+        "\"securityStatus\": -0.5",
+    )
+    .unwrap();
+    let perimeter = SystemId(30_000_144);
+    assert_eq!(
+        generated_from(&out).system(perimeter).unwrap().class,
+        Some(TargetClass::HighSec)
+    );
+
+    // Class 11, which a few Jove systems with stargates have, is none we know.
+    let out = generate_with_systems(
+        "unknown-class-over-security",
+        "\"securityStatus\": -0.019552",
+        "\"securityStatus\": -0.019552, \"wormholeClassID\": 11",
+    )
+    .unwrap();
+    assert_eq!(generated_from(&out).system(POITOT).unwrap().class, None);
 }
 
 /// The result of importing the fixtures with `from` replaced by `to` in the

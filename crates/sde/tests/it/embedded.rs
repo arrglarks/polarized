@@ -67,6 +67,22 @@ fn a_systems_class_is_what_wormholes_into_it_are_typed_by() {
 }
 
 #[test]
+fn systems_the_sde_gives_no_class_have_one_from_their_security_status() {
+    let class = |name: &str| match sde().systems_named(name)[..] {
+        [system] => system.class,
+        ref other => panic!("{name}: {other:?}"),
+    };
+    assert_eq!(class("Poitot"), Some(TargetClass::NullSec));
+    assert_eq!(class("Manifest"), Some(TargetClass::HighSec));
+    assert_eq!(class("Zarzakh"), Some(TargetClass::NullSec));
+    // Jove space: a system in each of its three regions, then one of the few
+    // with stargates, whose class in the SDE is none we know.
+    for name in ["WF-1LM", "PZP1-D", "2-NF2Z", "VM-QFU"] {
+        assert_eq!(class(name), None, "{name}");
+    }
+}
+
+#[test]
 fn thera_resolves_by_id() {
     let thera = sde().system(THERA).unwrap();
     assert_eq!(thera.name, "Thera");
