@@ -6,8 +6,10 @@
 //! `wormholeSystems.json` (J-space statics), `triglavianSystems.json`
 //! (Pochven statics) and `wormholes.json` (spawn classes). Statics are joined
 //! on solar system ID (never name: the Drifter systems were renamed).
-//! Wanderer's type-level static/wandering flag is not imported. Output is sorted throughout, so the same
-//! inputs always give byte-identical output.
+//! A k-space system with stargates that the SDE gives no class gets one from
+//! its security status. Wanderer's type-level static/wandering flag is not
+//! imported. Output is sorted throughout, so the same inputs always give
+//! byte-identical output.
 //!
 //! Inputs are untrusted: anything unexpected fails the import rather than
 //! being shipped. The one exception is a hole type Wanderer names that the SDE
@@ -20,7 +22,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use polarized_core::{SpawnClass, TargetClass};
+use polarized_core::{Security, Space, SpawnClass, SystemId, TargetClass, classify};
 use polarized_sde::{EffectKind, Sde, class_from_id, class_id, spawn_class_code};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -165,12 +167,14 @@ pub fn generate(sde_dir: &Path, wanderer: &Wanderer) -> Result<Generated, Error>
         .collect();
 
     let mut gates: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    let mut gated = BTreeSet::new();
     for gate in read_table::<StargateRow>(sde_dir, "mapStargates")? {
         let (a, b) = (gate.system, gate.destination.system);
         if !systems.contains_key(&a) || !systems.contains_key(&b) || a == b {
             return fail(format!("stargate between unknown systems {a} and {b}"));
         }
         gates.entry(a.min(b)).or_default().insert(a.max(b));
+        gated.extend([a, b]);
     }
 
     let effects = effects(sde_dir, &types, &systems)?;
@@ -244,10 +248,18 @@ pub fn generate(sde_dir: &Path, wanderer: &Wanderer) -> Result<Generated, Error>
                     s.constellation
                 ))
             })?;
-            let class = s.class.or(constellation.class).or(region.class);
             let security = s
                 .security
                 .ok_or_else(|| Error(format!("system {} has no security status", s.id)))?;
+            let class = s
+                .class
+                .or(constellation.class)
+                .or(region.class)
+                .or_else(|| {
+                    let k_space = classify(SystemId(s.id)) == Space::KSpace;
+                    (k_space && gated.contains(&s.id))
+                        .then(|| class_id(class_by_security(security)))
+                });
             let join = |set: Option<&BTreeSet<String>>| {
                 set.map(|s| s.iter().cloned().collect::<Vec<_>>().join(" "))
                     .unwrap_or_default()
@@ -278,6 +290,17 @@ pub fn generate(sde_dir: &Path, wanderer: &Wanderer) -> Result<Generated, Error>
         text: out,
         warnings,
     })
+}
+
+/// The class of a k-space system the SDE gives none (#606), from its unrounded
+/// security status. The same limits give the SDE's own class for every high-,
+/// low- and null-sec system that has one.
+fn class_by_security(security: f64) -> TargetClass {
+    match Security::of(Some(security)) {
+        Security::High => TargetClass::HighSec,
+        Security::Low => TargetClass::LowSec,
+        Security::Null => TargetClass::NullSec,
+    }
 }
 
 /// Compares Wanderer's statics with Tripwire's `statics.json` (keyed by
