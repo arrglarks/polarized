@@ -51,6 +51,53 @@ describe("NoticeList", () => {
     expect(list.shown.map((n) => n.text)).toEqual(["Sync failed"]);
   });
 
+  describe("a gated map that needs a character switched on", () => {
+    const created = { kind: "GatedMapCreated", map_id: "a", name: "Night Ops" } as const;
+    const joined = { kind: "GatedMapJoined", map_id: "b", name: "Day Ops" } as const;
+    const CREATED = "Switch on a character for Night Ops in Characters to start syncing.";
+    const JOINED =
+      "Switch on a character for Day Ops in Characters: the map can't arrive until one passes.";
+
+    test("each map's notice stays until that map has one", () => {
+      vi.useFakeTimers();
+      const list = new NoticeList();
+      list.needCharacter(["a"]);
+      list.received(created);
+      list.needCharacter(["a", "b"]);
+      list.received(joined);
+      list.show("Couldn't save");
+      vi.advanceTimersByTime(INFO_MS * 10);
+      expect(list.shown.map((n) => n.text)).toEqual([CREATED, JOINED, "Couldn't save"]);
+      list.needCharacter(["a"]);
+      expect(list.shown.map((n) => n.text)).toEqual([CREATED, "Couldn't save"]);
+      list.needCharacter([]);
+      expect(list.shown.map((n) => n.text)).toEqual(["Couldn't save"]);
+    });
+
+    test("there is no notice if one was switched on before it came", () => {
+      const list = new NoticeList();
+      list.needCharacter(["a", "b"]);
+      list.needCharacter(["a"]);
+      list.received(joined);
+      expect(list.shown).toEqual([]);
+    });
+
+    test("the notice shows while the characters aren't known yet", () => {
+      const list = new NoticeList();
+      list.received(joined);
+      expect(list.shown.map((n) => n.text)).toEqual([JOINED]);
+    });
+
+    test("a push that changes nothing for it keeps the list", () => {
+      const list = new NoticeList();
+      list.needCharacter(["a"]);
+      list.received(created);
+      const before = list.shown;
+      list.needCharacter(["a"]);
+      expect(list.shown).toBe(before);
+    });
+  });
+
   test("a new version is announced with the one that runs, and stays", () => {
     vi.useFakeTimers();
     const list = new NoticeList();

@@ -105,7 +105,10 @@
       subscribe(
         events.characters,
         commands.getCharacters,
-        (v) => (characters = v),
+        (v) => {
+          characters = v;
+          notices.needCharacter(v.gated_maps_without_character);
+        },
         failed,
       ),
     ];

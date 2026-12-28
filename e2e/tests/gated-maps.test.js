@@ -194,7 +194,10 @@ sharedTest(
     await (await dialog.$("button=Join")).click();
     await dialog.waitForExist({ reverse: true });
     await (await bb.$(`h1=Waiting for “${MAP}” to arrive`)).waitForDisplayed();
-    await waitForNotice(bb, `Switch on a character for ${MAP} in Characters: the map can't arrive until one passes.`);
+    const toSwitchOn = await waitForNotice(
+      bb,
+      `Switch on a character for ${MAP} in Characters: the map can't arrive until one passes.`,
+    );
 
     // SCOUT fails its check: a red line, and it stays off. (Being on in
     // Home too, switching it on asks once about sharing it.)
@@ -207,12 +210,15 @@ sharedTest(
     await failure.waitForDisplayed({ timeoutMsg: "no red line for a character that fails" });
     assert.equal(await failure.getText(), `${SCOUT.name} isn't in an allowed corp or alliance of ${MAP}.`);
     assert.equal(await scoutSwitch.isSelected(), false, "SCOUT stays off");
+    assert.ok(await toSwitchOn.isDisplayed(), "the notice stays while no character is on");
     await b.shot("not-allowed");
 
-    // BEE passes, and is switched on with no other login.
+    // BEE passes, and is switched on with no other login. The notice that
+    // asked for it goes (#639).
     await waitForCheckMark(bb, await characterRow(panel, BEE.name), MAP, "✓");
     const bee = await switchOnGated(b, BEE, MAP);
     assert.match(await (await bee.$(".status")).getText(), /^Logged in$/);
+    await toSwitchOn.waitForExist({ reverse: true, timeoutMsg: "the notice to switch a character on stayed" });
     await b.shot("switched-on");
     await closeCharacters(bb);
 
