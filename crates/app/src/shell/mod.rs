@@ -214,9 +214,9 @@ impl Login {
 /// `active_map_view` topic.
 pub struct Shell<S> {
     shared: Arc<Shared<S>>,
-    /// Held while the active map is being changed, so the order settings are
-    /// written in is the order the model changes in.
-    switching: tokio::sync::Mutex<()>,
+    /// Held while a map is created, joined or left, one at a time. Switching to
+    /// another map doesn't wait for it.
+    adding_or_leaving: tokio::sync::Mutex<()>,
     /// The view, presence, kill, destination and Tor status pushers, and what
     /// else runs until shutdown.
     tasks: Mutex<Vec<JoinHandle<()>>>,
@@ -731,7 +731,7 @@ impl<S: Sink> Shell<S> {
             .collect();
         Ok(Self {
             shared,
-            switching: tokio::sync::Mutex::new(()),
+            adding_or_leaving: tokio::sync::Mutex::new(()),
             tasks: Mutex::new(tasks),
             watchers: Mutex::new(watchers),
             clipboard: Mutex::default(),
@@ -766,7 +766,7 @@ impl<S: Sink> Shell<S> {
     /// Creates a map named `name` and makes it the active map.
     pub async fn create_map(&self, name: String) -> Result<UiMapId, CommandError> {
         let name = MapName::new(name)?;
-        let _switching = self.switching.lock().await;
+        let _adding = self.adding_or_leaving.lock().await;
         // A character starts switched on only if it is on in no other map,
         // so none becomes a shared character unasked.
         let others = self.shared.installation.members();
@@ -797,7 +797,7 @@ impl<S: Sink> Shell<S> {
     ) -> Result<UiMapId, CommandError> {
         let name = MapName::new(name)?;
         let policy = gate::access_policy(policy)?;
-        let _switching = self.switching.lock().await;
+        let _adding = self.adding_or_leaving.lock().await;
         let member = self
             .shared
             .installation
@@ -817,31 +817,59 @@ impl<S: Sink> Shell<S> {
     async fn created(&self, member: &Member, name: &MapName) -> UiMapId {
         let id = member.map_id();
         self.watch(member);
-        if let Err(e) = self.remember_active(id).await {
-            // The map exists and is shown; only remembering it failed.
-            self.sink().emit(&Notice::BackgroundFailure {
-                message: format!("the new map couldn't be remembered as active: {e}"),
-            });
+        {
+            let mut model = self.model();
+            model.names.insert(id, name.to_string());
+            model.set_active(Some(id));
+            self.shared.changed(&model, Change::MapAddedOrLeft);
         }
-        let mut model = self.model();
-        model.names.insert(id, name.to_string());
-        model.set_active(Some(id));
-        self.shared.changed(&model, Change::MapAddedOrLeft);
+        if let Err(e) = self.remember_active().await {
+            // The map exists and is shown; only remembering it failed.
+            self.not_remembered("the new map", &e);
+        }
         id.into()
     }
 
-    /// Makes `map_id` the active map and remembers it across restarts.
+    /// Makes `map_id` the active map at once, then remembers it across
+    /// restarts: the disk can take seconds, and nothing may go to the
+    /// previous map meanwhile (#638).
     pub async fn set_active_map(&self, map_id: UiMapId) -> Result<(), CommandError> {
-        let id = self.known_map(&map_id)?;
-        let _switching = self.switching.lock().await;
-        self.remember_active(id).await?;
-        let mut model = self.model();
-        if !model.names.contains_key(&id) {
-            return Err(unknown_map(&map_id));
+        let id = map_id.as_str().parse()?;
+        {
+            let mut model = self.model();
+            if !model.names.contains_key(&id) {
+                return Err(unknown_map(&map_id));
+            }
+            model.set_active(Some(id));
+            self.shared.changed(&model, Change::ActiveMap);
         }
-        model.set_active(Some(id));
-        self.shared.changed(&model, Change::ActiveMap);
-        Ok(())
+        match self.remember_active().await {
+            Err(e) if e.kind != ErrorKind::ShutDown => {
+                self.not_remembered("the map you switched to", &e);
+                Ok(())
+            }
+            remembered => remembered,
+        }
+    }
+
+    /// Test fixture: holds up every later save of the settings, as a slow disk
+    /// does, until what it returns is dropped. Built only with the `fixtures`
+    /// feature.
+    #[cfg(feature = "fixtures")]
+    pub async fn hold_saves(&self) -> std::sync::mpsc::Sender<()> {
+        let (release, released) = std::sync::mpsc::channel();
+        let (begin, begun) = tokio::sync::oneshot::channel();
+        let shared = self.shared.clone();
+        tokio::spawn(async move {
+            // The save that others wait for. It changes nothing itself.
+            let held = shared.installation.update_settings(move |_| {
+                let _ = begin.send(());
+                let _ = released.recv();
+            });
+            let _ = held.await;
+        });
+        begun.await.expect("the save to begin");
+        release
     }
 
     /// Renames the map `map_id`. Any member can, except in a map with an
@@ -929,12 +957,24 @@ impl<S: Sink> Shell<S> {
         }
     }
 
-    async fn remember_active(&self, id: MapId) -> Result<(), CommandError> {
+    /// Saves which map is active: the one that is when it is written, not
+    /// when this is called. So once every change to the active map is followed
+    /// by this, the last one written is the active map, in whatever order
+    /// they are.
+    async fn remember_active(&self) -> Result<(), CommandError> {
+        let shared = self.shared.clone();
         self.shared
             .installation
-            .update_settings(move |s| s.active_map = Some(id))
+            .update_settings(move |s| s.active_map = shared.model().active)
             .await?;
         Ok(())
+    }
+
+    /// Says that `map`, the active map, won't be after a restart.
+    fn not_remembered(&self, map: &str, e: &CommandError) {
+        self.sink().emit(&Notice::BackgroundFailure {
+            message: format!("{map} couldn't be remembered as active: {e}"),
+        });
     }
 
     fn known_map(&self, map_id: &UiMapId) -> Result<MapId, CommandError> {
