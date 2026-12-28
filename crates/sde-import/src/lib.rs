@@ -167,14 +167,14 @@ pub fn generate(sde_dir: &Path, wanderer: &Wanderer) -> Result<Generated, Error>
         .collect();
 
     let mut gates: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
-    let mut gated = BTreeSet::new();
+    let mut with_stargates = BTreeSet::new();
     for gate in read_table::<StargateRow>(sde_dir, "mapStargates")? {
         let (a, b) = (gate.system, gate.destination.system);
         if !systems.contains_key(&a) || !systems.contains_key(&b) || a == b {
             return fail(format!("stargate between unknown systems {a} and {b}"));
         }
         gates.entry(a.min(b)).or_default().insert(a.max(b));
-        gated.extend([a, b]);
+        with_stargates.extend([a, b]);
     }
 
     let effects = effects(sde_dir, &types, &systems)?;
@@ -257,7 +257,7 @@ pub fn generate(sde_dir: &Path, wanderer: &Wanderer) -> Result<Generated, Error>
                 .or(region.class)
                 .or_else(|| {
                     let k_space = classify(SystemId(s.id)) == Space::KSpace;
-                    (k_space && gated.contains(&s.id))
+                    (k_space && with_stargates.contains(&s.id))
                         .then(|| class_id(class_by_security(security)))
                 });
             let join = |set: Option<&BTreeSet<String>>| {

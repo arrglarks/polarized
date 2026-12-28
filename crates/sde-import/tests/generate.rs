@@ -133,10 +133,11 @@ fn system_names_come_in_all_eight_client_languages() {
 #[test]
 fn a_system_with_a_stargate_but_no_class_gets_one_from_its_security_status() {
     let sde = generated();
-    let class = |id| sde.system(SystemId(id)).unwrap().class;
-    // Both ends of the gate between them.
-    assert_eq!(class(30_003_271), Some(TargetClass::NullSec));
-    assert_eq!(class(30_003_274), Some(TargetClass::NullSec));
+    // Poitot and X-BV98, both ends of the gate between them.
+    for id in [POITOT, SystemId(30_003_274)] {
+        let class = sde.system(id).unwrap().class;
+        assert_eq!(class, Some(TargetClass::NullSec), "{id:?}");
+    }
 
     for (security, expected) in [
         ("1.0", TargetClass::HighSec),
