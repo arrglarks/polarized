@@ -6,10 +6,9 @@
 import {
   addHome,
   assert,
-  closeMapMenu,
+  copyInvite,
   joinMap,
   openCharacters,
-  openMapMenu,
   pressMapButton,
   waitForMapSaved,
   waitForSwitcher,
@@ -217,27 +216,6 @@ export async function switchOnGated(app, character, map) {
     timeoutMsg: `${character.name} was never switched on for ${map}`,
   });
   return row;
-}
-
-/**
- * Copies an invite to the active map from its Map menu, and returns it. An
- * invite copied earlier would still be on the clipboard, and can't be told from
- * the new one, so other text takes its place first (#564).
- */
-export async function copyInvite(app) {
-  await app.setClipboard("no invite yet");
-  const menu = await openMapMenu(app.browser);
-  await (await menu.$("button=Copy invite")).click();
-  let invite = "";
-  await app.browser.waitUntil(
-    async () => {
-      invite = await app.clipboardText();
-      return /^polarized:[a-z2-7]+$/.test(invite);
-    },
-    { timeoutMsg: "the invite never reached the clipboard" },
-  );
-  await closeMapMenu(app.browser);
-  return invite;
 }
 
 /** A peer's item in the open Network menu: the only one, or the first. */

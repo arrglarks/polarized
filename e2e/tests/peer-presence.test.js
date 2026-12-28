@@ -9,14 +9,12 @@ import {
   addHome,
   assert,
   card,
-  closeMapMenu,
+  copyInvite,
   createMap,
   fitView,
   joinMap,
   openCharacters,
-  openMapMenu,
   openPresence,
-  waitForNotice,
   waitForPresenceCount,
   waitForSwitcher,
   waitForSyncedCard,
@@ -33,11 +31,7 @@ const J120335 = 31000200;
 async function share(a, b) {
   await createMap(a.browser, "Shared chain");
   await addHome(a.browser, "J214534", J214534);
-  const menu = await openMapMenu(a.browser);
-  await (await menu.$("button=Copy invite")).click();
-  await waitForNotice(a.browser, "Invite copied");
-  const invite = await a.clipboardText();
-  await closeMapMenu(a.browser);
+  const invite = await copyInvite(a);
 
   await joinMap(b.browser, invite);
   await waitForSwitcher(b.browser, ["Shared chain"], "Shared chain");

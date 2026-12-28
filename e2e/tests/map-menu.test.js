@@ -6,14 +6,12 @@
 import { sharedTest } from "../lib/harness.js";
 import {
   assert,
-  closeMapMenu,
+  copyInvite,
   createMap,
   joinMap,
   mapMenuToggle,
   openMapName,
-  openMapMenu,
   renameActiveMap,
-  waitForNotice,
   waitForSwitcher,
 } from "../lib/ui.js";
 
@@ -46,11 +44,7 @@ sharedTest("the Map menu renames in place and asks before switching EVE-Scout of
   const bb = b.browser;
 
   await createMap(ba, "Home chain");
-  const menu = await openMapMenu(ba);
-  await (await menu.$("button=Copy invite")).click();
-  await waitForNotice(ba, "Invite copied");
-  const invite = await a.clipboardText();
-  await closeMapMenu(ba);
+  const invite = await copyInvite(a);
   await joinMap(bb, invite);
   await waitForSwitcher(bb, ["Home chain"], "Home chain");
 

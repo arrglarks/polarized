@@ -22,7 +22,6 @@ import {
   characterRow,
   clickSwitch,
   closeCharacters,
-  copyInvite,
   gatedMapWithArr,
   joinWith,
   logIn,
@@ -36,6 +35,7 @@ import {
 import {
   assert,
   closeNetwork,
+  copyInvite,
   openCharacters,
   openNetwork,
   waitForNotice,

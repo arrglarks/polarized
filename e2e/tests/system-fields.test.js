@@ -7,11 +7,9 @@ import {
   addHome,
   assert,
   card,
-  closeMapMenu,
+  copyInvite,
   createMap,
   joinMap,
-  openMapMenu,
-  waitForNotice,
   waitForSwitcher,
   waitForSyncedCard,
   waitForText,
@@ -54,11 +52,7 @@ sharedTest("Label and Notes edit in place and a peer sees each", "system-fields"
 
   await createMap(ba, "Fields");
   await addHome(ba, "Jita", JITA);
-  const menu = await openMapMenu(ba);
-  await (await menu.$("button=Copy invite")).click();
-  await waitForNotice(ba, "Invite copied");
-  const invite = await a.clipboardText();
-  await closeMapMenu(ba);
+  const invite = await copyInvite(a);
   await joinMap(bb, invite);
   await waitForSwitcher(bb, ["Fields"], "Fields");
 

@@ -18,7 +18,6 @@ import {
   BEE,
   DWELLERS,
   closeCharacters,
-  copyInvite,
   createGatedMap,
   joinWith,
   logIn,
@@ -28,6 +27,7 @@ import {
 import {
   addHome,
   assert,
+  copyInvite,
   createMap,
   focusOn,
   invoke,
