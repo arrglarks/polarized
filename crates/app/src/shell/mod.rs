@@ -136,7 +136,7 @@ use polarized_runtime::{
 use polarized_sde::Sde;
 use polarized_zkillboard::ZkillboardConfig;
 use serde::Serialize;
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::task::JoinHandle;
 
 use self::changes::{Change, PartsChanged, Reread};
@@ -727,7 +727,7 @@ impl<S: Sink> Shell<S> {
         ];
         let watchers = members
             .into_iter()
-            .map(|m| (m.map_id(), watch(shared.clone(), m)))
+            .map(|m| (m.map_id(), watch(shared.clone(), m).0))
             .collect();
         Ok(Self {
             shared,
@@ -816,7 +816,8 @@ impl<S: Sink> Shell<S> {
     /// Shows the map `member` just created as the active map.
     async fn created(&self, member: &Member, name: &MapName) -> UiMapId {
         let id = member.map_id();
-        self.watch(member);
+        // What the topics show of a map that hasn't been read is empty.
+        let _ = self.watch(member).await;
         {
             let mut model = self.model();
             model.names.insert(id, name.to_string());
@@ -852,7 +853,7 @@ impl<S: Sink> Shell<S> {
     #[cfg(feature = "fixtures")]
     pub async fn hold_saves(&self) -> std::sync::mpsc::Sender<()> {
         let (release, released) = std::sync::mpsc::channel();
-        let (begin, begun) = tokio::sync::oneshot::channel();
+        let (begin, begun) = oneshot::channel();
         let shared = self.shared.clone();
         tokio::spawn(async move {
             // The save that others wait for. It changes nothing itself.
@@ -993,12 +994,13 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Follows `member`'s status stream until the map is left or the shell
-    /// stops.
-    fn watch(&self, member: &Member) {
-        let task = watch(self.shared.clone(), member.clone());
+    /// stops. What it returns is done once the map has been read.
+    fn watch(&self, member: &Member) -> oneshot::Receiver<()> {
+        let (task, read) = watch(self.shared.clone(), member.clone());
         if let Some(old) = self.watchers().insert(member.map_id(), task) {
             old.abort();
         }
+        read
     }
 
     fn watchers(&self) -> MutexGuard<'_, BTreeMap<MapId, JoinHandle<()>>> {
@@ -1187,14 +1189,19 @@ async fn push_views<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
 }
 
 /// Follows `member`'s status stream until it closes, its peers' presence
-/// for the `presence` topic and its kills for the `kills` topic.
-fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
+/// for the `presence` topic and its kills for the `kills` topic. It reads the
+/// map first: the receiver is done once it has.
+fn watch<S: Sink>(
+    shared: Arc<Shared<S>>,
+    member: Member,
+) -> (JoinHandle<()>, oneshot::Receiver<()>) {
     let mut status = member.status();
     let mut presence = member.presence();
     let mut kills = member.kills();
     let id = member.map_id();
     let switched = Change::Characters { map: Some(id) };
-    tokio::spawn(async move {
+    let (tell_read, read) = oneshot::channel();
+    let task = tokio::spawn(async move {
         // The member adds its own characters to the roster as soon as it runs,
         // perhaps before its status was watched.
         let rereading = shared.rereading.lock().await;
@@ -1205,6 +1212,7 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
             }
         }
         drop(rereading);
+        let _ = tell_read.send(());
         let mut presence_open = true;
         let mut kills_open = true;
         loop {
@@ -1254,7 +1262,8 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
                 Err(broadcast::error::RecvError::Closed) => break,
             }
         }
-    })
+    });
+    (task, read)
 }
 
 /// The current time, as the map stores it.

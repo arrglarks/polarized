@@ -101,6 +101,9 @@ impl<S: Sink> Shell<S> {
             model.set_active(Some(id));
             self.shared.changed(&model, Change::MapAddedOrLeft);
         }
+        // In case it arrived before its status was watched. Not after saving:
+        // on a slow disk that would push a map again that arrived meanwhile.
+        self.shared.map_changed(&member).await;
         self.remember_active_or_say("the joined map").await;
         if gated {
             self.check_gate_characters(&member, &self.character_ids())
@@ -112,8 +115,6 @@ impl<S: Sink> Shell<S> {
                 name,
             });
         }
-        // In case it arrived before its status was watched.
-        self.shared.map_changed(&member).await;
         Ok(id.into())
     }
 
