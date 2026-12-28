@@ -1,12 +1,26 @@
 <script lang="ts">
+  // Switches at once; a refused pick goes back to the active map (ADR 0016
+  // rule 9).
+  import { changeAtOnce } from "./atOnce";
   import type { MapEntry, MapId } from "./bindings";
 
   let {
     maps,
     onSwitch,
-  }: { maps: MapEntry[]; onSwitch: (mapId: MapId) => void } = $props();
+    onError,
+  }: {
+    maps: MapEntry[];
+    onSwitch: (mapId: MapId) => Promise<unknown>;
+    /** Shows a refused pick in the notices. */
+    onError: (e: unknown) => void;
+  } = $props();
 
   const active = $derived(maps.find((m) => m.active));
+
+  function change(select: HTMLSelectElement) {
+    const picked = select.value;
+    changeAtOnce(select, () => active?.map_id ?? "", () => onSwitch(picked), onError);
+  }
 </script>
 
 <label class="switcher">
@@ -16,7 +30,7 @@
   <span class="name" aria-hidden="true">{active?.name ?? ""}</span>
   <select
     value={active?.map_id}
-    onchange={(e) => onSwitch(e.currentTarget.value)}
+    onchange={(e) => change(e.currentTarget)}
     title="Switch the active map"
   >
     {#each maps as map (map.map_id)}

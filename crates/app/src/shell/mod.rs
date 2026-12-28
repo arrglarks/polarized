@@ -136,7 +136,7 @@ use polarized_runtime::{
 use polarized_sde::Sde;
 use polarized_zkillboard::ZkillboardConfig;
 use serde::Serialize;
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::task::JoinHandle;
 
 use self::changes::{Change, PartsChanged, Reread};
@@ -214,9 +214,9 @@ impl Login {
 /// `active_map_view` topic.
 pub struct Shell<S> {
     shared: Arc<Shared<S>>,
-    /// Held while the active map is being changed, so the order settings are
-    /// written in is the order the model changes in.
-    switching: tokio::sync::Mutex<()>,
+    /// Held while a map is created, joined or left, one at a time. Switching to
+    /// another map doesn't wait for it.
+    adding_or_leaving: tokio::sync::Mutex<()>,
     /// The view, presence, kill, destination and Tor status pushers, and what
     /// else runs until shutdown.
     tasks: Mutex<Vec<JoinHandle<()>>>,
@@ -727,11 +727,11 @@ impl<S: Sink> Shell<S> {
         ];
         let watchers = members
             .into_iter()
-            .map(|m| (m.map_id(), watch(shared.clone(), m)))
+            .map(|m| (m.map_id(), watch(shared.clone(), m).0))
             .collect();
         Ok(Self {
             shared,
-            switching: tokio::sync::Mutex::new(()),
+            adding_or_leaving: tokio::sync::Mutex::new(()),
             tasks: Mutex::new(tasks),
             watchers: Mutex::new(watchers),
             clipboard: Mutex::default(),
@@ -766,7 +766,7 @@ impl<S: Sink> Shell<S> {
     /// Creates a map named `name` and makes it the active map.
     pub async fn create_map(&self, name: String) -> Result<UiMapId, CommandError> {
         let name = MapName::new(name)?;
-        let _switching = self.switching.lock().await;
+        let _adding = self.adding_or_leaving.lock().await;
         // A character starts switched on only if it is on in no other map,
         // so none becomes a shared character unasked.
         let others = self.shared.installation.members();
@@ -797,7 +797,7 @@ impl<S: Sink> Shell<S> {
     ) -> Result<UiMapId, CommandError> {
         let name = MapName::new(name)?;
         let policy = gate::access_policy(policy)?;
-        let _switching = self.switching.lock().await;
+        let _adding = self.adding_or_leaving.lock().await;
         let member = self
             .shared
             .installation
@@ -816,32 +816,55 @@ impl<S: Sink> Shell<S> {
     /// Shows the map `member` just created as the active map.
     async fn created(&self, member: &Member, name: &MapName) -> UiMapId {
         let id = member.map_id();
-        self.watch(member);
-        if let Err(e) = self.remember_active(id).await {
-            // The map exists and is shown; only remembering it failed.
-            self.sink().emit(&Notice::BackgroundFailure {
-                message: format!("the new map couldn't be remembered as active: {e}"),
-            });
+        // What the topics show of a map that hasn't been read is empty.
+        let _ = self.watch(member).await;
+        {
+            let mut model = self.model();
+            model.names.insert(id, name.to_string());
+            model.set_active(Some(id));
+            self.shared.changed(&model, Change::MapAddedOrLeft);
         }
-        let mut model = self.model();
-        model.names.insert(id, name.to_string());
-        model.set_active(Some(id));
-        self.shared.changed(&model, Change::MapAddedOrLeft);
+        self.remember_active_or_say("the new map").await;
         id.into()
     }
 
-    /// Makes `map_id` the active map and remembers it across restarts.
+    /// Makes `map_id` the active map at once, then remembers it across
+    /// restarts: the disk can take seconds, and nothing may go to the
+    /// previous map meanwhile (#638).
     pub async fn set_active_map(&self, map_id: UiMapId) -> Result<(), CommandError> {
-        let id = self.known_map(&map_id)?;
-        let _switching = self.switching.lock().await;
-        self.remember_active(id).await?;
-        let mut model = self.model();
-        if !model.names.contains_key(&id) {
-            return Err(unknown_map(&map_id));
+        let id = map_id.as_str().parse()?;
+        {
+            let mut model = self.model();
+            // A map that is being left is still listed, but has no member.
+            let has_member = self.shared.installation.member(id).is_some();
+            if !model.names.contains_key(&id) || !has_member {
+                return Err(unknown_map(&map_id));
+            }
+            model.set_active(Some(id));
+            self.shared.changed(&model, Change::ActiveMap);
         }
-        model.set_active(Some(id));
-        self.shared.changed(&model, Change::ActiveMap);
+        self.remember_active_or_say("the map you switched to").await;
         Ok(())
+    }
+
+    /// Test fixture: holds up every later save of the settings, as a slow disk
+    /// does, until what it returns is dropped. Built only with the `fixtures`
+    /// feature.
+    #[cfg(feature = "fixtures")]
+    pub async fn hold_saves(&self) -> std::sync::mpsc::Sender<()> {
+        let (release, released) = std::sync::mpsc::channel();
+        let (begin, begun) = oneshot::channel();
+        let shared = self.shared.clone();
+        tokio::spawn(async move {
+            // The save that others wait for. It changes nothing itself.
+            let held = shared.installation.update_settings(move |_| {
+                let _ = begin.send(());
+                let _ = released.recv();
+            });
+            let _ = held.await;
+        });
+        begun.await.expect("the save to begin");
+        release
     }
 
     /// Renames the map `map_id`. Any member can, except in a map with an
@@ -929,12 +952,28 @@ impl<S: Sink> Shell<S> {
         }
     }
 
-    async fn remember_active(&self, id: MapId) -> Result<(), CommandError> {
+    /// Saves which map is active: the one that is when it is written, not
+    /// when this is called. So once every change to the active map is followed
+    /// by this, the last one written is the active map, in whatever order
+    /// they are.
+    async fn remember_active(&self) -> Result<(), CommandError> {
+        let shared = self.shared.clone();
         self.shared
             .installation
-            .update_settings(move |s| s.active_map = Some(id))
+            .update_settings(move |s| s.active_map = shared.model().active)
             .await?;
         Ok(())
+    }
+
+    /// [`remember_active`](Self::remember_active) for a map that is shown,
+    /// whether or not this works. `which` map that is, for the notice that it
+    /// didn't.
+    async fn remember_active_or_say(&self, which: &str) {
+        if let Err(e) = self.remember_active().await {
+            self.sink().emit(&Notice::BackgroundFailure {
+                message: format!("{which} couldn't be remembered as active: {e}"),
+            });
+        }
     }
 
     fn known_map(&self, map_id: &UiMapId) -> Result<MapId, CommandError> {
@@ -955,12 +994,13 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Follows `member`'s status stream until the map is left or the shell
-    /// stops.
-    fn watch(&self, member: &Member) {
-        let task = watch(self.shared.clone(), member.clone());
+    /// stops. What it returns is done once the map has been read.
+    fn watch(&self, member: &Member) -> oneshot::Receiver<()> {
+        let (task, read) = watch(self.shared.clone(), member.clone());
         if let Some(old) = self.watchers().insert(member.map_id(), task) {
             old.abort();
         }
+        read
     }
 
     fn watchers(&self) -> MutexGuard<'_, BTreeMap<MapId, JoinHandle<()>>> {
@@ -1149,14 +1189,19 @@ async fn push_views<S: Sink>(shared: Arc<Shared<S>>, window: Duration) {
 }
 
 /// Follows `member`'s status stream until it closes, its peers' presence
-/// for the `presence` topic and its kills for the `kills` topic.
-fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
+/// for the `presence` topic and its kills for the `kills` topic. It reads the
+/// map first: the receiver is done once it has.
+fn watch<S: Sink>(
+    shared: Arc<Shared<S>>,
+    member: Member,
+) -> (JoinHandle<()>, oneshot::Receiver<()>) {
     let mut status = member.status();
     let mut presence = member.presence();
     let mut kills = member.kills();
     let id = member.map_id();
     let switched = Change::Characters { map: Some(id) };
-    tokio::spawn(async move {
+    let (tell_read, read) = oneshot::channel();
+    let task = tokio::spawn(async move {
         // The member adds its own characters to the roster as soon as it runs,
         // perhaps before its status was watched.
         let rereading = shared.rereading.lock().await;
@@ -1167,6 +1212,7 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
             }
         }
         drop(rereading);
+        let _ = tell_read.send(());
         let mut presence_open = true;
         let mut kills_open = true;
         loop {
@@ -1216,7 +1262,8 @@ fn watch<S: Sink>(shared: Arc<Shared<S>>, member: Member) -> JoinHandle<()> {
                 Err(broadcast::error::RecvError::Closed) => break,
             }
         }
-    })
+    });
+    (task, read)
 }
 
 /// The current time, as the map stores it.

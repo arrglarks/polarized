@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use polarized_core::{EditError, MapName, System, SystemId, Timestamp};
 use polarized_runtime::{
@@ -336,6 +337,34 @@ async fn settings_survive_shutdown_and_reopen() {
     let reopened = Installation::open(tmp.path(), Offline).await.unwrap();
     assert_eq!(reopened.settings().active_map, Some(map_id));
     reopened.shutdown().await.unwrap();
+}
+
+/// So that none is lost when the app exits right after.
+#[tokio::test]
+async fn shutdown_waits_for_a_change_to_the_settings_that_is_being_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let installation = Installation::open(tmp.path(), Offline).await.unwrap();
+    installation.create_map(name("Map")).await.unwrap();
+    let (begin, begun) = tokio::sync::oneshot::channel();
+    let (finish, finished) = std::sync::mpsc::channel();
+    let slow_change = installation.update_settings(move |s| {
+        begin.send(()).unwrap();
+        finished.recv().unwrap();
+        s.update_check_off = true;
+    });
+    let shutdown = async {
+        begun.await.unwrap();
+        installation.shutdown().await.unwrap();
+        assert!(installation.settings().update_check_off);
+    };
+    let finish_during_shutdown = async {
+        while !installation.members().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        finish.send(()).unwrap();
+    };
+    let (changed, (), ()) = tokio::join!(slow_change, shutdown, finish_during_shutdown);
+    changed.unwrap();
 }
 
 #[tokio::test]

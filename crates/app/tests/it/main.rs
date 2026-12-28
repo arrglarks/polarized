@@ -48,6 +48,7 @@ mod shown_jump_source;
 mod signature_prompts;
 mod signature_removal;
 mod signatures;
+mod switching_maps;
 mod undo_removal;
 mod unpin_undo;
 mod updates;
