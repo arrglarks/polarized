@@ -12,8 +12,8 @@ import {
   closeMapMenu,
   createMap,
   fitView,
+  joinMap,
   openCharacters,
-  openJoin,
   openMapMenu,
   openPresence,
   waitForNotice,
@@ -38,10 +38,7 @@ async function share(a, b) {
   const invite = await a.clipboardText();
   await closeMapMenu(a.browser);
 
-  const dialog = await openJoin(b.browser);
-  await (await dialog.$("textarea")).setValue(invite);
-  await (await dialog.$("button=Join")).click();
-  await dialog.waitForExist({ reverse: true });
+  await joinMap(b.browser, invite);
   await waitForSwitcher(b.browser, ["Shared chain"], "Shared chain");
   await waitForSyncedCard(b.browser, J214534);
 }

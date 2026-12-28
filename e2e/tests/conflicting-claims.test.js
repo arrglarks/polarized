@@ -17,8 +17,8 @@ import {
   closeMapMenu,
   createMap,
   fitView,
+  joinMap,
   leadToFromRow,
-  openJoin,
   openMapMenu,
   openWormhole,
   panel,
@@ -79,10 +79,7 @@ async function shareJita(a, b, connected = []) {
   await waitForNotice(ba, "Invite copied");
   const invite = await a.clipboardText();
   await closeMapMenu(ba);
-  const dialog = await openJoin(bb);
-  await (await dialog.$("textarea")).setValue(invite);
-  await (await dialog.$("button=Join")).click();
-  await dialog.waitForExist({ reverse: true });
+  await joinMap(bb, invite);
   await waitForSwitcher(bb, ["Shared chain"], "Shared chain");
   await selectJita(bb);
   await (await signatureRow(bb, "ABC-123")).waitForDisplayed({ timeout: 30000 });

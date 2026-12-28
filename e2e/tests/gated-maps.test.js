@@ -44,10 +44,12 @@ import {
   mapMenuToggle,
   openNetwork,
   waitForNotice,
+  waitForSaved,
   waitForSwitcher,
   waitForSyncedCard,
   waitForText,
   waitForTor,
+  WRITE_TIMEOUT,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -133,7 +135,7 @@ appTest(
     // Enter in Name creates it.
     await focus(name);
     await browser.keys("Enter");
-    await dialog.waitForExist({ reverse: true });
+    await waitForSaved(dialog);
     await waitForSwitcher(browser, [MAP], MAP);
     await waitForNotice(browser, `Switch on a character for ${MAP} in Characters to start syncing.`);
 
@@ -192,7 +194,7 @@ sharedTest(
     ]);
     await b.shot("gated-invite");
     await (await dialog.$("button=Join")).click();
-    await dialog.waitForExist({ reverse: true });
+    await waitForSaved(dialog);
     await (await bb.$(`h1=Waiting for “${MAP}” to arrive`)).waitForDisplayed();
     const toSwitchOn = await waitForNotice(
       bb,
@@ -387,6 +389,7 @@ appTest(
     await (await question.$("button=Log in again")).click();
     await question.waitForExist({ reverse: true });
     await browser.waitUntil(async () => (await mapSwitch(row, MAP)).isSelected(), {
+      timeout: WRITE_TIMEOUT,
       timeoutMsg: `${ARR.name} was never switched on`,
     });
     await app.shot("switched-on");

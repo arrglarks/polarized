@@ -3,11 +3,12 @@
 // where the UI offers them.
 
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { paste, wormholeScan } from "./scans.js";
 import { waitForWritten } from "./storage.js";
-import { waitUntil } from "./waitUntil.js";
+import { waitUntil, WRITE_TIMEOUT } from "./waitUntil.js";
 
-export { waitUntil };
+export { waitUntil, WRITE_TIMEOUT };
 
 /**
  * Makes mouse presses on buttons leave focus on body, as the Mac's WebKit
@@ -91,34 +92,46 @@ async function submitName(browser, name, submit) {
   await input.clearValue();
   await input.setValue(name);
   await (await dialog.$(`button=${submit}`)).click();
-  await dialog.waitForExist({ reverse: true });
+  await waitForSaved(dialog);
 }
 
-/** The map switcher's options as `{ name, selected }`. */
-export async function switcher(browser) {
-  return browser.execute(() =>
-    [...document.querySelectorAll("header select option")].map((o) => ({
-      name: o.textContent.trim(),
-      selected: o.selected,
-    })),
-  );
+/** Waits until a create or join dialog has closed, which it does once the
+ * map is on disk. */
+export async function waitForSaved(dialog) {
+  await dialog.waitForExist({ reverse: true, timeout: WRITE_TIMEOUT });
 }
 
-/** Waits until the switcher lists `names` (in order) with `active` selected. */
+/**
+ * The names in the map switcher, the one its `<select>` has `picked`, and the
+ * `active` map's, drawn over that.
+ */
+export function switcher(browser) {
+  return browser.execute(() => ({
+    names: [...document.querySelectorAll("header select option")].map((o) => o.textContent.trim()),
+    picked: document.querySelector("header select option:checked")?.textContent.trim() ?? null,
+    active: document.querySelector("header .switcher .name")?.textContent.trim() ?? null,
+  }));
+}
+
+/**
+ * Waits until the switcher lists `names` (in order) and the app has made
+ * `active` the active map. The name drawn over the `<select>` tells: it is
+ * what the app says. The `<select>` has a map as soon as it is picked, but the
+ * app acts on it only once it has saved that (#564).
+ */
 export async function waitForSwitcher(browser, names, active) {
-  await browser.waitUntil(
-    async () => {
-      const options = await switcher(browser);
-      return (
-        JSON.stringify(options.map((o) => o.name)) === JSON.stringify(names) &&
-        options.find((o) => o.selected)?.name === active
-      );
-    },
-    { timeoutMsg: `the switcher never showed ${names} with ${active} active` },
+  const want = { names, picked: active, active };
+  let last;
+  await waitUntil(
+    browser,
+    async () => isDeepStrictEqual((last = await switcher(browser)), want),
+    () => `the switcher never was ${JSON.stringify(want)}; last: ${JSON.stringify(last)}`,
+    { timeout: WRITE_TIMEOUT },
   );
 }
 
-/** Picks `name` in the map switcher. */
+/** Picks `name` in the map switcher. The app goes on with the previous map
+ * until it has saved that: see `waitForSwitcher`. */
 export async function switchTo(browser, name) {
   await (await browser.$("header select")).selectByVisibleText(name);
 }
@@ -216,10 +229,14 @@ export function card(browser, systemId) {
   return browser.$(`.svelte-flow__node[data-id="${systemId}"]`);
 }
 
-/** Waits for a card to show, and returns it. */
+/** Waits for a card to show, and returns it. The map shows a system once the
+ * edit that adds it is on disk. */
 export async function waitForCard(browser, systemId) {
   const found = await card(browser, systemId);
-  await found.waitForDisplayed({ timeoutMsg: `system ${systemId} never showed on the map` });
+  await found.waitForDisplayed({
+    timeout: WRITE_TIMEOUT,
+    timeoutMsg: `system ${systemId} never showed on the map`,
+  });
   return found;
 }
 
@@ -237,7 +254,7 @@ export async function waitForSelected(browser, systemId) {
 }
 
 /** Waits until a system's card has left the map (asking the page, as `waitForConnection` does). */
-export async function waitForCardGone(browser, systemId, timeout = 10000) {
+export async function waitForCardGone(browser, systemId, timeout = WRITE_TIMEOUT) {
   await browser.waitUntil(
     async () =>
       browser.execute(
@@ -266,11 +283,8 @@ export function connection(browser, a, b, via = null) {
  * Waits until a connection's line is on the map (or, with `gone`, until it
  * isn't). It asks the page rather than WebKitWebDriver, whose element
  * lookup can fail with a stale element while the map is being redrawn.
- *
- * The map shows a change once it is safely on the disk, and flushing that can
- * take more than 10 s while other programs write a lot.
  */
-export async function waitForConnection(browser, a, b, { via = null, gone = false, timeout = 20000, timeoutMsg } = {}) {
+export async function waitForConnection(browser, a, b, { via = null, gone = false, timeout = WRITE_TIMEOUT, timeoutMsg } = {}) {
   const id = connectionId(a, b, via);
   await browser.waitUntil(
     async () =>
@@ -340,7 +354,7 @@ export function ghosts(browser) {
 }
 
 /** Waits until the map's ghost cards are exactly `ids` (`<system>/<sig>`). */
-export async function waitForGhosts(browser, ids, timeout = 10000) {
+export async function waitForGhosts(browser, ids, timeout = WRITE_TIMEOUT) {
   const want = ids.map((id) => `unknown:${id}`).sort();
   let last = [];
   await waitUntil(
@@ -753,8 +767,22 @@ export async function openJoin(browser) {
   return dialog;
 }
 
+/** Pastes `invite` into the join dialog and joins. */
+export async function joinMap(browser, invite) {
+  const dialog = await openJoin(browser);
+  await (await dialog.$("textarea")).setValue(invite);
+  await (await dialog.$("button=Join")).click();
+  await waitForSaved(dialog);
+}
+
+/** Adds a home, and fits the view to it once the edit is on disk: without a
+ * system on the map there is no button for that. */
 export async function addHome(browser, name, id) {
   await searchAndPick(browser, "Add a home", name);
+  await (await card(browser, id)).waitForExist({
+    timeout: WRITE_TIMEOUT,
+    timeoutMsg: `home ${id} never got on the map`,
+  });
   await fitView(browser);
   await waitForCard(browser, id);
 }
@@ -893,13 +921,14 @@ export async function restoringSettings(app, body) {
 
 /**
  * Picks `option` for `setting` in the Settings panel, and closes it once it
- * is picked: Rust keeps some settings, and says so a moment later.
+ * is picked: Rust keeps some settings, and says so once they are on disk.
  */
 export async function pickSetting(browser, setting, option) {
   const panel = await openSettings(browser);
   const chip = await panel.$(`[role=radiogroup][aria-label="${setting}"]`).$(`button=${option}`);
   await chip.click();
   await browser.waitUntil(async () => (await chip.getAttribute("aria-checked")) === "true", {
+    timeout: WRITE_TIMEOUT,
     timeoutMsg: `${setting} was never ${option}`,
   });
   await (await gear(browser)).click();

@@ -42,6 +42,7 @@ import {
   waitForSyncedCard,
   waitForText,
   waitUntil,
+  WRITE_TIMEOUT,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -100,8 +101,9 @@ async function addToAcl(browser, section, character) {
   await confirm.waitForDisplayed({ timeout: 20000, timeoutMsg: `${character.name} was never looked up` });
   const text = await confirm.getText();
   await (await confirm.$("button=Add")).click();
-  // The confirmation goes once the edit is signed, and the buttons work again.
-  await confirm.waitForExist({ reverse: true, timeoutMsg: `${character.name} was never added to the ACL` });
+  // The confirmation goes once the edit is signed and saved, and the buttons
+  // work again.
+  await confirm.waitForExist({ reverse: true, timeout: WRITE_TIMEOUT, timeoutMsg: `${character.name} was never added to the ACL` });
   assert.equal((await aclNames(section)).length, before + 1, `${character.name} is on the ACL`);
   return text;
 }
@@ -109,11 +111,11 @@ async function addToAcl(browser, section, character) {
 /** Clicks the ACL's on/off button and waits for it to show. */
 async function turnAcl(browser, section, on) {
   const button = await section.$(`button=Turn the ACL ${on ? "on" : "off"}`);
-  // Disabled while an edit is being signed.
-  await button.waitForEnabled();
+  // Disabled while an edit is being signed and saved.
+  await button.waitForEnabled({ timeout: WRITE_TIMEOUT });
   await button.click();
   await waitForAclOn(browser, section, on);
-  await (await section.$(`button=Turn the ACL ${on ? "off" : "on"}`)).waitForEnabled();
+  await (await section.$(`button=Turn the ACL ${on ? "off" : "on"}`)).waitForEnabled({ timeout: WRITE_TIMEOUT });
 }
 
 /** A's ACL lists `characters` and is turned on. ARR must be one of them. */
@@ -376,7 +378,10 @@ sharedTest(
     const key = await (await (await managers()).$("li.candidate[data-key]")).getAttribute("data-key");
     await make.click();
     const asManager = async () => (await managers()).$(`li.manager[data-key="${key}"]`);
-    await (await asManager()).waitForDisplayed({ timeoutMsg: "B was never shown as a manager" });
+    await (await asManager()).waitForDisplayed({
+      timeout: WRITE_TIMEOUT,
+      timeoutMsg: "B was never shown as a manager",
+    });
     let section = await openAcl(bb);
     await (await section.$("button=Turn the ACL off")).waitForDisplayed({
       timeout: 30000,
@@ -391,6 +396,7 @@ sharedTest(
     // A removes B as manager; B, not knowing, turns the ACL off.
     await (await (await asManager()).$("button=Remove")).click();
     await (await (await managers()).$(`li.candidate[data-key="${key}"]`)).waitForDisplayed({
+      timeout: WRITE_TIMEOUT,
       timeoutMsg: "B was never removed as manager",
     });
     section = await openAcl(bb);
@@ -402,7 +408,10 @@ sharedTest(
     // longer a manager, and goes back to A's ACL.
     const toggle = await mapSwitch(await characterRow(await openCharacters(bb), BEE.name), MAP);
     await toggle.click();
-    await bb.waitUntil(async () => toggle.isSelected(), { timeoutMsg: `${BEE.name} never switched back on` });
+    await bb.waitUntil(async () => toggle.isSelected(), {
+      timeout: WRITE_TIMEOUT,
+      timeoutMsg: `${BEE.name} never switched back on`,
+    });
     await closeCharacters(bb);
     section = await openAcl(bb);
     await waitForAclOn(bb, section, true);

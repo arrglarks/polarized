@@ -96,5 +96,5 @@ sharedTest("only the owner and managers rename a gated map, live", "gated-rename
   // still has its name.
   await searchAndPick(bb, "Pin a system", "Amarr");
   await waitForSyncedCard(ba, AMARR);
-  assert.deepEqual(await switcher(ba), [{ name: "Dusk Ops", selected: true }]);
+  assert.deepEqual(await switcher(ba), { names: ["Dusk Ops"], picked: "Dusk Ops", active: "Dusk Ops" });
 });

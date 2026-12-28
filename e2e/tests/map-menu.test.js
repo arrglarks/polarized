@@ -8,8 +8,8 @@ import {
   assert,
   closeMapMenu,
   createMap,
+  joinMap,
   mapMenuToggle,
-  openJoin,
   openMapName,
   openMapMenu,
   renameActiveMap,
@@ -51,10 +51,7 @@ sharedTest("the Map menu renames in place and asks before switching EVE-Scout of
   await waitForNotice(ba, "Invite copied");
   const invite = await a.clipboardText();
   await closeMapMenu(ba);
-  const dialog = await openJoin(bb);
-  await (await dialog.$("textarea")).setValue(invite);
-  await (await dialog.$("button=Join")).click();
-  await dialog.waitForExist({ reverse: true });
+  await joinMap(bb, invite);
   await waitForSwitcher(bb, ["Home chain"], "Home chain");
 
   // Renaming: closing the menu commits the field, and the peer sees it.

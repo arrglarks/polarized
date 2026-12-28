@@ -22,7 +22,8 @@ import { test } from "node:test";
 import { remote } from "webdriverio";
 import { startDriver, stopDriver } from "./driver.js";
 import { FakeGitHub } from "./github.js";
-import { sleep, start, stop } from "./processes.js";
+import { processTree, start, stillRunning, stop } from "./processes.js";
+import { WRITE_TIMEOUT } from "./waitUntil.js";
 import { FakeZkillboard } from "./zkillboard.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -272,7 +273,7 @@ export class Harness {
 
   /** Quits the app and starts it again on the same data directory. */
   async restart() {
-    await this.browser.deleteSession();
+    await this.#end(() => this.browser.deleteSession());
     this.browser = null;
     return this.open();
   }
@@ -295,10 +296,14 @@ export class Harness {
   }
 
   async #signal(signal) {
-    await new Promise((done) => execFile("pkill", [signal, "-f", this.#appPattern()], () => done()));
-    await this.#waitForAppExit();
+    await this.#end(() => this.#pkill(signal));
     await this.browser.deleteSession().catch(() => {});
     this.browser = null;
+  }
+
+  /** Sends `signal` to this harness's app, if it runs. */
+  #pkill(signal) {
+    return new Promise((done) => execFile("pkill", [signal, "-f", this.#appPattern()], () => done()));
   }
 
   /** Matches this harness's app process on its command line. */
@@ -306,20 +311,37 @@ export class Harness {
     return `^${APP} .*--e2e-data-dir ${this.dataDir}( |$)`;
   }
 
-  async #waitForAppExit() {
-    if (!(await this.#appExited(10000))) throw new Error(`${this.name}'s app didn't exit`);
+  /**
+   * Has `end` end this harness's app, and waits until the app and the
+   * processes under it have exited. `end` is given them, the app first.
+   *
+   * WebKit's processes outlive the app, for seconds on a busy disk. An app
+   * started meanwhile neither reads nor writes the `localStorage`, which all
+   * apps here share (#564). If any process is still there at the limit, this
+   * kills it and fails.
+   */
+  async #end(end) {
+    const processes = await this.#processes();
+    await end(processes);
+    const left = await stillRunning(processes, WRITE_TIMEOUT);
+    if (left.length === 0) return;
+    for (const { pid } of left) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // It has exited since.
+      }
+    }
+    const names = left.map(({ name, pid }) => `${name} (${pid})`).join(", ");
+    throw new Error(`${this.name}: still running ${WRITE_TIMEOUT / 1000} s after its app was ended: ${names}`);
   }
 
-  /** Waits up to `ms` for this harness's app to exit; false if it hasn't. */
-  async #appExited(ms) {
-    const running = () =>
-      new Promise((done) => execFile("pgrep", ["-f", this.#appPattern()], (error) => done(!error)));
-    const deadline = Date.now() + ms;
-    while (await running()) {
-      if (Date.now() > deadline) return false;
-      await sleep(20);
-    }
-    return true;
+  /** This harness's app, if it runs, and the processes under it. */
+  async #processes() {
+    const pids = await new Promise((done) =>
+      execFile("pgrep", ["-f", this.#appPattern()], (_, stdout) => done(stdout.split("\n").filter(Boolean))),
+    );
+    return pids.flatMap((pid) => processTree(Number(pid)));
   }
 
   /** Saves a screenshot named after the test and `step`. */
@@ -364,17 +386,25 @@ export class Harness {
 
   /** Stops everything and removes the data directory. */
   async stop() {
-    if (this.browser !== null) {
-      await this.browser.deleteSession().catch(() => {});
+    try {
+      await this.#end(async ([app]) => {
+        await this.browser?.deleteSession().catch(() => {});
+        // WebKitWebDriver ends the app only after it has answered
+        // deleteSession, so stopping the driver at once can kill it first
+        // and orphan the app. An orphan holds the test runner's stderr open,
+        // and `npm test` never exits (#269).
+        if (app && (await stillRunning([app], 5000)).length > 0) {
+          console.warn(`${this.name}'s app was still running 5 s after its session ended; killing it`);
+          await this.#pkill("-KILL");
+        }
+      });
+    } finally {
+      await this.#cleanUp();
     }
-    // WebKitWebDriver ends the app only after it has answered deleteSession,
-    // so stopping the driver at once can kill it first and orphan the app.
-    // An orphan holds the test runner's stderr open, and `npm test` never
-    // exits (#269).
-    if (!(await this.#appExited(5000))) {
-      console.warn(`${this.name}'s app was still running 5 s after its session ended; killing it`);
-      await new Promise((done) => execFile("pkill", ["-KILL", "-f", this.#appPattern()], () => done()));
-    }
+  }
+
+  /** Stops the app's fakes and driver, and removes its files. */
+  async #cleanUp() {
     if (this.clipboard) await stop(this.clipboard);
     await stopDriver(this.driver);
     await this.eve.stop();
@@ -438,6 +468,13 @@ export function sharedTest3(title, name, body, options = {}) {
   appsTest(["a", "b", "c"], title, name, body, options);
 }
 
+/** Stops every harness, then throws the first failure to stop one. */
+async function stopAll(harnesses) {
+  const failures = [];
+  for (const harness of harnesses) await harness.stop().catch((e) => failures.push(e));
+  if (failures.length > 0) throw failures[0];
+}
+
 /** A test with one fresh app per letter in `apps`, on one test network. */
 function appsTest(apps, title, name, body, { skip = false, ...options }) {
   test(title, { skip }, async () => {
@@ -454,9 +491,12 @@ function appsTest(apps, title, name, body, { skip = false, ...options }) {
       for (const harness of harnesses) await harness.shot("failed").catch(() => {});
       throw e;
     } finally {
-      for (const harness of harnesses) await harness.stop();
-      startOptions.zkillboard?.stop();
-      rmSync(network, { recursive: true, force: true });
+      try {
+        await stopAll(harnesses);
+      } finally {
+        startOptions.zkillboard?.stop();
+        rmSync(network, { recursive: true, force: true });
+      }
     }
   });
 }

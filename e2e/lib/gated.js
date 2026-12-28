@@ -7,14 +7,16 @@ import {
   addHome,
   assert,
   closeMapMenu,
+  joinMap,
   openCharacters,
-  openJoin,
   openMapMenu,
   pressMapButton,
+  waitForSaved,
   waitForSwitcher,
   waitForText,
   waitForTor,
   waitUntil,
+  WRITE_TIMEOUT,
 } from "./ui.js";
 
 const JITA = 30000142;
@@ -112,7 +114,7 @@ export async function createGatedMap(browser, name, exactNames) {
     });
   }
   await (await dialog.$("button=Create")).click();
-  await dialog.waitForExist({ reverse: true });
+  await waitForSaved(dialog);
 }
 
 /** The characters panel's row for `name`. */
@@ -131,7 +133,8 @@ export async function checkMark(row, map) {
   return (await mark.isExisting()) ? (await mark.getText()).trim() : "";
 }
 
-/** Waits until the row's check mark for `map` is `want`. */
+/** Waits until the row's check mark for `map` is `want`. The app keeps each
+ * check on disk before it shows it. */
 export async function waitForCheckMark(browser, row, map, want) {
   let last = "";
   await waitUntil(
@@ -141,6 +144,7 @@ export async function waitForCheckMark(browser, row, map, want) {
       return last === want;
     },
     () => `the check mark for ${map} was never ${want}; last: "${last}"`,
+    { timeout: WRITE_TIMEOUT },
   );
 }
 
@@ -152,7 +156,7 @@ export async function closeCharacters(browser) {
 
 /**
  * Logs `character` in through the fake SSO, and returns its row in the
- * (open) characters menu.
+ * (open) characters menu. The row says so once the app has saved who it is.
  */
 export async function logIn(app, character) {
   const browser = app.browser;
@@ -161,8 +165,8 @@ export async function logIn(app, character) {
   const panel = await openCharacters(browser);
   await (await panel.$("button=Log in a character")).click();
   const row = await characterRow(panel, character.name);
-  await row.waitForDisplayed({ timeoutMsg: `${character.name} never showed up` });
-  await waitForText(browser, await row.$(".status"), /^Logged in/);
+  await row.waitForDisplayed({ timeout: WRITE_TIMEOUT, timeoutMsg: `${character.name} never showed up` });
+  await waitForText(browser, await row.$(".status"), /^Logged in/, WRITE_TIMEOUT);
   return row;
 }
 
@@ -178,18 +182,23 @@ export function rowQuestion(row, verb) {
 /**
  * Clicks `character`'s switch for `map` in the (open) characters `panel`.
  * If that asks, once, whether a character may be on in two maps, says yes.
- * `isSettled` tells whether the switch was answered otherwise.
+ * `isSettled` tells whether the switch was answered otherwise. For a gated map
+ * the app answers after up to two writes: the character's check, unless it
+ * has a recent one, and the switch, which waits its turn behind the map's
+ * other writes.
  */
 export async function clickSwitch(browser, panel, character, map, isSettled) {
   const row = await characterRow(panel, character.name);
   await (await mapSwitch(row, map)).click();
   const question = await rowQuestion(row, "Switch on");
   await browser.waitUntil(async () => (await question.isDisplayed()) || (await isSettled()), {
+    timeout: WRITE_TIMEOUT,
     timeoutMsg: `switching ${character.name} on for ${map} was never answered`,
   });
   if (await question.isDisplayed()) {
     await (await question.$("button=Switch on")).click();
-    await question.waitForExist({ reverse: true });
+    // It goes once the answer is saved, as it is asked only once.
+    await question.waitForExist({ reverse: true, timeout: WRITE_TIMEOUT });
   }
 }
 
@@ -203,12 +212,20 @@ export async function switchOnGated(app, character, map) {
   const row = await characterRow(panel, character.name);
   const isOn = async () => (await mapSwitch(row, map)).isSelected();
   await clickSwitch(browser, panel, character, map, isOn);
-  await browser.waitUntil(isOn, { timeoutMsg: `${character.name} was never switched on for ${map}` });
+  await browser.waitUntil(isOn, {
+    timeout: WRITE_TIMEOUT,
+    timeoutMsg: `${character.name} was never switched on for ${map}`,
+  });
   return row;
 }
 
-/** Copies an invite to the active map from its Map menu, and returns it. */
+/**
+ * Copies an invite to the active map from its Map menu, and returns it. An
+ * invite copied earlier would still be on the clipboard, and can't be told from
+ * the new one, so other text takes its place first (#564).
+ */
 export async function copyInvite(app) {
+  await app.setClipboard("no invite yet");
   const menu = await openMapMenu(app.browser);
   await (await menu.$("button=Copy invite")).click();
   let invite = "";
@@ -256,9 +273,6 @@ export async function gatedMapWithArr(a, map) {
 export async function joinWith(b, invite, map) {
   const browser = b.browser;
   await waitForTor(browser);
-  const dialog = await openJoin(browser);
-  await (await dialog.$("textarea")).setValue(invite);
-  await (await dialog.$("button=Join")).click();
-  await dialog.waitForExist({ reverse: true });
+  await joinMap(browser, invite);
   await (await browser.$(`h1=Waiting for “${map}” to arrive`)).waitForDisplayed();
 }

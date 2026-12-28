@@ -2,6 +2,7 @@
 // behind when the test run ends.
 
 import { spawn } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 
 /** Every process started, so none outlives the test run. */
 const children = new Set();
@@ -29,6 +30,45 @@ export async function stop(child) {
   const timeout = setTimeout(() => child.kill("SIGKILL"), 3000);
   await exited;
   clearTimeout(timeout);
+}
+
+/** What Linux says of the process `pid`, or null once it has ended. */
+function look(pid) {
+  let stat;
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  } catch {
+    return null;
+  }
+  // The name is in brackets, and can have spaces and brackets of its own.
+  const [open, close] = [stat.indexOf("("), stat.lastIndexOf(")")];
+  const fields = stat.slice(close + 2).split(" ");
+  const [state, parent, started] = [fields[0], Number(fields[1]), fields[19]];
+  // A zombie has ended; only its parent hasn't asked how.
+  return state === "Z" || state === "X" ? null : { pid, name: stat.slice(open + 1, close), parent, started };
+}
+
+/**
+ * The process `pid` and every one under it, for `stillRunning`. Ask while it
+ * runs: once it has ended, those under it have another parent.
+ */
+export function processTree(pid) {
+  const all = readdirSync("/proc").filter((name) => /^\d+$/.test(name)).map((name) => look(Number(name)));
+  const tree = all.filter((process) => process?.pid === pid);
+  // It grows while it is gone through.
+  for (const { pid } of tree) tree.push(...all.filter((process) => process?.parent === pid));
+  return tree;
+}
+
+/** Waits up to `ms` for `processes` to end, and returns those that haven't. */
+export async function stillRunning(processes, ms) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    // By when it started too, as a later process can get the same ID.
+    const running = processes.filter(({ pid, started }) => look(pid)?.started === started);
+    if (running.length === 0 || Date.now() > deadline) return running;
+    await sleep(20);
+  }
 }
 
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));

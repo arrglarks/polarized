@@ -1,7 +1,7 @@
 // What lies over the map's corners (#447, #618), raised for a test.
 
 import { FULL_SCAN, paste } from "./scans.js";
-import { holdToast, signatureRow, waitForGhosts, waitForNotice, waitForText } from "./ui.js";
+import { holdToast, signatureRow, waitForGhosts, waitForNotice, waitForText, WRITE_TIMEOUT } from "./ui.js";
 
 /** Pushes an event to the UI as Rust does. */
 export function push(browser, event, payload) {
@@ -16,14 +16,14 @@ export function push(browser, event, payload) {
  * panel of `system` open. */
 export async function raiseAll(browser, system) {
   await paste(browser, FULL_SCAN);
-  await (await browser.$("section.prompt")).waitForDisplayed();
+  await (await browser.$("section.prompt")).waitForDisplayed({ timeout: WRITE_TIMEOUT });
   await waitForGhosts(browser, [`${system}/ABC-123`]);
   const removed = await signatureRow(browser, "DEF-456");
   await (await removed.$("button[aria-label='Remove DEF-456']")).click();
-  await waitForText(browser, await browser.$(".toast"), /Deleted signature DEF-456/);
+  await waitForText(browser, await browser.$(".toast"), /Deleted signature DEF-456/, WRITE_TIMEOUT);
   await holdToast(browser);
   // The map without it comes a moment later, and would replace a stand-in.
-  await removed.waitForExist({ reverse: true });
+  await removed.waitForExist({ reverse: true, timeout: WRITE_TIMEOUT });
   await push(browser, "notice", { kind: "BackgroundFailure", message: "A stand-in problem" });
   await waitForNotice(browser, "A stand-in problem");
 }

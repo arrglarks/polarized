@@ -9,7 +9,7 @@ import {
   card,
   closeMapMenu,
   createMap,
-  openJoin,
+  joinMap,
   openMapMenu,
   waitForNotice,
   waitForSwitcher,
@@ -59,10 +59,7 @@ sharedTest("Label and Notes edit in place and a peer sees each", "system-fields"
   await waitForNotice(ba, "Invite copied");
   const invite = await a.clipboardText();
   await closeMapMenu(ba);
-  const dialog = await openJoin(bb);
-  await (await dialog.$("textarea")).setValue(invite);
-  await (await dialog.$("button=Join")).click();
-  await dialog.waitForExist({ reverse: true });
+  await joinMap(bb, invite);
   await waitForSwitcher(bb, ["Fields"], "Fields");
 
   const asideA = await selectJita(ba);
