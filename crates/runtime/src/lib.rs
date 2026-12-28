@@ -847,10 +847,12 @@ impl Installation {
     }
 
     /// Compacts every map and stops its actor and network, waiting at most
-    /// [`SHUTDOWN_TIMEOUT`]. Edits already sent are finished first; later
+    /// [`SHUTDOWN_TIMEOUT`]. Edits already sent are finished first, and so is
+    /// a change to the settings or characters that is being written; later
     /// calls on any [`Member`] fail with [`MemberError::Stopped`].
     ///
-    /// Releases the data directory's `LOCK` once every actor has stopped.
+    /// Releases the data directory's `LOCK` once every actor has stopped and
+    /// that change is written.
     /// Calling it again does nothing.
     pub async fn shutdown(&self) -> Result<(), ShutdownError> {
         let (mut members, dir) = {
@@ -860,7 +862,6 @@ impl Installation {
             }
             (std::mem::take(&mut state.members), state.data_dir.take())
         };
-        drop(dir);
 
         let deadline = tokio::time::Instant::now() + SHUTDOWN_TIMEOUT;
         for running in members.values() {
@@ -870,6 +871,13 @@ impl Installation {
         for running in members.values_mut() {
             running.stop_network(goodbye).await;
             let _ = tokio::time::timeout_at(deadline, running.member.stop()).await;
+        }
+        if let Some(dir) = dir {
+            // A change that changes nothing comes after the one being written.
+            let last = tokio::task::spawn_blocking(move || dir.update_installation(|r| r.clone()));
+            if let Ok(Ok(Ok(record))) = tokio::time::timeout_at(deadline, last).await {
+                self.lock().record_at_shutdown = record;
+            }
         }
         let mut unfinished = Vec::new();
         for (map_id, running) in members {

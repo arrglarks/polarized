@@ -85,7 +85,7 @@ impl<S: Sink> Shell<S> {
         let invite = super::gate::parse_invite(&invite)?;
         let name = invite.name().to_string();
         let gated = invite.policy().is_some();
-        let _switching = self.switching.lock().await;
+        let _adding = self.adding_or_leaving.lock().await;
         let member = self
             .shared
             .installation
@@ -94,11 +94,6 @@ impl<S: Sink> Shell<S> {
             .map_err(join_error)?;
         let id = member.map_id();
         self.watch(&member);
-        if let Err(e) = self.remember_active(id).await {
-            self.sink().emit(&Notice::BackgroundFailure {
-                message: format!("the joined map couldn't be remembered as active: {e}"),
-            });
-        }
         {
             let mut model = self.model();
             model.names.insert(id, name.clone());
@@ -106,6 +101,10 @@ impl<S: Sink> Shell<S> {
             model.set_active(Some(id));
             self.shared.changed(&model, Change::MapAddedOrLeft);
         }
+        // In case it arrived before its status was watched. Not after saving:
+        // on a slow disk that would push a map again that arrived meanwhile.
+        self.shared.map_changed(&member).await;
+        self.remember_active_or_say("the joined map").await;
         if gated {
             self.check_gate_characters(&member, &self.character_ids())
                 .await;
@@ -116,8 +115,6 @@ impl<S: Sink> Shell<S> {
                 name,
             });
         }
-        // In case it arrived before its status was watched.
-        self.shared.map_changed(&member).await;
         Ok(id.into())
     }
 
@@ -149,7 +146,7 @@ impl<S: Sink> Shell<S> {
 
     async fn leave(&self, map_id: UiMapId) -> Result<LeaveOutcome, CommandError> {
         let id = self.known_map(&map_id)?;
-        let _switching = self.switching.lock().await;
+        let _leaving = self.adding_or_leaving.lock().await;
         let left = self.shared.installation.leave(id).await;
         if let Err(e @ (LeaveError::UnknownMap | LeaveError::ShutDown)) = left {
             return Err(leave_error(e));
@@ -159,21 +156,16 @@ impl<S: Sink> Shell<S> {
         if let Some(watcher) = self.watchers().remove(&id) {
             watcher.abort();
         }
-        let active = {
+        {
             let mut model = self.model();
             model.forget_map(id);
             if model.active == Some(id) {
                 let first = model.first_map();
                 model.set_active(first);
             }
-            model.active
-        };
-        let remembered = self
-            .shared
-            .installation
-            .update_settings(move |s| s.active_map = active)
-            .await;
-        self.shared.changed(&self.model(), Change::MapAddedOrLeft);
+            self.shared.changed(&model, Change::MapAddedOrLeft);
+        }
+        let remembered = self.remember_active().await;
         left.map_err(leave_error)?;
         remembered?;
         Ok(LeaveOutcome::Left)

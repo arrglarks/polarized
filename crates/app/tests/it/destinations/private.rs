@@ -155,6 +155,25 @@ async fn they_stay_over_a_restart_on_another_map_and_after_leaving_one() {
     shell.shutdown().await;
 }
 
+/// A new map is read before it is shown, so the list is never empty meanwhile
+/// (#638).
+#[tokio::test]
+async fn they_are_on_the_list_of_a_new_map_from_the_first_push() {
+    let world = World::new().await;
+    let shell = world.open("a").await;
+    map(&shell, "First", &[]).await;
+    shell.add_private_destination(AMARR).await.unwrap();
+    for name in ["Second", "Third", "Fourth", "Fifth"] {
+        let new = shell.create_map(name.into()).await.unwrap();
+        let of_new = |d: &Destinations| d.map_id.as_ref() == Some(&new);
+        pushed(&shell, "the new map", of_new).await;
+        let pushes = shell.sink().all::<Destinations>();
+        let first = pushes.iter().find(|d| of_new(d)).unwrap();
+        assert_eq!(private(first), ["Amarr"], "{name}");
+    }
+    shell.shutdown().await;
+}
+
 // 39
 #[tokio::test]
 async fn nothing_of_them_goes_into_the_map_or_to_a_peer() {

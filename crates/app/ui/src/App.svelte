@@ -6,7 +6,6 @@
     type ActiveMapView,
     type Characters,
     type Installation,
-    type MapId,
     type Maps,
   } from "./lib/bindings";
   import { notificationCorner } from "./lib/arrangement";
@@ -123,14 +122,6 @@
     opener = from;
     dialog = kind;
   }
-
-  async function switchTo(mapId: MapId) {
-    try {
-      await commands.setActiveMap(mapId);
-    } catch (e) {
-      failed(e);
-    }
-  }
 </script>
 
 <div class="shell">
@@ -140,7 +131,11 @@
     <header bind:offsetHeight={barHeight}>
       {#if maps.maps.length > 0}
         <div class="map-controls" bind:this={mapControls}>
-          <MapSwitcher maps={maps.maps} onSwitch={switchTo} />
+          <MapSwitcher
+            maps={maps.maps}
+            onSwitch={(mapId) => commands.setActiveMap(mapId)}
+            onError={failed}
+          />
           {#if activeMap}
             <MapMenu
               map={activeMap}

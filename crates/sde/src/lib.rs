@@ -126,8 +126,10 @@ pub struct SolarSystem {
     /// Security status as in the SDE, unrounded.
     pub security: f64,
     /// The wormhole class: a J-space class, Thera, or high, low or null
-    /// security or Pochven for k-space. `None` for the few systems the SDE
-    /// gives no class we know (such as Jove space).
+    /// security or Pochven for k-space. From the SDE, or from the security
+    /// status for a k-space system with stargates that the SDE gives none
+    /// (Syndicate, Exordium and Zarzakh). `None` for Jove space, which has
+    /// either no class and no stargates, or a class we don't know.
     pub class: Option<TargetClass>,
     pub effect: Option<Effect>,
     /// The static wormholes that always spawn here, from Wanderer's data

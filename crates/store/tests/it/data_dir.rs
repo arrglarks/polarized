@@ -1,5 +1,8 @@
 use std::collections::BTreeSet;
 use std::fs;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use polarized_store::{
     DataDir, FORMAT_VERSION, InstallationRecord, KillsChoice, OpenError, Settings,
@@ -76,6 +79,34 @@ fn an_updated_installation_is_read_back_after_reopening() {
     drop(dir);
     let dir = DataDir::open(tmp.path()).unwrap();
     assert_eq!(dir.installation().settings.active_map, Some(map_id));
+}
+
+/// On a slow disk a write takes seconds (#638).
+#[test]
+fn an_installation_can_be_read_while_a_change_to_it_is_being_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::open(tmp.path()).unwrap();
+    let (begin, begun) = mpsc::channel();
+    let (finish, finished) = mpsc::channel::<()>();
+    let (tell, told) = mpsc::channel();
+
+    thread::scope(|scope| {
+        let dir = &dir;
+        scope.spawn(move || {
+            let changed = dir.update_installation(|record| {
+                record.settings.update_check_off = true;
+                begin.send(()).unwrap();
+                let _ = finished.recv();
+            });
+            changed.unwrap();
+        });
+        begun.recv().unwrap();
+        scope.spawn(move || tell.send(dir.installation()).unwrap());
+        let read = told.recv_timeout(Duration::from_secs(20));
+        drop(finish);
+        assert_eq!(read, Ok(InstallationRecord::default()));
+    });
+    assert!(dir.installation().settings.update_check_off);
 }
 
 #[test]

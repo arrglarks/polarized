@@ -490,3 +490,37 @@ async fn a_held_back_scan_isnt_retried_and_ctrl_v_still_adds_it() {
     );
     shell.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_scan_copied_right_after_a_switch_goes_into_the_picked_map() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, previous, _sso) = with_selection(tmp.path()).await;
+    let picked = shell.create_map("Picked".into()).await.unwrap();
+    shell.add_home(picked.clone(), J123555).await.unwrap();
+    shell.confirm_shared_characters().await.unwrap();
+    let on = shell.set_character_switch(CharacterId(ARR), picked.clone(), true);
+    on.await.unwrap();
+    shell.set_active_map(previous.clone()).await.unwrap();
+    let clipboard = FakeClipboard::holding("");
+    shell.watch_clipboard_every(clipboard.clone(), FAST);
+    reads_after(&clipboard, 1).await;
+    shell.sink().clear();
+
+    // Saving the switch takes longer than the paste (#638).
+    let held = shell.hold_saves().await;
+    let (switched, ()) = tokio::join!(shell.set_active_map(picked.clone()), async {
+        let is_active = async || shell.get_installation().active_map.as_ref() == Some(&picked);
+        assert!(wait_for(is_active).await);
+        clipboard.copy(SCAN);
+        assert!(wait_for(async || !notices(&shell).is_empty()).await);
+        drop(held);
+    });
+    switched.unwrap();
+
+    let notices = notices(&shell);
+    assert!(
+        matches!(&notices[..], [Notice::PasteAccepted { map_id, .. }] if *map_id == picked),
+        "{notices:?}"
+    );
+    shell.shutdown().await;
+}

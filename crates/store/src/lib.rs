@@ -335,8 +335,12 @@ where
 pub struct DataDir {
     root: PathBuf,
     lock: Arc<Lock>,
-    /// What `installation.json` holds. The mutex also orders writes to it.
+    /// What `installation.json` holds. Only locked for a moment, never while
+    /// writing: a write can take seconds on a slow disk.
     installation: Mutex<InstallationRecord>,
+    /// Held while `installation.json` is changed and written, so that each
+    /// change starts from the one before. Taken before `installation`.
+    writing_installation: Mutex<()>,
 }
 
 /// The open, exclusively locked `LOCK` file. Dropping it releases the lock.
@@ -367,6 +371,7 @@ impl DataDir {
             root,
             lock: Arc::new(Lock(lock)),
             installation: Mutex::new(installation),
+            writing_installation: Mutex::new(()),
         })
     }
 
@@ -375,25 +380,28 @@ impl DataDir {
         &self.root
     }
 
-    /// What `installation.json` holds.
+    /// What `installation.json` holds. While a change to it is being written,
+    /// that is still what it held before.
     pub fn installation(&self) -> InstallationRecord {
         self.lock_installation().clone()
     }
 
     /// Changes `installation.json` with `change`, writes it and gives what
     /// `change` returned. If the write fails, nothing changes, on disk or in
-    /// [`DataDir::installation`].
+    /// [`DataDir::installation`]. Changes are made one at a time, each once the
+    /// one before is written.
     pub fn update_installation<T>(
         &self,
         change: impl FnOnce(&mut InstallationRecord) -> T,
     ) -> Result<T, StoreError> {
-        let mut current = self.lock_installation();
+        let _writing = (self.writing_installation.lock()).unwrap_or_else(|e| e.into_inner());
+        let current = self.installation();
         let mut record = current.clone();
         let changed = change(&mut record);
         record.format_version = FORMAT_VERSION;
-        if record != *current {
+        if record != current {
             write_json(&self.root.join(INSTALLATION_FILE), &record, Access::Normal)?;
-            *current = record;
+            *self.lock_installation() = record;
         }
         Ok(changed)
     }
