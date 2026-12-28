@@ -394,18 +394,20 @@
   }
 
   // The notifications keep their corner, and what else is over the map makes
-  // room: the zoom controls and the "Fold … dead ends" buttons.
+  // room: the Destinations box, the zoom controls and the "Fold … dead ends"
+  // buttons. The controls stay when the box opens or closes.
   const corner = $derived(notificationCorner.value);
-  const controlsCorner = $derived(corner === "bottom-left" ? "bottom-right" : "bottom-left");
+  const controlsCorner = $derived(corner.endsWith("left") ? "bottom-right" : "bottom-left");
   let canvasHeight = $state(0);
   let boxHeight = $state(0);
   let ribbonHeight = $state(0);
   const boxOpen = $derived(destinationsState.open && shownDestinations !== null);
   /** Whether the map area has the width for notifications beside the box. */
   let wide = $state(false);
-  /** How far down the box and the ribbon beside or below it go, in px. */
+  /** How far down the box and the ribbon beside or below it go, in px. With
+   * the notifications top left they are at the bottom. */
   const destinationsHeight = $derived.by(() => {
-    if (!boxOpen) return 0;
+    if (!boxOpen || corner === "top-left") return 0;
     return wide ? Math.max(boxHeight, ribbonHeight) : boxHeight + ribbonHeight;
   });
   /** Too low, in px, for notifications in a top corner to end above the zoom

@@ -1,6 +1,7 @@
 // #618: the Destinations box folds to one line by its heading, comes back
-// after a restart as it was left, and shares the map's top-left corner:
-// nothing there is over anything else, and all of it stays in reach.
+// after a restart as it was left, and shares the map's corners: nothing there
+// is over anything else, and all of it stays in reach. With notifications top
+// left it is bottom left (#635).
 
 import { appTest } from "../lib/harness.js";
 import { raiseAll, unfoldDeadEnds } from "../lib/corners.js";
@@ -8,8 +9,10 @@ import {
   BOX,
   destinationsButton,
   FOLD,
+  plus,
   preferenceLink,
   RIBBON,
+  search,
   showMany,
   waitForFolded,
 } from "../lib/destinations.js";
@@ -211,5 +214,32 @@ appTest("nothing in the map's corners is over the box", "destinations-corners", 
 appTest("at 200% in the smallest window, nothing in the map's corners is out of reach", "destinations-200", async (app, browser) => {
   await restoringSettings(app, async () => {
     await checkCorners(app, browser, { sizes: [[640, 480]], percent: 200 });
+  });
+});
+
+appTest("at the bottom of the map, the box's search has its hits in reach", "destinations-bottom-search", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await createMap(browser, "Bottom");
+    await addHome(browser, "Jita", JITA);
+    const hits = `${BOX} [role="option"]`;
+    for (const [width, height, lines] of [[1200, 800, 1], [1200, 800, 40], [640, 480, 1], [640, 480, 40]]) {
+      const name = `${width}x${height}, ${lines} lines`;
+      await resize(browser, 1200, 860);
+      await pickSetting(browser, "Notifications", "Top left");
+      await resize(browser, width, height);
+      await showMany(browser, lines);
+      await (await plus(browser)).click();
+      await (await search(browser)).setValue("j");
+      await (await browser.$(hits)).waitForDisplayed();
+      await app.shot(name.replace(/[ ,]+/g, "-"));
+      const [list, field, corners] = await boxes(browser, `${BOX} [role="listbox"]`, `${BOX} input`, ".corners");
+      assert.ok(list.top >= corners.top && list.bottom <= corners.bottom, `the hits are past the map: ${name}`);
+      assert.ok(list.bottom <= field.top || list.top >= field.bottom, `the hits are over the field: ${name}`);
+      assert.deepEqual(await outOfReach(browser, hits), [], name);
+      await browser.keys(["Escape"]);
+      await browser.keys(["Escape"]);
+      await (await plus(browser)).click();
+      await (await search(browser)).waitForExist({ reverse: true });
+    }
   });
 });
