@@ -178,7 +178,7 @@
           <!-- Esc that the search has no more use for closes it. -->
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="add" onkeydown={searchKeydown} bind:this={search}>
-            <SystemSearch label={ADD} onPick={(hit) => run(() => commands.addPrivateDestination(hit.id))} />
+            <SystemSearch label={ADD} room={() => root?.parentElement} onPick={(hit) => run(() => commands.addPrivateDestination(hit.id))} />
           </div>
         {/if}
       </div>

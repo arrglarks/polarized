@@ -7,6 +7,7 @@
     label,
     search: find = commands.searchSystems,
     quickPicks = false,
+    room,
     onPick,
   }: {
     /** The field's label and placeholder; it names the verb, since the
@@ -17,6 +18,9 @@
     /** Asks `search` with an empty query too, when the field gets focus,
      * for the systems it offers before anything is typed. */
     quickPicks?: boolean;
+    /** What the hits can't show past: they go above the field when there is
+     * more room there. Below it by default. */
+    room?: () => HTMLElement | null | undefined;
     /** Called with the chosen system; the field clears and keeps focus. */
     onPick: (hit: SystemHit) => unknown;
   } = $props();
@@ -29,6 +33,19 @@
 
   let root: HTMLElement;
   let list = $state<HTMLElement>();
+
+  /** With the hits above the field, how much room they have there, in px. */
+  let above = $state<number | null>(null);
+
+  // Before they show, so that they don't jump.
+  $effect.pre(() => {
+    if (!box.expanded) return;
+    const edges = room?.()?.getBoundingClientRect();
+    if (!edges) return;
+    const field = root.getBoundingClientRect();
+    const over = field.top - edges.top;
+    above = over > edges.bottom - field.bottom ? over : null;
+  });
 
   // Keeps the active hit in sight as Up and Down move it.
   $effect(() => {
@@ -62,7 +79,15 @@
     onkeydown={(e) => box.keydown(e)}
   />
   {#if box.expanded}
-    <ul id="{id}-hits" class="options" role="listbox" aria-label="Systems" bind:this={list}>
+    <ul
+      id="{id}-hits"
+      class="options"
+      class:above={above !== null}
+      style:--room="{above}px"
+      role="listbox"
+      aria-label="Systems"
+      bind:this={list}
+    >
       {#each box.hits as hit, i (hit.id)}
         <!-- The field keeps focus and takes the keys (APG combobox), so a
              hit needs only the pointer; pressing it doesn't blur the field. -->
@@ -106,6 +131,12 @@
     background: var(--surface);
     max-height: min(18rem, 40vh);
     overflow-y: auto;
+  }
+
+  ul.above {
+    bottom: 100%;
+    margin-block: 0 2px;
+    max-height: min(18rem, 40vh, var(--room) - 2px);
   }
 
   li.option {

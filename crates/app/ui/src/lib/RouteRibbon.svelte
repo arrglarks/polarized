@@ -120,7 +120,7 @@
     gap: 0 0.6rem;
     /* Room for the ×, which stays in the corner however the rest wraps. */
     position: relative;
-    padding: 0.35rem 2.2rem 0.35rem 0.6rem;
+    padding: 0.35rem 2.6rem 0.35rem 0.6rem;
   }
 
   h2 {
@@ -132,7 +132,8 @@
   header .icon {
     position: absolute;
     top: 0.35rem;
-    right: 0.2rem;
+    /* Its middle is clear of the ribbon's scrollbar. */
+    right: 0.6rem;
   }
 
   header .doubtful {

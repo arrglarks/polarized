@@ -331,16 +331,18 @@ appTest("prompts, notices and the toast stack in each corner, clear of the rest"
             assert.ok(!overlap(all[a], all[b]), `the ${a} is over the ${b}: ${name}`);
           }
         }
-        // All against the corner's side, or top left the Destinations box's
-        // (#618), the toast nearest the corner.
-        const left = corner === "Top left" ? destinations.right + 10 : map.left;
+        // All against the corner's side, the toast nearest the corner.
         for (const box of [prompt, notice, toast]) {
-          if (corner.endsWith("left")) assert.ok(box.left - left < 20, `left: ${name}`);
+          if (corner.endsWith("left")) assert.ok(box.left - map.left < 20, `left: ${name}`);
           else assert.ok(map.right - box.right < 20, `right: ${name}`);
         }
         if (corner.startsWith("Top")) assert.ok(toast.top - map.top < 20, `top: ${name}`);
         else assert.ok(map.bottom - toast.bottom < 20, `bottom: ${name}`);
-        assert.equal(controls.left > (map.left + map.right) / 2, corner === "Bottom left", `controls: ${name}`);
+        // The Destinations box makes room for notifications top left (#635).
+        assert.ok(destinations.left - map.left < 20, `box, left: ${name}`);
+        if (corner === "Top left") assert.ok(map.bottom - destinations.bottom < 20, `box, bottom: ${name}`);
+        else assert.ok(destinations.top - map.top < 20, `box, top: ${name}`);
+        assert.equal(controls.left > (map.left + map.right) / 2, corner.endsWith("left"), `controls: ${name}`);
         assert.equal(folds.left < (map.left + map.right) / 2, corner === "Top right", `fold buttons: ${name}`);
       }
     }

@@ -2,9 +2,10 @@
   // What lies over the map area, laid out so that nothing is over anything
   // else, beside the panel and never over it. The notifications are one
   // column in the corner picked in Settings (#447), so in a top corner it
-  // runs upwards. The Destinations box has the top-left corner (#614), and
-  // the picked route's ribbon is beside or below it. The notifications and
-  // the fold buttons are in what those leave, clear of the zoom controls.
+  // runs upwards. The Destinations box has the top-left corner (#614), or the
+  // bottom-left one while the notifications are top left (#635), and the
+  // picked route's ribbon is next to it. The notifications and the fold
+  // buttons are in what those leave, clear of the zoom controls.
   import type { Snippet } from "svelte";
   import type { Corner } from "./arrangement";
 
@@ -39,9 +40,9 @@
   } = $props();
 
   let foldsHeight = $state(0);
-  /** The notifications go below the open box: they have its side, or there
-   * isn't the width for both. */
-  const stacked = $derived(boxOpen && (!wide || corner === "bottom-left"));
+  /** The notifications go below the open box, or above it top left: they have
+   * its side, or there isn't the width for both. */
+  const stacked = $derived(boxOpen && (!wide || corner.endsWith("left")));
 </script>
 
 <div
@@ -63,7 +64,7 @@
 </div>
 
 <style>
-  /* The Destinations box in the top-left corner, and in the rest of the map
+  /* The Destinations box in a corner on the left, and in the rest of the map
      area the fold buttons and the notifications. */
   .over-map {
     position: absolute;
@@ -164,19 +165,13 @@
     margin-left: auto;
   }
 
-  /* Clear of the zoom controls: beside them, or, in the corner above them,
-     ending higher up if the map area has the height. */
+  /* Clear of the zoom controls, beside them. */
   .controls-bottom-left .stack {
     padding-left: max(1rem, var(--controls-width));
   }
 
   .controls-bottom-right .stack {
     padding-right: max(1rem, var(--controls-width));
-  }
-
-  .top-left:not(.low) .stack {
-    padding-left: 1rem;
-    max-height: calc(100% - var(--folds-height) - var(--controls-height));
   }
 
   .stack > :global(*) {
@@ -260,7 +255,7 @@
   }
 
   /* Narrower than a notice can be, rather than below the fold buttons. */
-  .beside:is(.top-left, .top-right) .stack {
+  .beside.top-right .stack {
     flex-basis: 20rem;
   }
 
@@ -287,12 +282,29 @@
       minmax(auto, max-content);
   }
 
-  /* As wide as this only with the notifications bottom left: they are below
+  /* With the notifications top left, the other way up, with the box against
+     the bottom. The ribbon is above it, so that the pressed line stays where
+     it is, and scrolls too, so that a long one leaves the box in view. */
+  .stacked.top-left .corners {
+    grid-template-areas: "stack" "folds" "." "ribbon" "box";
+    grid-template-rows:
+      minmax(auto, max-content) max-content minmax(0, 1fr)
+      minmax(auto, max-content) minmax(auto, max-content);
+  }
+
+  /* As wide as this only with the notifications on the left: they are below
      the box, and the others beside it. */
   .stacked.wide .corners {
     grid-template-areas: "box ribbon" "box folds" "box ." "stack stack";
     grid-template-columns: auto minmax(0, 1fr);
     grid-template-rows: max-content max-content minmax(0, 1fr) fit-content(50%);
+  }
+
+  /* Or above it, beside the fold buttons. */
+  .stacked.wide.top-left .corners {
+    grid-template-areas: "stack stack folds" "box ribbon ribbon";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: fit-content(50%) minmax(0, 1fr);
   }
 
   .stacked .rest {
@@ -312,8 +324,24 @@
     max-height: 100%;
   }
 
+  .stacked.wide.top-left .corners > :global(.places > *) {
+    align-self: end;
+    max-height: 100%;
+  }
+
   .stacked:not(.wide) .corners > :global(.places > .ribbon-place:not(:empty)) {
     padding: 0 10px 10px;
+  }
+
+  .stacked.top-left .corners > :global(.places > .ribbon-place:not(:empty)) {
+    justify-content: flex-end;
+    min-height: 6rem;
+    padding: 10px 10px 0;
+  }
+
+  .stacked.wide.top-left .corners > :global(.places > .ribbon-place:not(:empty)) {
+    min-height: 0;
+    padding: 10px var(--controls-width) 10px 0;
   }
 
   .stacked .folds {
@@ -323,6 +351,10 @@
 
   .stacked:not(.wide) .folds:not(:empty) {
     padding-block: 0 10px;
+  }
+
+  .stacked.top-left .folds:not(:empty) {
+    padding-block: 10px 0;
   }
 
   .stacked.wide .folds {
@@ -337,15 +369,21 @@
     padding-block: 0 10px;
   }
 
+  .stacked.top-left .stack {
+    align-self: start;
+    padding-block: 1rem 10px;
+  }
+
   /* With nothing in it, it leaves its room to the others. */
   .stacked .stack:not(:has(> :global(:not(:empty, .visually-hidden)))) {
     min-height: 0;
     padding-block: 0;
   }
 
-  /* Above the zoom controls, but for notifications in the corner beside
-     them, or all beside them when the map area is low. */
-  .stacked:is(.top-left, .top-right):not(.low) .corners {
+  /* Above the zoom controls, but for what is in the corner beside them, or
+     all beside them when the map area is low, or narrow with the box at the
+     bottom. */
+  .stacked.top-right:not(.low) .corners {
     padding-bottom: var(--controls-height);
   }
 
@@ -363,7 +401,8 @@
     padding-left: var(--controls-width);
   }
 
-  .stacked.low.controls-bottom-right .corners {
+  .stacked.low.controls-bottom-right .corners,
+  .stacked.top-left:not(.wide) .corners {
     padding-right: var(--controls-width);
   }
 
