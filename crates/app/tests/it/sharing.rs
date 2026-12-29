@@ -457,7 +457,8 @@ async fn a_known_peer_only_others_are_connected_to_is_shown_as_online_not_direct
     let mut addresses = Vec::new();
     for (shell, _) in &shells {
         eventually("everyone to connect", || async {
-            (entry(shell, &map)?.reachable_peers == 2).then_some(())
+            let e = entry(shell, &map)?;
+            (e.arrived && e.reachable_peers == 2).then_some(())
         })
         .await;
         let own = invite_addresses(shell, &map).await.remove(0);

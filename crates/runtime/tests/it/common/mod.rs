@@ -131,7 +131,18 @@ pub async fn systems(member: &Member) -> Vec<u32> {
 /// is written to. So there both have to run out: simulated time, as a slow
 /// disk takes only real time (#519), and real time, as reconnecting can take
 /// minutes of simulated time.
-pub async fn eventually<F, Fut>(what: &str, mut check: F)
+pub async fn eventually<F, Fut>(what: &str, check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    eventually_within(PATIENCE, what, check).await;
+}
+
+/// [`eventually`], for something that can take up to `limit` of simulated
+/// time, such as a redial after a failed one. (How far simulated time gets in
+/// [`PATIENCE`] of real time depends on the machine.)
+pub async fn eventually_within<F, Fut>(limit: Duration, what: &str, mut check: F)
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = bool>,
@@ -142,9 +153,10 @@ where
         if check().await {
             return;
         }
+        let (real, simulated) = (start.elapsed(), simulated.elapsed());
         assert!(
-            start.elapsed() < PATIENCE || simulated.elapsed() < PATIENCE,
-            "timed out waiting for {what}"
+            real < PATIENCE || simulated < limit,
+            "timed out waiting for {what}, after {real:?} ({simulated:?} simulated)"
         );
         tokio::time::sleep(Duration::from_millis(5)).await;
     }

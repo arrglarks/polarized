@@ -26,6 +26,9 @@ fn pilot(id: u64) -> CharacterPresence {
     }
 }
 
+/// Long enough for three redials in a row (after 1, 2 and 4 minutes).
+const REDIALS: Duration = Duration::from_secs(8 * 60);
+
 /// The characters `member` sees, and whether each is stale.
 fn shown(member: &Member) -> Vec<(u64, bool)> {
     let presence = member.presence();
@@ -99,10 +102,11 @@ impl Map {
         converge(&self.members.iter().collect::<Vec<_>>()).await;
     }
 
-    /// Waits until each has a session with every other.
+    /// Waits until each has a session with every other. That can take a few
+    /// redials.
     async fn all_connected(&self) {
         let others = self.members.len() - 1;
-        eventually("everyone to connect to everyone", || async {
+        eventually_within(REDIALS, "everyone to connect to everyone", || async {
             self.members.iter().all(|m| sessions(m) == others)
         })
         .await;
@@ -399,7 +403,7 @@ async fn a_peer_whose_session_is_closed_as_surplus_is_told_and_stays_online_here
     wait_until_shown(member, &all).await;
     assert_eq!(sessions(member), TARGET_SESSIONS + 1);
 
-    eventually("one to be closed", || async {
+    eventually_within(SURPLUS_GRACE * 2, "one to be closed", || async {
         sessions(member) == TARGET_SESSIONS
     })
     .await;
@@ -523,7 +527,10 @@ async fn dropped_by_a_peer(network: &MemoryNetwork, dirs: &Dirs, dials: u64) -> 
     drop(peer);
     wait_for_peer(&map.members[0], &addr, Kind::Unreachable).await;
     let transport = &map.nodes[0].transport;
-    eventually("the dials", || async { transport.dials() == dials }).await;
+    eventually_within(REDIALS, "the dials", || async {
+        transport.dials() == dials
+    })
+    .await;
     (map, addr)
 }
 
