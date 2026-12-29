@@ -1,0 +1,37 @@
+name: Website
+
+# Publishes docs/site to GitHub Pages: https://arrglarks.github.io/polarized/
+# A release needs no new run: the page looks up the latest release itself.
+
+on:
+  push:
+    branches: [main]
+    paths: ['docs/site/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that no placeholder is left
+        run: "! grep -rn REPLACE_ME docs/site"
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/site
+      - id: deploy
+        uses: actions/deploy-pages@v5
