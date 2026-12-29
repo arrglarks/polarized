@@ -641,8 +641,9 @@ impl Member {
     }
 
     /// The peers' presence: each character a peer reported, once, by
-    /// character ID, from the newest snapshot that has it. Updated when a
-    /// snapshot arrives, when a peer goes stale (no snapshot for
+    /// character ID ([`PeerCharacter::peer`] says from which peer, if several
+    /// report it). Updated when a snapshot arrives, when a peer goes stale
+    /// (no snapshot for
     /// [`PRESENCE_STALE_AFTER`](crate::PRESENCE_STALE_AFTER), or its
     /// connection dropped) and when one is removed (no snapshot for
     /// [`PRESENCE_EXPIRES_AFTER`](crate::PRESENCE_EXPIRES_AFTER)). Separate

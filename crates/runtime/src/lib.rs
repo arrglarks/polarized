@@ -200,7 +200,8 @@
 //!   [`PRESENCE_HEARTBEAT`], and as an empty snapshot when the map stops
 //!   (quit, leave).
 //! - [`Member::presence`] is a watch stream of the peers' characters
-//!   ([`PeerCharacter`]), each once, from the newest snapshot that has it.
+//!   ([`PeerCharacter`]), each once, even if several peers report it
+//!   ([`PeerCharacter::peer`] says from which one it is then).
 //!   A peer's characters go stale [`PRESENCE_STALE_AFTER`] its last
 //!   snapshot or as soon as its connection drops, and are removed
 //!   [`PRESENCE_EXPIRES_AFTER`] it.

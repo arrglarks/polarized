@@ -3,7 +3,7 @@
 //! Display only and in memory only: nothing here ever touches the map's
 //! document or its files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use polarized_core::Timestamp;
@@ -38,8 +38,9 @@ pub const MAX_SHIP_NAME: usize = 64;
 /// [`Member::presence`]: crate::Member::presence
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerCharacter {
-    /// The peer whose snapshot this came from (the newest snapshot that has
-    /// the character, if several peers report it).
+    /// The peer whose snapshot this came from. If several peers report the
+    /// character: one that isn't stale before a stale one, then one that has
+    /// it online, then the one whose report of it changed last.
     pub peer: OnionAddr,
     pub character: CharacterPresence,
     /// When that snapshot arrived, by this machine's clock.
@@ -149,26 +150,69 @@ pub(crate) struct PresenceBook {
 
 #[derive(Debug)]
 struct Heard {
-    characters: Vec<CharacterPresence>,
+    /// All of the peer's last snapshot, also what isn't shown now.
+    characters: Vec<Report>,
+    /// In a gated map, the peer's characters that pass: only they are shown
+    /// (ADR 0014).
+    passing: Option<BTreeSet<u64>>,
+    /// When the peer's last snapshot arrived.
     at: Instant,
     at_wall: Timestamp,
     disconnected: bool,
+}
+
+/// What one peer says about one character.
+#[derive(Debug)]
+struct Report {
+    character: CharacterPresence,
+    /// When a snapshot from the peer first said this. Repeats don't count.
+    changed_at: Instant,
 }
 
 impl Heard {
     fn is_stale(&self, now: Instant) -> bool {
         self.disconnected || now >= self.at + PRESENCE_STALE_AFTER
     }
+
+    fn shown(&self) -> impl Iterator<Item = &Report> {
+        self.characters.iter().filter(|r| {
+            let passing = self.passing.as_ref();
+            passing.is_none_or(|p| p.contains(&r.character.character_id))
+        })
+    }
 }
 
 impl PresenceBook {
-    /// A snapshot from `peer` arrived: it replaces the peer's last one.
-    pub fn heard(&mut self, peer: OnionAddr, snapshot: PresenceSnapshot) {
+    /// A snapshot from `peer` arrived: it replaces the peer's last one. In a
+    /// gated map, only the characters in `passing` are shown.
+    pub fn heard(
+        &mut self,
+        peer: OnionAddr,
+        snapshot: PresenceSnapshot,
+        passing: Option<BTreeSet<u64>>,
+    ) {
+        let at = Instant::now();
+        let before = self
+            .peers
+            .remove(&peer)
+            .map_or(Vec::new(), |h| h.characters);
+        let characters = snapshot
+            .characters
+            .into_iter()
+            .map(|character| Report {
+                changed_at: before
+                    .iter()
+                    .find(|r| r.character == character)
+                    .map_or(at, |r| r.changed_at),
+                character,
+            })
+            .collect();
         self.peers.insert(
             peer,
             Heard {
-                characters: snapshot.characters,
-                at: Instant::now(),
+                characters,
+                passing,
+                at,
                 at_wall: now(),
                 disconnected: false,
             },
@@ -182,14 +226,19 @@ impl PresenceBook {
         }
     }
 
-    /// Keeps only `peer`'s characters that `keep`. `true` if any went.
-    pub fn keep_only(&mut self, peer: &OnionAddr, keep: impl Fn(u64) -> bool) -> bool {
+    /// In a gated map, `peer`'s characters in `passing` pass now: only they
+    /// are shown. The rest are kept, so one that passes again is shown as
+    /// the peer last reported it. `true` if that changed what is shown.
+    pub fn show_only(&mut self, peer: &OnionAddr, passing: &BTreeSet<u64>) -> bool {
         let Some(heard) = self.peers.get_mut(peer) else {
             return false;
         };
-        let before = heard.characters.len();
-        heard.characters.retain(|c| keep(c.character_id));
-        heard.characters.len() != before
+        let ids = |heard: &Heard| -> Vec<u64> {
+            heard.shown().map(|r| r.character.character_id).collect()
+        };
+        let before = ids(heard);
+        heard.passing = Some(passing.clone());
+        ids(heard) != before
     }
 
     /// When the view next changes by itself (a peer going stale or expiring).
@@ -214,33 +263,31 @@ impl PresenceBook {
             .retain(|_, h| now < h.at + PRESENCE_EXPIRES_AFTER);
     }
 
-    /// Every peer's characters, each character once (from the newest
-    /// snapshot that has it), by character ID.
+    /// Every peer's characters that are shown, by character ID, each once. If
+    /// several peers report one, such as one person's two installations,
+    /// [`PeerCharacter::peer`] says which report is taken. It goes by when a
+    /// report last changed, not when it arrived, so a peer that only repeats
+    /// itself never undoes another's newer change (#681).
     pub fn view(&self) -> Vec<PeerCharacter> {
         let now = Instant::now();
-        let mut newest: BTreeMap<u64, (Instant, PeerCharacter)> = BTreeMap::new();
+        let mut best: BTreeMap<u64, ((bool, bool, Instant), PeerCharacter)> = BTreeMap::new();
         for (peer, heard) in &self.peers {
-            for character in &heard.characters {
-                if newest
-                    .get(&character.character_id)
-                    .is_some_and(|(at, _)| *at >= heard.at)
-                {
+            let stale = heard.is_stale(now);
+            for report in heard.shown() {
+                let id = report.character.character_id;
+                let rank = (!stale, report.character.online, report.changed_at);
+                if best.get(&id).is_some_and(|(other, _)| *other >= rank) {
                     continue;
                 }
-                newest.insert(
-                    character.character_id,
-                    (
-                        heard.at,
-                        PeerCharacter {
-                            peer: peer.clone(),
-                            character: character.clone(),
-                            last_heard_at: heard.at_wall,
-                            stale: heard.is_stale(now),
-                        },
-                    ),
-                );
+                let shown = PeerCharacter {
+                    peer: peer.clone(),
+                    character: report.character.clone(),
+                    last_heard_at: heard.at_wall,
+                    stale,
+                };
+                best.insert(id, (rank, shown));
             }
         }
-        newest.into_values().map(|(_, c)| c).collect()
+        best.into_values().map(|(_, c)| c).collect()
     }
 }
