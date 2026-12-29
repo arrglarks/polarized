@@ -403,19 +403,16 @@ impl Member {
     /// [`insert_snapshots`](Self::insert_snapshots) does. An edit that changes nothing signs nothing.
     ///
     /// Refused with [`SignError::LocksYouOut`] when the ACL would then be
-    /// on with none of this member's characters on it. Those are this
-    /// installation's characters on the map's roster: the ones its peers
-    /// know it by, whether switched on now or not. While this member's
-    /// address isn't known yet, it has none.
+    /// on with none of this member's characters on it. Those are the ones
+    /// switched on for the map, and the ones on its roster under this
+    /// member's address, whether switched on now or not. While that address
+    /// isn't known yet, they are only the ones switched on.
     ///
     /// The edit is remembered: if another manager's ACL at the same version
     /// wins the tie-break, it is made again on top of the winner.
     pub async fn edit_acl(&self, edit: AclEdit) -> Result<(), SignError> {
         let shared = self.roles_shared().ok_or(SignError::NoOwnerKey)?;
-        let own = self
-            .own_roster_characters()
-            .await
-            .map_err(SignError::Member)?;
+        let own = self.own_characters().await.map_err(SignError::Member)?;
         self.sign(|roles, key| {
             let me = key.public();
             if !roles.may_sign_acl(me) {
@@ -459,7 +456,7 @@ impl Member {
                 return Ok(());
             }
         }
-        let own = self.own_roster_characters().await?;
+        let own = self.own_characters().await?;
         let signed = self
             .sign(|roles, key| {
                 let mut pending = shared.pending.lock().expect("pending edits lock");
@@ -496,19 +493,24 @@ impl Member {
         }
     }
 
-    /// This installation's characters on the map's roster: those listed
-    /// under this member's own address. None while it isn't known.
-    async fn own_roster_characters(&self) -> Result<BTreeSet<u64>, MemberError> {
+    /// This member's characters, for the check that it doesn't lock itself
+    /// out: those switched on for the map, and those on its roster under
+    /// this member's own address. A character is on the roster only some
+    /// time after it is switched on: once its login is saved, the address
+    /// is known and the entry is written.
+    async fn own_characters(&self) -> Result<BTreeSet<u64>, MemberError> {
+        let mut own: BTreeSet<u64> = self.switched_on().into_iter().collect();
         let Some(addr) = self.own_addr().borrow().clone() else {
-            return Ok(BTreeSet::new());
+            return Ok(own);
         };
-        let state = self.state().await?;
-        Ok(state
-            .roster
-            .into_iter()
-            .filter(|e| e.member == addr.as_str())
-            .map(|e| e.character_id)
-            .collect())
+        let roster = self.state().await?.roster;
+        own.extend(
+            roster
+                .into_iter()
+                .filter(|e| e.member == addr.as_str())
+                .map(|e| e.character_id),
+        );
+        Ok(own)
     }
 
     /// Signs an ACL: whether it is on, and the characters it admits, one
