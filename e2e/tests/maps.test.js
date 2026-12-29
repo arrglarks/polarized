@@ -8,6 +8,7 @@ import {
   renameActiveMap,
   switchTo,
   waitForNotice,
+  waitForSwitchSaved,
   waitForSwitcher,
 } from "../lib/ui.js";
 
@@ -31,6 +32,7 @@ appTest("maps are created, switched, renamed and survive a restart", "maps", asy
   await waitForSwitcher(browser, ["Alt chain", "Main chain"], "Main chain");
   await app.shot("renamed");
 
+  await waitForSwitchSaved(app);
   browser = await app.restart();
   await waitForSwitcher(browser, ["Alt chain", "Main chain"], "Main chain");
   await app.shot("after-restart");

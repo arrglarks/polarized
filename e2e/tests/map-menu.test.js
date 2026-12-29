@@ -6,14 +6,12 @@
 import { sharedTest } from "../lib/harness.js";
 import {
   assert,
-  closeMapMenu,
+  copyInvite,
   createMap,
+  joinMap,
   mapMenuToggle,
-  openJoin,
   openMapName,
-  openMapMenu,
   renameActiveMap,
-  waitForNotice,
   waitForSwitcher,
 } from "../lib/ui.js";
 
@@ -46,15 +44,8 @@ sharedTest("the Map menu renames in place and asks before switching EVE-Scout of
   const bb = b.browser;
 
   await createMap(ba, "Home chain");
-  const menu = await openMapMenu(ba);
-  await (await menu.$("button=Copy invite")).click();
-  await waitForNotice(ba, "Invite copied");
-  const invite = await a.clipboardText();
-  await closeMapMenu(ba);
-  const dialog = await openJoin(bb);
-  await (await dialog.$("textarea")).setValue(invite);
-  await (await dialog.$("button=Join")).click();
-  await dialog.waitForExist({ reverse: true });
+  const invite = await copyInvite(a);
+  await joinMap(bb, invite);
   await waitForSwitcher(bb, ["Home chain"], "Home chain");
 
   // Renaming: closing the menu commits the field, and the peer sees it.

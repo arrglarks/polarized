@@ -5,14 +5,15 @@ import { appTest, sharedTest } from "../lib/harness.js";
 import {
   addHome,
   assert,
-  closeMapMenu,
   closeNetwork,
+  copyInvite,
   createMap,
   openJoin,
   networkButton,
   openMapMenu,
   openNetwork,
   waitForNotice,
+  waitForMapSaved,
   waitForSwitcher,
   waitForSyncedCard,
   waitForText,
@@ -34,13 +35,9 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
 
   let peers = await openNetwork(ba);
   assert.match(await peers.getText(), /Nobody else is on this map yet/);
-  let menu = await openMapMenu(ba);
-  await (await menu.$("button=Copy invite")).click();
+  const invite = await copyInvite(a);
   await waitForNotice(ba, "Invite copied");
   await a.shot("invite-copied");
-  const invite = await a.clipboardText();
-  assert.match(invite, /^polarized:[a-z2-7]+$/);
-  await closeMapMenu(ba);
 
   // B joins from its empty state, from the keyboard (#332): Enter in the
   // invite adds a line, Ctrl+Enter joins.
@@ -57,7 +54,7 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   assert.ok(await dialog.isDisplayed(), "Enter doesn't join");
   await b.shot("join-dialog");
   await bb.keys(["Control", "Enter"]);
-  await dialog.waitForExist({ reverse: true });
+  await waitForMapSaved(dialog);
   await waitForSwitcher(bb, ["Shared chain"], "Shared chain");
   // Before waitForSyncedCard, whose Fit View click takes focus.
   await bb.waitUntil(
@@ -82,7 +79,7 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   await a.shot("edits-synced");
 
   // B leaves, after confirming in the question that replaces Leave map….
-  menu = await openMapMenu(bb);
+  const menu = await openMapMenu(bb);
   await (await menu.$("button=Leave map…")).click();
   const confirm = await menu.$("[role=group]");
   await confirm.waitForDisplayed();

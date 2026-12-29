@@ -2,7 +2,7 @@
 // panel's side, the notifications' corner and the tree's direction. Each
 // applies at once, is kept across restarts and never changes another.
 
-import { push, pushDeadEnds, raiseAll, unfoldDeadEnds } from "../lib/corners.js";
+import { push, raiseAll, showUnfoldedDeadEnds, unfoldDeadEnds } from "../lib/corners.js";
 import { BOX, destinationsButton } from "../lib/destinations.js";
 import { appTest } from "../lib/harness.js";
 import { paste, SMALLER_SCAN } from "../lib/scans.js";
@@ -358,8 +358,7 @@ appTest("prompts, notices and the toast stack in each corner, clear of the rest"
       }
     }
     // Rust's push after that has no dead ends.
-    await pushDeadEnds(browser, JITA, J214534);
-    await (await browser.$(".folds button")).waitForDisplayed();
+    await showUnfoldedDeadEnds(browser, JITA, J214534);
     await holdToast(browser);
     await (await destinationsButton(browser)).click();
     await browser.setWindowSize(960, 800);

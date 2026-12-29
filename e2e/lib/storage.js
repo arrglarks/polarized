@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { waitUntil } from "./waitUntil.js";
+import { waitUntil, WRITE_TIMEOUT } from "./waitUntil.js";
 
 // WebKitGTK's, in the app's data folder: `--e2e-data-dir` doesn't move it.
 const FILE = join(
@@ -43,6 +43,6 @@ export async function waitForWritten(browser, values) {
       return last !== null && Object.entries(values).every(([key, value]) => (last[key] ?? null) === value);
     },
     () => `the webview never wrote ${JSON.stringify(values)}; last: ${JSON.stringify(last)}`,
-    { timeout: 20000 },
+    { timeout: WRITE_TIMEOUT },
   );
 }

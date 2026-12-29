@@ -14,12 +14,11 @@ import {
   assert,
   card,
   clickConnection,
-  closeMapMenu,
+  copyInvite,
   createMap,
   fitView,
+  joinMap,
   leadToFromRow,
-  openJoin,
-  openMapMenu,
   openWormhole,
   panel,
   searchAndPick,
@@ -74,15 +73,8 @@ async function shareJita(a, b, connected = []) {
     await (await asking.$("button[aria-label='Dismiss']")).click();
     await asking.waitForExist({ reverse: true });
   }
-  const menu = await openMapMenu(ba);
-  await (await menu.$("button=Copy invite")).click();
-  await waitForNotice(ba, "Invite copied");
-  const invite = await a.clipboardText();
-  await closeMapMenu(ba);
-  const dialog = await openJoin(bb);
-  await (await dialog.$("textarea")).setValue(invite);
-  await (await dialog.$("button=Join")).click();
-  await dialog.waitForExist({ reverse: true });
+  const invite = await copyInvite(a);
+  await joinMap(bb, invite);
   await waitForSwitcher(bb, ["Shared chain"], "Shared chain");
   await selectJita(bb);
   await (await signatureRow(bb, "ABC-123")).waitForDisplayed({ timeout: 30000 });
