@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use polarized_core::cascade::is_shown;
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
     ImportSwitch, MapDocument, MapId, MapName, PeerSyncState, Repoint, Retire, SigId, Signature,
@@ -281,6 +282,16 @@ fn a_restore_carries_no_reach_through_an_end_that_stays_removed() {
     );
     assert_eq!(system_removed_at(&a, THERA), Some(t(OFF.0 + 1_000)));
     assert!(!a.state().unwrap().systems.contains_key(&J2));
+
+    // Restored, entry 1's import has no mark of its own: as J1 is reached,
+    // the next import adds Thera again for it, and then entry 2 touches.
+    a.import_eve_scout(&[e1.clone(), e2.clone()], t(OFF.0 + HOUR + 2_000))
+        .unwrap();
+
+    let state = a.state().unwrap();
+    for e in [&e1, &e2] {
+        assert!(is_shown(&state, &state.connections[&e.connection_id()]));
+    }
 }
 
 #[test]

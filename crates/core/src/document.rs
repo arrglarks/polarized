@@ -2094,25 +2094,42 @@ impl MapDocument {
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
         let plan = plan_import(&state, entries, now);
         for action in &plan.actions {
-            match action {
-                EntryAction::Create(entry) => self.write_import(&state, entry)?,
-                // Following writes `/source` anew too, so it adopts.
-                EntryAction::Follow(entry, changes) | EntryAction::Adopt(entry, changes) => {
-                    // As the map is now: an earlier action may have moved
-                    // a claim.
-                    let state = self.state().map_err(|_| EditError::NotInitialised)?;
-                    self.write_follow(&state, entry, *changes)?;
-                }
-                EntryAction::Repoint { entry, .. } => self.write_repoint(entry)?,
-                EntryAction::ScoutEol { entry, report } => self.write_scout_eol(entry, *report)?,
-                EntryAction::Restore(entry) => self.write_restore(&state, entry)?,
-                EntryAction::Skip(..) => {}
-            }
+            self.write_entry_action(&state, action)?;
         }
         for key in &plan.stale_signatures {
             self.remove_signature(key)?;
         }
         Ok(plan)
+    }
+
+    /// Writes what an import does with one entry. `state` is the map before
+    /// the import.
+    fn write_entry_action(
+        &mut self,
+        state: &MapState,
+        action: &EntryAction,
+    ) -> Result<(), EditError> {
+        match action {
+            EntryAction::Create(entry) => self.write_import(state, entry),
+            // Following writes `/source` anew too, so it adopts.
+            EntryAction::Follow(entry, changes) | EntryAction::Adopt(entry, changes) => {
+                // As the map is now: an earlier action may have moved a
+                // claim.
+                let state = self.state().map_err(|_| EditError::NotInitialised)?;
+                self.write_follow(&state, entry, *changes)
+            }
+            EntryAction::Repoint { entry, .. } => self.write_repoint(entry),
+            EntryAction::ScoutEol { entry, report } => self.write_scout_eol(entry, *report),
+            EntryAction::Restore(entry) => self.write_restore(state, entry),
+            EntryAction::ShowAgain(entry, update) => {
+                self.write_show_again(entry)?;
+                match update {
+                    Some(update) => self.write_entry_action(state, update),
+                    None => Ok(()),
+                }
+            }
+            EntryAction::Skip(..) => Ok(()),
+        }
     }
 
     /// Notes that this member fetched a good copy of EVE-Scout's feed at
@@ -2280,6 +2297,27 @@ impl MapDocument {
         let connections = self.collection(CONNECTIONS)?;
         self.restore(&connections, id);
         self.put_opt(&connections, &format!("{id}/source_off_at"), None);
+        self.claim_hub_signature_again(id, &hub_key)
+    }
+
+    /// Shows `entry`'s imported connection again, which has no mark of its
+    /// own and is hidden by a removed end (#660): adds its removed ends
+    /// again, and claims its hub signature again if a member's "Unknown"
+    /// made it give that up meanwhile (#597). Everything else on it stays.
+    fn write_show_again(&mut self, entry: &Entry) -> Result<(), EditError> {
+        self.add_system(entry.hub, entry.created_at)?;
+        self.add_system(entry.far, entry.created_at)?;
+        self.claim_hub_signature_again(entry.connection_id(), &entry.hub_key())
+    }
+
+    /// Claims hub signature `hub_key` for imported connection `id`, founded
+    /// on it, if it gave that up while it was hidden.
+    fn claim_hub_signature_again(
+        &mut self,
+        id: ConnectionId,
+        hub_key: &SignatureKey,
+    ) -> Result<(), EditError> {
+        let connections = self.collection(CONNECTIONS)?;
         let side = side_of(id, hub_key.system_id)?;
         self.put_if_changed(
             &connections,

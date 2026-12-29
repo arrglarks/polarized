@@ -47,10 +47,7 @@
 //! A removed hub or far system doesn't block an entry (#658, which replaces
 //! the spec's rule for the far system): retiring an import takes its far
 //! system too, and that says nothing about the next hole leading there.
-//! Neither counts as reached, though, so it can't make an entry touch. One
-//! gap is left: an import with no mark of its own that only a removed end
-//! hides, such as when another member's late retirement removes the end,
-//! stays hidden ([`Skip::Removed`]).
+//! Neither counts as reached, though, so it can't make an entry touch.
 //!
 //! # Retirement (§7)
 //!
@@ -100,6 +97,13 @@
 //! ([`Skip::Relisted`]). An import's removed ends are added again with it,
 //! whatever removed them, and their stale signatures go in the same edit
 //! ([`ImportPlan::stale_signatures`]).
+//!
+//! An import with no mark of its own can still be hidden, by a removed end:
+//! another member's late retirement of an older import, say, merged after
+//! this one was added (#660). When its entry touches, its removed ends are
+//! added again, whatever removed them, as whoever did hadn't this import on
+//! view. It isn't a new hole, so everything else on it stays, and the entry
+//! is followed as on a shown import ([`EntryAction::ShowAgain`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -292,12 +296,11 @@ pub enum Skip {
     /// - a member removed it directly or it was retired
     ///   (`/source_dismissed_at` is its `removed_at`), and the copy lists it
     ///   under the `id` it already had;
-    /// - it has no mark of its own, and only a removed end hides it;
     /// - it was removed as a member's own connection, with no `/source`; or
     /// - the import of its hub signature is hidden under another far system.
     ///
-    /// With no such connection on the map, a removed hub or far system
-    /// doesn't block the entry (§8.3, #658).
+    /// A removed hub or far system alone doesn't block the entry (§8.3,
+    /// #658, #660).
     Removed,
     /// Neither its hub nor its far system is reached from a home (§2.5).
     NotTouching,
@@ -343,6 +346,13 @@ pub enum EntryAction {
     /// add its ends the switch removed again, and claim its hub signature
     /// again if it gave that up meanwhile (#597).
     Restore(Entry),
+    /// Only a removed end hides its imported connection, which has no mark
+    /// of its own (#660): add its removed ends again, whatever removed
+    /// them, and claim its hub signature again if it gave that up meanwhile
+    /// (#597). Then do what the entry would on a shown import, if anything:
+    /// [`EntryAction::Follow`], [`EntryAction::Adopt`] or
+    /// [`EntryAction::ScoutEol`].
+    ShowAgain(Entry, Option<Box<EntryAction>>),
     /// Leave the map alone for it.
     Skip(EntryId, Skip),
 }
@@ -368,12 +378,12 @@ pub struct Changes {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ImportPlan {
     pub actions: Vec<EntryAction>,
-    /// The signatures of each removed system, hub or far, that creating or
-    /// re-pointing an import adds again, that only removed imported
-    /// connections claim, that the plan doesn't claim again and that are
-    /// still as an import wrote them: deleted in the same edit (§8.4,
-    /// #658). Signatures members pasted or edited, or that anything else
-    /// claims, stay.
+    /// The signatures of each removed system, hub or far, that creating,
+    /// re-pointing or showing an import again adds again, that only removed
+    /// imported connections claim, that the plan doesn't claim again and
+    /// that are still as an import wrote them: deleted in the same edit
+    /// (§8.4, #658, #660). Signatures members pasted or edited, or that
+    /// anything else claims, stay.
     pub stale_signatures: BTreeSet<SignatureKey>,
 }
 
@@ -421,14 +431,10 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
             } else {
                 decide(state, entry, now)
             };
+            let touches = || reached.contains(&entry.hub) || reached.contains(&entry.far);
             match decision {
                 Decision::Skip(skip) => *action = Some(EntryAction::Skip(entry.id, skip)),
-                Decision::Follow(changes) => {
-                    *action = Some(EntryAction::Follow(entry.clone(), changes));
-                }
-                Decision::Adopt(changes) => {
-                    *action = Some(EntryAction::Adopt(entry.clone(), changes));
-                }
+                Decision::Update(update) => *action = Some(update),
                 Decision::Repoint(from) => {
                     planned.connections.remove(&from);
                     add_planned(&mut planned, entry);
@@ -457,16 +463,18 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
                     *action = Some(EntryAction::Restore(entry.clone()));
                     grew = true;
                 }
-                Decision::ScoutEol { report } => {
-                    *action = Some(EntryAction::ScoutEol {
-                        entry: entry.clone(),
-                        report,
-                    })
-                }
                 Decision::Add => {
-                    if reached.contains(&entry.hub) || reached.contains(&entry.far) {
+                    if touches() {
                         add_planned(&mut planned, entry);
                         *action = Some(EntryAction::Create(entry.clone()));
+                        grew = true;
+                    }
+                }
+                Decision::ShowAgain(update) => {
+                    if touches() {
+                        add_planned_ends(&mut planned, entry);
+                        let update = update.map(Box::new);
+                        *action = Some(EntryAction::ShowAgain(entry.clone(), update));
                         grew = true;
                     }
                 }
@@ -501,7 +509,9 @@ fn stale_in_added_again(state: &MapState, actions: &[EntryAction]) -> BTreeSet<S
     let mut claimed_again: BTreeSet<SignatureKey> = BTreeSet::new();
     for action in actions {
         let entry = match action {
-            EntryAction::Create(entry) | EntryAction::Repoint { entry, .. } => {
+            EntryAction::Create(entry)
+            | EntryAction::Repoint { entry, .. }
+            | EntryAction::ShowAgain(entry, _) => {
                 added_again.extend([entry.hub, entry.far].iter().filter(|s| removed(s)));
                 entry
             }
@@ -585,18 +595,16 @@ fn as_imported(sig: &Signature) -> bool {
 
 enum Decision {
     Skip(Skip),
-    /// Apply its scout EOL to its imported connection.
-    ScoutEol {
-        report: bool,
-    },
+    /// Write what [`update`] says on its shown imported connection.
+    Update(EntryAction),
     /// Add it, if it touches the map.
     Add,
-    Follow(Changes),
-    /// Adopt it on its imported connection, listed under a smaller `id`.
-    Adopt(Changes),
     Repoint(ConnectionId),
     /// Restore its switch-retired imported connection.
     Restore(ConnectionId),
+    /// Add the removed ends that hide its imported connection again, if it
+    /// touches the map, and write what [`update`] says on it.
+    ShowAgain(Option<EntryAction>),
 }
 
 /// What the map in `state` says about `entry`, before touch.
@@ -629,37 +637,15 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
         .filter(|c| is_shown(state, c))
         .find_map(|c| Some((c, listing(c)?)))
     {
-        if listed > entry.id {
-            return Decision::Skip(Skip::Relisted);
+        if let Some(skip) = kept_as_is(current, listed, entry) {
+            return Decision::Skip(skip);
         }
-        // Frozen (§6.4): no follow-up, EOL report, re-point or adoption.
-        if current.is_collapsed() {
-            return Decision::Skip(Skip::Collapsed);
+        if moved(current, entry) {
+            return Decision::Repoint(current.id);
         }
-        let decision = match (follow(current, entry), scout_eol(current, entry)) {
-            // A scout's EOL bumps `updated_at` too: both are applied.
-            (Decision::Follow(changes), Decision::ScoutEol { report }) => {
-                Decision::Follow(Changes {
-                    scout_eol: Some(report),
-                    ..changes
-                })
-            }
-            (Decision::Skip(Skip::Imported), eol) => eol,
-            (decision, _) => decision,
-        };
-        if listed == entry.id {
-            return decision;
-        }
-        // A re-listing under a greater `id` (§8.1): adopted, along with
-        // whatever else the scout changed. A re-point writes `/source` anew.
-        return match decision {
-            Decision::Follow(changes) => Decision::Adopt(changes),
-            Decision::ScoutEol { report } => Decision::Adopt(Changes {
-                scout_eol: Some(report),
-                ..Changes::default()
-            }),
-            Decision::Skip(Skip::Imported) => Decision::Adopt(Changes::default()),
-            decision => decision,
+        return match update(current, listed, entry) {
+            Some(update) => Decision::Update(update),
+            None => Decision::Skip(Skip::Imported),
         };
     }
     // Switch-retired under this very `id` (§9.3): restored, not added
@@ -674,7 +660,15 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
         .get(&id)
         .and_then(|c| Some((c, listing(c)?)))
     {
-        return bring_back(hidden, listed, entry);
+        return match hidden.removed_at {
+            Some(mark) => bring_back(hidden, mark, listed, entry),
+            // Only a removed end hides it. It leads to the entry's far
+            // system, so there is no re-point to follow.
+            None => match kept_as_is(hidden, listed, entry) {
+                Some(skip) => Decision::Skip(skip),
+                None => Decision::ShowAgain(update(hidden, listed, entry)),
+            },
+        };
     }
     if state.connections.values().any(|c| listing(c).is_some()) {
         // Hidden under another pair: a removal, or a removed end, stands
@@ -690,18 +684,15 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
     Decision::Add
 }
 
-/// Whether `entry` adds `hidden`, its hidden import listed under `listed`,
-/// again (§8.1, §8.2), if it touches: when `entry` re-lists it under a
-/// greater `id`, or when the removal took it only as collateral (its
-/// `/source_dismissed_at` isn't its `removed_at`). Its removed ends are
-/// added again with it, whatever removed them.
-fn bring_back(hidden: &Connection, listed: EntryId, entry: &Entry) -> Decision {
+/// Whether `entry` adds `hidden`, its import listed under `listed` and
+/// removed at `mark`, again (§8.1, §8.2), if it touches: when `entry`
+/// re-lists it under a greater `id`, or when the removal took it only as
+/// collateral (its `/source_dismissed_at` isn't its `removed_at`). Its
+/// removed ends are added again with it, whatever removed them.
+fn bring_back(hidden: &Connection, mark: Timestamp, listed: EntryId, entry: &Entry) -> Decision {
     if listed > entry.id {
         return Decision::Skip(Skip::Relisted);
     }
-    let Some(mark) = hidden.removed_at else {
-        return Decision::Skip(Skip::Removed);
-    };
     let collateral = hidden.source_dismissed_at != Some(mark);
     if listed < entry.id || collateral {
         Decision::Add
@@ -710,51 +701,87 @@ fn bring_back(hidden: &Connection, listed: EntryId, entry: &Entry) -> Decision {
     }
 }
 
-/// What following `entry` writes on `current`, its shown, open imported
-/// connection (§6.1–§6.3): nothing unless the entry is newer than the one
-/// last applied; a re-point if the far system moved; else the fields whose
-/// feed value changed.
-fn follow(current: &Connection, entry: &Entry) -> Decision {
+/// Why `entry` leaves `current`, its import listed under `listed` with no
+/// mark of its own, as it is, if it does: `current` is listed under a
+/// greater `id` (§8.1), or collapsed, which freezes it: no follow-up, EOL
+/// report, re-point or adoption (§6.4).
+fn kept_as_is(current: &Connection, listed: EntryId, entry: &Entry) -> Option<Skip> {
+    if listed > entry.id {
+        Some(Skip::Relisted)
+    } else if current.is_collapsed() {
+        Some(Skip::Collapsed)
+    } else {
+        None
+    }
+}
+
+/// Whether `entry` is newer than the one last applied to `current` (§6.1).
+fn is_newer(current: &Connection, entry: &Entry) -> bool {
+    (current.markers.updated_at).is_none_or(|at| entry.updated_at > at)
+}
+
+/// Whether a scout moved `entry`'s far system since it was last applied to
+/// `current`, its import (§6.3).
+fn moved(current: &Connection, entry: &Entry) -> bool {
+    is_newer(current, entry)
+        && current.markers.in_system != Some(entry.far)
+        && current.other_end(entry.hub) != Some(entry.far)
+}
+
+/// What `entry` writes on `current`, its open import listed under `listed`,
+/// which leads to its far system (§6.1, §6.2, §8.1): the fields whose feed
+/// value changed, if it is newer than the one last applied, and a newer
+/// scout EOL. A re-listing under a greater `id` is adopted along with them.
+/// `None` if there is nothing to write.
+fn update(current: &Connection, listed: EntryId, entry: &Entry) -> Option<EntryAction> {
     let last = &current.markers;
-    if last.updated_at.is_some_and(|at| entry.updated_at <= at) {
-        return Decision::Skip(Skip::Imported);
-    }
-    let leads_to = current.other_end(entry.hub);
-    if last.in_system != Some(entry.far) && leads_to != Some(entry.far) {
-        return Decision::Repoint(current.id);
-    }
-    Decision::Follow(Changes {
+    let followed = is_newer(current, entry).then(|| Changes {
         far_sig: last.in_sig != Some(entry.far_sig),
         holes: last.wh_type.as_ref() != Some(&entry.wh_type)
             || last.exits_outward != Some(entry.exits_outward),
         scout_eol: None,
+    });
+    let scout_eol = scout_eol(current, entry);
+    // A scout's EOL bumps `updated_at` too: both are applied.
+    let changes = Changes {
+        scout_eol,
+        ..followed.unwrap_or_default()
+    };
+    if listed < entry.id {
+        return Some(EntryAction::Adopt(entry.clone(), changes));
+    }
+    if followed.is_some() {
+        return Some(EntryAction::Follow(entry.clone(), changes));
+    }
+    scout_eol.map(|report| EntryAction::ScoutEol {
+        entry: entry.clone(),
+        report,
     })
 }
 
 /// What `entry`'s scout EOL does on `connection`, already imported from it
-/// (§5.4, §5.5): nothing unless it is newer than the one last applied;
-/// then a report only if it is newer than the connection's.
-fn scout_eol(connection: &Connection, entry: &Entry) -> Decision {
-    let Some(report) = entry.scout_eol_report() else {
-        return Decision::Skip(Skip::Imported);
-    };
+/// (§5.4, §5.5): nothing (`None`) unless it is newer than the one last
+/// applied; then whether it also writes a report, which it does if it is
+/// newer than the connection's.
+fn scout_eol(connection: &Connection, entry: &Entry) -> Option<bool> {
+    let report = entry.scout_eol_report()?;
     if connection.source_eol_at.is_some_and(|at| at >= report.at) {
-        return Decision::Skip(Skip::Imported);
+        return None;
     }
     let newer = connection
         .eol
         .as_ref()
         .is_none_or(|current| report.cmp_latest(current).is_gt());
-    Decision::ScoutEol { report: newer }
+    Some(newer)
 }
 
 fn millis(duration: Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
-/// Adds `entry`'s connection and systems to `state`, as writing it would:
-/// a removed one comes back.
-fn add_planned(state: &mut MapState, entry: &Entry) {
+/// Adds `entry`'s systems to `state`, as writing it would: a removed one
+/// comes back.
+fn add_planned_ends(state: &mut MapState, entry: &Entry) {
     for system in [entry.hub, entry.far] {
         state
             .systems
@@ -762,6 +789,12 @@ fn add_planned(state: &mut MapState, entry: &Entry) {
             .or_insert_with(|| crate::System::new(system, entry.created_at))
             .removed_at = None;
     }
+}
+
+/// Adds `entry`'s connection and systems to `state`, as writing it would:
+/// a removed one comes back.
+fn add_planned(state: &mut MapState, entry: &Entry) {
+    add_planned_ends(state, entry);
     let id = entry.connection_id();
     let mut connection =
         Connection::new(entry.hub, entry.far, entry.created_at).expect("two different systems");
