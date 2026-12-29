@@ -13,7 +13,7 @@ use polarized_core::System;
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
 use polarized_esi::{Characters, Keychain, Poller};
 use polarized_gate::EsiGate;
-use polarized_headless::command::{self, Mode};
+use polarized_headless::command::{self, INVITE_TIMEOUT, Mode};
 use polarized_headless::control::{self, Request};
 use polarized_headless::gate::{self, Eve};
 use polarized_headless::{CommandError, ErrorKind};
@@ -448,7 +448,7 @@ async fn a_busy_disk_delays_an_invite_but_does_not_refuse_it() {
         // Asks for the invite first, so its time has begun to run.
         biased;
         answer = &mut asking => panic!("the disk is still busy: {answer:?}"),
-        () = pass(Duration::from_secs(60)) => {}
+        () = pass(INVITE_TIMEOUT * 2) => {}
     }
     tokio::time::resume();
 
@@ -480,9 +480,11 @@ async fn an_invite_is_refused_when_the_maps_service_never_comes_up() {
         .unwrap();
 
     tokio::time::pause();
+    let started = tokio::time::Instant::now();
     let refused = ask_for_invite(&offline, &a.characters, &map)
         .await
         .unwrap_err();
+    assert!(started.elapsed() >= INVITE_TIMEOUT);
     tokio::time::resume();
 
     assert_eq!(refused.kind, ErrorKind::Network);

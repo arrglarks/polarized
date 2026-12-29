@@ -24,7 +24,8 @@ use crate::topic::{
 /// How long [`Shell::copy_invite`] waits for the map's onion service to come
 /// up, since the invite starts with its address. Tor creates the address
 /// before it has bootstrapped, so this is only reached when the service
-/// can't be started at all. The wait for the disk after it has no limit.
+/// couldn't be started, which is tried again after a while. The wait for the
+/// map's earlier writes after it has no limit.
 pub const INVITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How the installation reaches peers: the transport its maps listen and

@@ -505,7 +505,8 @@ impl Member {
     }
 
     /// Waits until this member's onion service is up, and returns its
-    /// address. Never waits for the disk.
+    /// address. Doesn't wait for the map's earlier writes, unlike every call
+    /// that goes to the actor.
     pub async fn wait_for_onion_service(&self) -> Result<OnionAddr, MemberError> {
         let mut own = self.net.own_addr.subscribe();
         tokio::select! {

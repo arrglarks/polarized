@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CommandError, ErrorKind};
 
 /// How long `invite` waits for the map's onion service to come up. The wait
-/// for the disk after it has no limit.
-const INVITE_TIMEOUT: Duration = Duration::from_secs(30);
+/// for the map's earlier writes after it has no limit.
+pub const INVITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// What `join` says to a gated invite without `--character`.
 pub const NEEDS_CHARACTER: &str = "this invite is for a gated map: give the gate character to \
