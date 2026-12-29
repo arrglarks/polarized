@@ -3625,6 +3625,52 @@ async fn gate_messages_and_signed_snapshots_count_towards_the_message_cap() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_character_that_stops_passing_for_one_peer_is_still_shown_from_another() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    let tokens = || {
+        vec![
+            token(&a.esi, BEE, TOKEN_LIFETIME),
+            token(&a.esi, CEE, TOKEN_LIFETIME),
+        ]
+    };
+    let mut pc = FakePeer::connect_with(&network, &map_a, "pc", tokens()).await;
+    let mut laptop = FakePeer::connect_with(&network, &map_a, "laptop", tokens()).await;
+    let from = |id| {
+        let presence = map_a.presence();
+        let presence = presence.borrow();
+        let shown = presence.iter().find(|c| c.character.character_id == id);
+        shown.map(|c| c.peer.clone())
+    };
+
+    pc.send_presence(vec![online(BEE)]).await;
+    wait_until_shown(&map_a, &[BEE]).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    laptop
+        .send_presence(vec![
+            CharacterPresence {
+                system: Reported::Known(SystemId(31000005)),
+                ..online(BEE)
+            },
+            online(CEE),
+        ])
+        .await;
+    wait_until_shown(&map_a, &[BEE, CEE]).await;
+    assert_eq!(from(BEE), Some(laptop.addr.clone()));
+
+    // The laptop switches BEE off.
+    let forget = PeerMsg::GateForget { character_id: BEE };
+    laptop.send_msg(&forget).await;
+    eventually("BEE to be shown from the PC", || async {
+        from(BEE) == Some(pc.addr.clone())
+    })
+    .await;
+    assert_eq!(from(CEE), Some(laptop.addr.clone()));
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_token_lapses_on_time_while_its_peer_is_slowed_down() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();

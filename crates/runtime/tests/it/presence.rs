@@ -311,7 +311,7 @@ async fn presence_goes_stale_as_soon_as_the_connection_drops() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_character_reported_by_two_peers_appears_once_from_the_newest_snapshot() {
+async fn a_character_reported_by_two_peers_appears_once_from_the_newest_change() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a) = lone_member(&network, &dirs).await;
@@ -343,6 +343,112 @@ async fn a_character_reported_by_two_peers_appears_once_from_the_newest_snapshot
     wait_seen(&map_a, 7, Some(Some(31000007))).await;
     assert_eq!(entry(&map_a, 7).unwrap().peer, one.addr);
     assert_eq!(map_a.presence().borrow().len(), 2);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_repeating_itself_does_not_undo_another_peers_newer_change() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = lone_member(&network, &dirs).await;
+    let mut laptop = FakePeer::connect(&network, &map_a, "laptop").await;
+    let mut pc = FakePeer::connect(&network, &map_a, "pc").await;
+    let old = pilot(7, "Gamma", Some(31000005));
+
+    laptop.send_presence(vec![old.clone()]).await;
+    wait_seen(&map_a, 7, Some(Some(31000005))).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    pc.send_presence(vec![pilot(7, "Gamma", Some(31000006))])
+        .await;
+    wait_seen(&map_a, 7, Some(Some(31000006))).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    // Delta shows that the laptop's repeat of Gamma has arrived.
+    laptop
+        .send_presence(vec![old, pilot(8, "Delta", None)])
+        .await;
+    wait_seen(&map_a, 8, Some(None)).await;
+    let shown = entry(&map_a, 7).unwrap();
+    assert_eq!(shown.character.system, Reported::Known(SystemId(31000006)));
+    assert_eq!(shown.peer, pc.addr);
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    laptop
+        .send_presence(vec![pilot(7, "Gamma", Some(31000007))])
+        .await;
+    wait_seen(&map_a, 7, Some(Some(31000007))).await;
+    assert_eq!(entry(&map_a, 7).unwrap().peer, laptop.addr);
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_character_stays_live_when_one_of_the_two_peers_reporting_it_disconnects() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = lone_member(&network, &dirs).await;
+    let mut pc = FakePeer::connect(&network, &map_a, "pc").await;
+    let mut laptop = FakePeer::connect(&network, &map_a, "laptop").await;
+
+    pc.send_presence(vec![pilot(7, "Gamma", Some(31000005))])
+        .await;
+    wait_seen(&map_a, 7, Some(Some(31000005))).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    laptop
+        .send_presence(vec![pilot(7, "Gamma", Some(31000006))])
+        .await;
+    wait_seen(&map_a, 7, Some(Some(31000006))).await;
+
+    let laptop_addr = laptop.addr.clone();
+    let _ = laptop.writer.shutdown().await;
+    drop(laptop);
+    wait_for_peer(&map_a, &laptop_addr, Kind::Unreachable).await;
+    let shown = entry(&map_a, 7).unwrap();
+    assert_eq!(shown.peer, pc.addr);
+    assert!(!shown.stale);
+    assert_eq!(shown.character.system, Reported::Known(SystemId(31000005)));
+
+    // With both gone, it is stale.
+    let pc_addr = pc.addr.clone();
+    let _ = pc.writer.shutdown().await;
+    drop(pc);
+    wait_for_peer(&map_a, &pc_addr, Kind::Unreachable).await;
+    assert!(entry(&map_a, 7).unwrap().stale);
+    tokio::time::sleep(Duration::from_secs(601)).await;
+    assert!(entry(&map_a, 7).is_none());
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_character_one_peer_reports_online_and_another_offline_is_online() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = lone_member(&network, &dirs).await;
+    let mut one = FakePeer::connect(&network, &map_a, "one").await;
+    let mut two = FakePeer::connect(&network, &map_a, "two").await;
+
+    // Gamma's offline report arrives last, Delta's first. Epsilon shows
+    // that a snapshot has arrived.
+    one.send_presence(vec![
+        pilot(7, "Gamma", Some(31000005)),
+        pilot(8, "Delta", None),
+    ])
+    .await;
+    wait_seen(&map_a, 7, Some(Some(31000005))).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    two.send_presence(vec![
+        pilot(7, "Gamma", None),
+        pilot(8, "Delta", Some(31000006)),
+        pilot(9, "Epsilon", None),
+    ])
+    .await;
+    wait_seen(&map_a, 9, Some(None)).await;
+
+    let gamma = entry(&map_a, 7).unwrap();
+    assert!(gamma.character.online);
+    assert_eq!(gamma.peer, one.addr);
+    let delta = entry(&map_a, 8).unwrap();
+    assert!(delta.character.online);
+    assert_eq!(delta.peer, two.addr);
     a.installation.shutdown().await.unwrap();
 }
 
