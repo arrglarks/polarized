@@ -108,8 +108,7 @@ async function addToAcl(browser, section, character) {
   return text;
 }
 
-/** Clicks the ACL's on/off button and waits for it to show. Only A, who has
- * ARR, turns it on. */
+/** Clicks the ACL's on/off button and waits for it to show. */
 async function turnAcl(browser, section, on) {
   const button = await section.$(`button=Turn the ACL ${on ? "on" : "off"}`);
   // Disabled while an edit is being signed and saved.

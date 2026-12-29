@@ -3252,8 +3252,7 @@ fn acl_in_force(member: &Member) -> Option<(bool, Vec<u64>)> {
     Some((acl.enabled(), acl.character_ids().to_vec()))
 }
 
-/// Logs ARR in on A and waits for it on A's map's roster under A's address:
-/// the characters A can't lock itself out of.
+/// Logs ARR in on A and waits for it on A's map's roster under A's address.
 async fn arr_on_the_roster(a: &Node, map_a: &Member) {
     let arr = polarized_runtime::Character {
         id: ARR,
