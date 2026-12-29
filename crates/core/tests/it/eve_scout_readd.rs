@@ -1,7 +1,7 @@
 //! Bringing imports back (spec #131 §8, #239): collateral imports come back
 //! once reached again, a re-listing under a greater `id` is adopted or added
-//! again, a far-side touch adds a removed hub again and cleans its stale
-//! signatures, and members holding different stale copies converge.
+//! again, a removed hub or far system is added again and loses its stale
+//! signatures (#658), and members holding different stale copies converge.
 
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use polarized_core::cascade::cascade_removal;
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
     Listings, MapDocument, MapId, MapName, MassState, PeerSyncState, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, Skip, SourceMarkers, System, SystemId, Timestamp,
+    SignatureGroup, SignatureKey, Size, Skip, SourceMarkers, System, SystemId, Timestamp,
 };
 
 const MAP: MapId = MapId([9; 16]);
@@ -585,4 +585,16 @@ fn members_adding_a_far_system_again_concurrently_converge() {
     let before = a.heads();
     a.import_eve_scout(std::slice::from_ref(&new), NOW).unwrap();
     assert_eq!(a.heads(), before);
+}
+
+#[test]
+fn a_far_system_added_again_keeps_a_signature_whose_size_a_member_set() {
+    let mut a = j2_with_old_signatures();
+    a.set_signature_size(&key(J2, "JJJ-001"), Some(Size::M))
+        .unwrap();
+
+    a.import_eve_scout(&[entry(3, "THE-003", J2, "JJJ-003")], NOW)
+        .unwrap();
+
+    assert!(signatures_in(&a, J2).contains(&"JJJ-001".to_string()));
 }

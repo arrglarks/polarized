@@ -44,10 +44,13 @@
 //! connections (the walk cascade removal uses). Imports carry reach, so
 //! touch repeats to a fixed point.
 //!
-//! A removed hub or far system never blocks an entry (#658, which replaces
+//! A removed hub or far system doesn't block an entry (#658, which replaces
 //! the spec's rule for the far system): retiring an import takes its far
 //! system too, and that says nothing about the next hole leading there.
-//! Neither counts as reached, though, so it can't make an entry touch.
+//! Neither counts as reached, though, so it can't make an entry touch. One
+//! gap is left: an import with no mark of its own that only a removed end
+//! hides, such as when another member's late retirement removes the end,
+//! stays hidden ([`Skip::Removed`]).
 //!
 //! # Retirement (§7)
 //!
@@ -55,11 +58,12 @@
 //! the map's own clock (Expired), or by absence from a copy generated after
 //! the newest one this installation saw listing it ([`Listings`]);
 //! [`MapDocument::retire_eve_scout`] writes ADR 0011's removal for each,
-//! with `/source_dismissed_at`. The import never clears a `removed_at`, so
-//! a stale copy can't bring a retired import back. In the same edit, the
-//! signatures it leaves in systems still shown go if only removed imports
-//! claim them and no member edited or pasted over them (#288), as a far-side touch cleans
-//! a removed hub's (§8.4); a re-listing writes the hub signature again.
+//! with `/source_dismissed_at`. The import never clears that connection's
+//! `removed_at` for the same `id`, so a stale copy can't bring a retired
+//! import back. In the same edit, the signatures it leaves in systems still
+//! shown go if only removed imports claim them and no member edited or
+//! pasted over them (#288), as those of a removed system go when it is
+//! added again (§8.4); a re-listing writes the hub signature again.
 //!
 //! [`MapDocument::retire_eve_scout`]: crate::MapDocument::retire_eve_scout
 //!
@@ -282,12 +286,18 @@ pub enum Skip {
     /// A shown connection without this entry's `/source` already claims
     /// one of its signatures, or is its connection (§2.3).
     ClaimedElsewhere(ConnectionId),
-    /// Its own connection is off the map (§2.4), and §8 doesn't bring it
-    /// back: a member removed it directly or it was retired
-    /// (`/source_dismissed_at` is its `removed_at`), and the copy lists it
-    /// under the `id` it already had; or it has no mark of its own and only
-    /// an end's hides it. For a connection that isn't on the map, a removed
-    /// hub or far system never blocks: both are added again (§8.3, #658).
+    /// The map has its connection hidden (§2.4), and §8 doesn't bring it
+    /// back:
+    ///
+    /// - a member removed it directly or it was retired
+    ///   (`/source_dismissed_at` is its `removed_at`), and the copy lists it
+    ///   under the `id` it already had;
+    /// - it has no mark of its own, and only a removed end hides it;
+    /// - it was removed as a member's own connection, with no `/source`; or
+    /// - the import of its hub signature is hidden under another far system.
+    ///
+    /// With no such connection on the map, a removed hub or far system
+    /// doesn't block the entry (§8.3, #658).
     Removed,
     /// Neither its hub nor its far system is reached from a home (§2.5).
     NotTouching,
@@ -471,7 +481,7 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
         .zip(actions)
         .map(|(entry, action)| action.unwrap_or(EntryAction::Skip(entry.id, Skip::NotTouching)))
         .collect();
-    let stale_signatures = stale_signatures(state, &actions);
+    let stale_signatures = stale_in_added_again(state, &actions);
     ImportPlan {
         actions,
         stale_signatures,
@@ -480,7 +490,7 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
 
 /// The signatures of the removed systems `actions` add again that are stale
 /// (§8.4, #658): see [`ImportPlan::stale_signatures`].
-fn stale_signatures(state: &MapState, actions: &[EntryAction]) -> BTreeSet<SignatureKey> {
+fn stale_in_added_again(state: &MapState, actions: &[EntryAction]) -> BTreeSet<SignatureKey> {
     let removed = |system: &SystemId| {
         state
             .systems
@@ -490,16 +500,16 @@ fn stale_signatures(state: &MapState, actions: &[EntryAction]) -> BTreeSet<Signa
     let mut added_again: BTreeSet<SystemId> = BTreeSet::new();
     let mut claimed_again: BTreeSet<SignatureKey> = BTreeSet::new();
     for action in actions {
-        match action {
+        let entry = match action {
             EntryAction::Create(entry) | EntryAction::Repoint { entry, .. } => {
                 added_again.extend([entry.hub, entry.far].iter().filter(|s| removed(s)));
-                claimed_again.extend([entry.hub_key(), entry.far_key()]);
+                entry
             }
-            EntryAction::Restore(entry) => {
-                claimed_again.extend([entry.hub_key(), entry.far_key()]);
-            }
-            _ => {}
-        }
+            // It claims its signatures again, but its ends aren't cleaned.
+            EntryAction::Restore(entry) => entry,
+            _ => continue,
+        };
+        claimed_again.extend([entry.hub_key(), entry.far_key()]);
     }
     state
         .signatures
@@ -568,6 +578,7 @@ fn as_imported(sig: &Signature) -> bool {
         && sig.signal_strength >= 100.0
         && sig.hole_type.is_none()
         && sig.class.is_none()
+        && sig.size.is_none()
         && sig.eol.is_none()
         && sig.mass.is_none()
 }
@@ -682,8 +693,8 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
 /// Whether `entry` adds `hidden`, its hidden import listed under `listed`,
 /// again (§8.1, §8.2), if it touches: when `entry` re-lists it under a
 /// greater `id`, or when the removal took it only as collateral (its
-/// `/source_dismissed_at` isn't its `removed_at`). Whatever removed its
-/// ends doesn't matter: they are added again (§8.3, #658).
+/// `/source_dismissed_at` isn't its `removed_at`). Its removed ends are
+/// added again with it, whatever removed them.
 fn bring_back(hidden: &Connection, listed: EntryId, entry: &Entry) -> Decision {
     if listed > entry.id {
         return Decision::Skip(Skip::Relisted);
