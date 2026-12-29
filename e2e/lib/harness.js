@@ -198,6 +198,13 @@ export class Harness {
         BROWSER: recorder,
         // What WebKitGTK takes the system's appearance from.
         GTK_THEME: darkSystem ? "Adwaita:dark" : "Adwaita",
+        // Has WebKit paint on the page process's main thread, without the
+        // painting threads it otherwise starts. WebKitGTK before 2.54.1
+        // doesn't wait for those when it exits: one may still be freeing its
+        // GL context while Mesa is torn down, which corrupts the heap and
+        // crashes the process (#654). Can go once Ubuntu 26.04 has 2.54.1 or
+        // later (https://bugs.webkit.org/show_bug.cgi?id=305909).
+        WEBKIT_SKIA_GPU_PAINTING_THREADS: "0",
       });
     } catch (e) {
       // Nothing else will stop it, and it would keep the run alive.
@@ -322,7 +329,8 @@ export class Harness {
    *
    * Except the page's process: WebKit's network process holds the
    * `localStorage`, so once that has ended, a page process that hangs as it
-   * exits (#654) is only killed.
+   * exits is only killed. The hangs in #654 were crashes: the kernel was still
+   * writing the core dump.
    */
   async #end(end) {
     const processes = await this.#processes();
