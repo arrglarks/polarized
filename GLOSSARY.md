@@ -14,11 +14,11 @@ _Avoid_: Generation, version
 
 **Re-base**:
 Starting a new epoch of a map from its current state, possibly leaving pruned systems and connections out.
-_Avoid_: Reset, compaction (compaction means tidying a member's local saved copy, not changing the history)
+_Avoid_: Reset, compaction (compaction means merging a member's locally saved changes, not changing the history)
 
 **Compaction**:
-Folding a member's locally saved changes to a map into a single saved copy. It tidies storage on one installation and never changes the map's history or epoch.
-_Avoid_: Re-base, pruning
+Merging a member's locally saved changes to a map into a single saved copy. It happens on one installation and never changes the map's history or epoch.
+_Avoid_: Re-base, pruning, tidy up
 
 **Chain**:
 A connected set of systems within a map, usually anchored at a home system. A map can hold several chains that aren't connected to each other.
@@ -55,6 +55,14 @@ _Avoid_: Watchlist (EVE's own is for fleet members), waypoint, target
 **Imported connection**:
 A connection a map took from an outside source, today EVE-Scout, and that still carries that source. It is removed, with everything beyond it that no home still reaches, once it expires or its source stops listing it. In every other way it is an ordinary connection.
 _Avoid_: EVE-Scout connection, overlay, external connection
+
+**Hub**:
+A system whose wormholes EVE-Scout lists, today Thera and Turnur, while the map shows a connection imported from there.
+_Avoid_: Home, any system with many connections
+
+**Dead end**:
+A system that is on the map only through one imported connection to a hub, with nothing beyond it. A hub's dead ends are folded into one card until a member unfolds them, on their own screen only.
+_Avoid_: Leaf, the last system of a chain
 
 **Cascade removal**:
 Taking a connection off the map together with everything beyond it that no home still reaches, as one confirmed action. It starts when a member removes a claimed signature or the connection itself.
@@ -295,9 +303,21 @@ Every character that has been switched on in a map, with the member it belongs t
 _Avoid_: Member list, character list, offline list
 
 **Layout**:
-Where each system sits in the map view. It is worked out automatically from the systems and connections shown, comes out the same for every member who sees the same ones with the same **tree direction**, and is never part of the map.
+Where each system sits in the map view, worked out automatically from the systems and connections shown. It is never part of the map. There are two, the **tree** and the **web**, and which one an installation uses is a setting.
 _Avoid_: Positions (when meaning something members set or share)
 
+**Tree**:
+The layout in which chains grow from their home in one direction, the **tree direction**. It comes out the same for every member who sees the same systems and connections with the same tree direction.
+_Avoid_: Chain (a chain is drawn as a tree, but may contain loops)
+
+**Web**:
+The layout in which chains grow from their home in every direction, with as few crossing lines as possible. Where a system sits also depends on where it was before, so members can see the same map arranged differently.
+_Avoid_: Free-form (nobody can drag cards), network, graph
+
+**Tidy up**:
+Having the whole map drawn from scratch in the **web**. A member does it for their own picture only, and it never changes the map.
+_Avoid_: Compaction, reset, re-layout
+
 **Tree direction**:
-The way chains grow from their home in the map view: left to right, or top to bottom. It is a setting.
+The way chains grow from their home in the **tree**: left to right, or top to bottom. It is a setting. The **web** has none.
 _Avoid_: Horizontal, vertical (ambiguous: they could mean how chains grow or how siblings stack)
