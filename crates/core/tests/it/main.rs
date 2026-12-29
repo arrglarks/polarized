@@ -5,6 +5,7 @@ mod acl;
 mod cascade;
 mod conflict;
 mod eve_scout;
+mod eve_scout_late_removal;
 mod eve_scout_readd;
 mod eve_scout_retirement;
 mod eve_scout_switch;
