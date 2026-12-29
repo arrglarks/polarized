@@ -31,14 +31,13 @@ pub fn is_claimed(state: &MapState, key: &SignatureKey) -> bool {
 /// then the two are a conflicting claim ([`is_conflicting`]).
 ///
 /// The exception is a signature removed EVE-Scout imports left behind, still
-/// as the import wrote it ([`left_by_imports`], and no size set by hand):
+/// as the import wrote it ([`left_by_imports`]):
 /// they keep claiming it, so turning the import off doesn't fill the hub
 /// with unknown systems.
 pub fn holds_claim(state: &MapState, c: &Connection, key: &SignatureKey) -> bool {
     stores_claim(state, c, key)
         && (is_shown(state, c)
-            || (state.signatures.get(key))
-                .is_some_and(|sig| sig.size.is_none() && left_by_imports(state, sig)))
+            || (state.signatures.get(key)).is_some_and(|sig| left_by_imports(state, sig)))
 }
 
 /// Whether the map has `key` stored as claimed by connection `c`, shown or
