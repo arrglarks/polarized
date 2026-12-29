@@ -3,6 +3,8 @@
 // where the UI offers them.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { paste, wormholeScan } from "./scans.js";
 import { waitForWritten } from "./storage.js";
@@ -117,8 +119,8 @@ export function switcher(browser) {
 /**
  * Waits until the switcher lists `names` (in order) and the app has made
  * `active` the active map. The name drawn over the `<select>` tells: it is
- * what the app says. The `<select>` has a map as soon as it is picked, but the
- * app acts on it only once it has saved that (#564).
+ * what the app says. The `<select>` has a map as soon as it is picked, before
+ * the app has heard of it (#564).
  */
 export async function waitForSwitcher(browser, names, active) {
   const want = { names, picked: active, active };
@@ -131,10 +133,33 @@ export async function waitForSwitcher(browser, names, active) {
   );
 }
 
-/** Picks `name` in the map switcher. The app goes on with the previous map
- * until it has saved that: see `waitForSwitcher`. */
+/** Picks `name` in the map switcher. `waitForSwitcher` tells when the app has
+ * switched, and `waitForSwitchSaved` when a restart keeps it. */
 export async function switchTo(browser, name) {
   await (await browser.$("header select")).selectByVisibleText(name);
+}
+
+/**
+ * Waits until `installation.json` has the app's active map. The app switches
+ * first and saves that afterwards (#638), and `restart()` kills it, so a
+ * restart before this can bring the previous map back (#564).
+ */
+export async function waitForSwitchSaved(app) {
+  const active = await app.browser.execute(
+    async () => (await window.__TAURI_INTERNALS__.invoke("get_installation")).active_map,
+  );
+  let last;
+  await waitUntil(
+    app.browser,
+    () => {
+      const record = JSON.parse(readFileSync(join(app.dataDir, "installation.json"), "utf8"));
+      // The file has the ID as bytes, the app gives it in hex.
+      last = Buffer.from(record.settings.active_map ?? []).toString("hex");
+      return last === active;
+    },
+    () => `the active map ${active} was never saved; last: ${last}`,
+    { timeout: WRITE_TIMEOUT },
+  );
 }
 
 /** Types into a system search box and picks the first hit named `system`. */
