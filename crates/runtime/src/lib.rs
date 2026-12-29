@@ -57,12 +57,11 @@
 //!   starts a member with no document. Characters start switched off. The
 //!   epoch of the first peer to accept it is adopted; nothing from a peer
 //!   reaches disk before that `Accept`.
-//! - Every map listens on the transport and dials its known peers once its
-//!   service is up, then every [`REDIAL_INTERVAL`] while disconnected. Known
-//!   peers are the invite's addresses plus every address that completed a
-//!   handshake (`map.json`). There is one session per peer; when both sides
-//!   dial at once, the connection dialed by the smaller onion address is
-//!   kept.
+//! - Every map listens on the transport and, once its service is up, dials
+//!   other members until it has about [`TARGET_SESSIONS`] sessions (see
+//!   [Who connects to whom](#who-connects-to-whom)). There is one session per
+//!   peer; when both sides dial at once, the connection dialed by the smaller
+//!   onion address is kept.
 //! - After `Accept`, Automerge sync messages go both ways until neither side
 //!   has anything left to send, and again once the map changes. Incoming
 //!   changes are persisted once per message; each peer's sync state is kept
@@ -95,7 +94,35 @@
 //! - [`Installation::leave`] stops the map, takes its onion service down,
 //!   asks the transport to forget it and deletes `maps/<map_id>/`. The
 //!   connected members hear of it only through the roster, which it takes
-//!   its characters off first, and an empty presence snapshot.
+//!   its characters off first, and that it is gone from the online list.
+//!
+//! # Who connects to whom
+//!
+//! Members pass on to each other who is online in the map, and connect to
+//! each other from that (ADR 0022).
+//!
+//! - Known peers are the invite's addresses plus every address that
+//!   completed a handshake. Addresses only heard of from others are saved
+//!   too, at most [`MAX_HEARD_OF`] and for [`HEARD_OF_FOR`], but apart, and
+//!   aren't shown until they connect.
+//! - With no more than [`TARGET_SESSIONS`] other members online, each member
+//!   connects to all of them. Above that, it dials the [`RING_NEIGHBOURS`]
+//!   whose addresses come after its own, and random others up to the target.
+//!   While it has fewer sessions, it also tries known peers and saved
+//!   addresses that nobody lists as online, and every [`PROBE_INTERVAL`] or
+//!   so it tries one regardless.
+//! - A member takes up to [`MAX_SESSIONS`]. It closes those above the target
+//!   after [`SURPLUS_GRACE`], and says why. Such a peer is
+//!   [`PeerState::OnlineIndirect`], as is any known peer that others say is
+//!   online.
+//! - A peer that can't be reached is dialed again after [`REDIAL_INTERVAL`],
+//!   then ever less often, up to [`MAX_REDIAL_INTERVAL`]. That starts over
+//!   when it connects, when a peer starts listing it as online, and when the
+//!   computer wakes up.
+//! - Peers can make addresses up. Those only heard of are dialed at most
+//!   [`HEARD_OF_DIALS`] at once, and one per [`HEARD_OF_DIAL_INTERVAL`] after
+//!   a burst of [`HEARD_OF_DIAL_BURST`], and each goes through the whole
+//!   handshake.
 //!
 //! # Roster
 //!
@@ -174,8 +201,10 @@
 //! they expire, and a character switched on or off with
 //! [`Member::set_switch`] reaches live peers (`GateToken`, `GateForget`)
 //! without a reconnect. Only a peer's characters that currently pass are
-//! shown in [`Member::presence`]; one whose token lapses is dropped, and a
-//! peer left with none is disconnected. A member with no gate character
+//! shown in [`Member::presence`] and passed on; one whose token lapses is
+//! dropped, and a peer left with none is disconnected. The characters of
+//! members this one isn't connected to are shown if the ACL lists them:
+//! those that passed them on checked them (ADR 0022). A member with no gate character
 //! switched on (from the start, or once it switches off its last one) is
 //! disconnected from the map's peers: it neither dials nor accepts them
 //! until one is switched on again, and keeps its copy. In a map with an
@@ -196,18 +225,22 @@
 //!
 //! - [`Member::set_presence`] sets this member's own characters switched on
 //!   for the map. Each peer gets them right after `Accept` (before any sync
-//!   message), on change (at most once per [`PRESENCE_INTERVAL`]), every
-//!   [`PRESENCE_HEARTBEAT`], and as an empty snapshot when the map stops
-//!   (quit, leave).
-//! - [`Member::presence`] is a watch stream of the peers' characters
-//!   ([`PeerCharacter`]), each once, even if several peers report it
+//!   message), on change (at most once per [`PRESENCE_INTERVAL`]) and every
+//!   [`PRESENCE_HEARTBEAT`]. When the map stops (quit, leave), each peer is
+//!   told that this member is gone.
+//! - They travel in the online list (ADR 0022): each member's last report,
+//!   which members pass on to each other once, with its age. So a member's
+//!   characters also reach those not connected to it.
+//! - [`Member::presence`] is a watch stream of the other members' characters
+//!   ([`PeerCharacter`]), each once, even if several members report it
 //!   ([`PeerCharacter::peer`] says from which one it is then).
-//!   A peer's characters go stale [`PRESENCE_STALE_AFTER`] its last
-//!   snapshot or as soon as its connection drops, and are removed
+//!   A member's characters go stale [`PRESENCE_STALE_AFTER`] it made its last
+//!   report, or as soon as its connection to this one drops, and are removed
 //!   [`PRESENCE_EXPIRES_AFTER`] it.
-//! - Snapshots from a peer that come faster than one per
-//!   [`PRESENCE_INTERVAL`], after a burst of [`PRESENCE_BURST`], or out of
-//!   order are dropped. An oversized one closes the session.
+//! - Lists from a peer that come faster than one per [`PRESENCE_INTERVAL`],
+//!   after a burst of [`PRESENCE_BURST`], are dropped. An oversized one
+//!   closes the session. At most [`MAX_LISTED`] members are held, and at most
+//!   [`MAX_LISTED_BY_ONE`] of them because of one peer alone.
 //!
 //! # Kills
 //!

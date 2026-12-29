@@ -382,7 +382,8 @@ pub struct MapEntry {
     /// first sync with a peer; until then it can't be shown or edited, and
     /// `name` is the one from the invite.
     pub arrived: bool,
-    /// Peers with a sync session running now.
+    /// Known peers that are online: those with a sync session running now,
+    /// and while there are any, those they say are online.
     pub reachable_peers: u32,
     /// Peers this member tries to reach (see `GLOSSARY.md`, known peer).
     pub known_peers: u32,
@@ -620,8 +621,12 @@ pub enum PeerLine {
     Connecting,
     /// A sync session is running.
     Connected,
+    /// Online, as other members say, but without a session of its own with
+    /// this one: with many members online, not everyone connects to
+    /// everyone (ADR 0022). Its changes come through the others.
+    OnlineIndirect,
     /// Couldn't be reached, or the connection dropped, at `since`. It is
-    /// dialed again every minute.
+    /// dialed again, ever less often.
     Unreachable { since: UtcMillis },
     /// Reachable, but the two won't sync; `reason` says why.
     Refused { reason: PeerRefusal },

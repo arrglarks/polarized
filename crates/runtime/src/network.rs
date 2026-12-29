@@ -7,7 +7,7 @@
 //! which owns the document and each peer's sync state, the same way edits do.
 //! Presence never goes near the actor: the network task keeps the online list
 //! ([`PresenceBook`]), and sessions pass it on
-//! ([`online_sharing`](crate::online_sharing)). Which members to dial and
+//! ([`online_sharing`]). Which members to dial and
 //! which sessions to close is up to [`connections`](crate::connections)
 //! (ADR 0022). Nor do kills go near it:
 //! sessions pass them on straight from and to the member's

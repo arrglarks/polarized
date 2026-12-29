@@ -95,3 +95,13 @@ This is the second release of the amendment above ([#631](https://github.com/arr
 - **A token is checked before it is sent.** A narrowed one must have a `scp` of exactly `publicData`. EVE SSO answers a wrongly put request with every scope of the login, so a successful refresh proves nothing. A token that fails the check is dropped and never sent.
 - **A login made before `publicData` was asked for is never narrowed.** What EVE SSO answers to that is still not tested, and the app doesn't depend on it: the `scp` of the login's own tracking token says whether it has `publicData`, and that is read first. Without it, the character has to log in once more, in the normal way, to be shown on a gated map. It is tracked as before until then.
 - **Both uses share one refresh token.** Their access tokens are kept apart, but a new refresh token replaces the old one for both. So a character's refreshes run one at a time, and each runs to its end even if nobody waits for its token any more. Otherwise one use could spend or lose the refresh token of the other.
+
+## Amendment: members list each other as online (ADR 0022)
+
+Members now pass on who is online, with their characters ([#680](https://github.com/arrglarks/polarized/issues/680)). For a gated map:
+
+- **An address that was only heard of isn't a known peer.** It is saved apart and may be dialed, and becomes a known peer once it passes the gate. Until then it isn't shown or put in invites.
+- **A dropped peer isn't listed**, and what others list of it is ignored until it passes. The rules for redialing it stay as they are: being listed as online doesn't bring a dial forward.
+- **Presence that was passed on hasn't been checked by this member.** The one connected to the character's member passes it on only if the character passed there, and the receiver leaves out characters not on the ACL. It is shown, and never counts towards the gate.
+- A member that disconnects tells its peers that it is gone, instead of sending an empty presence snapshot.
+- Known peers that can't be reached are dialed ever less often, up to every 15 minutes.

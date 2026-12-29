@@ -201,12 +201,11 @@ impl<S: Sink> Shared<S> {
                     entry.may_rename = member.may_rename();
                     let peers = member.peers();
                     entry.known_peers = count(member.known_peers().len());
-                    entry.reachable_peers = count(
-                        peers
-                            .values()
-                            .filter(|p| p.state == PeerState::Connected)
-                            .count(),
-                    );
+                    let in_state = |state| peers.values().filter(|p| p.state == state).count();
+                    entry.reachable_peers = count(match in_state(PeerState::Connected) {
+                        0 => 0,
+                        connected => connected + in_state(PeerState::OnlineIndirect),
+                    });
                     entry.last_synced_at = peers
                         .values()
                         .filter_map(|p| p.synced_at)
@@ -248,6 +247,7 @@ impl<S: Sink> Shared<S> {
                 let status = statuses.get(&address);
                 let state = match status.map(|s| s.state) {
                     Some(PeerState::Connected) => PeerLine::Connected,
+                    Some(PeerState::OnlineIndirect) => PeerLine::OnlineIndirect,
                     Some(PeerState::Unreachable { since }) => PeerLine::Unreachable {
                         since: since.into(),
                     },

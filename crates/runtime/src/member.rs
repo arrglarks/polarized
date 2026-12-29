@@ -425,9 +425,6 @@ impl Member {
         lock(&self.net.peers).clone()
     }
 
-    /// The peers this member tries to reach: the addresses in the invite it
-    /// joined with, plus every peer that completed a handshake. The most
-    /// recently connected come first, across restarts too.
     /// The map's access policy if it is gated (ADR 0014), else `None`.
     pub fn policy(&self) -> Option<&AccessPolicy> {
         self.net.gate.as_ref().map(|gate| &gate.policy)
@@ -450,6 +447,10 @@ impl Member {
         Ok(Some(checked.map_err(MemberError::Store)?))
     }
 
+    /// The peers this member knows: the addresses in the invite it joined
+    /// with, plus every peer that completed a handshake. The most recently
+    /// connected come first, across restarts too. Members it has only heard
+    /// of from others aren't among them.
     pub fn known_peers(&self) -> Vec<OnionAddr> {
         lock(&self.net.known).clone()
     }
@@ -565,7 +566,8 @@ impl Member {
     }
 
     /// Sets this member's own presence: its characters switched on for this
-    /// map, with where they are while online. Peers get it within
+    /// map, with where they are while online. Peers get it, and pass it on to
+    /// the rest of the map, within
     /// [`PRESENCE_INTERVAL`](crate::PRESENCE_INTERVAL) (changes in between
     /// are combined), and again every
     /// [`PRESENCE_HEARTBEAT`](crate::PRESENCE_HEARTBEAT) while it doesn't
@@ -573,7 +575,8 @@ impl Member {
     ///
     /// Presence lives in memory only: it never reaches the map or the disk.
     /// Ship names are cut to [`MAX_SHIP_NAME`](crate::MAX_SHIP_NAME) bytes,
-    /// and characters that don't fit in one presence frame are left off.
+    /// and characters that don't fit in one entry of the online list are left
+    /// off.
     /// What each character's [presence shown](Self::presence_shown) hides
     /// is never sent: peers get [`Reported::Hidden`] in its place. Setting
     /// the same presence again does nothing.
@@ -643,12 +646,13 @@ impl Member {
         (self.net.online).send_if_modified(|online| online.set_own(characters));
     }
 
-    /// The peers' presence: each character a peer reported, once, by
-    /// character ID ([`PeerCharacter::peer`] says from which peer, if several
-    /// report it). Updated when a snapshot arrives, when a peer goes stale
-    /// (no snapshot for
-    /// [`PRESENCE_STALE_AFTER`](crate::PRESENCE_STALE_AFTER), or its
-    /// connection dropped) and when one is removed (no snapshot for
+    /// The other members' presence: each character one reported, once, by
+    /// character ID ([`PeerCharacter::peer`] says from which member, if
+    /// several report it), whether that member is connected to this one or
+    /// others passed its report on. Updated when a report arrives, when a
+    /// member goes stale (its last report is
+    /// [`PRESENCE_STALE_AFTER`](crate::PRESENCE_STALE_AFTER) old, or its
+    /// connection dropped) and when one is removed (at
     /// [`PRESENCE_EXPIRES_AFTER`](crate::PRESENCE_EXPIRES_AFTER)). Separate
     /// from the status stream; never written anywhere.
     pub fn presence(&self) -> watch::Receiver<Vec<PeerCharacter>> {

@@ -215,8 +215,12 @@ A member as seen from the network: the other end of a sync session.
 _Avoid_: Node, client (when meaning a member)
 
 **Known peer**:
-A member that another member will try to reach for a map: one listed in its invite, or one it has already connected to (in a gated map, connected to and seen pass the gate).
+A member that another member has an address for and counts as part of the map: one listed in its invite, or one it has already connected to (in a gated map, connected to and seen pass the gate). A member it has only heard of through the **online list** isn't a known peer until the two connect.
 _Avoid_: Contact, bootstrap node
+
+**Online list**:
+The members of a map that are online, as each member knows them, with their **presence**. Members pass it on to each other, so everyone finds everyone, even those no invite lists. A member without characters is on it too.
+_Avoid_: Peer list, member list, roster (that is every character ever switched on)
 
 **Invite**:
 The text a member sends privately to let someone join a map. It contains the map's secret, so anyone who sees it can join until the members move to a new map.
@@ -251,7 +255,7 @@ A member's claim, signed with its signing key, that the key is at its onion addr
 _Avoid_: Key mapping
 
 **Gate character**:
-A character switched on for a gated map. It must be in the map's access policy, and on its ACL if the map has one; it is shown to every member and proven to each of them.
+A character switched on for a gated map. It must be in the map's access policy, and on its ACL if the map has one; it is shown to every member, and proven to each one its own member connects to. The others take it from those.
 _Avoid_: Main, proof character
 
 **Gate login**:
@@ -263,7 +267,7 @@ The exchange at the start of every connection where both peers prove they hold t
 _Avoid_: Login, authentication (when meaning this exchange specifically)
 
 **Presence**:
-Which character is where, in which ship, and whether online. It is short-lived and never part of the map. An online character in J-space, Thera included, keeps its system on the view, even one that isn't on the map or is removed. That writes nothing: the first edit in the system, such as a pasted scan, adds or restores it. Presence from a member that hasn't been heard from recently is stale: still shown, marked with its age, until it is dropped.
+Which character is where, in which ship, and whether online. Members pass it on with the **online list**, so it also reaches those not connected to the character's member. It is short-lived and never part of the map. An online character in J-space, Thera included, keeps its system on the view, even one that isn't on the map or is removed. That writes nothing: the first edit in the system, such as a pasted scan, adds or restores it. Presence from a member that hasn't been heard from recently is stale: still shown, marked with its age, until it is dropped.
 _Avoid_: Location (when meaning the shared, live state)
 
 **Kill**:

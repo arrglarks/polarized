@@ -1492,7 +1492,10 @@ export type MapEntry = {
 	 *  `name` is the one from the invite.
 	 */
 	arrived: boolean,
-	/**  Peers with a sync session running now. */
+	/**
+	 *  Known peers that are online: those with a sync session running now,
+	 *  and while there are any, those they say are online.
+	 */
 	reachable_peers: number,
 	/**  Peers this member tries to reach (see `GLOSSARY.md`, known peer). */
 	known_peers: number,
@@ -1856,8 +1859,14 @@ export type PeerLine =
 /**  A sync session is running. */
 { kind: "Connected" } | 
 /**
+ *  Online, as other members say, but without a session of its own with
+ *  this one: with many members online, not everyone connects to
+ *  everyone (ADR 0022). Its changes come through the others.
+ */
+{ kind: "OnlineIndirect" } | 
+/**
  *  Couldn't be reached, or the connection dropped, at `since`. It is
- *  dialed again every minute.
+ *  dialed again, ever less often.
  */
 { kind: "Unreachable"; since: UtcMillis } | 
 /**  Reachable, but the two won't sync; `reason` says why. */
