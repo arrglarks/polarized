@@ -102,7 +102,9 @@ export function privateIcon(browser, system) {
 
 /** The icon on `system`'s line that puts it on every member's list or takes
  * it off, by CSS. Only whoever may edit map-wide destinations has it. */
-export const mapWideIconSelector = (system) => `${BOX} li[data-system="${system}"] button.map-wide`;
+export function mapWideIconSelector(system) {
+  return `${BOX} li[data-system="${system}"] button.map-wide`;
+}
 
 /** The icon that `mapWideIconSelector` names. */
 export function mapWideIcon(browser, system) {
