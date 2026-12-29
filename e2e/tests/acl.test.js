@@ -111,12 +111,6 @@ async function addToAcl(browser, section, character) {
 /** Clicks the ACL's on/off button and waits for it to show. Only A, who has
  * ARR, turns it on. */
 async function turnAcl(browser, section, on) {
-  // The app refuses to turn it on if that locks this member out. It knows its
-  // characters from the map's roster, which names the owner here too. ARR goes
-  // on it only once its login is saved, which can be after the switch (#564).
-  if (on) {
-    await waitForText(browser, await section.$("p.owner"), new RegExp(`${ARR.name} \\(you\\)$`), WRITE_TIMEOUT);
-  }
   const button = await section.$(`button=Turn the ACL ${on ? "on" : "off"}`);
   // Disabled while an edit is being signed and saved.
   await button.waitForEnabled({ timeout: WRITE_TIMEOUT });

@@ -22,9 +22,9 @@ use polarized_net::PeerMsg;
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
     CharacterAffiliation, CharacterPresence, CreateMapError, FeedTurns, GateReason, GateServices,
-    GateTokenCheck, HomesRefused, IDLE_TIMEOUT, JoinError, LoginsUnreadable, LookedUp,
-    LookupUnreachable, MAX_GATE_CHARACTERS, MapDestinationsRefused, Member, MemberError,
-    MemoryNetwork, OffReason, OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL,
+    GateTokenCheck, HomesRefused, IDLE_TIMEOUT, Installation, JoinError, LoginsUnreadable,
+    LookedUp, LookupUnreachable, MAX_GATE_CHARACTERS, MapDestinationsRefused, Member, MemberError,
+    MemoryNetwork, OffReason, Offline, OwnToken, PeerState, REDIAL_INTERVAL, ROLES_FETCH_INTERVAL,
     RecheckTiming, RefusalReason, Reported, SignError, Status, SwitchError, TokenRejected, Verdict,
     VerifiedToken,
 };
@@ -3330,6 +3330,79 @@ async fn an_edit_that_would_leave_none_of_the_signers_characters_on_the_acl_is_r
     a.installation.shutdown().await.unwrap();
 }
 
+/// A's map, with ARR switched on but its login never saved, so that it isn't
+/// on the roster, though A's address is known.
+async fn arr_switched_on_only(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member) {
+    let (a, map_a, _b) = gated_map(network, dirs).await;
+    address(&map_a).await;
+    assert_eq!(map_a.switched_on(), [ARR]);
+    assert!(map_a.state().await.unwrap().roster.is_empty());
+    (a, map_a)
+}
+
+#[tokio::test]
+async fn a_character_switched_on_counts_as_the_signers_before_it_is_on_the_roster() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = arr_switched_on_only(&network, &dirs).await;
+
+    map_a.edit_acl(AclEdit::Add(ARR)).await.unwrap();
+    map_a.edit_acl(AclEdit::SetEnabled(true)).await.unwrap();
+    assert_eq!(acl_in_force(&map_a), Some((true, vec![ARR])));
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_character_switched_on_counts_as_the_signers_while_its_address_isnt_known() {
+    let dirs = Dirs::new();
+    // Offline, the map's service never starts, so it never has an address.
+    let installation = Installation::open_with_gate(dirs.path("a"), Offline, FakeEsi::new())
+        .await
+        .unwrap();
+    let map = installation
+        .create_gated_map_for(name("Chain"), policy(), &[ARR])
+        .await
+        .unwrap();
+
+    map.edit_acl(AclEdit::Add(ARR)).await.unwrap();
+    map.edit_acl(AclEdit::SetEnabled(true)).await.unwrap();
+    assert_eq!(acl_in_force(&map), Some((true, vec![ARR])));
+    installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn taking_the_signers_last_character_off_the_acl_is_refused_before_it_is_on_the_roster() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = arr_switched_on_only(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR]).await.unwrap();
+
+    assert!(matches!(
+        map_a.edit_acl(AclEdit::Remove(ARR)).await,
+        Err(SignError::LocksYouOut)
+    ));
+    assert_eq!(acl_in_force(&map_a), Some((true, vec![ARR])));
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_character_on_the_roster_still_counts_as_the_signers_when_switched_off() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    arr_on_the_roster(&a, &map_a).await;
+    map_a.set_switch(ARR, false).await.unwrap();
+
+    map_a.edit_acl(AclEdit::Add(ARR)).await.unwrap();
+    map_a.edit_acl(AclEdit::SetEnabled(true)).await.unwrap();
+    assert!(matches!(
+        map_a.edit_acl(AclEdit::Remove(ARR)).await,
+        Err(SignError::LocksYouOut)
+    ));
+    assert_eq!(acl_in_force(&map_a), Some((true, vec![ARR])));
+    a.installation.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn only_the_owner_or_a_manager_can_edit_the_acl() {
     let network = MemoryNetwork::new();
@@ -3390,6 +3463,24 @@ async fn an_edit_that_loses_the_tie_break_is_applied_again_on_top_of_the_winner(
         map_a.roles().unwrap().acl().unwrap().signer(),
         map_a.own_signing_key().unwrap()
     );
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_edit_applied_again_counts_a_character_switched_on_but_not_on_the_roster() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = arr_switched_on_only(&network, &dirs).await;
+    let manager = outside_manager(&map_a, true).await;
+    map_a.edit_acl(AclEdit::Add(ARR)).await.unwrap();
+    map_a.edit_acl(AclEdit::SetEnabled(true)).await.unwrap();
+
+    // The other manager added CEE to version 1 while A turned it on.
+    let theirs = with_roles(&map_a, &manager, 2, false, vec![ARR, CEE]);
+    assert!(map_a.insert_snapshots(&theirs).await.unwrap());
+
+    assert_eq!(acl_in_force(&map_a), Some((true, vec![ARR, CEE])));
+    assert_eq!(acl_version(&map_a), Some(3));
     a.installation.shutdown().await.unwrap();
 }
 
