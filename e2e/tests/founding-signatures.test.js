@@ -76,7 +76,7 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   assert.ok(toastBox.right <= panelBox.left, "the toast covers the panel");
   // A notice while the toast shows: neither covers the other, nor the panel.
   await paste(browser, FULL_SCAN);
-  await waitForScanPasted(browser, "Jita");
+  await waitForScanPasted(browser, "Jita", "nothing new");
   const [toastRect, noticeRect, panelRect] = await boxes(
     browser,
     ".toast",

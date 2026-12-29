@@ -696,10 +696,10 @@ export async function waitForNotice(browser, text, timeout = 10000) {
 
 /**
  * Waits for the notice that a scan was pasted into the system named `system`,
- * with `summary` as what came of it ("2 added") if given. Rust sends it once
- * the scan is on disk, so it may take as long as a write.
+ * with `summary` as what came of it ("2 added", "nothing new"). Rust sends it
+ * once the scan is on disk, so it may take as long as a write.
  */
-export function waitForScanPasted(browser, system, summary = "") {
+export function waitForScanPasted(browser, system, summary) {
   return waitForNotice(browser, `Scan pasted into ${system}: ${summary}`, WRITE_TIMEOUT);
 }
 
