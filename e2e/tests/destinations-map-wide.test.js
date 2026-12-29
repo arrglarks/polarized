@@ -7,6 +7,7 @@ import { appTest, sharedTest } from "../lib/harness.js";
 import {
   addWithPlus,
   mapWideIcon,
+  mapWideIconSelector,
   mapWideMark,
   press,
   privateIcon,
@@ -33,6 +34,7 @@ import {
   invoke,
   openNetwork,
   waitForFocus,
+  waitForGone,
   waitForNotice,
   waitForSwitcher,
   waitForSyncedCard,
@@ -135,7 +137,10 @@ sharedTest("a member's map-wide mark becomes a button as it is made a manager", 
     timeout: 30000,
     timeoutMsg: "A never got B's destination",
   });
-  await (await mapWideIcon(ba, AMARR)).waitForExist({ reverse: true, timeout: 30000 });
+  await waitForGone(ba, mapWideIconSelector(AMARR), {
+    timeout: 30000,
+    timeoutMsg: "Amarr's map-wide icon stayed on A",
+  });
   await b.shot("manager");
 
   // A removes B as manager while B's focus is on the button.
