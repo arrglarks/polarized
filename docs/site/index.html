@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polarized: a wormhole mapper for EVE Online</title>
+<meta name="description" content="A free desktop wormhole mapper for EVE Online. Your group shares one live map, synced directly between members over Tor, with no server.">
+<meta property="og:title" content="Polarized">
+<meta property="og:description" content="A free desktop wormhole mapper for EVE Online, with no server.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+/* The app's own colours, light and dark: crates/app/ui/src/app.css. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f6f7f9, #11161f);
+  --surface: light-dark(#ffffff, #1a212d);
+  --text: light-dark(#1b2230, #e6e9ef);
+  --muted: light-dark(#5b6577, #98a2b3);
+  --border: light-dark(#d5dae2, #2e3747);
+  --accent: light-dark(#2878c8, #4b9be6);
+  --accent-text: light-dark(#ffffff, #0b1220);
+  --link: light-dark(#2069b0, #4b9be6);
+  --danger: light-dark(#b3261e, #f2827a);
+  --eol-4h: light-dark(#b86e00, #f0a640);
+  --es: #347bb7;
+  --dot: light-dark(#aab2bf, #3c475a);
+  --home: light-dark(#2a8b86, #3cc7c0);
+}
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, sans-serif; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.08; letter-spacing: -0.02em; }
+h2 { font-size: clamp(25px, 2.8vw, 32px); line-height: 1.15; letter-spacing: -0.01em; }
+h3 { font-size: 17px; line-height: 1.35; }
+.wrap { max-width: 1240px; margin: 0 auto; padding-inline: max(4vw, 20px); }
+section { padding-block: clamp(44px, 5vw, 72px); }
+
+/* The app's top bar. */
+.bar { background: var(--surface); border-bottom: 1px solid var(--border); }
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 10px; }
+nav a { padding: 8px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); text-decoration: none; }
+nav a:hover { border-color: var(--accent); }
+nav .home { display: flex; align-items: center; gap: 10px; margin-right: auto; padding-inline: 0; border-color: transparent; font-size: 18px; font-weight: 700; }
+
+/* The map view's dotted canvas. */
+.hero { background: radial-gradient(circle, var(--dot) 1px, transparent 1.3px) 0 0 / 24px 24px var(--bg); border-bottom: 1px solid var(--border); overflow: hidden; }
+.top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 48px; align-items: center; padding-block: clamp(36px, 5vw, 72px); }
+/* A plate behind the text, so that no dot runs through a letter. */
+.panel { padding: clamp(20px, 2.4vw, 32px); border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.top .lead { margin-top: 16px; font-size: 18px; }
+.downloads { display: grid; gap: 8px; margin-top: 24px; }
+.downloads a { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 11px 16px; border-radius: 6px; background: var(--accent); color: var(--accent-text); text-decoration: none; }
+.downloads a:hover { background: color-mix(in srgb, var(--accent), var(--text) 14%); }
+.downloads b { font-size: 17px; }
+.downloads span { font-size: 15px; }
+.release { margin-top: 14px; font-size: 14px; color: var(--muted); }
+figure { margin: 0; }
+figure svg { display: block; width: 100%; height: auto; }
+figcaption { display: inline-block; margin-top: 12px; padding: 0 6px; background: var(--bg); font-size: 14px; color: var(--muted); }
+
+.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 40px; }
+.first { padding-block: 32px; background: var(--surface); border-bottom: 1px solid var(--border); }
+.first h2 { font-size: 21px; margin-bottom: 14px; }
+.first p { margin-top: 4px; color: var(--muted); }
+.first b { color: var(--text); }
+/* One panel; the gaps show the border colour as its dividing lines. */
+.features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin-top: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--border); overflow: hidden; }
+.features div { padding: 20px 24px; background: var(--surface); }
+.features p { margin-top: 4px; color: var(--muted); }
+.private { background: var(--surface); border-block: 1px solid var(--border); }
+.private .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 20px 56px; }
+.private p + p { margin-top: 12px; }
+dl { margin: 24px 0 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+dl div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.8fr); gap: 4px 32px; padding: 18px 24px; }
+dl div + div { border-top: 1px solid var(--border); }
+dt { font-size: 17px; font-weight: 700; }
+dd { margin: 0; max-width: 46em; }
+.note { margin-top: 18px; color: var(--muted); max-width: 50em; }
+.discord { background: var(--surface); border-block: 1px solid var(--border); padding-block: 36px; }
+.discord .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px; }
+.discord p { margin-top: 6px; color: var(--muted); }
+.discord a { padding: 12px 22px; border-radius: 6px; background: var(--accent); color: var(--accent-text); font-weight: 600; text-decoration: none; }
+.discord a:hover { background: color-mix(in srgb, var(--accent), var(--text) 14%); }
+footer { padding-block: 28px; font-size: 14px; color: var(--muted); }
+footer ul { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 0 0 12px; padding: 0; list-style: none; }
+footer li a { display: inline-block; padding-block: 8px; }
+
+@media (max-width: 900px) {
+  .top, .private .wrap { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .three, .features, dl div { grid-template-columns: minmax(0, 1fr); }
+  nav { gap: 6px; }
+  nav a { padding-inline: 10px; font-size: 15px; }
+  nav .home { width: 100%; }
+  /* Kept at a readable size; the far end of the chain runs off the edge. */
+  figure svg { width: 640px; max-width: none; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar"><div class="wrap">
+    <nav aria-label="Main">
+      <a class="home" href="#"><img src="icon.svg" alt="" width="30" height="30">Polarized</a>
+      <a href="#features">Features</a>
+      <a href="#integrations">Integrations</a>
+      <a href="https://github.com/arrglarks/polarized">GitHub</a>
+      <a href="https://discord.gg/ZEAtd5bkh">Discord</a>
+    </nav>
+  </div></div>
+  <div class="hero"><div class="wrap">
+    <div class="top">
+      <div class="panel">
+        <h1>Wormhole mapping without a server</h1>
+        <p class="lead">Polarized is a free desktop mapper for EVE Online. Your group shares one live map, and it syncs directly between your computers over Tor.</p>
+        <!-- The script at the end points these at the latest release's files. Without it they open the release page. -->
+        <div class="downloads">
+          <a data-asset="_x64-setup.exe" href="https://github.com/arrglarks/polarized/releases/latest"><b>Windows</b> <span>x86_64 installer</span></a>
+          <a data-asset="_aarch64.dmg" href="https://github.com/arrglarks/polarized/releases/latest"><b>macOS</b> <span>Apple Silicon</span></a>
+          <a data-asset="_amd64.AppImage" href="https://github.com/arrglarks/polarized/releases/latest"><b>Linux</b> <span>x86_64 AppImage</span></a>
+        </div>
+        <p class="release"><span id="version">Latest release</span> · <a href="https://github.com/arrglarks/polarized/releases/latest">Release notes and other downloads</a></p>
+      </div>
+      <figure>
+        <svg viewBox="0 0 640 400" role="img" aria-label="An example chain. Home J164417, a C2, connects to Dodixie in high-sec and to J160650, a C3. Dodixie connects to Thera, imported from EVE-Scout. J160650 connects to Tama in low-sec, where there was a kill 3 minutes ago, and to an unknown system." font-family="system-ui, sans-serif"></svg>
+        <figcaption>An example chain, drawn the way Polarized shows it.</figcaption>
+      </figure>
+    </div>
+  </div></div>
+</header>
+
+<main>
+  <div class="first">
+    <div class="wrap">
+      <h2>The first launch</h2>
+      <div class="three">
+        <div><h3>Windows</h3><p>The installer isn't signed, so SmartScreen may warn you. Choose <b>More info</b>, then <b>Run anyway</b>.</p></div>
+        <div><h3>macOS</h3><p>The app isn't notarized, so macOS blocks it once. Go to <b>System Settings &gt; Privacy &amp; Security</b> and click <b>Open Anyway</b>. On an Intel Mac, <a href="https://github.com/arrglarks/polarized#build-from-source">build it from source</a>.</p></div>
+        <div><h3>Linux</h3><p>Make the AppImage executable and run it. Logins need a Secret Service provider, such as GNOME Keyring or KWallet. The release also has a .deb and an .rpm.</p></div>
+      </div>
+    </div>
+  </div>
+
+  <section id="features">
+    <div class="wrap">
+      <h2>Features</h2>
+      <div class="features">
+        <div><h3>Jumps map themselves</h3><p>Log in your characters and fly. When one jumps through a wormhole, the connection and the new system appear on the map.</p></div>
+        <div><h3>Paste your scans</h3><p>Copy the probe scanner's results in EVE and paste them into Polarized. It adds new signatures and offers to remove the ones that are gone.</p></div>
+        <div><h3>Know what a hole can take</h3><p>See each wormhole's size, mass state and time left. Polarized estimates the expiry from the hole type, and end-of-life reports correct it.</p></div>
+        <div><h3>Routes through the chain</h3><p>See how many jumps away your destinations are, over stargates and your connections together. Prefer shorter, safer or less secure routes.</p></div>
+        <div><h3>Kill warnings</h3><p>Recent kills show on the map. One close to your character gives you a notice, a sound and a desktop notification.</p></div>
+        <div><h3>See where everyone is</h3><p>The map shows which characters are online, where they are and what they fly. You choose how much of that others see, per character and map.</p></div>
+        <div><h3>Gated maps</h3><p>Limit a map to the corporations and alliances you choose, and to a list of characters if you like. Members prove who they are with their EVE login.</p></div>
+        <div><h3>An always-on member</h3><p>Run <a href="https://github.com/arrglarks/polarized#running-an-always-on-member">polarized-headless</a> on a Linux server or a Raspberry Pi, and you get the latest changes even when nobody else is online.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="private">
+    <div class="wrap">
+      <h2>Your map stays with your group</h2>
+      <div>
+        <p>Every member keeps a full copy of the map on their own computer. There is no account to create and no central server that holds your chain.</p>
+        <p>Members sync only over Tor, so they never learn each other's IP addresses. You let people in by sending them an invite. It contains the map's secret, so share it privately.</p>
+        <p>The code is open source under the MIT License. <a href="https://github.com/arrglarks/polarized">Read it on GitHub</a>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="integrations">
+    <div class="wrap">
+      <h2>Integrations</h2>
+      <dl>
+        <div><dt>EVE Online login and ESI</dt><dd>You log characters in through EVE's own login page. Polarized reads their location, ship and online status, and gets no access to anything else that is private.</dd></div>
+        <div><dt>EVE's chat logs</dt><dd>Polarized reads jumps from the Local chat log on your computer, so a jump into J-space is on the map within about a second. It never shows, stores or sends what players write. You can switch this off in Settings; on a Mac it is off until you switch it on. <a href="https://github.com/arrglarks/polarized#eves-logs">What it reads</a></dd></div>
+        <div><dt><a href="https://www.eve-scout.com/">EVE-Scout</a></dt><dd>Connections from Thera and Turnur that touch your map are added to it, and removed when they expire. You can switch this off for each map.</dd></div>
+        <div><dt><a href="https://zkillboard.com">zKillboard</a></dt><dd>Kills from the last three hours in your map's systems, passed on between members. You can switch this off in Settings.</dd></div>
+      </dl>
+      <p class="note">Polarized contacts EVE's servers, EVE-Scout and zKillboard directly, not over Tor, and GitHub too for a daily check for new versions. They see your IP address. EVE-Scout, zKillboard and GitHub learn nothing about your maps or characters.</p>
+    </div>
+  </section>
+
+  <div class="discord">
+    <div class="wrap">
+      <div><h2>Join the Discord</h2><p>Ask questions, report problems and hear about new versions.</p></div>
+      <a href="https://discord.gg/ZEAtd5bkh">Open Discord</a>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <ul>
+      <li><a href="https://github.com/arrglarks/polarized">Source code</a></li>
+      <li><a href="https://github.com/arrglarks/polarized/issues">Issue tracker</a></li>
+      <li><a href="https://github.com/arrglarks/polarized/blob/main/LICENSE">MIT License</a></li>
+      <li><a href="https://github.com/arrglarks/polarized/blob/main/THIRD_PARTY_NOTICES">Third-party notices</a></li>
+    </ul>
+    <p>Polarized is free and non-commercial. CCP doesn't approve third-party tools, so you use it at your own risk.</p>
+    <p>© 2014 CCP hf. All rights reserved. "EVE", "EVE Online", "CCP", and all related logos and images are trademarks or registered trademarks of CCP hf.</p>
+  </div>
+</footer>
+
+<script>
+{
+  // The example chain. Systems, classes and statics are real; colours are the app's (app.css).
+  const colours = { HS: "#3fb950", LS: "#d29922", C2: "#3cc7c0", C3: "#b5d96a", Thera: "#8ae9f8", "?": "#8b949e" };
+  const cards = [
+    { x: 4, y: 168, cls: "C2", name: "⌂ J164417", statics: ["HS", "C3"], home: true },
+    { x: 236, y: 78, cls: "HS", name: "Dodixie", meta: "Sinq Laison" },
+    { x: 236, y: 258, cls: "C3", name: "J160650", statics: ["LS"] },
+    { x: 468, y: 28, cls: "Thera", name: "Thera", meta: "EVE-Scout" },
+    { x: 468, y: 208, cls: "LS", name: "Tama", meta: "The Citadel", kill: ["1", "3m"] },
+    { x: 468, y: 308, cls: "?", name: "ABC-123", meta: "unknown", unknown: true },
+  ];
+  const lines = [[0, 1, "L"], [0, 2, "L"], [1, 3, "M", "var(--es)"], [2, 4, "L · 4h", "var(--eol-4h)"], [2, 5, "", "", "3 5"]];
+  const W = 168, H = 64;
+  const text = (x, y, s, fill, size, more = "") => `<text x="${x}" y="${y}" fill="${fill}" font-size="${size}" ${more}>${s}</text>`;
+  let svg = "";
+  for (const [from, to, label, colour, dash] of lines) {
+    const a = cards[from], b = cards[to];
+    const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mid = (x1 + x2) / 2;
+    svg += `<path d="M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}" fill="none" stroke="${colour || "var(--muted)"}" stroke-width="2.5" stroke-dasharray="${dash || "none"}"/>`;
+    if (label) {
+      const w = label.length * 7 + 10, y = (y1 + y2) / 2;
+      svg += `<rect x="${mid - w / 2}" y="${y - 10}" width="${w}" height="20" rx="4" fill="var(--bg)"/>` + text(mid, y + 4.5, label, colour || "var(--muted)", 13, 'text-anchor="middle"');
+    }
+  }
+  for (const c of cards) {
+    const { x, y } = c, fill = colours[c.cls];
+    svg += `<rect x="${x}" y="${y}" width="${W}" height="${H}" rx="6" fill="var(--surface)"/>`
+      + `<path d="M${x + 40} ${y}h-34a6 6 0 0 0-6 6v${H - 12}a6 6 0 0 0 6 6h34z" fill="${fill}"/>`
+      + text(x + 20, y + 37, c.cls === "Thera" ? "T" : c.cls, "#0d1117", 14, 'font-weight="800" text-anchor="middle"')
+      + text(x + 49, y + 27, c.name, "var(--text)", 15, 'font-weight="600"');
+    if (c.meta) svg += text(x + 49, y + 47, c.meta, "var(--muted)", 13);
+    (c.statics || []).forEach((s, i) => {
+      svg += `<rect x="${x + 49 + i * 31}" y="${y + 35}" width="27" height="17" rx="3" fill="${colours[s]}"/>` + text(x + 62.5 + i * 31, y + 48, s, "#0d1117", 12, 'font-weight="600" text-anchor="middle"');
+    });
+    if (c.kill) svg += `<path d="M${x + W - 34} ${y}h28a6 6 0 0 1 6 6v${H - 12}a6 6 0 0 1-6 6h-28z" fill="color-mix(in srgb, var(--danger) 20%, var(--surface))"/>`
+      + text(x + W - 17, y + 30, c.kill[0], "var(--danger)", 16, 'font-weight="700" text-anchor="middle"') + text(x + W - 17, y + 48, c.kill[1], "var(--danger)", 12, 'text-anchor="middle"');
+    svg += `<rect x="${x}" y="${y}" width="${W}" height="${H}" rx="6" fill="none" stroke="${c.home ? "var(--home)" : "var(--border)"}" stroke-width="${c.home ? 3 : 1}" stroke-dasharray="${c.unknown ? "4 3" : "none"}"/>`;
+  }
+  document.querySelector("figure svg").innerHTML = svg;
+}
+{
+  // File names contain the version, so GitHub has no fixed link to the latest of each.
+  const point = async () => {
+    const answer = await fetch("https://api.github.com/repos/arrglarks/polarized/releases/latest");
+    if (!answer.ok) return;
+    const release = await answer.json();
+    for (const link of document.querySelectorAll("[data-asset]")) {
+      const asset = release.assets.find((a) => a.name.endsWith(link.dataset.asset));
+      if (asset) link.href = asset.browser_download_url;
+    }
+    document.getElementById("version").textContent = release.name;
+  };
+  // On a failure the links keep opening the release page.
+  point().catch(() => {});
+}
+</script>
+</body>
+</html>
