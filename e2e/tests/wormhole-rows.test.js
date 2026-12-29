@@ -35,6 +35,7 @@ import {
   waitForText,
   waitUntil,
   wormholeButton,
+  WRITE_TIMEOUT,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -103,7 +104,7 @@ function waitForRemovalShown(browser, shown) {
  * combines changes for 100 ms (`COMBINE_WINDOW`), so the last push for a
  * change that is already made has come by then.
  */
-function waitForViewsToEnd(browser) {
+function waitForPushesToStop(browser) {
   return browser.execute(async () => {
     const { invoke, transformCallback } = window.__TAURI_INTERNALS__;
     const event = "active-map-view";
@@ -164,9 +165,9 @@ appTest("a wormhole's row stays open with a name that didn't commit", "wormhole-
   await startInJita(browser, "Refused", wormholeScan("ABC-123"));
   // A scan can push the view twice, the second time after ABC-123 shows. A
   // push after the stand-in below would replace it, and XYZ-999 with it.
-  await waitForNotice(browser, "Scan pasted into Jita: 1 added");
+  await waitForNotice(browser, "Scan pasted into Jita: 1 added", WRITE_TIMEOUT);
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
-  await waitForViewsToEnd(browser);
+  await waitForPushesToStop(browser);
   // XYZ-999 is in the view but not in Rust, as when a peer has just removed
   // it: Rust refuses its name.
   await browser.execute(async (jita) => {
