@@ -98,6 +98,25 @@ function waitForRemovalShown(browser, shown) {
   );
 }
 
+/**
+ * Waits until Rust has pushed no view of the map for half a second. It
+ * combines changes for 100 ms (`COMBINE_WINDOW`), so the last push for a
+ * change that is already made has come by then.
+ */
+function waitForViewsToEnd(browser) {
+  return browser.execute(async () => {
+    const { invoke, transformCallback } = window.__TAURI_INTERNALS__;
+    const event = "active-map-view";
+    let last;
+    const pushed = () => (last = performance.now());
+    const eventId = await invoke("plugin:event|listen", { event, target: { kind: "Any" }, handler: transformCallback(pushed) });
+    pushed(); // Half a second of listening, however long it took to begin.
+    while (performance.now() - last < 500) await new Promise((resolve) => setTimeout(resolve, 50));
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener(event, eventId);
+    await invoke("plugin:event|unlisten", { event, eventId });
+  });
+}
+
 const nameField = async (browser, sig) =>
   (await signatureRow(browser, sig)).$(`.//label[normalize-space(.)="Name of ${sig}"]/input`);
 
@@ -143,7 +162,11 @@ appTest("a wormhole's row opens onto its fields, one at a time", "wormhole-rows"
 
 appTest("a wormhole's row stays open with a name that didn't commit", "wormhole-row-refused", async (app, browser) => {
   await startInJita(browser, "Refused", wormholeScan("ABC-123"));
+  // A scan can push the view twice, the second time after ABC-123 shows. A
+  // push after the stand-in below would replace it, and XYZ-999 with it.
+  await waitForNotice(browser, "Scan pasted into Jita: 1 added");
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
+  await waitForViewsToEnd(browser);
   // XYZ-999 is in the view but not in Rust, as when a peer has just removed
   // it: Rust refuses its name.
   await browser.execute(async (jita) => {
