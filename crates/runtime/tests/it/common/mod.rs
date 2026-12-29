@@ -15,7 +15,7 @@ use polarized_runtime::{
 };
 use tokio::sync::broadcast;
 
-pub use fake_peer::{FakePeer, Reported as SelfReport, listed};
+pub use fake_peer::{FakePeer, SelfReport, listed};
 pub use kills::{ids, kill_at, news, next_kills, now};
 pub use scripted_feed::ScriptedFeed;
 pub use transport::TestTransport;

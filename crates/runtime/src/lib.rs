@@ -110,16 +110,19 @@
 //!   whose addresses come after its own, and random others up to the target.
 //!   While it has fewer sessions, it also tries known peers and saved
 //!   addresses that nobody lists as online, and every [`PROBE_INTERVAL`] or
-//!   so it tries one regardless.
+//!   so it tries one even with enough. So it does with known peers that
+//!   refused it or that it dropped, whenever they may be dialed again.
 //! - A member takes up to [`MAX_SESSIONS`]. It closes those above the target
-//!   after [`SURPLUS_GRACE`], and says why. Such a peer is
+//!   after [`SURPLUS_GRACE`] (or at once, to make room at the limit), and says
+//!   why. Such a peer is
 //!   [`PeerState::OnlineIndirect`], as is any known peer that others say is
 //!   online.
 //! - A peer that can't be reached is dialed again after [`REDIAL_INTERVAL`],
 //!   then ever less often, up to [`MAX_REDIAL_INTERVAL`]. That starts over
 //!   when it connects, when a peer starts listing it as online, and when the
 //!   computer wakes up.
-//! - Peers can make addresses up. Those only heard of are dialed at most
+//! - Peers can make addresses up. Besides that one every
+//!   [`PROBE_INTERVAL`], those only heard of are dialed at most
 //!   [`HEARD_OF_DIALS`] at once, and one per [`HEARD_OF_DIAL_INTERVAL`] after
 //!   a burst of [`HEARD_OF_DIAL_BURST`], and each goes through the whole
 //!   handshake.
@@ -239,8 +242,9 @@
 //!   [`PRESENCE_EXPIRES_AFTER`] it.
 //! - Lists from a peer that come faster than one per [`PRESENCE_INTERVAL`],
 //!   after a burst of [`PRESENCE_BURST`], are dropped. An oversized one
-//!   closes the session. At most [`MAX_LISTED`] members are held, and at most
-//!   [`MAX_LISTED_BY_ONE`] of them because of one peer alone.
+//!   closes the session. Besides known and connected peers, at most
+//!   [`MAX_LISTED`] members are held, and at most [`MAX_LISTED_BY_ONE`] of
+//!   them because of one peer alone.
 //!
 //! # Kills
 //!
@@ -430,8 +434,8 @@ struct Running {
 }
 
 impl Running {
-    /// Asks the network side to stop: each session sends its peer an empty
-    /// presence snapshot, then closes.
+    /// Asks the network side to stop: each session tells its peer that this
+    /// member is gone, then closes.
     fn begin_stop_network(&self) {
         self.closing.send_replace(true);
     }

@@ -1,7 +1,7 @@
 //! Which of a map's members this one connects to (ADR 0022).
 //!
 //! Each member keeps about [`TARGET_SESSIONS`] sessions. With no more
-//! members online than that, everyone connects to everyone. Above it, the
+//! others online than that, everyone connects to everyone. Above it, the
 //! online members' addresses form a ring: each member dials the
 //! [`RING_NEIGHBOURS`] after its own, which keeps the map in one piece, and
 //! fills the rest with random online members. While it has too few, it also
@@ -12,6 +12,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Excluded, Unbounded};
 use std::time::Duration;
 
 use polarized_core::Timestamp;
@@ -32,6 +33,7 @@ pub const MAX_SESSIONS: usize = 15;
 pub const RING_NEIGHBOURS: usize = 3;
 /// How long a new session is left alone before it may be closed as surplus:
 /// long enough for the peer to get the online list and find other members.
+/// Only a member with [`MAX_SESSIONS`], all of them new, closes one sooner.
 pub const SURPLUS_GRACE: Duration = Duration::from_secs(30);
 /// About how often an address that isn't on the online list is dialed even
 /// with enough sessions, so that groups that found each other separately
@@ -42,7 +44,8 @@ pub const PROBE_SPREAD: Duration = Duration::from_secs(5 * 60);
 /// The longest an unreachable peer waits to be dialed again: the wait
 /// starts at [`REDIAL_INTERVAL`] and doubles with each failure.
 pub const MAX_REDIAL_INTERVAL: Duration = Duration::from_secs(15 * 60);
-/// How many addresses that were only heard of are dialed at once.
+/// How many addresses that were only heard of are dialed at once, besides
+/// the one every [`PROBE_INTERVAL`].
 pub const HEARD_OF_DIALS: usize = 10;
 /// Past a burst of [`HEARD_OF_DIAL_BURST`], one address that was only heard
 /// of is dialed per this long: peers can make up any number of them.
@@ -87,6 +90,11 @@ pub(crate) struct Redial {
     /// Nor before this, by the rules for dropped peers (ADR 0014), which
     /// nothing heard of the peer changes.
     pub held: Option<Instant>,
+    /// Whether one of the two refused or dropped the other, and they haven't
+    /// connected since. It is then dialed however many sessions there are:
+    /// what others say of a peer this member dropped doesn't count, so
+    /// nothing else would show that the two get on again.
+    pub refused: bool,
 }
 
 impl Redial {
@@ -114,6 +122,7 @@ impl Redial {
         self.failures = 0;
         self.next = None;
         self.held = None;
+        self.refused = false;
     }
 
     /// It is online after all, as a connected peer says: starts over, but
@@ -125,7 +134,10 @@ impl Redial {
 
     /// It may be dialed at once, whatever happened.
     pub fn at_once(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            refused: self.refused,
+            ..Self::default()
+        };
     }
 
     /// Whether it may be dialed now.
@@ -182,15 +194,15 @@ pub(crate) struct Dials {
     pub next: Option<Instant>,
 }
 
-/// What a decision about dialing goes by.
-pub(crate) struct Online<'a> {
+/// What a decision about sessions goes by: the map's other members.
+pub(crate) struct Members<'a> {
     pub me: &'a OnionAddr,
     pub peers: &'a BTreeMap<OnionAddr, Peer>,
     /// The members on the online list, but for this one.
     pub listed: &'a BTreeSet<OnionAddr>,
 }
 
-impl Online<'_> {
+impl Members<'_> {
     /// The other members online: listed, or with a session.
     fn others(&self) -> BTreeSet<&OnionAddr> {
         let open = self.peers.iter().filter(|(_, p)| p.is_open());
@@ -217,6 +229,35 @@ impl Online<'_> {
             next.copied().collect(),
             previous.take(RING_NEIGHBOURS).copied().collect(),
         )
+    }
+
+    /// The members after its own address that this one couldn't reach, and
+    /// that would be its neighbours in the ring otherwise: at most
+    /// [`RING_NEIGHBOURS`] of them. It still tries them when they are due, or
+    /// one failed dial would cost them their place for good.
+    fn lost_neighbours(&self) -> Vec<&OnionAddr> {
+        let last = self.neighbours().0.last().copied();
+        let failed = |addr: &&OnionAddr| {
+            let peer = self.peers.get(*addr);
+            peer.is_some_and(|p| !p.is_open() && p.redial.failures > 0)
+        };
+        let others = self.others();
+        let after = others.range::<OnionAddr, _>((Excluded(self.me), Unbounded));
+        let before = others.range::<OnionAddr, _>((Unbounded, Excluded(self.me)));
+        (after.chain(before).copied())
+            .take_while(|addr| Some(*addr) != last)
+            .filter(failed)
+            .take(RING_NEIGHBOURS)
+            .collect()
+    }
+
+    /// The known peers and the saved addresses that aren't on the online
+    /// list.
+    fn off_list<'a>(&'a self, heard_of: &'a HeardOf) -> impl Iterator<Item = &'a OnionAddr> {
+        let known = self.peers.iter().filter(|(_, p)| p.known);
+        (known.map(|(addr, _)| addr))
+            .chain(heard_of.addresses())
+            .filter(|addr| !self.listed.contains(*addr))
     }
 
     /// The session to close as surplus now that there are more than the
@@ -266,14 +307,14 @@ impl Connections {
     }
 
     /// Whom to dial now. `time` is the time of day.
-    pub fn dials(&mut self, online: &Online<'_>, heard_of: &HeardOf, time: Timestamp) -> Dials {
+    pub fn dials(&mut self, members: &Members<'_>, heard_of: &HeardOf, time: Timestamp) -> Dials {
         let now = Instant::now();
         let busy = |p: &&Peer| p.is_open() || p.dialing;
         let mut round = Round {
-            online,
+            members,
             pace: &mut self.heard_of_pace,
-            busy: online.peers.values().filter(busy).count(),
-            heard_of_dials: (online.peers.values())
+            busy: members.peers.values().filter(busy).count(),
+            heard_of_dials: (members.peers.values())
                 .filter(|p| p.dialing && !p.known)
                 .count(),
             now,
@@ -281,51 +322,47 @@ impl Connections {
         };
 
         // Those it always connects to.
-        let others = online.others();
+        let others = members.others();
         let everyone = others.len() <= TARGET_SESSIONS;
         let wanted = match everyone {
             true => others.into_iter().collect(),
-            false => online.neighbours().0,
+            false => members.neighbours().0,
         };
-        for addr in wanted {
+        let lost = members.lost_neighbours();
+        // And those that refused it or that it dropped, until they get on.
+        let refused = (members.peers.iter())
+            .filter(|(_, p)| p.known && p.redial.refused)
+            .map(|(addr, _)| addr);
+        for addr in wanted.into_iter().chain(lost).chain(refused) {
             if round.busy < MAX_SESSIONS {
                 round.dial(addr);
             }
         }
         // Then random online members.
-        let listed = online.listed.iter().collect();
+        let listed = members.listed.iter().collect();
         round.fill(self.goal, listed, &mut false, |_| true);
         // Then others that may be online, unknown to the members it has. The
         // ones only heard of are tried again only while it has no session at
         // all: they are many, and most will be long gone.
-        let alone = !online.peers.values().any(Peer::is_open);
-        let off_list = || -> Vec<&OnionAddr> {
-            let known = online.peers.iter().filter(|(_, p)| p.known);
-            let heard_of = heard_of.addresses().filter(|addr| {
-                let peer = online.peers.get(*addr);
-                alone || peer.is_none_or(|p| p.redial.failures == 0)
-            });
-            (known.map(|(addr, _)| addr).chain(heard_of))
-                .filter(|addr| !online.listed.contains(*addr))
-                .collect()
+        let alone = !members.peers.values().any(Peer::is_open);
+        let worth_a_try = |addr: &&OnionAddr| {
+            let peer = members.peers.get(*addr);
+            alone || peer.is_none_or(|p| p.known || p.redial.failures == 0)
         };
         if round.busy < self.goal {
             let around = |addr: &OnionAddr| heard_of.online_around(addr, time);
-            round.fill(self.goal, off_list(), &mut self.by_hour, around);
+            let choice = members.off_list(heard_of).filter(worth_a_try).collect();
+            round.fill(self.goal, choice, &mut self.by_hour, around);
         }
-        // And one of them now and then, however many sessions there are.
+        // And one of them now and then, unless it has all the sessions it can.
         if now >= self.probe_at {
             self.probe_at = next_probe();
-            let known = online.peers.iter().filter(|(_, p)| p.known);
-            let mut choice: Vec<&OnionAddr> = (known.map(|(addr, _)| addr))
-                .chain(heard_of.addresses())
-                .collect();
-            choice.retain(|addr| {
-                let peer = online.peers.get(*addr);
-                !online.listed.contains(*addr)
-                    && !round.dials.now.contains(addr)
+            let may_be_dialed = |addr: &&OnionAddr| {
+                let peer = members.peers.get(*addr);
+                !round.dials.now.contains(addr)
                     && peer.is_none_or(|p| p.is_idle() && p.redial.held.is_none_or(|at| at <= now))
-            });
+            };
+            let choice: Vec<_> = members.off_list(heard_of).filter(may_be_dialed).collect();
             if round.busy < MAX_SESSIONS && !choice.is_empty() {
                 let addr = choice[random_below(choice.len())];
                 round.dials.now.push(addr.clone());
@@ -339,7 +376,7 @@ impl Connections {
 
 /// One decision whom to dial.
 struct Round<'a> {
-    online: &'a Online<'a>,
+    members: &'a Members<'a>,
     pace: &'a mut Pace,
     /// The sessions there are or may be soon.
     busy: usize,
@@ -353,7 +390,7 @@ impl Round<'_> {
     /// Whether `addr` may be dialed now. If only time has to pass, notes
     /// when it may.
     fn may_dial(&mut self, addr: &OnionAddr) -> bool {
-        let peer = self.online.peers.get(addr);
+        let peer = self.members.peers.get(addr);
         if peer.is_some_and(|p| !p.is_idle()) || self.dials.now.contains(addr) {
             return false;
         }
@@ -374,7 +411,7 @@ impl Round<'_> {
         if !self.may_dial(addr) {
             return;
         }
-        if !self.online.peers.get(addr).is_some_and(|p| p.known) {
+        if !self.members.peers.get(addr).is_some_and(|p| p.known) {
             self.pace.count_one();
             self.heard_of_dials += 1;
         }
@@ -468,12 +505,12 @@ mod tests {
         let me = &ring[28];
         let listed: BTreeSet<_> = ring.iter().filter(|a| *a != me).cloned().collect();
         let peers = BTreeMap::new();
-        let online = Online {
+        let members = Members {
             me,
             peers: &peers,
             listed: &listed,
         };
-        let dials = Connections::new().dials(&online, &HeardOf::default(), NOON);
+        let dials = Connections::new().dials(&members, &HeardOf::default(), NOON);
         assert_eq!(dials.now.len(), TARGET_SESSIONS);
         assert_eq!(
             dials.now[..3],
@@ -488,13 +525,73 @@ mod tests {
         let mut failing = Peer::default();
         failing.redial.failed();
         let peers = BTreeMap::from([(ring[2].clone(), failing)]);
-        let online = Online {
+        let members = Members {
             me: &ring[0],
             peers: &peers,
             listed: &listed,
         };
-        let (next, _) = online.neighbours();
+        let (next, _) = members.neighbours();
         assert_eq!(next, [&ring[1], &ring[3], &ring[4]]);
+        assert_eq!(members.lost_neighbours(), [&ring[2]]);
+    }
+
+    /// Whom a member with enough sessions dials over a day, when nobody
+    /// answers. `prepare` changes the members it has none with.
+    async fn dials_in_a_day(listed: bool, prepare: impl Fn(&mut Peer)) -> Vec<usize> {
+        let ring = ring(30);
+        let open_with = 10..10 + TARGET_SESSIONS;
+        let mut peers: BTreeMap<_, _> = (ring[1..].iter())
+            .map(|addr| (addr.clone(), known()))
+            .collect();
+        for addr in &ring[open_with.clone()] {
+            peers.insert(addr.clone(), open());
+        }
+        prepare(peers.get_mut(&ring[2]).unwrap());
+        let on_list = ring[1..].iter().filter(|_| listed).cloned().collect();
+        let mut connections = Connections::new();
+        let mut dials = vec![0; ring.len()];
+        let end = Instant::now() + Duration::from_secs(24 * 60 * 60);
+        while Instant::now() < end {
+            let members = Members {
+                me: &ring[0],
+                peers: &peers,
+                listed: &on_list,
+            };
+            let round = connections.dials(&members, &HeardOf::default(), NOON);
+            for addr in round.now {
+                dials[ring.iter().position(|a| *a == addr).unwrap()] += 1;
+                let redial = &mut peers.get_mut(&addr).unwrap().redial;
+                redial.dialing();
+                redial.failed();
+                if redial.held.is_some() {
+                    redial.held = Some(Instant::now() + Duration::from_secs(60 * 60));
+                }
+            }
+            tokio::time::advance(Duration::from_secs(10)).await;
+        }
+        dials
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_peer_is_dialed_hourly_however_many_sessions_there_are() {
+        let dials = dials_in_a_day(false, |peer| {
+            peer.redial.held = Some(Instant::now());
+            peer.redial.refused = true;
+        })
+        .await;
+        assert!((23..=24).contains(&dials[2]), "{dials:?}");
+        // The others only by a probe every half hour or so.
+        let others: usize = dials.iter().sum::<usize>() - dials[2];
+        assert!((35..=60).contains(&others), "{dials:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_ring_neighbour_that_could_not_be_reached_is_tried_again() {
+        let dials = dials_in_a_day(true, |peer| peer.redial.failed()).await;
+        // Every 15 minutes, in the end.
+        assert!(dials[2] > 90, "{dials:?}");
+        let tried = dials.iter().filter(|n| **n > 0).count();
+        assert!(tried > RING_NEIGHBOURS, "{dials:?}");
     }
 
     #[tokio::test(start_paused = true)]
@@ -504,12 +601,12 @@ mod tests {
         let mut peers: BTreeMap<_, _> = ring[1..].iter().map(|a| (a.clone(), open())).collect();
         let grace_ends = Instant::now() + SURPLUS_GRACE;
         let surplus = |peers: &BTreeMap<_, _>, urgent| {
-            let online = Online {
+            let members = Members {
                 me: &ring[0],
                 peers,
                 listed: &listed,
             };
-            online.surplus(urgent)
+            members.surplus(urgent)
         };
         assert_eq!(surplus(&peers, false), Err(Some(grace_ends)));
         let not_neighbours = &ring[4..9];
@@ -534,17 +631,17 @@ mod tests {
             let hour = if i % 5 == 0 { 0 } else { 8 };
             let at = Timestamp(NOON.0 - (24 - hour) * 60 * 60 * 1000);
             let via = OnionAddr::from_public_key([100 + (i % 2) as u8; 32]);
-            heard_of.online(addr, &via, at, i < 30, |_| false);
+            heard_of.saw_online(addr, &via, at, i < 30, |_| false);
         }
         let peers: BTreeMap<_, _> = addrs[..30].iter().map(|a| (a.clone(), known())).collect();
-        let online = Online {
+        let members = Members {
             me,
             peers: &peers,
             listed: &BTreeSet::new(),
         };
         let mut around = 0;
         for _ in 0..20 {
-            let dials = Connections::new().dials(&online, &heard_of, NOON).now;
+            let dials = Connections::new().dials(&members, &heard_of, NOON).now;
             assert_eq!(dials.len(), TARGET_SESSIONS);
             let at_noon = |a: &&OnionAddr| heard_of.online_around(a, NOON);
             let these = dials.iter().filter(at_noon).count();

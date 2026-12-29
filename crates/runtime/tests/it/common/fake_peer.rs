@@ -39,7 +39,7 @@ pub struct FakePeer {
 
 /// What a member reported of itself.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Reported {
+pub struct SelfReport {
     pub seq: u64,
     pub characters: Vec<CharacterPresence>,
     /// It is gone.
@@ -114,7 +114,7 @@ impl FakePeer {
 
     /// The member's next report of itself, skipping the rest. `None` once it
     /// closed the stream.
-    pub async fn next_presence(&mut self) -> Option<Reported> {
+    pub async fn next_presence(&mut self) -> Option<SelfReport> {
         loop {
             let entries = self.next_online().await?;
             let own = self.target.public_key();
@@ -124,7 +124,7 @@ impl FakePeer {
                     Presence::Online(characters) => (characters, false),
                     Presence::Gone => (Vec::new(), true),
                 };
-                return Some(Reported {
+                return Some(SelfReport {
                     seq,
                     characters,
                     gone,

@@ -38,7 +38,7 @@ impl ReportsHeld {
         let mut held = self.lock();
         for entry in entries {
             let addr = OnionAddr::from_public_key(entry.member);
-            let order = (entry.snapshot.run, entry.snapshot.seq);
+            let order = Order::of(&entry.snapshot);
             let held = held.entry(addr).or_default();
             *held = order.max(*held);
         }

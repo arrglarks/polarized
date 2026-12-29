@@ -239,6 +239,7 @@ impl<S: Sink> Shared<S> {
         let statuses = member.peers();
         let dropped = member.dropped_peers();
         let mut gate_characters = member.peer_gate_characters();
+        let connected = statuses.values().any(|s| s.state == PeerState::Connected);
         let mut addresses: BTreeSet<_> = member.known_peers().into_iter().collect();
         addresses.extend(statuses.keys().cloned());
         let peers = addresses
@@ -263,6 +264,7 @@ impl<S: Sink> Shared<S> {
                     _ if dropped.contains_key(&address) => PeerLine::Dropped {
                         retry_at: dropped[&address].retry_at.into(),
                     },
+                    None if connected => PeerLine::NotOnline,
                     _ => PeerLine::Connecting,
                 };
                 let characters = gate_characters

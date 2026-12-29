@@ -6,10 +6,9 @@
 //! Sessions only move bytes. Every sync message goes to the map's actor,
 //! which owns the document and each peer's sync state, the same way edits do.
 //! Presence never goes near the actor: the network task keeps the online list
-//! ([`PresenceBook`]), and sessions pass it on
-//! ([`online_sharing`]). Which members to dial and
-//! which sessions to close is up to [`connections`](crate::connections)
-//! (ADR 0022). Nor do kills go near it:
+//! ([`PresenceBook`]), and sessions pass it on ([`online_sharing`]). Which
+//! members to dial and which sessions to close is up to
+//! [`connections`](crate::connections) (ADR 0022). Nor do kills go near it:
 //! sessions pass them on straight from and to the member's
 //! ([`kill_sharing`](crate::kill_sharing)).
 
@@ -30,7 +29,7 @@ use tokio::time::Instant;
 
 use crate::affiliation::{Checked, Verdict};
 use crate::connections::{
-    Connections, Live, MAX_SESSIONS, Online, Peer, TARGET_SESSIONS, open_sessions, soonest,
+    Connections, Live, MAX_SESSIONS, Members, Peer, TARGET_SESSIONS, open_sessions, soonest,
 };
 use crate::dropped::{self, Contact, DROPPED_REDIAL};
 use crate::gate::{MAX_GATE_CHECKS, MapGate, Outgoing, OwnCharacters, PeerGate, Rechecked};
@@ -63,8 +62,7 @@ pub(crate) const GOODBYE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// How often the network task looks whether the computer has slept.
 const WAKE_CHECK: Duration = Duration::from_secs(10);
-/// How much further the clock must have moved than the time that passed, for
-/// the computer to have slept.
+/// How much later than that it must look, for the computer to have slept.
 const SLEPT: Duration = Duration::from_secs(60);
 
 /// What the network task needs to run one map.
@@ -112,10 +110,7 @@ enum Event {
     SessionEnded {
         peer: OnionAddr,
         id: u64,
-        /// Why it ended, if a `GateDrop` ended it, sent or received.
-        refusal: Option<RefusalReason>,
-        /// Whether the peer closed it as surplus (ADR 0022).
-        surplus: bool,
+        why: Ended,
     },
     /// The addresses heard of have been saved, or couldn't be.
     Saved,
@@ -131,6 +126,18 @@ enum Event {
         started: BTreeMap<u64, CheckStarted>,
         result: Option<Rechecked>,
     },
+}
+
+/// Why a session ended.
+#[derive(Debug, Clone, Copy)]
+enum Ended {
+    /// A `GateDrop` ended it, sent or received.
+    Refused(RefusalReason),
+    /// One of the two has more sessions than it keeps, and said so
+    /// (ADR 0022).
+    Surplus,
+    /// Anything else, such as a lost connection.
+    Lost,
 }
 
 /// A live session's gate side, as the network task keeps it.
@@ -190,8 +197,17 @@ impl Links {
         (live.id == id).then_some(live)
     }
 
-    fn online(&self) -> Online<'_> {
-        Online {
+    /// How a known peer stands that this member has no session with, and
+    /// that it hasn't refused: online, if others say so.
+    fn state_without_session(&self, addr: &OnionAddr) -> PeerState {
+        match self.listed.contains(addr) {
+            true => PeerState::OnlineIndirect,
+            false => PeerState::Unreachable { since: now() },
+        }
+    }
+
+    fn members(&self) -> Members<'_> {
+        Members {
             me: &self.me,
             peers: &self.peers,
             listed: &self.listed,
@@ -199,8 +215,8 @@ impl Links {
     }
 }
 
-/// Notices when the computer has slept: [`Instant`] stands still meanwhile,
-/// but the clock doesn't.
+/// Notices when the computer has slept. The clock goes on meanwhile. So does
+/// [`Instant`] on Windows, but not on Linux or macOS.
 struct Sleeps {
     clock: Timestamp,
     at: Instant,
@@ -212,13 +228,15 @@ impl Sleeps {
         Self { clock, at }
     }
 
-    /// How long the computer slept since the last call, now that it is
-    /// `clock`, if it did.
+    /// Whether the computer slept since the last call, which was about
+    /// [`WAKE_CHECK`] ago, now that it is `clock`. If so, how much time
+    /// [`Instant`] missed.
     fn check(&mut self, clock: Timestamp) -> Option<Duration> {
         let before = std::mem::replace(self, Self::new(clock));
         let by_clock = u64::try_from(clock.0.saturating_sub(before.clock.0)).unwrap_or_default();
-        let slept = Duration::from_millis(by_clock).checked_sub(before.at.elapsed())?;
-        (slept > SLEPT).then_some(slept)
+        let (by_clock, counted) = (Duration::from_millis(by_clock), before.at.elapsed());
+        let missed = by_clock.saturating_sub(counted);
+        (missed > SLEPT || counted > WAKE_CHECK + SLEPT).then_some(missed)
     }
 }
 
@@ -270,6 +288,7 @@ impl Network {
                 };
                 // A dropped peer still waits after a restart.
                 peer.redial.held = self.retry_instant(&addr);
+                peer.redial.refused = peer.redial.held.is_some();
                 links.peers.insert(addr, peer);
             }
         }
@@ -311,7 +330,7 @@ impl Network {
                 let dials = self.dial_members(&mut links, &membership, &mut tasks);
                 soonest(&mut decide_at, dials);
             }
-            let own_due = self.member.online().borrow().own_due();
+            let own_due = self.member.presence_book().borrow().own_due();
             tokio::select! {
                 () = until_closing(&mut closing) => {
                     drop(listener);
@@ -331,8 +350,8 @@ impl Network {
                 // To close surplus sessions or dial, above.
                 () = sleep_until(decide_at) => {}
                 () = tokio::time::sleep_until(sleeps.at + WAKE_CHECK) => {
-                    if let Some(slept) = sleeps.check(self.member.clock()) {
-                        self.woke_up(&mut links, slept);
+                    if let Some(missed) = sleeps.check(self.member.clock()) {
+                        self.woke_up(&mut links, missed);
                     }
                     self.forget_old(&mut links);
                 }
@@ -372,6 +391,9 @@ impl Network {
                     }
                 }
                 Ok(()) = changed(&mut roles) => {
+                    // It may admit again those it refused.
+                    let known = links.known();
+                    self.update_list(&mut links, |book| book.undrop(&known, Duration::ZERO));
                     // At once, with no ESI (ADR 0018). (This member's own
                     // characters are switched off by `keep_admitted`.)
                     for addr in links.live() {
@@ -459,7 +481,7 @@ impl Network {
                             };
                             next_recheck = Some(Instant::now() + next_in);
                         }
-                        Event::SessionEnded { peer, id, refusal, surplus } => {
+                        Event::SessionEnded { peer, id, why } => {
                             // What the session took before it ended (such
                             // as a goodbye) counts, before the disconnect.
                             while let Ok(news) = news_rx.try_recv() {
@@ -468,7 +490,7 @@ impl Network {
                             self.member.close_session(peer.clone(), id).await;
                             if links.session(&peer, id).is_some() {
                                 let was_disconnected =
-                                    self.session_ended(&mut links, &peer, refusal, surplus).await;
+                                    self.session_ended(&mut links, &peer, why).await;
                                 // Back with a character while the session was
                                 // still ending: dial at once.
                                 if was_disconnected
@@ -486,27 +508,24 @@ impl Network {
         }
     }
 
-    /// The live session with `addr` ended: because of `refusal`, as `surplus`
-    /// for the peer, or for another reason. Returns whether that is because
+    /// The live session with `addr` ended. Returns whether that is because
     /// this member had disconnected.
-    async fn session_ended(
-        &self,
-        links: &mut Links,
-        addr: &OnionAddr,
-        refusal: Option<RefusalReason>,
-        surplus: bool,
-    ) -> bool {
+    async fn session_ended(&self, links: &mut Links, addr: &OnionAddr, why: Ended) -> bool {
         // A peer already dropped stays dropped, also if it hung up before its
         // `GateDrop` went out.
         let answer = self.carry_out(links, addr);
         let dropped = answer.as_ref().and_then(Answer::dropped);
-        let refusal = dropped
-            .map(|d| RefusalReason::TheirCharactersRefused(d.reason))
-            .or(refusal);
         let live = links.peers.get_mut(addr).and_then(|peer| peer.live.take());
         let live = live.expect("the session was live");
         let closed_here = live.surplus;
-        let surplus = (surplus || closed_here) && refusal.is_none();
+        let why = match (dropped, why) {
+            (Some(dropped), _) => {
+                Ended::Refused(RefusalReason::TheirCharactersRefused(dropped.reason))
+            }
+            (None, Ended::Lost) if closed_here => Ended::Surplus,
+            (None, why) => why,
+        };
+        let surplus = matches!(why, Ended::Surplus);
         if !closed_here {
             match surplus {
                 true => links.connections.was_surplus(),
@@ -514,9 +533,9 @@ impl Network {
             }
         }
         self.update_list(links, |book| book.disconnected(addr, surplus));
-        let state = match refusal {
-            Some(reason) => PeerState::Refused(reason),
-            None => PeerState::Unreachable { since: now() },
+        let state = match why {
+            Ended::Refused(reason) => PeerState::Refused(reason),
+            Ended::Surplus | Ended::Lost => PeerState::Unreachable { since: now() },
         };
         self.failed(links, addr, state, false, dropped).await;
         live.gate.is_some_and(|gate| gate.disconnected)
@@ -526,7 +545,7 @@ impl Network {
     /// what is shown of the members, and when they are dialed.
     fn update_list<T>(&self, links: &mut Links, f: impl FnOnce(&mut PresenceBook) -> T) -> T {
         let mut result = None;
-        let online = self.member.online();
+        let online = self.member.presence_book();
         online.send_modify(|book| result = Some(f(book)));
         let (listed, view) = {
             let book = online.borrow();
@@ -548,15 +567,16 @@ impl Network {
                 continue;
             }
             let state = self.member.peer_state(addr);
-            match (links.listed.contains(addr), state) {
-                (true, None | Some(PeerState::Connecting | PeerState::Unreachable { .. })) => {
-                    self.member.set_peer_state(addr, PeerState::OnlineIndirect)
+            let changes = match state {
+                None | Some(PeerState::Connecting | PeerState::Unreachable { .. }) => {
+                    links.listed.contains(addr)
                 }
-                (false, Some(PeerState::OnlineIndirect)) => {
-                    let state = PeerState::Unreachable { since: now() };
-                    self.member.set_peer_state(addr, state);
-                }
-                _ => {}
+                Some(PeerState::OnlineIndirect) => !links.listed.contains(addr),
+                Some(PeerState::Connected | PeerState::Refused(_)) => false,
+            };
+            if changes {
+                let state = links.state_without_session(addr);
+                self.member.set_peer_state(addr, state);
             }
         }
         result.expect("the change was made")
@@ -566,7 +586,7 @@ impl Network {
     /// If there is one it can't close yet, returns when it can.
     fn close_surplus(&self, links: &mut Links) -> Option<Instant> {
         while open_sessions(&links.peers) > TARGET_SESSIONS {
-            match links.online().surplus(false) {
+            match links.members().surplus(false) {
                 Ok(addr) => self.close_as_surplus(links, &addr),
                 Err(at) => return at,
             }
@@ -584,11 +604,7 @@ impl Network {
                 let _ = close.send(Close::Surplus);
             }
         }
-        let state = match links.listed.contains(addr) {
-            true => PeerState::OnlineIndirect,
-            false => PeerState::Unreachable { since: now() },
-        };
-        self.member.set_peer_state(addr, state);
+        (self.member).set_peer_state(addr, links.state_without_session(addr));
     }
 
     /// Dials whom this member is to connect to now (ADR 0022). Returns when
@@ -599,12 +615,12 @@ impl Network {
         membership: &Membership,
         tasks: &mut JoinSet<Event>,
     ) -> Option<Instant> {
-        let online = Online {
+        let members = Members {
             me: &links.me,
             peers: &links.peers,
             listed: &links.listed,
         };
-        let dials = (links.connections).dials(&online, &links.heard_of, self.member.clock());
+        let dials = (links.connections).dials(&members, &links.heard_of, self.member.clock());
         for addr in dials.now {
             let peer = links.peers.entry(addr.clone()).or_default();
             peer.dialing = true;
@@ -624,17 +640,22 @@ impl Network {
         dials.next
     }
 
-    /// The computer has woken up after it `slept`.
-    fn woke_up(&self, links: &mut Links, slept: Duration) {
-        self.update_list(links, |book| book.slept(slept));
+    /// The computer has woken up, and [`Instant`] `missed` some of the time.
+    fn woke_up(&self, links: &mut Links, missed: Duration) {
+        self.update_list(links, |book| book.slept(missed));
         for (addr, peer) in &mut links.peers {
             peer.redial.at_once();
             peer.redial.held = self.retry_instant(addr);
         }
     }
 
-    /// Forgets addresses that nothing is known of any more.
+    /// Forgets addresses that nothing is known of any more, and that a peer
+    /// it doesn't know was dropped.
     fn forget_old(&self, links: &mut Links) {
+        if self.gate.is_some() {
+            let known = links.known();
+            self.update_list(links, |book| book.undrop(&known, DROPPED_REDIAL));
+        }
         links.heard_of.drop_old(self.member.clock());
         let (listed, heard_of) = (&links.listed, &links.heard_of);
         links.peers.retain(|addr, peer| {
@@ -787,7 +808,9 @@ impl Network {
                     let at = Timestamp(clock.saturating_sub(ago));
                     let is_known = known.contains(&member);
                     let on_list = |addr: &OnionAddr| links.listed.contains(addr);
-                    links.heard_of.online(&member, &addr, at, is_known, on_list);
+                    links
+                        .heard_of
+                        .saw_online(&member, &addr, at, is_known, on_list);
                 }
             }
             News::Gate => {
@@ -816,8 +839,13 @@ impl Network {
             true => peer.redial.failed(),
             false => peer.redial.wait(),
         }
+        peer.redial.refused |= matches!(state, PeerState::Refused(_));
         let known = peer.known;
-        if let PeerState::Refused(RefusalReason::TheirCharactersRefused(_)) = state {
+        // One that is only heard of stays on the list if this member couldn't
+        // check it, or it would never be dialed again.
+        if let PeerState::Refused(RefusalReason::TheirCharactersRefused(reason)) = state
+            && (known || is_final(reason))
+        {
             self.update_list(links, |book| book.drop_member(addr));
         }
         if known {
@@ -848,11 +876,15 @@ impl Network {
             }
         } else {
             match state {
-                PeerState::Refused(RefusalReason::TheirCharactersRefused(_)) => {
+                PeerState::Refused(RefusalReason::TheirCharactersRefused(reason))
+                    if is_final(reason) =>
+                {
                     links.heard_of.forget(addr);
                 }
                 // As with a known peer that dropped this member.
-                PeerState::Refused(RefusalReason::OurCharactersRefused(_)) => {
+                PeerState::Refused(RefusalReason::OurCharactersRefused(reason))
+                    if is_final(reason) =>
+                {
                     if let Some(peer) = links.peers.get_mut(addr) {
                         peer.redial.held = Some(Instant::now() + DROPPED_REDIAL);
                     }
@@ -1030,7 +1062,7 @@ impl Network {
                 let is_open = links.peers.get(&peer).is_some_and(Peer::is_open);
                 if !is_open && open_sessions(&links.peers) >= MAX_SESSIONS {
                     // Full: another one makes room for it.
-                    if let Ok(surplus) = links.online().surplus(true) {
+                    if let Ok(surplus) = links.members().surplus(true) {
                         self.close_as_surplus(links, &surplus);
                     }
                 }
@@ -1086,6 +1118,15 @@ impl Network {
             SessionOutcome::Stopped => return true,
         }
         false
+    }
+}
+
+/// Whether a refusal for `reason` stands until something changes, rather than
+/// being down to a check that didn't work out.
+fn is_final(reason: GateReason) -> bool {
+    match reason {
+        GateReason::NotAllowed | GateReason::NotAdmitted => true,
+        GateReason::BadToken | GateReason::Unverifiable => false,
     }
 }
 
@@ -1322,13 +1363,13 @@ async fn session(
                             }
                             // No goodbye: a write to a dead connection
                             // could hang.
-                            return End::Ended(None);
+                            return End::Ended(Ended::Lost);
                         }
                     }
                 }
                 running = finished(&mut handling) => {
                     if !running {
-                        return End::Ended(None);
+                        return End::Ended(Ended::Lost);
                     }
                     handling = None;
                     let took = handling_since.map_or(Duration::ZERO, |since| since.elapsed());
@@ -1342,7 +1383,7 @@ async fn session(
                     }
                     continue;
                 }
-                () = sleep_until(give_up_at), if handling.is_none() => return End::Ended(None),
+                () = sleep_until(give_up_at), if handling.is_none() => return End::Ended(Ended::Lost),
                 () = retry_due(characters) => {
                     let theirs = theirs.as_ref().expect("only gated sessions retry");
                     for token in theirs.characters.due_retries() {
@@ -1368,7 +1409,7 @@ async fn session(
                     if answer.gone.is_some() && answer.changed {
                         // Too late to tell it.
                         if give_up_at.is_some() {
-                            return End::Ended(None);
+                            return End::Ended(Ended::Lost);
                         }
                         // Nothing more is taken from it while it is told.
                         let (mut unread, _) = reader.into_parts();
@@ -1387,7 +1428,7 @@ async fn session(
                             }
                         };
                         tokio::join!(silent, handled);
-                        return End::Ended(None);
+                        return End::Ended(Ended::Lost);
                     }
                     continue;
                 }
@@ -1405,16 +1446,16 @@ async fn session(
                 {
                     // On again, it gets those in the next session.
                     if !member.is_disconnected() {
-                        return End::Ended(None);
+                        return End::Ended(Ended::Lost);
                     }
                 }
                 Ok(PeerMsg::Sync(bytes)) => {
                     handling = Some(Box::pin(member.receive(peer.clone(), id, bytes)));
                 }
                 Ok(PeerMsg::GateDrop(reason)) if gated => {
-                    return End::Ended(Some(RefusalReason::OurCharactersRefused(reason)));
+                    return End::Ended(Ended::Refused(RefusalReason::OurCharactersRefused(reason)));
                 }
-                Ok(PeerMsg::Surplus) => return End::Surplus,
+                Ok(PeerMsg::Surplus) => return End::Ended(Ended::Surplus),
                 Ok(PeerMsg::Online(entries)) => {
                     if online_pace.wait_until().is_none() {
                         online_pace.count_one();
@@ -1427,7 +1468,7 @@ async fn session(
                 Ok(PeerMsg::Kills(_)) if member.is_disconnected() => left_out_kills = true,
                 // On again before that. The peer won't send those again in
                 // this session, but in the next one it does.
-                Ok(PeerMsg::Kills(_)) if left_out_kills => return End::Ended(None),
+                Ok(PeerMsg::Kills(_)) if left_out_kills => return End::Ended(Ended::Lost),
                 Ok(PeerMsg::Kills(news)) => {
                     // A gated map takes them only from a peer that passes
                     // the gate (ADR 0019).
@@ -1459,7 +1500,7 @@ async fn session(
                     tell(News::Gate);
                     match answer.gone {
                         // It is disconnecting.
-                        Some(Gone::SwitchedOff) => return End::Ended(None),
+                        Some(Gone::SwitchedOff) => return End::Ended(Ended::Lost),
                         // It may have switched off for the ACL it is dropped
                         // for, and waits to hear so.
                         Some(Gone::Dropped(dropped)) => return End::Dropped(dropped.reason),
@@ -1474,7 +1515,7 @@ async fn session(
                     | PeerMsg::GateForget { .. }
                     | PeerMsg::Roles { .. },
                 )
-                | Err(_) => return End::Ended(None),
+                | Err(_) => return End::Ended(Ended::Lost),
             }
         }
     };
@@ -1491,7 +1532,7 @@ async fn session(
         }
         let mut switches = member.switches_changed();
         // The online list goes before the first sync message.
-        let mut reports = ReportsToSend::new(&reports_held, member.online().subscribe());
+        let mut reports = ReportsToSend::new(&reports_held, member.presence_book().subscribe());
         if reports.send(&mut writer).await.is_err() {
             return End::HungUp;
         }
@@ -1571,7 +1612,9 @@ async fn session(
                     }
                     let _ = write_msg(&mut writer, &PeerMsg::GateDrop(reason)).await;
                     let _ = writer.shutdown().await;
-                    return End::Ended(Some(RefusalReason::TheirCharactersRefused(reason)));
+                    return End::Ended(Ended::Refused(RefusalReason::TheirCharactersRefused(
+                        reason,
+                    )));
                 }
                 Next::Close(Close::Disconnect) => {
                     phase.send_replace(Phase::Disconnecting);
@@ -1587,7 +1630,7 @@ async fn session(
                 Next::Close(Close::Surplus) => {
                     let _ = write_msg(&mut writer, &PeerMsg::Surplus).await;
                     let _ = writer.shutdown().await;
-                    return End::Surplus;
+                    return End::Ended(Ended::Surplus);
                 }
                 Next::Goodbye => {
                     let _ = reports.say_goodbye(&mut writer).await;
@@ -1600,10 +1643,9 @@ async fn session(
             }
         }
         let _ = writer.shutdown().await;
-        End::Ended(None)
+        End::Ended(Ended::Lost)
     };
-    let mut surplus = false;
-    let refusal = 'ended: {
+    let why = 'ended: {
         let mut read = std::pin::pin!(read);
         let mut write = std::pin::pin!(write);
         let ended = tokio::select! {
@@ -1611,15 +1653,11 @@ async fn session(
             end = &mut write => end,
         };
         phase.send_replace(match ended {
-            End::Ended(refusal) => break 'ended refusal,
-            End::Surplus => {
-                surplus = true;
-                break 'ended None;
-            }
+            End::Ended(why) => break 'ended why,
             End::Dropped(reason) => {
                 phase.send_replace(Phase::Dropping(reason));
                 let _ = tokio::time::timeout(GATE_DROP_TIMEOUT, write).await;
-                break 'ended None;
+                break 'ended Ended::Lost;
             }
             End::Disconnected => Phase::Disconnected,
             // What the peer sent before it hung up is still read: a peer that
@@ -1629,30 +1667,19 @@ async fn session(
         });
         tokio::select! {
             end = read => match end {
-                End::Ended(refusal) => refusal,
-                End::Surplus => {
-                    surplus = true;
-                    None
-                }
-                _ => None,
+                End::Ended(why) => why,
+                _ => Ended::Lost,
             },
-            () = until_closing(&mut stopping) => None,
+            () = until_closing(&mut stopping) => Ended::Lost,
         }
     };
-    Event::SessionEnded {
-        peer,
-        id,
-        refusal,
-        surplus,
-    }
+    Event::SessionEnded { peer, id, why }
 }
 
 /// How a session's reading or writing ended.
 enum End {
-    /// It is over, because of a refusal if `Some`.
-    Ended(Option<RefusalReason>),
-    /// One of the two has more sessions than it keeps, and said so.
-    Surplus,
+    /// It is over.
+    Ended(Ended),
     /// This member said goodbye, as it has disconnected.
     Disconnected,
     /// The peer, which this member drops, switched its last character off.
@@ -1738,5 +1765,27 @@ impl From<Refusal> for RefusalReason {
             Refusal::GateRefusedPeer(reason) => RefusalReason::TheirCharactersRefused(reason),
             Refusal::NoGateToken => RefusalReason::NoGateToken,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_sleep_is_noticed_whether_or_not_instants_count_it() {
+        let two_hours = Duration::from_secs(2 * 60 * 60);
+        let at = |d: Duration| Timestamp(i64::try_from(d.as_millis()).unwrap());
+        let mut sleeps = Sleeps::new(at(Duration::ZERO));
+        tokio::time::advance(WAKE_CHECK).await;
+        assert_eq!(sleeps.check(at(WAKE_CHECK)), None);
+        // As on Linux and macOS.
+        let woke = WAKE_CHECK + two_hours;
+        assert_eq!(sleeps.check(at(woke)), Some(two_hours));
+        // As on Windows.
+        tokio::time::advance(two_hours).await;
+        assert_eq!(sleeps.check(at(woke + two_hours)), Some(Duration::ZERO));
+        tokio::time::advance(WAKE_CHECK).await;
+        assert_eq!(sleeps.check(at(woke + two_hours + WAKE_CHECK)), None);
     }
 }

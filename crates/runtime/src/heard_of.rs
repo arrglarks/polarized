@@ -16,6 +16,8 @@ use polarized_net::OnionAddr;
 use polarized_store::{MapRecord, SeenOnline};
 use tokio::time::Instant;
 
+use crate::unix_millis::millis_of;
+
 /// How many addresses are saved per map, besides the known peers.
 pub const MAX_HEARD_OF: usize = 200;
 /// An address that hasn't been heard of for this long is dropped.
@@ -103,9 +105,10 @@ impl HeardOf {
         }
     }
 
-    /// `addr` was online at `at`, as `via` said. `is_known` says whether it is a known peer, and
-    /// `on_list` which addresses are on the online list now.
-    pub fn online(
+    /// `addr` was online at `at`, as `via` said. `is_known` says whether it
+    /// is a known peer, and `on_list` which addresses are on the online list
+    /// now.
+    pub fn saw_online(
         &mut self,
         addr: &OnionAddr,
         via: &OnionAddr,
@@ -165,7 +168,7 @@ impl HeardOf {
     /// Drops the addresses not heard of for [`HEARD_OF_FOR`] at `now`.
     pub fn drop_old(&mut self, now: Timestamp) {
         let now = u64::try_from(now.0).unwrap_or_default();
-        let too_old = u64::try_from(HEARD_OF_FOR.as_millis()).unwrap_or(u64::MAX);
+        let too_old = millis_of(HEARD_OF_FOR);
         let before = self.addresses.len();
         self.addresses
             .retain(|_, a| now.saturating_sub(a.seen.last_heard_at) < too_old);
@@ -246,7 +249,7 @@ mod tests {
     fn listed(heard_of: &mut HeardOf, n: u32, via: u32, at: i64, on_list: &[u32]) {
         let on_list: Vec<OnionAddr> = on_list.iter().map(|n| addr(*n)).collect();
         let via = addr(via);
-        heard_of.online(&addr(n), &via, Timestamp(at), false, |a| {
+        heard_of.saw_online(&addr(n), &via, Timestamp(at), false, |a| {
             on_list.contains(a)
         });
     }
@@ -342,7 +345,7 @@ mod tests {
         let mut heard_of = HeardOf::default();
         listed(&mut heard_of, 1, 9, NOON, &[]);
         heard_of.is_known_now(&addr(1));
-        heard_of.online(&addr(1), &addr(1), Timestamp(NOON + 3 * HOUR), true, |_| {
+        heard_of.saw_online(&addr(1), &addr(1), Timestamp(NOON + 3 * HOUR), true, |_| {
             false
         });
         assert_eq!(heard_of.addresses().count(), 0);

@@ -1841,7 +1841,7 @@ impl Member {
     }
 
     /// Who is online in the map, as this member knows.
-    pub(crate) fn online(&self) -> &watch::Sender<PresenceBook> {
+    pub(crate) fn presence_book(&self) -> &watch::Sender<PresenceBook> {
         &self.net.online
     }
 

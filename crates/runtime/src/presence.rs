@@ -114,10 +114,19 @@ fn fitting(mut characters: Vec<CharacterPresence>) -> Vec<CharacterPresence> {
 }
 
 /// Which of a member's reports is newer: its run, then its number in it.
-pub(crate) type Order = (u64, u64);
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Order {
+    pub run: u64,
+    pub seq: u64,
+}
 
-fn order(snapshot: &PresenceSnapshot) -> Order {
-    (snapshot.run, snapshot.seq)
+impl Order {
+    pub fn of(snapshot: &PresenceSnapshot) -> Self {
+        Self {
+            run: snapshot.run,
+            seq: snapshot.seq,
+        }
+    }
 }
 
 /// What this member knows of who is online in the map, itself included: each
@@ -133,9 +142,9 @@ pub(crate) struct PresenceBook {
     /// The members connected to this one, and whether each has reported
     /// itself in its session: from then on, only it says what it does.
     sessions: BTreeMap<OnionAddr, bool>,
-    /// The members this one's gate turned down (ADR 0014): nothing about
-    /// them is taken, shown or passed on until they pass.
-    dropped: BTreeSet<OnionAddr>,
+    /// The members this one's gate turned down (ADR 0014), and when: nothing
+    /// about them is taken, shown or passed on until they pass.
+    dropped: BTreeMap<OnionAddr, i64>,
 }
 
 /// This member's own report.
@@ -167,6 +176,19 @@ struct Heard {
     disconnected: bool,
     /// The connected peers that listed it.
     listed_by: BTreeSet<OnionAddr>,
+    /// While it is connected and speaks for itself, the newest report of it
+    /// that others passed on, if it is newer than its own: it counts once
+    /// the session has ended. So a goodbye that only reached others isn't
+    /// lost.
+    passed_on: Option<PassedOn>,
+}
+
+/// A report that a connected peer passed on.
+#[derive(Debug)]
+struct PassedOn {
+    by: OnionAddr,
+    snapshot: PresenceSnapshot,
+    made: i64,
 }
 
 /// What a member says about one character.
@@ -206,14 +228,14 @@ impl PresenceBook {
             since: Instant::now(),
             own: Own {
                 addr: None,
-                order: (run, 1),
+                order: Order { run, seq: 1 },
                 characters: Vec::new(),
                 away: false,
                 made: 0,
             },
             members: BTreeMap::new(),
             sessions: BTreeMap::new(),
-            dropped: BTreeSet::new(),
+            dropped: BTreeMap::new(),
         }
     }
 
@@ -253,7 +275,7 @@ impl PresenceBook {
 
     /// Reports this member's own presence again.
     pub fn renew_own(&mut self) {
-        self.own.order.1 += 1;
+        self.own.order.seq += 1;
         self.own.made = self.now();
     }
 
@@ -263,7 +285,7 @@ impl PresenceBook {
         (!self.own.away).then(|| self.instant(due))
     }
 
-    /// This member's own entry, as `(order, presence)`.
+    /// This member's own entry, with a report of `presence` made at `made`.
     fn own_entry(&self, order: Order, presence: Presence, made: i64) -> Option<OnlineEntry> {
         let addr = self.own.addr.as_ref()?;
         Some(entry(addr, order, presence, self.now() - made))
@@ -271,10 +293,12 @@ impl PresenceBook {
 
     /// What this member tells a peer when it quits, leaves or disconnects.
     pub fn goodbye(&self) -> Option<OnlineEntry> {
-        let (run, seq) = self.own.order;
+        let mut order = self.own.order;
         // Once it is away, its last report says so already.
-        let seq = if self.own.away { seq } else { seq + 1 };
-        self.own_entry((run, seq), Presence::Gone, self.now())
+        if !self.own.away {
+            order.seq += 1;
+        }
+        self.own_entry(order, Presence::Gone, self.now())
     }
 
     /// A session with `peer` started, so it passed the gate, if there is
@@ -292,8 +316,14 @@ impl PresenceBook {
         for heard in self.members.values_mut() {
             heard.listed_by.remove(peer);
         }
-        if let Some(heard) = self.members.get_mut(peer) {
-            heard.disconnected |= !surplus;
+        let Some(heard) = self.members.get_mut(peer) else {
+            return;
+        };
+        heard.disconnected |= !surplus;
+        if let Some(PassedOn { by, snapshot, made }) = heard.passed_on.take()
+            && self.now() < made + millis(PRESENCE_EXPIRES_AFTER)
+        {
+            self.take(peer.clone(), snapshot, made, Some(&by), None);
         }
     }
 
@@ -301,8 +331,16 @@ impl PresenceBook {
     pub fn drop_member(&mut self, peer: &OnionAddr) {
         self.members.remove(peer);
         if self.dropped.len() < MAX_DROPPED {
-            self.dropped.insert(peer.clone());
+            self.dropped.insert(peer.clone(), self.now());
         }
+    }
+
+    /// Takes in again what is said of the members this one dropped at least
+    /// `ago` ago, but for the `known` peers. This member dials those until
+    /// they pass, but others only if they are listed.
+    pub fn undrop(&mut self, known: &BTreeSet<OnionAddr>, ago: Duration) {
+        let since = self.now() - millis(ago);
+        (self.dropped).retain(|addr, at| known.contains(addr) || *at > since);
     }
 
     /// Takes in what connected `peer` lists, and gives the members it had
@@ -321,14 +359,15 @@ impl PresenceBook {
         for entry in entries {
             let addr = OnionAddr::from_public_key(entry.member);
             let age = Duration::from_millis(entry.age_ms.into());
-            let order = order(&entry.snapshot);
+            let order = Order::of(&entry.snapshot);
             if self.own.addr.as_ref() == Some(&addr) {
                 self.catch_up(order);
                 continue;
             }
-            if age >= PRESENCE_EXPIRES_AFTER || self.dropped.contains(&addr) {
+            if age >= PRESENCE_EXPIRES_AFTER || self.dropped.contains_key(&addr) {
                 continue;
             }
+            let made = now - millis(age);
             let direct = addr == *peer;
             if direct {
                 // Its first report in a session always counts, even if its
@@ -346,52 +385,73 @@ impl PresenceBook {
                     && (speaks_for_itself || held.order >= order)
                 {
                     held.listed_by.insert(peer.clone());
+                    let newest = held.passed_on.as_ref().map(|p| Order::of(&p.snapshot));
+                    if order > newest.unwrap_or(held.order) {
+                        held.passed_on = Some(PassedOn {
+                            by: peer.clone(),
+                            snapshot: entry.snapshot,
+                            made,
+                        });
+                    }
                     continue;
                 }
                 if speaks_for_itself || !(is_held || self.has_room(peer, &addr, known)) {
                     continue;
                 }
             }
-
-            let made = now - millis(age);
-            let before = self.members.remove(&addr);
-            let (before, mut listed_by) = before
-                .map(|held| (held.characters, held.listed_by))
-                .unwrap_or_default();
-            if !direct {
-                listed_by.insert(peer.clone());
+            let via = (!direct).then_some(peer);
+            let passing = passing.filter(|_| direct).cloned();
+            self.take(addr.clone(), entry.snapshot, made, via, passing);
+            if self.members[&addr].is_online(now) {
+                online.push((addr, age));
             }
-            let characters = match entry.snapshot.presence {
-                Presence::Gone => None,
-                Presence::Online(characters) => Some(characters),
-            };
-            let reports = characters.map(|characters| {
-                let before = before.unwrap_or_default();
-                let changed = |character: &CharacterPresence| {
-                    let same = before.iter().find(|r| r.character == *character);
-                    same.map_or(made, |r| r.changed)
-                };
-                let report = |character| Report {
-                    changed: changed(&character),
-                    character,
-                };
-                characters.into_iter().map(report).collect()
-            });
-            let heard = Heard {
-                order,
-                characters: reports,
-                passing: passing.filter(|_| direct).cloned(),
-                made,
-                made_at: Timestamp(crate::now().0 - millis(age)),
-                disconnected: false,
-                listed_by,
-            };
-            if heard.is_online(now) {
-                online.push((addr.clone(), age));
-            }
-            self.members.insert(addr, heard);
         }
         online
+    }
+
+    /// Takes in the member at `addr`'s report, which `via` passed on, if it
+    /// isn't its own.
+    fn take(
+        &mut self,
+        addr: OnionAddr,
+        snapshot: PresenceSnapshot,
+        made: i64,
+        via: Option<&OnionAddr>,
+        passing: Option<BTreeSet<u64>>,
+    ) {
+        let order = Order::of(&snapshot);
+        let before = self.members.remove(&addr);
+        let (before, mut listed_by, passed_on) = before
+            .map(|held| (held.characters, held.listed_by, held.passed_on))
+            .unwrap_or_default();
+        listed_by.extend(via.cloned());
+        let characters = match snapshot.presence {
+            Presence::Gone => None,
+            Presence::Online(characters) => Some(characters),
+        };
+        let reports = characters.map(|characters| {
+            let before = before.unwrap_or_default();
+            let changed = |character: &CharacterPresence| {
+                let same = before.iter().find(|r| r.character == *character);
+                same.map_or(made, |r| r.changed)
+            };
+            let report = |character| Report {
+                changed: changed(&character),
+                character,
+            };
+            characters.into_iter().map(report).collect()
+        });
+        let heard = Heard {
+            order,
+            characters: reports,
+            passing,
+            made,
+            made_at: Timestamp(crate::now().0 - (self.now() - made)),
+            disconnected: false,
+            listed_by,
+            passed_on: passed_on.filter(|p| Order::of(&p.snapshot) > order),
+        };
+        self.members.insert(addr, heard);
     }
 
     /// Someone lists this member itself with a report of `order`. If that is
@@ -399,9 +459,9 @@ impl PresenceBook {
     /// on from there, or its own reports would count as old.
     fn catch_up(&mut self, order: Order) {
         if order > self.own.order
-            && let Some(run) = order.0.checked_add(1)
+            && let Some(run) = order.run.checked_add(1)
         {
-            self.own.order.0 = run;
+            self.own.order.run = run;
             self.renew_own();
         }
     }
@@ -425,7 +485,7 @@ impl PresenceBook {
         if from_it >= MAX_LISTED_BY_ONE {
             return false;
         }
-        if self.members.len() < MAX_LISTED {
+        if unproven.clone().count() < MAX_LISTED {
             return true;
         }
         let oldest = unproven
@@ -473,6 +533,9 @@ impl PresenceBook {
             heard.made -= slept;
             for report in heard.characters.iter_mut().flatten() {
                 report.changed -= slept;
+            }
+            if let Some(passed_on) = &mut heard.passed_on {
+                passed_on.made -= slept;
             }
         }
         self.expire();
@@ -571,7 +634,8 @@ impl PresenceBook {
 
 /// The entry of the member at `addr` with a report made `age` milliseconds
 /// ago.
-fn entry(addr: &OnionAddr, (run, seq): Order, presence: Presence, age: i64) -> OnlineEntry {
+fn entry(addr: &OnionAddr, order: Order, presence: Presence, age: i64) -> OnlineEntry {
+    let Order { run, seq } = order;
     OnlineEntry {
         member: addr.public_key(),
         age_ms: u32::try_from(age.max(0)).unwrap_or(u32::MAX),
@@ -589,8 +653,12 @@ mod tests {
         OnionAddr::from_public_key(key)
     }
 
+    fn order(run: u64, seq: u64) -> Order {
+        Order { run, seq }
+    }
+
     fn online(n: u32, seq: u64) -> OnlineEntry {
-        entry(&addr(n), (1, seq), Presence::Online(Vec::new()), 0)
+        entry(&addr(n), order(1, seq), Presence::Online(Vec::new()), 0)
     }
 
     /// Member 0, connected to `peers`, which have reported themselves.
@@ -621,7 +689,7 @@ mod tests {
             hears(&mut book, from, made_up(first..first + 50));
         }
         hears(&mut book, 6, made_up(100..200));
-        assert_eq!(book.members.len(), MAX_LISTED);
+        assert_eq!(book.members.len(), 7 + MAX_LISTED);
         let known = BTreeSet::from([addr(9000)]);
         book.heard(&addr(6), vec![online(9000, 1)], None, &known);
         assert!(book.listed().contains(&addr(9000)));
@@ -630,7 +698,7 @@ mod tests {
             let first = 10_000 + 100 * round;
             hears(&mut book, 7, made_up(first..first + 100));
         }
-        assert!(book.members.len() <= MAX_LISTED + 1);
+        assert!(book.members.len() <= 7 + MAX_LISTED + 1);
         let listed = book.listed();
         assert!((100..200).all(|n| listed.contains(&addr(n))));
         assert!((1..=7).all(|n| listed.contains(&addr(n))));
@@ -649,13 +717,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_connected_members_own_report_beats_what_others_say_of_it() {
         let mut book = book(&[1, 2]);
-        let gone = entry(&addr(1), (9, 9), Presence::Gone, 0);
-        hears(&mut book, 2, vec![gone.clone()]);
-        assert!(book.listed().contains(&addr(1)));
-        // Once it isn't connected any more, a newer report counts.
-        book.disconnected(&addr(1), true);
-        assert!(book.listed().contains(&addr(1)));
+        let gone = entry(&addr(1), order(9, 9), Presence::Gone, 0);
         hears(&mut book, 2, vec![gone]);
+        assert!(book.listed().contains(&addr(1)));
+        // Once it isn't connected any more, a newer report counts, also one
+        // from before.
+        book.disconnected(&addr(1), false);
         assert!(!book.listed().contains(&addr(1)));
         // An older one doesn't bring it back.
         hears(&mut book, 2, vec![online(1, 8)]);
@@ -667,20 +734,47 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn an_older_report_that_was_passed_on_does_not_count_once_the_session_has_ended() {
+        let mut book = book(&[1, 2]);
+        let gone = entry(&addr(1), order(1, 5), Presence::Gone, 0);
+        hears(&mut book, 2, vec![gone]);
+        hears(&mut book, 1, vec![online(1, 6)]);
+        book.disconnected(&addr(1), true);
+        assert!(book.listed().contains(&addr(1)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dropped_member_that_is_not_a_known_peer_is_heard_of_again_later() {
+        let hour = Duration::from_secs(60 * 60);
+        let mut book = book(&[1]);
+        let known = BTreeSet::from([addr(2)]);
+        book.drop_member(&addr(2));
+        book.drop_member(&addr(3));
+        for (waited, listed) in [(Duration::ZERO, vec![]), (hour, vec![addr(3)])] {
+            tokio::time::advance(waited).await;
+            book.undrop(&known, hour);
+            hears(&mut book, 1, vec![online(1, 9), online(2, 1), online(3, 1)]);
+            let mut now = book.listed();
+            now.remove(&addr(1));
+            assert_eq!(now.into_iter().collect::<Vec<_>>(), listed);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_member_whose_clock_went_back_goes_on_from_its_last_report_that_others_have() {
         let mut book = book(&[1]);
         hears(
             &mut book,
             1,
-            vec![entry(&addr(0), (7, 3), Presence::Gone, 0)],
+            vec![entry(&addr(0), order(7, 3), Presence::Gone, 0)],
         );
-        let has = BTreeMap::from([(addr(0), (7, 3))]);
-        let (order, own) = book.news_for(&has).next().unwrap();
-        assert_eq!((order.0, own.member), (8, addr(0).public_key()));
+        let has = BTreeMap::from([(addr(0), order(7, 3))]);
+        let (newer, own) = book.news_for(&has).next().unwrap();
+        assert_eq!((newer.run, own.member), (8, addr(0).public_key()));
         // The highest there is can't be passed.
-        let last = entry(&addr(0), (u64::MAX, 1), Presence::Gone, 0);
+        let last = entry(&addr(0), order(u64::MAX, 1), Presence::Gone, 0);
         hears(&mut book, 1, vec![last]);
-        assert_eq!(book.own.order.0, 8);
+        assert_eq!(book.own.order.run, 8);
     }
 
     #[tokio::test(start_paused = true)]

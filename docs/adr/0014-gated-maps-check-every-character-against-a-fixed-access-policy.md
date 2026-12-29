@@ -101,7 +101,7 @@ This is the second release of the amendment above ([#631](https://github.com/arr
 Members now pass on who is online, with their characters ([#680](https://github.com/arrglarks/polarized/issues/680)). For a gated map:
 
 - **An address that was only heard of isn't a known peer.** It is saved apart and may be dialed, and becomes a known peer once it passes the gate. Until then it isn't shown or put in invites.
-- **A dropped peer isn't listed**, and what others list of it is ignored until it passes. The rules for redialing it stay as they are: being listed as online doesn't bring a dial forward.
+- **A dropped peer isn't listed**, and what others list of it is ignored until it passes. The rules for redialing it stay as they are: it is dialed hourly also by a member that has enough sessions, and being listed as online doesn't bring that forward.
 - **Presence that was passed on hasn't been checked by this member.** The one connected to the character's member passes it on only if the character passed there, and the receiver leaves out characters not on the ACL. It is shown, and never counts towards the gate.
 - A member that disconnects tells its peers that it is gone, instead of sending an empty presence snapshot.
 - Known peers that can't be reached are dialed ever less often, up to every 15 minutes.

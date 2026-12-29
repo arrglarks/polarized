@@ -8,6 +8,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
+use crate::common::kill_world::released;
 use crate::common::{FakeClipboard, Recorder, eventually, invite, offline_login};
 use polarized_app::topic::{
     self, MapEntry, PeerLine, PeerRefusal, PolicyIds, TorState, UiMapId, UtcMillis,
@@ -464,6 +465,9 @@ async fn a_known_peer_only_others_are_connected_to_is_shown_as_online_not_direct
     }
     for (shell, _) in shells.drain(..) {
         shell.shutdown().await;
+    }
+    for name in ["b", "c"] {
+        released(&dir.path().join(name)).await;
     }
 
     // From now on the two can't reach each other.

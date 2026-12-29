@@ -54,6 +54,7 @@ describe("peerStateText", () => {
     expect(peerStateText({ kind: "Connecting" }, NOW)).toBe("connecting");
     expect(peerStateText({ kind: "Connected" }, NOW)).toBe("connected");
     expect(peerStateText({ kind: "OnlineIndirect" }, NOW)).toBe("online, not directly connected");
+    expect(peerStateText({ kind: "NotOnline" }, NOW)).toBe("not online");
     expect(
       peerStateText({ kind: "Unreachable", since: NOW - 10 * 60_000 }, NOW),
     ).toBe("unreachable since 10 min ago");

@@ -4913,8 +4913,17 @@ async fn a_dropped_peer_is_neither_shown_nor_listed_whoever_lists_it() {
     assert!(says_of(&list, &other.addr).is_some());
     assert_eq!(says_of(&list, &dropped.addr), None);
 
-    // Once it passes, it is back.
+    // Once the ACL may admit it, what others say of it counts again, though
+    // the two aren't connected.
     map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    settle().await;
+    let own = other.own_entry(Presence::Online(vec![online(CEE)]));
+    let entry = listed(&dropped.addr, (9, 10), Presence::Online(vec![online(BEE)]));
+    other.send_online(vec![own, entry]).await;
+    wait_until_shown(&map_a, &[BEE, CEE]).await;
+    assert_eq!(shown_from(&map_a, BEE), Some(dropped.addr.clone()));
+
+    // Once it passes, it is back.
     let _back = peer_with(&network, (&a, &map_a), "dropped", BEE).await;
     wait_until_shown(&map_a, &[BEE, CEE]).await;
     a.installation.shutdown().await.unwrap();
