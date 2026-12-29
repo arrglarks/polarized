@@ -57,6 +57,10 @@ appTest("Collapsed is reported under Report and undone from its toast", "seen-in
   const toast = await browser.$(".toast");
   await toast.waitForDisplayed();
   await waitForText(browser, toast, /Reported Jita → J164417 mass critical/);
+  // The status line fills in apart from the toast, and moves the buttons:
+  // click once it has (#666).
+  const status = await connectionPanel.$("[role=status]");
+  await waitForText(browser, status, /^crit$/);
 
   // Collapsed replaces it: the size and Seen in game go.
   await collapsed.click();
@@ -103,6 +107,8 @@ appTest("Collapsed is reported under Report and undone from its toast", "seen-in
   await (await connectionPanel.$("button=EOL 1h")).click();
   const clearEol = await connectionPanel.$("button=Clear EOL");
   await clearEol.waitForDisplayed();
+  // The status line can show a moment later, and moves the buttons (#666).
+  await waitForText(browser, status, /^EOL · /);
   await clearEol.click();
   await clearEol.waitForExist({ reverse: true });
   await browser.waitUntil(
