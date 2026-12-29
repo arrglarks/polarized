@@ -113,3 +113,22 @@ async fn it_is_quiet_once_whoever_read_the_last_bytes_waits_for_more() {
     assert!(network.is_quiet(), "nobody will ever read it");
     assert_eq!(network.bytes_sent(), 9, "both ways, read or not");
 }
+
+#[tokio::test]
+async fn members_kept_apart_cannot_dial_each_other_but_others_can() {
+    let network = MemoryNetwork::new();
+    let (a, b, c) = (
+        network.transport(),
+        network.transport(),
+        network.transport(),
+    );
+    let at_a = a.listen(MAP, "alpha").await.unwrap();
+    let at_b = b.listen(MAP, "beta").await.unwrap();
+    let _at_c = c.listen(MAP, "gamma").await.unwrap();
+    let (addr_a, addr_b) = (at_a.onion_addr(), at_b.onion_addr());
+    network.keep_apart(addr_a, addr_b);
+    assert!(a.dial(MAP, addr_b).await.is_err());
+    assert!(b.dial(MAP, addr_a).await.is_err());
+    assert!(c.dial(MAP, addr_a).await.is_ok());
+    assert!(c.dial(MAP, addr_b).await.is_ok());
+}

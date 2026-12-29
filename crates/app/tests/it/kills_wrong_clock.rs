@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use crate::common::kill_world::{
     J150625, KillWorld, MINUTE, SECOND, connected, create, join, shows,
 };
-use crate::common::{Recorder, eventually, invite};
+use crate::common::{Recorder, eventually, invite, own_address};
 use polarized_app::Shell;
 use polarized_app::topic::UiMapId;
 use polarized_zkillboard::ZkillboardConfig;
@@ -18,7 +18,7 @@ const MINUTES: i64 = 60_000;
 const SECONDS: i64 = 1_000;
 const HOURS: i64 = 60 * MINUTES;
 
-/// A, B and C on one map. B's clock is `ahead`, and C knows only B, so all
+/// A, B and C on one map. B's clock is `ahead`, and C can only reach B, so all
 /// that A reads for C comes through B.
 struct Line {
     world: KillWorld,
@@ -54,10 +54,13 @@ impl Line {
     /// C joins by B's invite, while A is offline for a moment.
     async fn c(&mut self) -> Shell<Recorder> {
         let a = std::mem::replace(&mut self.a, self.world.other("nobody").await);
+        let addr_a = own_address(&a, &self.map).await;
         a.shutdown().await;
         connected(&self.b, 0).await;
         let c = reader(&self.world, "c", 30 * SECOND, 2 * SECOND).await;
         join(&c, invite(&self.b, &self.map).await, &self.map, 1).await;
+        let addr_c = own_address(&c, &self.map).await;
+        self.world.network.keep_apart(&addr_a, &addr_c);
         self.a = self.world.reader("a", Duration::ZERO).await;
         connected(&self.a, 1).await;
         connected(&c, 1).await;

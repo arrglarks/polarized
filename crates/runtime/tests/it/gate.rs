@@ -1980,7 +1980,10 @@ async fn a_snapshot_signed_during_a_session_reaches_a_third_peer_through_a_secon
     let map_b = join(&b, &map_a, &[BEE]).await;
     converge(&[&map_a, &map_b]).await;
 
-    // C's invite lists only B, so C never talks to A.
+    // C's invite lists only B, and it joins while A is offline. The two can't
+    // reach each other later either.
+    let (map_id, addr_a) = (map_a.map_id(), address(&map_a).await);
+    a.installation.shutdown().await.unwrap();
     let c = Node::open(&network, &dirs, "c").await;
     let from_b = map_b.invite().await.unwrap();
     let addr_b = address(&map_b).await;
@@ -2000,15 +2003,19 @@ async fn a_snapshot_signed_during_a_session_reaches_a_third_peer_through_a_secon
         .unwrap();
     wait_for_peer(&map_c, &addr_b, Kind::Connected).await;
     assert_eq!(acl_version(&map_c), None);
+    // `address` needs the map.
+    converge(&[&map_b, &map_c]).await;
+    let addr_c = address(&map_c).await;
+    network.keep_apart(&addr_a, &addr_c);
+    let a = Node::open_with(&network, &dirs, "a", a.esi.clone()).await;
+    let map_a = a.installation.member(map_id).unwrap();
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
 
     map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
     eventually("C to get A's ACL through B", || async {
         acl_version(&map_c) == Some(1)
     })
     .await;
-    // The ACL can reach C before the map does, which `address` needs.
-    converge(&[&map_b, &map_c]).await;
-    let addr_c = address(&map_c).await;
     assert!(!map_a.peers().contains_key(&addr_c), "A never met C");
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();

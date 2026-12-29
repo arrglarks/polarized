@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use crate::common::kill_world::{KillWorld, MINUTE, create, files, join, shows};
-use crate::common::{Recorder, invite};
+use crate::common::{Recorder, invite, own_address};
 use polarized_app::Shell;
 use polarized_zkillboard::fake::FIRST_NUMBER;
 
@@ -20,8 +20,8 @@ async fn read_past(world: &KillWorld, shell: &Shell<Recorder>, newest: u64) {
 #[tokio::test]
 async fn members_connected_through_another_and_late_ones_get_the_kills_too() {
     let world = KillWorld::new().await;
-    // Only A reads. B knows A, and C knows only B, as A is offline when C
-    // joins and B's invite is the one it has.
+    // Only A reads. B knows A, and C is connected only to B: A is offline
+    // when C joins, and the two can't reach each other.
     let a = world.reader("a", Duration::ZERO).await;
     let map = create(&a, "Chain").await;
     let b = world.other("b").await;
@@ -35,9 +35,11 @@ async fn members_connected_through_another_and_late_ones_get_the_kills_too() {
     shows(&b, 2, killed_at).await;
 
     // A quits, and C joins late, from B alone.
+    let addr_a = own_address(&a, &map).await;
     a.shutdown().await;
     let c = world.other("c").await;
     join(&c, invite(&b, &map).await, &map, 1).await;
+    (world.network).keep_apart(&addr_a, &own_address(&c, &map).await);
     shows(&c, 2, killed_at).await;
 
     // A reader comes back and reads another. It reaches all.
