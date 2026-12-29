@@ -5,6 +5,7 @@
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,13 +13,14 @@ use polarized_core::System;
 use polarized_esi::fake::{FakeSso, MemoryKeychain};
 use polarized_esi::{Characters, Keychain, Poller};
 use polarized_gate::EsiGate;
+use polarized_headless::command::{self, Mode};
 use polarized_headless::control::{self, Request};
 use polarized_headless::gate::{self, Eve};
 use polarized_headless::{CommandError, ErrorKind};
 use polarized_headless::{Config, client, login};
 use polarized_runtime::{
     AccessPolicy, Character, GateReason, Installation, MapName, Member, MemberError, MemoryNetwork,
-    OnionAddr, RecheckTiming, RefusalReason, Status, SystemId, Timestamp,
+    Offline, OnionAddr, RecheckTiming, RefusalReason, Status, SystemId, Timestamp,
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -420,6 +422,73 @@ async fn joining_with_a_gate_character_esi_leaves_out_of_its_answer_is_refused_a
     assert!(listed.contains("no maps"), "{listed}");
     a.installation.shutdown().await.unwrap();
     headless.stop().await;
+}
+
+/// What `polarized-headless invite` answers for `map` of `installation`.
+async fn ask_for_invite(
+    installation: &Installation,
+    logins: &Characters,
+    map: &Member,
+) -> Result<String, CommandError> {
+    let request = Request::Invite(map.map_id().to_string());
+    command::execute(installation, logins, &request, Mode::Live, |_| {}).await
+}
+
+#[tokio::test]
+async fn a_busy_disk_delays_an_invite_but_does_not_refuse_it() {
+    let setup = Setup::new().await;
+    let a = setup.app("a", &Arc::new(MemoryKeychain::default())).await;
+    let map = setup.gated_map(&a).await;
+    let expected = map.invite().await.unwrap();
+    let stall = map.stall_files().await;
+
+    tokio::time::pause();
+    let mut asking = pin!(ask_for_invite(&a.installation, &a.characters, &map));
+    tokio::select! {
+        // Asks for the invite first, so its time has begun to run.
+        biased;
+        answer = &mut asking => panic!("the disk is still busy: {answer:?}"),
+        () = pass(Duration::from_secs(60)) => {}
+    }
+    tokio::time::resume();
+
+    drop(stall);
+    assert_eq!(asking.await.unwrap(), format!("{expected}\n"));
+    a.installation.shutdown().await.unwrap();
+}
+
+/// Lets `time` pass, and everything that waited for it run. Simulated time
+/// doesn't pass by itself while a map's files are stalled.
+async fn pass(time: Duration) {
+    tokio::time::advance(time).await;
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn an_invite_is_refused_when_the_maps_service_never_comes_up() {
+    let setup = Setup::new().await;
+    let a = setup.app("a", &Arc::new(MemoryKeychain::default())).await;
+    // No network: the service never comes up.
+    let offline = Installation::open(setup.dir("offline"), Offline)
+        .await
+        .unwrap();
+    let map = offline
+        .create_map(MapName::new("Chain".into()).unwrap())
+        .await
+        .unwrap();
+
+    tokio::time::pause();
+    let refused = ask_for_invite(&offline, &a.characters, &map)
+        .await
+        .unwrap_err();
+    tokio::time::resume();
+
+    assert_eq!(refused.kind, ErrorKind::Network);
+    assert!(refused.message.contains("onion service"), "{refused}");
+    offline.shutdown().await.unwrap();
+    a.installation.shutdown().await.unwrap();
 }
 
 /// Every file and directory under `dir`, with each file's contents.

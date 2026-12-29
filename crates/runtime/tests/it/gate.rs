@@ -14,8 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::common;
 use crate::common::{
-    Dirs, FakePeer, Kind, ScriptedFeed, add_system, address, converge, eventually, kill_at, name,
-    systems, wait_for_peer,
+    Dirs, FakePeer, Kind, PATIENCE, ScriptedFeed, add_system, address, converge, eventually,
+    kill_at, name, systems, wait_for_peer,
 };
 use polarized_core::{SystemId, Timestamp};
 use polarized_net::PeerMsg;
@@ -28,6 +28,7 @@ use polarized_runtime::{
     RecheckTiming, RefusalReason, Reported, SignError, Status, SwitchError, TokenRejected, Verdict,
     VerifiedToken,
 };
+use tokio::sync::Barrier;
 
 const CORP: u32 = 98_000_001;
 const OTHER_CORP: u32 = 98_000_002;
@@ -471,6 +472,31 @@ async fn members_of_a_gated_map_pass_the_policy_on_and_resync_after_a_restart() 
     assert_eq!(systems(&map_b).await, [31000001, 31000002]);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_slow_disk_does_not_hold_back_the_address_of_a_gated_map_whose_service_is_up() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let a = Node::open(&network, &dirs, "a").await;
+    let service = Arc::new(Barrier::new(2));
+    a.transport.gate_next_listen(service.clone());
+    let map_a = a
+        .installation
+        .create_gated_map_for(name("Chain"), policy(), &[ARR])
+        .await
+        .unwrap();
+
+    let stall = map_a.stall_files().await;
+    service.wait().await;
+    let addr = tokio::time::timeout(PATIENCE, map_a.wait_for_onion_service())
+        .await
+        .expect("the address, though the disk is busy")
+        .unwrap();
+
+    drop(stall);
+    assert_eq!(address(&map_a).await, addr);
+    a.installation.shutdown().await.unwrap();
 }
 
 #[tokio::test]

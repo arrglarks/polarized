@@ -504,23 +504,32 @@ impl Member {
             .collect()
     }
 
+    /// Waits until this member's onion service is up, and returns its
+    /// address. Never waits for the disk.
+    pub async fn wait_for_onion_service(&self) -> Result<OnionAddr, MemberError> {
+        let mut own = self.net.own_addr.subscribe();
+        tokio::select! {
+            own = own.wait_for(Option::is_some) => Ok(own
+                .map_err(|_| MemberError::Stopped)?
+                .clone()
+                .expect("waited for an address")),
+            () = self.commands.closed() => Err(MemberError::Stopped),
+        }
+    }
+
     /// An invite to this map: anyone who has it can join (ADR 0006). It
     /// lists this member's own address first, then its known peers, the
     /// most recently connected first (remembered across restarts), up to
     /// [`MAX_INVITE_ADDRESSES`] in all.
     ///
     /// Waits until this member's onion service is up, since its address is
-    /// only known then. Fails with [`MemberError::Read`] while a joined map
-    /// hasn't arrived yet.
+    /// only known then, and then until the map's earlier writes are done. To
+    /// limit only the first, call
+    /// [`wait_for_onion_service`](Self::wait_for_onion_service) before.
+    /// Fails with [`MemberError::Read`] while a joined map hasn't arrived
+    /// yet.
     pub async fn invite(&self) -> Result<Invite, MemberError> {
-        let mut own = self.net.own_addr.subscribe();
-        let own = tokio::select! {
-            own = own.wait_for(Option::is_some) => own
-                .map_err(|_| MemberError::Stopped)?
-                .clone()
-                .expect("waited for an address"),
-            () = self.commands.closed() => return Err(MemberError::Stopped),
-        };
+        let own = self.wait_for_onion_service().await?;
         let name = self.state().await?.meta.name;
         let mut addresses = vec![own.clone()];
         let dropped = lock(&self.net.gate_drops).dropped.clone();

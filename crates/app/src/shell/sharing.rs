@@ -24,7 +24,7 @@ use crate::topic::{
 /// How long [`Shell::copy_invite`] waits for the map's onion service to come
 /// up, since the invite starts with its address. Tor creates the address
 /// before it has bootstrapped, so this is only reached when the service
-/// can't be started at all.
+/// can't be started at all. The wait for the disk after it has no limit.
 pub const INVITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How the installation reaches peers: the transport its maps listen and
@@ -57,7 +57,8 @@ impl<S: Sink> Shell<S> {
     ///
     /// Fails if the map hasn't arrived yet (a joined map before its first
     /// sync), or if its onion service hasn't come up within
-    /// [`INVITE_TIMEOUT`].
+    /// [`INVITE_TIMEOUT`]. Waits for the map's earlier writes for as long as
+    /// they take.
     pub async fn copy_invite(&self, map_id: UiMapId) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         if self.model().waiting.contains(&member.map_id()) {
@@ -66,7 +67,9 @@ impl<S: Sink> Shell<S> {
                 "this map hasn't arrived yet; you can invite others once it has synced with a member",
             ));
         }
-        let invite = tokio::time::timeout(INVITE_TIMEOUT, member.invite())
+        // Only this is limited, not `invite`: that also waits for the map's
+        // earlier writes, which take long on a slow disk but do end.
+        tokio::time::timeout(INVITE_TIMEOUT, member.wait_for_onion_service())
             .await
             .map_err(|_| {
                 CommandError::new(
@@ -74,6 +77,7 @@ impl<S: Sink> Shell<S> {
                     "the map's onion service isn't up yet, so the invite can't name it; try again in a moment",
                 )
             })??;
+        let invite = member.invite().await?;
         self.write_clipboard(invite.to_string()).await
     }
 

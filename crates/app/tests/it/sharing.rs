@@ -3,11 +3,14 @@
 //! share an in-memory network instead of Tor.
 
 use std::path::Path;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use crate::common::{FakeClipboard, Recorder, eventually, invite, offline_login};
-use polarized_app::topic::{self, MapEntry, PeerLine, PeerRefusal, TorState, UiMapId, UtcMillis};
+use polarized_app::topic::{
+    self, MapEntry, PeerLine, PeerRefusal, PolicyIds, TorState, UiMapId, UtcMillis,
+};
 use polarized_app::{ErrorKind, INVITE_TIMEOUT, Network, OpenOptions, Shell, TorStatus};
 use polarized_runtime::{Invite, MapName, MemoryNetwork};
 use tokio::sync::watch;
@@ -225,6 +228,62 @@ async fn copying_an_invite_gives_up_when_the_maps_service_never_comes_up() {
         shell.get_installation().tor,
         TorState::Bootstrapping { percent: 0 }
     );
+}
+
+/// Asks for an invite to `map`, whose service is up, while the disk is busy
+/// for longer than [`INVITE_TIMEOUT`].
+async fn copies_an_invite_once_the_disk_is_done(shell: &Shell<Recorder>, map: &UiMapId) {
+    let expected = invite(shell, map).await;
+    let clipboard = FakeClipboard::default();
+    shell.watch_clipboard_every(clipboard.clone(), FAST);
+    let stall = shell.stall_map_files(map).await;
+
+    tokio::time::pause();
+    let mut copying = pin!(shell.copy_invite(map.clone()));
+    tokio::select! {
+        // Asks for the invite first, so its time has begun to run.
+        biased;
+        copied = &mut copying => panic!("the disk is still busy: {copied:?}"),
+        () = pass(INVITE_TIMEOUT * 2) => {}
+    }
+    tokio::time::resume();
+    assert_eq!(clipboard.text(), None);
+
+    drop(stall);
+    copying.await.unwrap();
+    assert_eq!(clipboard.text(), Some(expected));
+}
+
+/// Lets `time` pass, and everything that waited for it run. Simulated time
+/// doesn't pass by itself while a map's files are stalled.
+async fn pass(time: Duration) {
+    tokio::time::advance(time).await;
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn a_busy_disk_delays_an_invite_but_does_not_refuse_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (shell, _tor) = open(dir.path(), &MemoryNetwork::new()).await;
+    let map = shell.create_map("Chain".into()).await.unwrap();
+    copies_an_invite_once_the_disk_is_done(&shell, &map).await;
+}
+
+#[tokio::test]
+async fn a_busy_disk_delays_an_invite_to_a_gated_map_but_does_not_refuse_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (shell, _tor) = open(dir.path(), &MemoryNetwork::new()).await;
+    let policy = PolicyIds {
+        corp_ids: vec![109299958],
+        alliance_ids: vec![],
+    };
+    let map = shell
+        .create_gated_map("Chain".into(), policy)
+        .await
+        .unwrap();
+    copies_an_invite_once_the_disk_is_done(&shell, &map).await;
 }
 
 #[tokio::test]

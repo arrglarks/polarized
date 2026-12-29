@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CommandError, ErrorKind};
 
-/// How long `invite` waits for the map's onion address.
+/// How long `invite` waits for the map's onion service to come up. The wait
+/// for the disk after it has no limit.
 const INVITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// What `join` says to a gated invite without `--character`.
@@ -136,21 +137,24 @@ pub async fn execute(
         Request::List => Ok(list(installation, mode).await),
         Request::Invite(map) => {
             let member = find(installation, map).await?;
-            let invite = tokio::time::timeout(INVITE_TIMEOUT, member.invite())
+            // Only this is limited, not `invite`: that also waits for the
+            // map's earlier writes, which take long on a slow disk but do end.
+            // If the member stopped, `invite` says so.
+            let _ = tokio::time::timeout(INVITE_TIMEOUT, member.wait_for_onion_service())
                 .await
                 .map_err(|_| {
                     CommandError::new(
                         ErrorKind::Network,
                         "the map's onion service didn't come up in time",
                     )
-                })?
-                .map_err(|e| match e {
-                    MemberError::Read(_) => CommandError::new(
-                        ErrorKind::NotArrived,
-                        "this map hasn't arrived from a peer yet, so there is nothing to invite to",
-                    ),
-                    e => CommandError::new(ErrorKind::Map, format!("couldn't make an invite: {e}")),
                 })?;
+            let invite = member.invite().await.map_err(|e| match e {
+                MemberError::Read(_) => CommandError::new(
+                    ErrorKind::NotArrived,
+                    "this map hasn't arrived from a peer yet, so there is nothing to invite to",
+                ),
+                e => CommandError::new(ErrorKind::Map, format!("couldn't make an invite: {e}")),
+            })?;
             Ok(format!("{invite}\n"))
         }
         Request::Switch { map, character, on } => switch(installation, map, character, *on).await,

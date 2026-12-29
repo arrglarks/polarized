@@ -173,8 +173,10 @@ impl Network {
         let keys = keys.as_ref().map(|(owner, key)| (*owner, key));
         let membership = Membership::for_map(self.map_id, &self.secret, policy, keys, me.clone());
         let gatekeeper = Arc::new(Gatekeeper::new(membership.clone()));
-        self.member.bind_own_addr(&me).await;
+        // First, as invites wait for it: saving the binding can take seconds on a
+        // slow disk (#653).
         self.member.set_own_addr(me.clone());
+        self.member.bind_own_addr(&me).await;
 
         let mut peers: BTreeMap<OnionAddr, Peer> = BTreeMap::new();
         let start = Instant::now();

@@ -867,6 +867,15 @@ impl<S: Sink> Shell<S> {
         release
     }
 
+    /// Test fixture: holds up everything that needs the files of the map
+    /// `map_id`, as a slow disk does, until what it returns is dropped. Built
+    /// only with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub async fn stall_map_files(&self, map_id: &UiMapId) -> std::sync::mpsc::Sender<()> {
+        let member = self.member(map_id).expect("a map of this installation");
+        member.stall_files().await
+    }
+
     /// Renames the map `map_id`. Any member can, except in a map with an
     /// owner key: there it is refused unless this member is the owner or a
     /// manager (ADR 0018).
