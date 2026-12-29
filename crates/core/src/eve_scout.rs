@@ -101,9 +101,9 @@
 //! An import with no mark of its own can still be hidden, by a removed end:
 //! another member's late retirement of an older import, say, merged after
 //! this one was added (#660). When its entry touches, its removed ends are
-//! added again, whatever removed them, as whoever did hadn't this import on
-//! view. It isn't a new hole, so everything else on it stays, and the entry
-//! is followed as on a shown import ([`EntryAction::ShowAgain`]).
+//! added again, whatever removed them: whoever did so didn't have this
+//! import on view. It isn't a new hole, so everything else on it stays, and
+//! the entry is followed as on a shown import ([`EntryAction::ShowAgain`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -299,7 +299,7 @@ pub enum Skip {
     /// - it was removed as a member's own connection, with no `/source`; or
     /// - the import of its hub signature is hidden under another far system.
     ///
-    /// A removed hub or far system alone doesn't block the entry (§8.3,
+    /// Otherwise a removed hub or far system doesn't block the entry (§8.3,
     /// #658, #660).
     Removed,
     /// Neither its hub nor its far system is reached from a home (§2.5).
@@ -348,9 +348,10 @@ pub enum EntryAction {
     Restore(Entry),
     /// Only a removed end hides its imported connection, which has no mark
     /// of its own (#660): add its removed ends again, whatever removed
-    /// them, and claim its hub signature again if it gave that up meanwhile
-    /// (#597). Then do what the entry would on a shown import, if anything:
-    /// [`EntryAction::Follow`], [`EntryAction::Adopt`] or
+    /// them, claim its hub signature again if it gave that up meanwhile
+    /// (#597), and add the entry's signatures it claims again if a member
+    /// deleted them. Then do what the entry would on a shown import, if
+    /// anything: [`EntryAction::Follow`], [`EntryAction::Adopt`] or
     /// [`EntryAction::ScoutEol`].
     ShowAgain(Entry, Option<Box<EntryAction>>),
     /// Leave the map alone for it.
@@ -595,7 +596,7 @@ fn as_imported(sig: &Signature) -> bool {
 
 enum Decision {
     Skip(Skip),
-    /// Write what [`update`] says on its shown imported connection.
+    /// Write what [`feed_update`] says on its shown imported connection.
     Update(EntryAction),
     /// Add it, if it touches the map.
     Add,
@@ -603,7 +604,7 @@ enum Decision {
     /// Restore its switch-retired imported connection.
     Restore(ConnectionId),
     /// Add the removed ends that hide its imported connection again, if it
-    /// touches the map, and write what [`update`] says on it.
+    /// touches the map, and write what [`feed_update`] says on it.
     ShowAgain(Option<EntryAction>),
 }
 
@@ -643,7 +644,7 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
         if moved(current, entry) {
             return Decision::Repoint(current.id);
         }
-        return match update(current, listed, entry) {
+        return match feed_update(current, listed, entry) {
             Some(update) => Decision::Update(update),
             None => Decision::Skip(Skip::Imported),
         };
@@ -666,7 +667,7 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
             // system, so there is no re-point to follow.
             None => match kept_as_is(hidden, listed, entry) {
                 Some(skip) => Decision::Skip(skip),
-                None => Decision::ShowAgain(update(hidden, listed, entry)),
+                None => Decision::ShowAgain(feed_update(hidden, listed, entry)),
             },
         };
     }
@@ -733,7 +734,7 @@ fn moved(current: &Connection, entry: &Entry) -> bool {
 /// value changed, if it is newer than the one last applied, and a newer
 /// scout EOL. A re-listing under a greater `id` is adopted along with them.
 /// `None` if there is nothing to write.
-fn update(current: &Connection, listed: EntryId, entry: &Entry) -> Option<EntryAction> {
+fn feed_update(current: &Connection, listed: EntryId, entry: &Entry) -> Option<EntryAction> {
     let last = &current.markers;
     let followed = is_newer(current, entry).then(|| Changes {
         far_sig: last.in_sig != Some(entry.far_sig),

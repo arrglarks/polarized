@@ -263,10 +263,12 @@ fn what_members_wrote_on_a_hidden_import_is_still_there_once_it_shows() {
 
 #[test]
 fn a_scouts_changes_are_applied_in_the_import_that_shows_it_again() {
-    // A scout corrected the far signature, reported EOL, or re-listed the
-    // hole under a greater `id`; or all of these.
+    // A scout corrected the far signature and the hole type, reported EOL,
+    // or re-listed the hole under a greater `id`; or all of these.
     let edited = Entry {
         far_sig: sig("XXX-022"),
+        wh_type: HoleType::parse("B274").unwrap(),
+        exits_outward: false,
         updated_at: t(17 * HOUR),
         ..new()
     };
@@ -294,7 +296,8 @@ fn a_scouts_changes_are_applied_in_the_import_that_shows_it_again() {
         let c = connection(&a);
         assert_eq!(c.source, Some(format!("eve-scout/{}", e.id)));
         assert_eq!(c.markers.updated_at, Some(e.updated_at));
-        assert_eq!(c.wormhole_in(X).unwrap().sig_id, Some(e.far_sig));
+        assert_eq!(c.wormhole_in(X), Some(&e.wormhole_in(X)));
+        assert_eq!(c.wormhole_in(THERA), Some(&e.wormhole_in(THERA)));
         assert!(a.state().unwrap().signatures.contains_key(&e.far_key()));
         let reported = (e.expires_at == t(21 * HOUR)).then_some((t(17 * HOUR), eve_scout_actor()));
         assert_eq!(c.eol.map(|r| (r.at, r.by)), reported);
@@ -306,8 +309,8 @@ fn a_scouts_changes_are_applied_in_the_import_that_shows_it_again() {
 #[test]
 fn a_system_shown_again_with_an_import_loses_its_stale_signatures() {
     let (mut a, _) = hidden_by([1, 2], THERA, |b| {
-        // Two more old imports only B has: a member names the X side of
-        // the second, and pastes a signature nothing claims. The first
+        // Two more old imports only B has: a member pastes over the X side
+        // of the second, and pastes a signature nothing claims. The first
         // expires last, so X goes with it and keeps its signature.
         let third = entry(3, "THE-003", "XXX-003", t(2_000));
         let fourth = entry(4, "THE-004", "XXX-004", t(1_000));
@@ -437,5 +440,46 @@ fn members_showing_an_import_again_concurrently_converge() {
         for doc in [&mut a, &mut b] {
             import_writes_nothing(doc, &[new()]);
         }
+    }
+}
+
+#[test]
+fn a_hub_shown_again_with_an_import_loses_its_stale_signatures() {
+    let (mut a, _) = hidden_by([1, 2], X, |b| {
+        // An old import only B has, which expires last and takes Thera.
+        let third = entry(3, "THE-003", "XXX-003", t(2_000));
+        b.import_eve_scout(&[old(), third], t(2 * HOUR)).unwrap();
+        retire_late(b);
+    });
+    let in_thera = |doc: &MapDocument, e: &Entry| {
+        let state = doc.state().unwrap();
+        state.signatures.contains_key(&e.hub_key())
+    };
+    let third = entry(3, "THE-003", "XXX-003", t(2_000));
+    assert!(in_thera(&a, &third));
+
+    import_once(&mut a, &[new()]);
+
+    assert!(!in_thera(&a, &third));
+    assert!(in_thera(&a, &new()));
+}
+
+#[test]
+fn an_import_shown_again_adds_a_signature_deleted_while_it_was_hidden() {
+    // The end still on the map is the one a member can delete it from.
+    for reached in [THERA, X] {
+        let (mut a, _) = hidden_by([1, 2], reached, retire_late);
+        let key = if reached == THERA {
+            new().hub_key()
+        } else {
+            new().far_key()
+        };
+        a.remove_signature(&key).unwrap();
+
+        import_once(&mut a, &[new()]);
+
+        let state = a.state().unwrap();
+        assert!(state.signatures.contains_key(&key), "{reached} reached");
+        assert_eq!(claimed_by(&state, &key), Some(new().connection_id()));
     }
 }

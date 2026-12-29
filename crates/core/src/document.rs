@@ -2084,8 +2084,8 @@ impl MapDocument {
     /// §2.3–§6): writes [`plan_import`]'s plan for them in this one edit,
     /// and returns it. Each entry it takes becomes an imported connection
     /// (see [`crate::eve_scout`]), and a scout's newer edit is followed onto
-    /// it; one already imported with nothing new, or skipped, writes
-    /// nothing, so importing the same copy again adds no history.
+    /// it; one shown with nothing new, or skipped, writes nothing, so
+    /// importing the same copy again adds no history.
     pub fn import_eve_scout(
         &mut self,
         entries: &[Entry],
@@ -2303,11 +2303,24 @@ impl MapDocument {
     /// Shows `entry`'s imported connection again, which has no mark of its
     /// own and is hidden by a removed end (#660): adds its removed ends
     /// again, and claims its hub signature again if a member's "Unknown"
-    /// made it give that up meanwhile (#597). Everything else on it stays.
+    /// made it give that up meanwhile (#597). A signature it claims that a
+    /// member deleted meanwhile is added again. Everything else on it stays.
     fn write_show_again(&mut self, entry: &Entry) -> Result<(), EditError> {
         self.add_system(entry.hub, entry.created_at)?;
         self.add_system(entry.far, entry.created_at)?;
-        self.claim_hub_signature_again(entry.connection_id(), &entry.hub_key())
+        let id = entry.connection_id();
+        self.claim_hub_signature_again(id, &entry.hub_key())?;
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        for key in [entry.hub_key(), entry.far_key()] {
+            // A member may have corrected its far signature.
+            let claimed = state.connections[&id]
+                .wormhole_in(key.system_id)
+                .is_some_and(|w| w.sig_id == Some(key.sig_id));
+            if claimed {
+                self.write_imported_signature(&state, &key, entry)?;
+            }
+        }
+        Ok(())
     }
 
     /// Claims hub signature `hub_key` for imported connection `id`, founded
