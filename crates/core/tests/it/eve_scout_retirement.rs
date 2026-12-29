@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes, Listed,
-    Listings, MapDocument, MapId, MapName, PeerSyncState, Retire, SigId, SignatureKey, System,
-    SystemId, Timestamp, Wormhole, claimed_by, is_claimed,
+    Listings, MapDocument, MapId, MapName, PeerSyncState, Retire, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole, claimed_by, is_claimed,
 };
 
 const MAP: MapId = MapId([9; 16]);
@@ -642,4 +642,64 @@ fn a_hub_signature_pasted_after_the_retirement_mark_stays_as_an_unknown_system()
         !is_claimed(&state, &in_thera("THE-001")),
         "the removed import's claim lapsed: it leads to an unknown system"
     );
+}
+
+#[test]
+fn a_new_hole_to_a_system_an_expired_import_took_is_imported() {
+    // The new hole is scouted before or after the old one expires.
+    for scouted in [EXPIRES.0 - HOUR, EXPIRES.0 + HOUR] {
+        let (mut a, _, _) = two_members();
+        let old = entry(2, "THE-002", J2, "JJJ-002");
+        a.import_eve_scout(&[old], IMPORTED).unwrap();
+        // A later hole from Thera into the chain keeps Thera reached.
+        let into_j1 = Entry {
+            created_at: t(10 * HOUR),
+            updated_at: t(10 * HOUR),
+            expires_at: t(27 * HOUR),
+            ..entry(3, "THE-003", J1, "JJJ-003")
+        };
+        a.import_eve_scout(std::slice::from_ref(&into_j1), t(11 * HOUR))
+            .unwrap();
+        a.retire_eve_scout(&Holes, t(EXPIRES.0 + 2 * HOUR), None)
+            .unwrap();
+        assert_eq!(system_removed_at(&a, J2), Some(EXPIRES));
+        assert_eq!(system_removed_at(&a, THERA), None);
+        // A member pastes the new hole's signature before scanning it down.
+        a.upsert_signature(&Signature {
+            system_id: THERA,
+            sig_id: sig("THE-004"),
+            scan_group: ScanGroup::CosmicSignature,
+            group: SignatureGroup::Unknown,
+            name: None,
+            signal_strength: 0.0,
+            created_at: t(EXPIRES.0 + 2 * HOUR),
+            updated_at: t(EXPIRES.0 + 2 * HOUR),
+            hole_type: None,
+            class: None,
+            size: None,
+            eol: None,
+            mass: None,
+        })
+        .unwrap();
+
+        let new = Entry {
+            created_at: t(scouted),
+            updated_at: t(scouted),
+            expires_at: t(scouted + 17 * HOUR),
+            ..entry(4, "THE-004", J2, "JJJ-004")
+        };
+        let feed = [into_j1, new.clone()];
+        a.import_eve_scout(&feed, t(EXPIRES.0 + 2 * HOUR)).unwrap();
+
+        assert_eq!(system_removed_at(&a, J2), None, "scouted at {scouted}");
+        assert_eq!(removed_at(&a, new.connection_id()), None);
+        let state = a.state().unwrap();
+        for key in [new.hub_key(), new.far_key()] {
+            assert_eq!(state.signatures[&key].group, SignatureGroup::Wormhole);
+            assert_eq!(claimed_by(&state, &key), Some(new.connection_id()));
+        }
+        let before = a.heads();
+        a.import_eve_scout(&feed, t(EXPIRES.0 + 2 * HOUR)).unwrap();
+        assert_eq!(a.heads(), before, "imported once");
+    }
 }

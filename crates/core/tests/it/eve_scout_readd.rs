@@ -282,11 +282,55 @@ fn a_removed_import_is_added_again_under_a_greater_id_as_a_new_hole() {
     assert_eq!(state.systems[&THERA].removed_at, None);
 }
 
+/// A map with the import into J2 gone in one removal and J2 itself, which a
+/// member had pinned, in a later one: its mark isn't the import's.
+fn j2_removed_after(feed: &[Entry], remove_import: impl FnOnce(&mut MapDocument)) -> MapDocument {
+    let mut a = imported(feed);
+    a.set_pinned(J2, true).unwrap();
+    remove_import(&mut a);
+    assert_eq!(system_removed_at(&a, J2), None, "pinned");
+    a.set_pinned(J2, false).unwrap();
+    a.mark_system_removed(J2, t(3_500)).unwrap();
+    a
+}
+
+#[test]
+fn a_relisting_comes_back_whatever_removed_its_far_system() {
+    let feed = fan();
+    let into_j2 = feed[1].connection_id();
+    let mut a = j2_removed_after(&feed, |a| remove(a, into_j2, t(3_000)));
+
+    a.import_eve_scout(&[feed[0].clone(), relisted(&feed[1], 7)], NOW)
+        .unwrap();
+
+    assert_eq!(removed_at(&a, into_j2), None);
+    assert_eq!(system_removed_at(&a, J2), None);
+}
+
+#[test]
+fn a_collateral_import_comes_back_whatever_removed_its_far_system() {
+    let feed = fan();
+    let into_j2 = feed[1].connection_id();
+    let mut a = j2_removed_after(&feed, |a| remove(a, way_in(), t(3_000)));
+    assert_eq!(removed_at(&a, into_j2), Some(t(3_000)));
+    jump_back_in(&mut a, t(4_000));
+
+    a.import_eve_scout(&feed, NOW).unwrap();
+
+    assert_eq!(removed_at(&a, into_j2), None);
+    assert_eq!(system_removed_at(&a, J2), None);
+}
+
 /// A signature in Thera as the import writes a new one: a Cosmic
 /// Signature in group Wormhole, signal 100, no name.
 fn as_imported(sig_id: &str) -> Signature {
+    as_imported_in(THERA, sig_id)
+}
+
+/// The same in `system`.
+fn as_imported_in(system: SystemId, sig_id: &str) -> Signature {
     Signature {
-        system_id: THERA,
+        system_id: system,
         sig_id: sig(sig_id),
         scan_group: ScanGroup::CosmicSignature,
         group: SignatureGroup::Wormhole,
@@ -342,22 +386,18 @@ fn a_far_side_touch_adds_a_removed_hub_again_and_cleans_its_stale_signatures() {
     assert_eq!(system_removed_at(&a, THERA), Some(t(3_000)));
 
     // A new entry into J1 touches from the far side, and brings in one
-    // from Thera into J4. One into J3 stays out: J3's mark blocks it.
+    // from Thera into J4 and one into J3, which the removal took too.
     let into_j1 = entry(5, "THE-005", J1, "JJJ-005");
     let into_j4 = entry(6, "THE-006", SystemId(31000500), "JJJ-006");
     let into_j3 = entry(7, "THE-007", J3, "JJJ-007");
-    let plan = a
-        .import_eve_scout(&[into_j1.clone(), into_j4.clone(), into_j3], NOW)
-        .unwrap();
+    let feed = [into_j1, into_j4, into_j3];
+    a.import_eve_scout(&feed, NOW).unwrap();
 
-    assert_eq!(
-        plan.actions[2],
-        EntryAction::Skip(EntryId(7), Skip::Removed)
-    );
     let state = a.state().unwrap();
     assert_eq!(state.systems[&THERA].removed_at, None);
-    for e in [&into_j1, &into_j4] {
+    for e in &feed {
         assert_eq!(state.connections[&e.connection_id()].removed_at, None);
+        assert_eq!(state.systems[&e.far].removed_at, None);
     }
     let in_thera = |id: &str| state.signatures.contains_key(&key(THERA, id));
     assert!(!in_thera("THE-009"), "only a removed import claimed it");
@@ -437,4 +477,112 @@ fn while_the_import_is_off_nothing_comes_back() {
     assert!(plan.stale_signatures.is_empty());
     assert_eq!(a.heads(), before);
     assert_eq!(system_removed_at(&a, THERA), Some(t(3_000)));
+}
+
+/// A map whose home reaches Thera, after a removal took J2 and two imports
+/// from Thera into it. A member had pasted over the J2 side of the second,
+/// and pasted a signature in J2 that nothing claims.
+fn j2_with_old_signatures() -> MapDocument {
+    let mut a = imported(&[]);
+    a.add_system(THERA, t(10)).unwrap();
+    let into_thera = a.add_connection(HOME, THERA, t(10)).unwrap();
+    let old = [
+        entry(1, "THE-001", J2, "JJJ-001"),
+        entry(2, "THE-002", J2, "JJJ-002"),
+    ];
+    a.import_eve_scout(&old, NOW).unwrap();
+    a.upsert_signature(&Signature {
+        name: Some("Unstable Wormhole".into()),
+        updated_at: t(2_500),
+        ..as_imported_in(J2, "JJJ-002")
+    })
+    .unwrap();
+    a.upsert_signature(&Signature {
+        name: Some("Unstable Wormhole".into()),
+        ..as_imported_in(J2, "JJJ-777")
+    })
+    .unwrap();
+    remove(&mut a, into_thera, t(3_000));
+    assert_eq!(system_removed_at(&a, J2), Some(t(3_000)));
+    a.add_system(THERA, t(4_000)).unwrap();
+    a.add_connection(HOME, THERA, t(4_000)).unwrap();
+    assert_eq!(signatures_in(&a, J2), ["JJJ-001", "JJJ-002", "JJJ-777"]);
+    a
+}
+
+fn signatures_in(doc: &MapDocument, system: SystemId) -> Vec<String> {
+    let state = doc.state().unwrap();
+    let keys = state.signatures.keys().filter(|k| k.system_id == system);
+    keys.map(|k| k.sig_id.to_string()).collect()
+}
+
+#[test]
+fn a_far_system_added_again_loses_its_stale_signatures() {
+    let mut a = j2_with_old_signatures();
+
+    a.import_eve_scout(&[entry(3, "THE-003", J2, "JJJ-003")], NOW)
+        .unwrap();
+
+    assert_eq!(system_removed_at(&a, J2), None);
+    assert_eq!(signatures_in(&a, J2), ["JJJ-002", "JJJ-003", "JJJ-777"]);
+}
+
+#[test]
+fn a_far_system_a_re_point_adds_again_loses_its_stale_signatures() {
+    let mut a = j2_with_old_signatures();
+    let e = entry(3, "THE-003", J3, "JJJ-003");
+    a.import_eve_scout(std::slice::from_ref(&e), NOW).unwrap();
+
+    let moved = Entry {
+        far: J2,
+        updated_at: t(4_000),
+        ..e
+    };
+    a.import_eve_scout(&[moved], NOW).unwrap();
+
+    assert_eq!(system_removed_at(&a, J2), None);
+    assert_eq!(signatures_in(&a, J2), ["JJJ-002", "JJJ-003", "JJJ-777"]);
+}
+
+#[test]
+fn imports_restored_beside_a_new_one_keep_their_signatures() {
+    let feed = fan();
+    let mut a = imported(&feed);
+    a.set_eve_scout_import(false, t(3_000)).unwrap();
+    assert_eq!(system_removed_at(&a, THERA), Some(t(3_000)));
+    a.set_eve_scout_import(true, t(4_000)).unwrap();
+
+    // A new hole into J2 was listed meanwhile.
+    let [into_j1, into_j2] = feed;
+    let new = entry(3, "THE-003", J2, "JJJ-003");
+    a.import_eve_scout(&[into_j1, into_j2, new], NOW).unwrap();
+
+    assert_eq!(signatures_in(&a, THERA), ["THE-001", "THE-002", "THE-003"]);
+    assert_eq!(signatures_in(&a, J2), ["JJJ-002", "JJJ-003"]);
+}
+
+#[test]
+fn members_adding_a_far_system_again_concurrently_converge() {
+    let mut a = j2_with_old_signatures();
+    let mut b = MapDocument::empty(a.id(), actor(2));
+    sync(&mut a, &mut b);
+    let new = entry(3, "THE-003", J2, "JJJ-003");
+
+    a.import_eve_scout(std::slice::from_ref(&new), NOW).unwrap();
+    b.import_eve_scout(std::slice::from_ref(&new), NOW).unwrap();
+    sync(&mut a, &mut b);
+
+    let state = a.state().unwrap();
+    assert_eq!(state, b.state().unwrap());
+    assert_eq!(state.systems[&J2].removed_at, None);
+    let shown = |c: &&polarized_core::Connection| c.removed_at.is_none();
+    let into_j2 = state.connections.values().filter(shown);
+    let into_j2 = into_j2.filter(|c| c.other_end(J2).is_some());
+    assert_eq!(
+        into_j2.map(|c| c.id).collect::<Vec<_>>(),
+        [new.connection_id()]
+    );
+    let before = a.heads();
+    a.import_eve_scout(std::slice::from_ref(&new), NOW).unwrap();
+    assert_eq!(a.heads(), before);
 }

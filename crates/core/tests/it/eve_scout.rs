@@ -356,10 +356,12 @@ fn a_member_connection_founded_on_the_hub_signature_is_left_alone() {
 }
 
 #[test]
-fn a_removed_connection_or_far_system_blocks_its_entry() {
+fn only_the_removal_of_its_own_connection_blocks_an_entry() {
     let (mut a, _) = two_members();
+    a.put_system(&System::new(THERA, t(10))).unwrap();
+    a.add_connection(HOME, THERA, t(10)).unwrap();
     let feed = [
-        entry(1, THERA, "THE-001", J1, "JJJ-001"),
+        entry(1, THERA, "THE-001", J3, "JJJ-001"),
         entry(2, THERA, "THE-002", J2, "JJJ-002"),
     ];
     a.import_eve_scout(&feed[..1], NOW).unwrap();
@@ -373,14 +375,24 @@ fn a_removed_connection_or_far_system_blocks_its_entry() {
         t(3_000),
     )
     .unwrap();
+    // J2 was on the map before, and was removed.
     a.put_system(&System::new(J2, t(10))).unwrap();
     a.mark_system_removed(J2, t(3_000)).unwrap();
-    let before = a.heads();
 
     let plan = a.import_eve_scout(&feed, NOW).unwrap();
 
-    assert_eq!(plan.created().count(), 0);
-    assert_eq!(a.heads(), before);
+    assert_eq!(
+        plan.actions[0],
+        EntryAction::Skip(EntryId(1), Skip::Removed)
+    );
+    let state = a.state().unwrap();
+    assert_eq!(
+        state.connections[&feed[0].connection_id()].removed_at,
+        Some(t(3_000))
+    );
+    assert_eq!(state.systems[&J3].removed_at, Some(t(3_000)));
+    assert_eq!(state.connections[&feed[1].connection_id()].removed_at, None);
+    assert_eq!(state.systems[&J2].removed_at, None);
 }
 
 #[test]
@@ -751,6 +763,32 @@ fn a_scout_moving_the_far_system_re_points_the_connection() {
     let before = a.heads();
     a.import_eve_scout(&[moved], NOW).unwrap();
     assert_eq!(a.heads(), before, "nothing left to follow");
+}
+
+#[test]
+fn a_scout_moving_the_far_system_to_a_removed_one_re_points_the_connection() {
+    let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
+    let (mut a, _) = imported(&e);
+    a.put_system(&System::new(J2, t(10))).unwrap();
+    a.mark_system_removed(J2, t(2_500)).unwrap();
+    let moved = Entry {
+        far: J2,
+        far_sig: sig("JJJ-002"),
+        ..edited(&e, 3_000)
+    };
+
+    a.import_eve_scout(std::slice::from_ref(&moved), NOW)
+        .unwrap();
+
+    let state = a.state().unwrap();
+    let new = &state.connections[&founded(THERA, "THE-001", J2)];
+    assert_eq!(new.removed_at, None);
+    assert_eq!(new.source, Some("eve-scout/1".into()));
+    assert_eq!(state.systems[&J2].removed_at, None);
+    assert_eq!(
+        state.connections[&e.connection_id()].removed_at,
+        Some(t(3_000))
+    );
 }
 
 #[test]
