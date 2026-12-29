@@ -13,7 +13,7 @@ import {
   openCharacters,
   waitForCharacterOn,
   waitForConnection,
-  waitForNotice,
+  waitForScanPasted,
   waitForText,
 } from "../lib/ui.js";
 
@@ -63,7 +63,7 @@ appTest(
 
     await app.eve.putCharacter(PILOT.id, JITA.id);
     // First, as this notice goes by itself.
-    await waitForNotice(browser, "Scan pasted into Jita: 2 added", 20000);
+    await waitForScanPasted(browser, "Jita", "2 added");
     await waitForConnection(browser, J214534.id, JITA.id);
     await waitForCharacterOn(browser, JITA.id, JITA.name, PILOT.name);
     const signatures = await browser.$(

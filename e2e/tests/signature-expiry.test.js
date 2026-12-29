@@ -17,7 +17,7 @@ import {
   signatureLine,
   signatureRow,
   waitForGhosts,
-  waitForNotice,
+  waitForScanPasted,
   waitForText,
 } from "../lib/ui.js";
 
@@ -45,7 +45,7 @@ appTest("a wormhole signature expires: its ghost goes and its row is marked", "s
   await (await browser.$("aside[aria-label='System Jita']")).waitForDisplayed();
 
   await paste(browser, FULL_SCAN);
-  await waitForNotice(browser, "Scan pasted into Jita: 2 added");
+  await waitForScanPasted(browser, "Jita", "2 added");
   await fitView(browser);
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   const row = await signatureRow(browser, "ABC-123");

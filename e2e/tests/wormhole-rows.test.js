@@ -32,10 +32,10 @@ import {
   waitForMarks,
   waitForNotice,
   waitForPanel,
+  waitForScanPasted,
   waitForText,
   waitUntil,
   wormholeButton,
-  WRITE_TIMEOUT,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -165,7 +165,7 @@ appTest("a wormhole's row stays open with a name that didn't commit", "wormhole-
   await startInJita(browser, "Refused", wormholeScan("ABC-123"));
   // A scan can push the view twice, the second time after ABC-123 shows. A
   // push after the stand-in below would replace it, and XYZ-999 with it.
-  await waitForNotice(browser, "Scan pasted into Jita: 1 added", WRITE_TIMEOUT);
+  await waitForScanPasted(browser, "Jita", "1 added");
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   await waitForPushesToStop(browser);
   // XYZ-999 is in the view but not in Rust, as when a peer has just removed

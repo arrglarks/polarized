@@ -18,7 +18,7 @@ import {
   waitForConnection,
   waitForGhosts,
   waitForLeadsTo,
-  waitForNotice,
+  waitForScanPasted,
   waitForText,
 } from "../lib/ui.js";
 
@@ -39,7 +39,7 @@ appTest("a jump resolves its only candidate, or asks which signature", "unknown-
   await (await card(browser, JITA)).click();
   await (await browser.$("aside[aria-label='System Jita']")).waitForDisplayed();
   await paste(browser, wormholeScan("ABC-123"));
-  await waitForNotice(browser, "Scan pasted into Jita: 1 added");
+  await waitForScanPasted(browser, "Jita", "1 added");
 
   await app.eve.putCharacter(PILOT, JITA);
   await app.eve.willLogIn(PILOT, NAME);
@@ -66,7 +66,7 @@ appTest("a jump resolves its only candidate, or asks which signature", "unknown-
   // Two candidates in J214534 (the selection followed the character).
   await (await browser.$("aside[aria-label='System J214534']")).waitForDisplayed();
   await paste(browser, wormholeScan("DEF-456", "GHI-789"));
-  await waitForNotice(browser, "Scan pasted into J214534: 2 added");
+  await waitForScanPasted(browser, "J214534", "2 added");
   await app.eve.putCharacter(PILOT, J120335);
   await waitForConnection(browser, J214534, J120335, {
     timeout: 20000,

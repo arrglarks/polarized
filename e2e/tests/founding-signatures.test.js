@@ -24,7 +24,7 @@ import {
   waitForConnection,
   waitForGhosts,
   waitForLeadsTo,
-  waitForNotice,
+  waitForScanPasted,
   waitForText,
 } from "../lib/ui.js";
 
@@ -39,7 +39,7 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   await (await card(browser, JITA)).click();
   await (await browser.$("aside[aria-label='System Jita']")).waitForDisplayed();
   await paste(browser, FULL_SCAN);
-  await waitForNotice(browser, "Scan pasted into Jita: 2 added");
+  await waitForScanPasted(browser, "Jita", "2 added");
   await leadToFromRow(browser, "ABC-123", "J214534");
   await waitForConnection(browser, JITA, J214534, { via: VIA });
   await waitForCard(browser, J214534);
@@ -76,7 +76,7 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   assert.ok(toastBox.right <= panelBox.left, "the toast covers the panel");
   // A notice while the toast shows: neither covers the other, nor the panel.
   await paste(browser, FULL_SCAN);
-  await waitForNotice(browser, "Scan pasted into Jita");
+  await waitForScanPasted(browser, "Jita");
   const [toastRect, noticeRect, panelRect] = await boxes(
     browser,
     ".toast",
@@ -122,7 +122,7 @@ appTest("a founding signature is switched in the Connection panel", "founding-sw
   await (await card(browser, JITA)).click();
   await (await browser.$("aside[aria-label='System Jita']")).waitForDisplayed();
   await paste(browser, wormholeScan("ABC-123", "XYZ-789"));
-  await waitForNotice(browser, "Scan pasted into Jita: 2 added");
+  await waitForScanPasted(browser, "Jita", "2 added");
   await leadToFromRow(browser, "ABC-123", "J214534");
   await waitForConnection(browser, JITA, J214534, { via: VIA });
   await waitForGhosts(browser, [`${JITA}/XYZ-789`]);

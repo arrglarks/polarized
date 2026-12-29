@@ -10,7 +10,7 @@ import {
   openCharacters,
   searchAndPick,
   waitForCard,
-  waitForNotice,
+  waitForScanPasted,
   waitForText,
 } from "../lib/ui.js";
 
@@ -45,7 +45,7 @@ appTest("a scan copied to the clipboard is applied within a second", "clipboard"
     timeoutMsg: "the copied scan was never applied",
   });
   const took = Date.now() - copied;
-  await waitForNotice(browser, "Scan pasted into Jita: 2 added");
+  await waitForScanPasted(browser, "Jita", "2 added");
   await app.shot("applied-from-clipboard");
   assert.ok(took <= 1500, `applied after ${took} ms`);
 });

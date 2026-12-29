@@ -8,7 +8,7 @@ import {
   createMap,
   openCharacters,
   waitForCharacterOn,
-  waitForNotice,
+  waitForScanPasted,
   waitForSelected,
   waitForText,
 } from "../lib/ui.js";
@@ -31,7 +31,7 @@ appTest("a scan goes into the J-space system our character logged in to", "occup
   assert.ok(!(await (await browser.$(START_HINT)).isExisting()), "the card takes the hint's place");
   await paste(browser, FULL_SCAN);
 
-  await waitForNotice(browser, "Scan pasted into J214534: 2 added");
+  await waitForScanPasted(browser, "J214534", "2 added");
   const panel = await browser.$("aside[aria-label='System J214534']");
   await waitForText(browser, panel, /Signatures \(2\)/);
   await app.shot("scanned");

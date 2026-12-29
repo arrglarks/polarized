@@ -19,8 +19,8 @@ import {
   viewport,
   waitForCard,
   waitForGhosts,
-  waitForNotice,
   waitForPanel,
+  waitForScanPasted,
   waitForText,
 } from "../lib/ui.js";
 
@@ -105,7 +105,7 @@ appTest(
     await centres(browser, HEK, () => press(browser, NAME, "Space"));
 
     await paste(browser, FULL_SCAN);
-    await waitForNotice(browser, "Scan pasted into Amarr: 2 added");
+    await waitForScanPasted(browser, "Amarr", "2 added");
     // The scan pushes the view twice, 100 ms apart. A push after the stand-in
     // below would replace it.
     await waitForGhosts(browser, [`${AMARR}/ABC-123`]);
