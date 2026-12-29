@@ -803,33 +803,19 @@ export async function openJoin(browser) {
  * An invite copied earlier would still be on the clipboard, and can't be told
  * from the new one, so other text takes its place first (#564).
  *
- * The app makes the invite once the map's writes before it are done: a gated
- * map's onion address is saved before it is used, and a character just
- * switched on is being written to the roster. After 10 s (`INVITE_TIMEOUT` in
- * Rust) it gives up and says to try again in a moment, so this does.
+ * The app makes the invite once the map's writes before it are done, such as
+ * a character just switched on being written to the roster.
  */
 export async function copyInvite(app) {
   const browser = app.browser;
   await app.setClipboard("no invite yet");
-  const press = async () => {
-    const menu = await openMapMenu(browser);
-    await (await menu.$("button=Copy invite")).click();
-  };
-  await press();
-  const tryAgain = await browser.$(
-    `//ul[contains(@class, "notices")]/li[contains(., "so the invite can't name it; try again in a moment")]`,
-  );
+  const menu = await openMapMenu(browser);
+  await (await menu.$("button=Copy invite")).click();
   let invite = "";
   await browser.waitUntil(
     async () => {
       invite = await app.clipboardText();
-      if (/^polarized:[a-z2-7]+$/.test(invite)) return true;
-      if (await tryAgain.isExisting()) {
-        await (await tryAgain.$("button[aria-label=Dismiss]")).click();
-        await tryAgain.waitForExist({ reverse: true });
-        await press();
-      }
-      return false;
+      return /^polarized:[a-z2-7]+$/.test(invite);
     },
     { timeout: WRITE_TIMEOUT, timeoutMsg: "the invite never reached the clipboard" },
   );

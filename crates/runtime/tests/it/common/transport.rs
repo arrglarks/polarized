@@ -32,6 +32,8 @@ struct Ctl {
     /// The next dial waits here first, so two installations can dial each
     /// other at the same moment.
     gate: Mutex<Option<Arc<Barrier>>>,
+    /// The next service waits here before it comes up.
+    listen_gate: Mutex<Option<Arc<Barrier>>>,
     /// One task per dialed connection, relaying it; aborting one cuts it.
     relays: Mutex<Vec<JoinHandle<()>>>,
     /// Bytes this installation wrote on connections it dialed.
@@ -86,6 +88,11 @@ impl TestTransport {
         *self.ctl.gate.lock().unwrap() = Some(barrier);
     }
 
+    /// Makes the next onion service wait at `barrier` before it comes up.
+    pub fn gate_next_listen(&self, barrier: Arc<Barrier>) {
+        *self.ctl.listen_gate.lock().unwrap() = Some(barrier);
+    }
+
     /// How many connections this installation dialed are still open.
     pub fn open_dialed(&self) -> usize {
         let mut relays = self.ctl.relays.lock().unwrap();
@@ -122,7 +129,13 @@ impl TestTransport {
 
 impl Transport for TestTransport {
     fn listen<'a>(&'a self, map: MapId, nickname: &'a str) -> BoxFuture<'a, io::Result<Listener>> {
-        self.inner.listen(map, nickname)
+        Box::pin(async move {
+            let gate = self.ctl.listen_gate.lock().unwrap().take();
+            if let Some(gate) = gate {
+                gate.wait().await;
+            }
+            self.inner.listen(map, nickname).await
+        })
     }
 
     fn dial<'a>(&'a self, map: MapId, to: &'a OnionAddr) -> BoxFuture<'a, io::Result<BoxedStream>> {
