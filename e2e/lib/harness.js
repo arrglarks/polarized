@@ -319,21 +319,28 @@ export class Harness {
    * started meanwhile neither reads nor writes the `localStorage`, which all
    * apps here share (#564). If any process is still there at the limit, this
    * kills it and fails.
+   *
+   * Except the page's process: WebKit's network process holds the
+   * `localStorage`, so once that has ended, a page process that hangs as it
+   * exits (#654) is only killed.
    */
   async #end(end) {
     const processes = await this.#processes();
     await end(processes);
-    const left = await stillRunning(processes, WRITE_TIMEOUT);
-    if (left.length === 0) return;
-    for (const { pid } of left) {
+    const [pages, others] = [processes.filter(isPage), processes.filter((one) => !isPage(one))];
+    const left = await stillRunning(others, WRITE_TIMEOUT);
+    const hung = await stillRunning(pages, 5000);
+    for (const { pid } of [...left, ...hung]) {
       try {
         process.kill(pid, "SIGKILL");
       } catch {
         // It has exited since.
       }
     }
-    const names = left.map(({ name, pid }) => `${name} (${pid})`).join(", ");
-    throw new Error(`${this.name}: still running ${WRITE_TIMEOUT / 1000} s after its app was ended: ${names}`);
+    const names = (some) => some.map(({ name, pid }) => `${name} (${pid})`).join(", ");
+    if (hung.length > 0) console.warn(`${this.name}: hung as it exited, so killed: ${names(hung)}`);
+    if (left.length === 0) return;
+    throw new Error(`${this.name}: still running ${WRITE_TIMEOUT / 1000} s after its app was ended: ${names(left)}`);
   }
 
   /** This harness's app, if it runs, and the processes under it. */
@@ -417,6 +424,9 @@ export class Harness {
     if (this.ownNetwork) rmSync(this.network, { recursive: true, force: true });
   }
 }
+
+/** Whether it is WebKit's page process. Linux cuts names to 15 characters. */
+const isPage = ({ name }) => name === "WebKitWebProces";
 
 /**
  * A test's `options` as `Harness.start` takes them: `kills: true` starts a
