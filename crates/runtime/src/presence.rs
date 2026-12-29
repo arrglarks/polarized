@@ -3,7 +3,7 @@
 //! Display only and in memory only: nothing here ever touches the map's
 //! document or its files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use polarized_core::Timestamp;
@@ -150,7 +150,11 @@ pub(crate) struct PresenceBook {
 
 #[derive(Debug)]
 struct Heard {
+    /// All of the peer's last snapshot, also what isn't shown now.
     characters: Vec<Report>,
+    /// In a gated map, the peer's characters that pass: only they are shown
+    /// (ADR 0014).
+    passing: Option<BTreeSet<u64>>,
     /// When the peer's last snapshot arrived.
     at: Instant,
     at_wall: Timestamp,
@@ -169,11 +173,24 @@ impl Heard {
     fn is_stale(&self, now: Instant) -> bool {
         self.disconnected || now >= self.at + PRESENCE_STALE_AFTER
     }
+
+    fn shown(&self) -> impl Iterator<Item = &Report> {
+        self.characters.iter().filter(|r| {
+            let passing = self.passing.as_ref();
+            passing.is_none_or(|p| p.contains(&r.character.character_id))
+        })
+    }
 }
 
 impl PresenceBook {
-    /// A snapshot from `peer` arrived: it replaces the peer's last one.
-    pub fn heard(&mut self, peer: OnionAddr, snapshot: PresenceSnapshot) {
+    /// A snapshot from `peer` arrived: it replaces the peer's last one. In a
+    /// gated map, only the characters in `passing` are shown.
+    pub fn heard(
+        &mut self,
+        peer: OnionAddr,
+        snapshot: PresenceSnapshot,
+        passing: Option<BTreeSet<u64>>,
+    ) {
         let at = Instant::now();
         let before = self
             .peers
@@ -194,6 +211,7 @@ impl PresenceBook {
             peer,
             Heard {
                 characters,
+                passing,
                 at,
                 at_wall: now(),
                 disconnected: false,
@@ -208,14 +226,19 @@ impl PresenceBook {
         }
     }
 
-    /// Keeps only `peer`'s characters that `keep`. `true` if any went.
-    pub fn keep_only(&mut self, peer: &OnionAddr, keep: impl Fn(u64) -> bool) -> bool {
+    /// In a gated map, `peer`'s characters in `passing` pass now: only they
+    /// are shown. The rest are kept, so one that passes again is shown as
+    /// the peer last reported it. `true` if that changed what is shown.
+    pub fn show_only(&mut self, peer: &OnionAddr, passing: &BTreeSet<u64>) -> bool {
         let Some(heard) = self.peers.get_mut(peer) else {
             return false;
         };
-        let before = heard.characters.len();
-        heard.characters.retain(|r| keep(r.character.character_id));
-        heard.characters.len() != before
+        let ids = |heard: &Heard| -> Vec<u64> {
+            heard.shown().map(|r| r.character.character_id).collect()
+        };
+        let before = ids(heard);
+        heard.passing = Some(passing.clone());
+        ids(heard) != before
     }
 
     /// When the view next changes by itself (a peer going stale or expiring).
@@ -240,17 +263,17 @@ impl PresenceBook {
             .retain(|_, h| now < h.at + PRESENCE_EXPIRES_AFTER);
     }
 
-    /// Every peer's characters, by character ID, each once. If several peers
-    /// report a character, such as one person's two installations, one that
-    /// isn't stale beats a stale one, then online beats offline, and then
-    /// the report that changed last wins. A peer that only repeats itself
-    /// never undoes another's newer change (#681).
+    /// Every peer's characters that are shown, by character ID, each once. If
+    /// several peers report one, such as one person's two installations,
+    /// [`PeerCharacter::peer`] says which report is taken. It goes by when a
+    /// report last changed, not when it arrived, so a peer that only repeats
+    /// itself never undoes another's newer change (#681).
     pub fn view(&self) -> Vec<PeerCharacter> {
         let now = Instant::now();
         let mut best: BTreeMap<u64, ((bool, bool, Instant), PeerCharacter)> = BTreeMap::new();
         for (peer, heard) in &self.peers {
             let stale = heard.is_stale(now);
-            for report in &heard.characters {
+            for report in heard.shown() {
                 let id = report.character.character_id;
                 let rank = (!stale, report.character.online, report.changed_at);
                 if best.get(&id).is_some_and(|(other, _)| *other >= rank) {

@@ -512,7 +512,7 @@ impl Network {
                 reason,
             });
         }
-        if book.keep_only(addr, |id| answer.passing.contains(&id)) {
+        if book.show_only(addr, &answer.passing) {
             self.member.publish_presence(book.view());
         }
         self.member.update_gate_characters(addr, |characters| {
@@ -538,15 +538,9 @@ impl Network {
             return;
         };
         match news {
-            News::Heard(mut snapshot) => {
-                if let Some(gate) = &peer.gate {
-                    // Only the peer's characters that pass (ADR 0014).
-                    let passing = gate.theirs.now().passing;
-                    snapshot
-                        .characters
-                        .retain(|c| passing.contains(&c.character_id));
-                }
-                book.heard(addr, snapshot);
+            News::Heard(snapshot) => {
+                let passing = peer.gate.as_ref().map(|gate| gate.theirs.now().passing);
+                book.heard(addr, snapshot, passing);
                 self.member.publish_presence(book.view());
             }
             News::Gate => {
@@ -975,26 +969,12 @@ async fn session(
     let peer_has = PeerHas::default();
     let read = async {
         let mut admission = Admission::default();
-        // The peer's last snapshot, sent again to the network task when
-        // which of its characters pass changes (it keeps only those).
-        let mut last: Option<PresenceSnapshot> = None;
         let tell = |what: News| {
             let _ = news.send(FromSession {
                 peer: peer.clone(),
                 id,
                 news: what,
             });
-        };
-        // Passes an event of the peer's gate characters on, by what stands
-        // after it.
-        let gate_event = |answer: &Answer, last: Option<&PresenceSnapshot>| {
-            tell(News::Gate);
-            if answer.changed
-                && answer.gone.is_none()
-                && let Some(last) = last
-            {
-                tell(News::Heard(last.clone()));
-            }
         };
         // The peer's tokens being checked: lookups run here, off the loop,
         // so sync, presence and lapses carry on meanwhile.
@@ -1085,13 +1065,14 @@ async fn session(
                 Some(done) = checking.join_next(), if !checking.is_empty() => {
                     if let Ok(Some(token)) = done {
                         let characters = characters.expect("only gated sessions check tokens");
-                        gate_event(&characters.token_checked(token), last.as_ref());
+                        characters.token_checked(token);
+                        tell(News::Gate);
                     }
                     continue;
                 }
                 () = sleep_until(lapse) => {
                     let answer = characters.expect("only gated sessions lapse").lapse();
-                    gate_event(&answer, last.as_ref());
+                    tell(News::Gate);
                     // (A peer dropped before this is still read, so its
                     // session ends if it hangs up or switches off.)
                     if answer.gone.is_some() && answer.changed {
@@ -1145,9 +1126,6 @@ async fn session(
                 }
                 Ok(PeerMsg::Presence(snapshot)) => {
                     if admission.admit(&snapshot) {
-                        if gated {
-                            last = Some(snapshot.clone());
-                        }
                         tell(News::Heard(snapshot));
                     }
                 }
@@ -1185,7 +1163,7 @@ async fn session(
                 }
                 Ok(PeerMsg::GateForget { character_id }) if gated => {
                     let answer = characters.expect("gated").switched_off(character_id);
-                    gate_event(&answer, last.as_ref());
+                    tell(News::Gate);
                     match answer.gone {
                         // It is disconnecting.
                         Some(Gone::SwitchedOff) => return End::Ended(None),
