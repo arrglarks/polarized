@@ -279,16 +279,24 @@ export async function waitForSelected(browser, systemId) {
   );
 }
 
-/** Waits until a system's card has left the map (asking the page, as `waitForConnection` does). */
-export async function waitForCardGone(browser, systemId, timeout = WRITE_TIMEOUT) {
+/**
+ * Waits until nothing on the page matches `selector`, in CSS. It asks the
+ * page rather than WebKitWebDriver, whose element lookup can fail with a
+ * stale element while what it finds is going away (#580, #668).
+ */
+export async function waitForGone(browser, selector, { timeout, timeoutMsg = `${selector} stayed on the page` } = {}) {
   await browser.waitUntil(
-    async () =>
-      browser.execute(
-        (id) => document.querySelector(`.svelte-flow__node[data-id="${id}"]`) === null,
-        String(systemId),
-      ),
-    { timeout, timeoutMsg: `system ${systemId} stayed on the map` },
+    () => browser.execute((selector) => document.querySelector(selector) === null, selector),
+    { timeout, timeoutMsg },
   );
+}
+
+/** Waits until a system's card has left the map. */
+export async function waitForCardGone(browser, systemId, timeout = WRITE_TIMEOUT) {
+  await waitForGone(browser, `.svelte-flow__node[data-id="${systemId}"]`, {
+    timeout,
+    timeoutMsg: `system ${systemId} stayed on the map`,
+  });
 }
 
 /**
