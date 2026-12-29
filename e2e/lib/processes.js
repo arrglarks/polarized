@@ -44,9 +44,12 @@ function runningProcess(pid) {
   // The name is in brackets, and can have spaces and brackets of its own.
   const [open, close] = [stat.indexOf("("), stat.lastIndexOf(")")];
   const fields = stat.slice(close + 2).split(" ");
-  const [state, parent, started] = [fields[0], Number(fields[1]), fields[19]];
-  // A zombie has ended; only its parent hasn't asked how.
-  return state === "Z" || state === "X" ? null : { pid, name: stat.slice(open + 1, close), parent, started };
+  const [state, parent, threads, started] = [fields[0], Number(fields[1]), Number(fields[17]), fields[19]];
+  // A zombie has ended; only its parent hasn't asked how. But not while it
+  // has other threads: its first one has ended, and another can still be
+  // writing to the disk, with the files open and locked (#564).
+  const ended = state === "X" || (state === "Z" && threads <= 1);
+  return ended ? null : { pid, name: stat.slice(open + 1, close), parent, started };
 }
 
 /**
