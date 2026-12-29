@@ -24,6 +24,8 @@ fn record(n: u8) -> MapRecord {
         gate_drops: Default::default(),
         roles: None,
         presence_shown: Default::default(),
+        heard_of: Default::default(),
+        known_seen: Default::default(),
     }
 }
 

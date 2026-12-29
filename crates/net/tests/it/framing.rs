@@ -3,53 +3,77 @@ use std::time::Duration;
 use polarized_core::{Kill, KillmailId, SystemId, Timestamp};
 use polarized_net::{
     CharacterPresence, FrameError, FrameReader, GateReason, KillNews, MAX_GATE_TOKEN_BYTES,
-    MAX_KILLS_FRAME, MAX_KILLS_PER_MESSAGE, MAX_PRESENCE_FRAME, MAX_ROLES_FRAME, MAX_SYNC_BYTES,
-    PeerMsg, PresenceSnapshot, Reported, Ship, write_msg,
+    MAX_KILLS_FRAME, MAX_KILLS_PER_MESSAGE, MAX_ONLINE_ENTRIES, MAX_ONLINE_FRAME,
+    MAX_PRESENCE_BYTES, MAX_ROLES_FRAME, MAX_SYNC_BYTES, OnlineEntry, PeerMsg, Presence,
+    PresenceSnapshot, Reported, Ship, write_msg,
 };
 use tokio::io::{AsyncWriteExt, duplex};
 
-fn presence() -> PresenceSnapshot {
-    PresenceSnapshot {
-        seq: 3,
-        characters: vec![
-            CharacterPresence {
-                character_id: 2_112_000_001,
-                name: "Ann Scout".into(),
-                online: true,
-                system: Reported::Known(SystemId(31_000_005)),
-                ship: Reported::Known(Ship {
-                    type_id: 11_188,
-                    name: Some("Ann's Buzzard".into()),
-                }),
-            },
-            // Location hidden, ship shown without its name.
-            CharacterPresence {
-                character_id: 2_112_000_003,
-                name: "Ann Covert".into(),
-                online: true,
-                system: Reported::Hidden,
-                ship: Reported::Known(Ship {
-                    type_id: 11_188,
-                    name: None,
-                }),
-            },
-            // Ship hidden, location not known yet.
-            CharacterPresence {
-                character_id: 2_112_000_004,
-                name: "Ann Hauler".into(),
-                online: true,
-                system: Reported::Unknown,
-                ship: Reported::Hidden,
-            },
-            CharacterPresence {
-                character_id: 2_112_000_002,
-                name: "Ann Alt".into(),
-                online: false,
-                system: Reported::Unknown,
-                ship: Reported::Unknown,
-            },
-        ],
+/// The sender itself, with four characters.
+fn entry() -> OnlineEntry {
+    OnlineEntry {
+        member: [7; 32],
+        age_ms: 1_500,
+        snapshot: PresenceSnapshot {
+            run: 1_798_113_600_000,
+            seq: 3,
+            presence: Presence::Online(characters()),
+        },
     }
+}
+
+/// A member with nothing to show.
+fn bare_entry(n: u8, presence: Presence) -> OnlineEntry {
+    OnlineEntry {
+        member: [n; 32],
+        age_ms: 0,
+        snapshot: PresenceSnapshot {
+            run: 1,
+            seq: 1,
+            presence,
+        },
+    }
+}
+
+fn characters() -> Vec<CharacterPresence> {
+    vec![
+        CharacterPresence {
+            character_id: 2_112_000_001,
+            name: "Ann Scout".into(),
+            online: true,
+            system: Reported::Known(SystemId(31_000_005)),
+            ship: Reported::Known(Ship {
+                type_id: 11_188,
+                name: Some("Ann's Buzzard".into()),
+            }),
+        },
+        // Location hidden, ship shown without its name.
+        CharacterPresence {
+            character_id: 2_112_000_003,
+            name: "Ann Covert".into(),
+            online: true,
+            system: Reported::Hidden,
+            ship: Reported::Known(Ship {
+                type_id: 11_188,
+                name: None,
+            }),
+        },
+        // Ship hidden, location not known yet.
+        CharacterPresence {
+            character_id: 2_112_000_004,
+            name: "Ann Hauler".into(),
+            online: true,
+            system: Reported::Unknown,
+            ship: Reported::Hidden,
+        },
+        CharacterPresence {
+            character_id: 2_112_000_002,
+            name: "Ann Alt".into(),
+            online: false,
+            system: Reported::Unknown,
+            ship: Reported::Unknown,
+        },
+    ]
 }
 
 /// An ordinary kill: a Rifter in J150625, at 2026-12-24T12:00:00Z.
@@ -94,10 +118,11 @@ fn frame(body: &[u8]) -> Vec<u8> {
 async fn messages_round_trip() {
     let (mut a, b) = duplex(1 << 16);
     let msgs = vec![
-        PeerMsg::Presence(presence()),
+        PeerMsg::Online(vec![entry(), bare_entry(2, Presence::Online(Vec::new()))]),
         PeerMsg::Sync(vec![1, 2, 3]),
         PeerMsg::Sync(Vec::new()),
-        PeerMsg::Presence(PresenceSnapshot::default()),
+        PeerMsg::Online(vec![bare_entry(3, Presence::Gone)]),
+        PeerMsg::Surplus,
         PeerMsg::GateDrop(GateReason::NotAllowed),
         PeerMsg::GateDrop(GateReason::Unverifiable),
         PeerMsg::GateToken {
@@ -176,22 +201,108 @@ async fn a_gate_drop_is_a_small_frame_and_padding_is_refused() {
     ));
 }
 
+/// `entry`, with characters that take `bytes` encoded.
+fn entry_of_size(bytes: usize) -> OnlineEntry {
+    let mut only = characters().remove(0);
+    only.name = String::new();
+    let empty = postcard::to_allocvec(&vec![only.clone()]).unwrap().len();
+    // The name's length takes one byte more past 127.
+    only.name = "x".repeat(bytes - empty - 1);
+    let characters = vec![only];
+    assert_eq!(postcard::to_allocvec(&characters).unwrap().len(), bytes);
+    OnlineEntry {
+        snapshot: PresenceSnapshot {
+            presence: Presence::Online(characters),
+            ..entry().snapshot
+        },
+        ..entry()
+    }
+}
+
+fn online_frame(entries: &[OnlineEntry]) -> Vec<u8> {
+    let mut body = vec![1u8]; // Online tag
+    body.extend_from_slice(&postcard::to_allocvec(entries).unwrap());
+    frame(&body)
+}
+
 #[tokio::test]
-async fn presence_over_4_kib_is_refused() {
-    let mut big = presence();
-    big.characters[0].name = "x".repeat(MAX_PRESENCE_FRAME);
-    let mut body = vec![1u8]; // Presence tag
-    body.extend_from_slice(&postcard::to_allocvec(&big).unwrap());
+async fn one_members_characters_take_at_most_4_kib_on_the_online_list() {
+    let fits = vec![entry_of_size(MAX_PRESENCE_BYTES)];
+    let read = read_raw(online_frame(&fits)).await.unwrap();
+    assert_eq!(read, PeerMsg::Online(fits));
+
+    let big = vec![entry_of_size(MAX_PRESENCE_BYTES + 1)];
     assert!(matches!(
-        read_raw(frame(&body)).await,
+        read_raw(online_frame(&big)).await,
         Err(FrameError::TooLarge { .. })
+    ));
+    assert!(matches!(
+        write_msg(&mut Vec::new(), &PeerMsg::Online(big)).await,
+        Err(FrameError::TooLarge { .. })
+    ));
+}
+
+#[tokio::test]
+async fn an_online_list_has_at_most_100_entries_and_32_kib() {
+    assert_eq!((MAX_ONLINE_ENTRIES, MAX_ONLINE_FRAME), (100, 32 * 1024));
+    let bare = bare_entry(1, Presence::Online(Vec::new()));
+    let full = PeerMsg::Online(vec![bare.clone(); 100]);
+    let mut written = Vec::new();
+    write_msg(&mut written, &full).await.unwrap();
+    assert_eq!(read_raw(written).await.unwrap(), full);
+
+    let too_many = vec![bare; 101];
+    assert!(matches!(
+        read_raw(online_frame(&too_many)).await,
+        Err(FrameError::Malformed)
+    ));
+    assert!(matches!(
+        write_msg(&mut Vec::new(), &PeerMsg::Online(too_many)).await,
+        Err(FrameError::Malformed)
     ));
 
-    let (mut a, _b) = duplex(1 << 16);
+    // Too big is known from the header.
+    let mut bytes = ((MAX_ONLINE_FRAME + 1) as u32).to_be_bytes().to_vec();
+    bytes.push(1); // Online tag, then nothing more
     assert!(matches!(
-        write_msg(&mut a, &PeerMsg::Presence(big)).await,
+        read_raw(bytes).await,
         Err(FrameError::TooLarge { .. })
     ));
+}
+
+/// The bytes are the protocol: a change here takes new protocol versions
+/// for all three kinds of map (ADR 0022).
+#[tokio::test]
+async fn an_online_list_is_these_bytes() {
+    let one = OnlineEntry {
+        age_ms: 300,
+        snapshot: PresenceSnapshot {
+            run: 5,
+            seq: 6,
+            presence: Presence::Online(vec![CharacterPresence {
+                character_id: 9,
+                name: "Al".into(),
+                online: true,
+                system: Reported::Known(SystemId(4)),
+                ship: Reported::Hidden,
+            }]),
+        },
+        ..entry()
+    };
+    let msg = PeerMsg::Online(vec![one, bare_entry(8, Presence::Gone)]);
+    let mut body = vec![1, 2]; // The type, and two entries
+    body.extend([7; 32]); // The member's onion key
+    body.extend([0xac, 0x02]); // 300 ms old
+    body.extend([5, 6]); // Run and number
+    body.extend([0, 1]); // Online, with one character
+    body.extend([9, 2, b'A', b'l', 1, 0, 4, 2]);
+    body.extend([8; 32]);
+    body.extend([0, 1, 1, 1]); // Just now, run 1, number 1, gone
+
+    let mut written = Vec::new();
+    write_msg(&mut written, &msg).await.unwrap();
+    assert_eq!(written, frame(&body));
+    assert_eq!(read_raw(written).await.unwrap(), msg);
 }
 
 #[tokio::test]
@@ -226,7 +337,7 @@ async fn gate_tokens_of_a_few_kib_go_through_and_bigger_ones_are_refused() {
 
 #[tokio::test]
 async fn an_unknown_message_type_is_refused() {
-    for tag in [7u8, 9, 0x7f, 0x80] {
+    for tag in [8u8, 9, 0x7f, 0x80] {
         assert!(
             matches!(
                 read_raw(frame(&[tag, 0, 0])).await,
@@ -240,9 +351,8 @@ async fn an_unknown_message_type_is_refused() {
 #[tokio::test]
 async fn garbage_is_an_error_never_a_panic() {
     // Empty frame, a Sync whose length runs past the frame, trailing bytes,
-    // a presence that is cut short, and invalid UTF-8 in a name.
-    let mut valid_presence = vec![1u8];
-    valid_presence.extend_from_slice(&postcard::to_allocvec(&presence()).unwrap());
+    // an online list that is cut short, and invalid UTF-8 in a name.
+    let valid_presence = online_frame(&[entry()]).split_off(4);
     let mut trailing = valid_presence.clone();
     trailing.push(0);
     let mut bad_utf8 = valid_presence.clone();

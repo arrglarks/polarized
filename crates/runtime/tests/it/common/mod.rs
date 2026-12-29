@@ -15,7 +15,7 @@ use polarized_runtime::{
 };
 use tokio::sync::broadcast;
 
-pub use fake_peer::FakePeer;
+pub use fake_peer::{FakePeer, Reported as SelfReport, listed};
 pub use kills::{ids, kill_at, news, next_kills, now};
 pub use scripted_feed::ScriptedFeed;
 pub use transport::TestTransport;
@@ -197,6 +197,7 @@ pub fn peer_is(member: &Member, peer: &polarized_runtime::OnionAddr, kind: Kind)
 #[derive(Debug, Clone, Copy)]
 pub enum Kind {
     Connected,
+    OnlineIndirect,
     Unreachable,
     Refused,
 }
@@ -206,6 +207,7 @@ impl Kind {
         matches!(
             (self, state),
             (Kind::Connected, PeerState::Connected)
+                | (Kind::OnlineIndirect, PeerState::OnlineIndirect)
                 | (Kind::Unreachable, PeerState::Unreachable { .. })
                 | (Kind::Refused, PeerState::Refused(_))
         )

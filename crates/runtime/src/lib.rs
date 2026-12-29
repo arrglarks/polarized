@@ -254,9 +254,11 @@ use polarized_store::{DataDir, InstallationRecord, MapFiles, MapRecord, MapSecre
 use tokio::task::JoinHandle;
 
 mod affiliation;
+mod connections;
 mod dropped;
 mod feed_turns;
 mod gate;
+mod heard_of;
 mod homes;
 mod idle;
 pub mod kill_feed;
@@ -266,6 +268,7 @@ mod map_destinations;
 mod member;
 mod network;
 mod offline;
+mod online_sharing;
 mod pace;
 mod peer_characters;
 mod presence;
@@ -280,12 +283,17 @@ pub use affiliation::{
     AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AffiliationLookup, CachedAffiliation,
     CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
 };
+pub use connections::{
+    HEARD_OF_DIAL_BURST, HEARD_OF_DIAL_INTERVAL, HEARD_OF_DIALS, MAX_REDIAL_INTERVAL, MAX_SESSIONS,
+    PROBE_INTERVAL, PROBE_SPREAD, RING_NEIGHBOURS, SURPLUS_GRACE, TARGET_SESSIONS,
+};
 pub use dropped::{DroppedPeer, FORGET_AFTER};
 pub use feed_turns::{FeedTurns, KillSource, NO_NEWS_AFTER, WAIT_SPREAD};
 pub use gate::{
     GATE_RENEW_BEFORE, GateServices, GateTokenCheck, LoginsUnreadable, OwnToken, RecheckTiming,
     TokenRejected, VerifiedToken,
 };
+pub use heard_of::{HEARD_OF_FOR, MAX_FROM_ONE_PEER, MAX_HEARD_OF};
 pub use homes::HomesRefused;
 pub use idle::IDLE_TIMEOUT;
 pub use kill_sharing::{KILLS_BURST, KILLS_INTERVAL, KILLS_SENT_BURST, KILLS_SENT_INTERVAL};
@@ -328,8 +336,8 @@ pub use polarized_store::{
     ShipShown, SmallestHole, StoreError,
 };
 pub use presence::{
-    MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,
-    PRESENCE_STALE_AFTER, PeerCharacter,
+    MAX_LISTED, MAX_LISTED_BY_ONE, MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER,
+    PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PRESENCE_STALE_AFTER, PeerCharacter,
 };
 pub use roles::{AclEdit, SignError};
 pub use switching::{
@@ -676,6 +684,8 @@ impl Installation {
             gate_drops: Default::default(),
             roles,
             presence_shown: BTreeMap::new(),
+            heard_of: Default::default(),
+            known_seen: Default::default(),
         };
         let snapshot = doc.save();
         let data_dir = dir.clone();
@@ -755,6 +765,8 @@ impl Installation {
                 .owner_key()
                 .map(|owner| roles::RolesShared::record(owner, &SigningKey::generate())),
             presence_shown: BTreeMap::new(),
+            heard_of: Default::default(),
+            known_seen: Default::default(),
         };
         let doc = member::not_yet_arrived(&record);
         let data_dir = dir.clone();
@@ -917,6 +929,7 @@ fn start(
     let nickname = record.onion_nickname.clone();
     let map_id = record.map_id;
     let secret = polarized_net::MapSecret(record.secret.0);
+    let heard_of = heard_of::HeardOf::load(record, now());
     let (member, task) = member::spawn(doc, files, gate, own_kills.clone());
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
     // Not waited for: they hold nothing but the member's handle.
@@ -931,6 +944,7 @@ fn start(
         gate: member.gate(),
         transport: transport.clone(),
         member: member.clone(),
+        heard_of,
         closing: closing_rx,
     };
     let network = tokio::spawn(network.run());
@@ -984,6 +998,12 @@ fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
     getrandom::fill(&mut bytes).expect("the OS random number source failed");
     bytes
+}
+
+/// A random number below `n`, which isn't 0.
+fn random_below(n: usize) -> usize {
+    let below = u64::from_le_bytes(random()) % n as u64;
+    usize::try_from(below).expect("below a usize")
 }
 
 /// A random Arti nickname (`[a-z0-9-]`), unrelated to anything else so it

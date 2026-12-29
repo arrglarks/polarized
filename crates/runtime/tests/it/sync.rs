@@ -356,6 +356,8 @@ async fn a_peer_on_another_epoch_is_reported_as_refused_and_nothing_is_exchanged
             gate_drops: Default::default(),
             roles: None,
             presence_shown: Default::default(),
+            heard_of: Default::default(),
+            known_seen: Default::default(),
         };
         dir.create_map(&record, &doc.save()).unwrap();
     }

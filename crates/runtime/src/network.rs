@@ -1,12 +1,15 @@
-//! One map's network side: its onion service, dialing its known peers and
+//! One map's network side: its onion service, dialing its other members and
 //! one sync session per peer (ADR 0007).
 //!
 //! A single task per map owns all of it: it listens, runs handshakes, keeps
 //! track of each peer and starts a session task per accepted connection.
 //! Sessions only move bytes. Every sync message goes to the map's actor,
 //! which owns the document and each peer's sync state, the same way edits do.
-//! Presence never goes near the actor: sessions send the member's own
-//! snapshot, and the network task keeps the peers' snapshots. Nor do kills:
+//! Presence never goes near the actor: the network task keeps the online list
+//! ([`PresenceBook`]), and sessions pass it on
+//! ([`online_sharing`](crate::online_sharing)). Which members to dial and
+//! which sessions to close is up to [`connections`](crate::connections)
+//! (ADR 0022). Nor do kills go near it:
 //! sessions pass them on straight from and to the member's
 //! ([`kill_sharing`](crate::kill_sharing)).
 
@@ -14,10 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use polarized_core::{MapId, RoleSnapshots};
+use polarized_core::{MapId, RoleSnapshots, Timestamp};
 use polarized_net::{
     Accepted, BoxFuture, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper,
-    HANDSHAKE_TIMEOUT, HandshakeError, MapSecret, Membership, OnionAddr, PeerMsg, PresenceSnapshot,
+    HANDSHAKE_TIMEOUT, HandshakeError, MapSecret, Membership, OnionAddr, OnlineEntry, PeerMsg,
     Refusal, Transport, write_msg,
 };
 use tokio::io::AsyncWriteExt;
@@ -26,21 +29,25 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::affiliation::{Checked, Verdict};
-use crate::dropped::{self, Contact};
+use crate::connections::{
+    Connections, Live, MAX_SESSIONS, Online, Peer, TARGET_SESSIONS, open_sessions, soonest,
+};
+use crate::dropped::{self, Contact, DROPPED_REDIAL};
 use crate::gate::{MAX_GATE_CHECKS, MapGate, Outgoing, OwnCharacters, PeerGate, Rechecked};
+use crate::heard_of::HeardOf;
 use crate::idle::IdleReader;
 use crate::kill_sharing::{KillsToSend, PeerHas};
 use crate::member::{Member, SessionOutcome, SessionStart, Status};
+use crate::online_sharing::{ReportsHeld, ReportsToSend};
 use crate::pace::{Pace, sleep_until};
 use crate::peer_characters::{Answer, CheckStarted, Dropped, Gone, PeerCharacters, TokenChecked};
-use crate::presence::{
-    Admission, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PresenceBook, send_snapshot,
-};
+use crate::presence::PresenceBook;
 use crate::switching::OffReason;
-use crate::{PeerState, RefusalReason, kill_sharing, now};
+use crate::{PeerState, RefusalReason, kill_sharing, now, online_sharing};
 
-/// How long a disconnected known peer waits before it is dialed again, and
-/// how long a failed listen waits before it is tried again.
+/// How long a disconnected peer waits before it is dialed again at first
+/// (see [`MAX_REDIAL_INTERVAL`](crate::MAX_REDIAL_INTERVAL)), and how long a
+/// failed listen waits before it is tried again.
 pub const REDIAL_INTERVAL: Duration = Duration::from_secs(60);
 
 /// How often a member of a map with an owner key that has no character
@@ -51,8 +58,14 @@ pub const REDIAL_INTERVAL: Duration = Duration::from_secs(60);
 pub const ROLES_FETCH_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 /// How long stopping a map (quit, leave) waits for its sessions to send
-/// peers an empty presence snapshot before closing them anyway.
+/// peers that it is gone before closing them anyway.
 pub(crate) const GOODBYE_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// How often the network task looks whether the computer has slept.
+const WAKE_CHECK: Duration = Duration::from_secs(10);
+/// How much further the clock must have moved than the time that passed, for
+/// the computer to have slept.
+const SLEPT: Duration = Duration::from_secs(60);
 
 /// What the network task needs to run one map.
 pub(crate) struct Network {
@@ -64,8 +77,10 @@ pub(crate) struct Network {
     pub gate: Option<MapGate>,
     pub transport: Arc<dyn Transport>,
     pub member: Member,
-    /// Turns `true` when the map stops: each session sends an empty
-    /// presence snapshot and closes, then the task returns.
+    /// The addresses saved for the map besides its known peers.
+    pub heard_of: HeardOf,
+    /// Turns `true` when the map stops: each session tells its peer that
+    /// this member is gone and closes, then the task returns.
     pub closing: watch::Receiver<bool>,
 }
 
@@ -77,8 +92,8 @@ struct FromSession {
 }
 
 enum News {
-    /// A snapshot it took from its peer.
-    Heard(PresenceSnapshot),
+    /// Entries of the online list it took from its peer.
+    Heard(Vec<OnlineEntry>),
     /// Something happened to its peer's gate characters. What stands now is
     /// read from them, since the network task may have changed them since.
     Gate,
@@ -99,7 +114,11 @@ enum Event {
         id: u64,
         /// Why it ended, if a `GateDrop` ended it, sent or received.
         refusal: Option<RefusalReason>,
+        /// Whether the peer closed it as surplus (ADR 0022).
+        surplus: bool,
     },
+    /// The addresses heard of have been saved, or couldn't be.
+    Saved,
     /// A dial only to fetch signed snapshots ended, either way.
     Fetched,
     /// A peer refused after its handshake has been told, or couldn't be.
@@ -116,43 +135,97 @@ enum Event {
 
 /// A live session's gate side, as the network task keeps it.
 #[derive(Debug)]
-struct LiveGate {
+pub(crate) struct LiveGate {
     theirs: PeerCharacters,
-    /// Closes the session.
-    close: Option<oneshot::Sender<Close>>,
     /// Whether the peer was dropped, and that was carried out.
     drop_carried_out: bool,
     /// Whether the session was closed because this member disconnected.
     disconnected: bool,
 }
 
-/// Why the network task closes a gated map's session.
+/// Why the network task closes a session.
 #[derive(Debug, Clone, Copy)]
-enum Close {
+pub(crate) enum Close {
     /// None of the peer's characters pass: `GateDrop(reason)`.
     Drop(GateReason),
     /// This member has no character switched on any more (ADR 0014):
     /// it says goodbye, keeps its copy, and only still hears whether the
     /// peer refuses it.
     Disconnect,
+    /// This member has more sessions than it keeps (ADR 0022).
+    Surplus,
 }
 
-#[derive(Debug, Default)]
-struct Peer {
-    /// Whether it is a known peer, dialed whenever disconnected.
-    known: bool,
-    /// The session running with it, if any.
-    live: Option<u64>,
-    dialing: bool,
-    next_dial: Option<Instant>,
-    /// In a gated map, the live session's gate side.
-    gate: Option<LiveGate>,
+/// What the network task keeps of the map's other members.
+struct Links {
+    me: OnionAddr,
+    peers: BTreeMap<OnionAddr, Peer>,
+    /// The members on the online list, but for this one.
+    listed: BTreeSet<OnionAddr>,
+    /// When the list next changes by itself, as of its last change.
+    list_changes: Option<Instant>,
+    heard_of: HeardOf,
+    connections: Connections,
+}
+
+impl Links {
+    fn is_known(&self, addr: &OnionAddr) -> bool {
+        self.peers.get(addr).is_some_and(|p| p.known)
+    }
+
+    fn known(&self) -> BTreeSet<OnionAddr> {
+        let known = self.peers.iter().filter(|(_, p)| p.known);
+        known.map(|(addr, _)| addr.clone()).collect()
+    }
+
+    /// The peers with a session.
+    fn live(&self) -> Vec<OnionAddr> {
+        let live = self.peers.iter().filter(|(_, p)| p.live.is_some());
+        live.map(|(addr, _)| addr.clone()).collect()
+    }
+
+    /// `addr`'s session, if it is still the one with `id`.
+    fn session(&mut self, addr: &OnionAddr, id: u64) -> Option<&mut Live> {
+        let live = self.peers.get_mut(addr)?.live.as_mut()?;
+        (live.id == id).then_some(live)
+    }
+
+    fn online(&self) -> Online<'_> {
+        Online {
+            me: &self.me,
+            peers: &self.peers,
+            listed: &self.listed,
+        }
+    }
+}
+
+/// Notices when the computer has slept: [`Instant`] stands still meanwhile,
+/// but the clock doesn't.
+struct Sleeps {
+    clock: Timestamp,
+    at: Instant,
+}
+
+impl Sleeps {
+    fn new(clock: Timestamp) -> Self {
+        let at = Instant::now();
+        Self { clock, at }
+    }
+
+    /// How long the computer slept since the last call, now that it is
+    /// `clock`, if it did.
+    fn check(&mut self, clock: Timestamp) -> Option<Duration> {
+        let before = std::mem::replace(self, Self::new(clock));
+        let by_clock = u64::try_from(clock.0.saturating_sub(before.clock.0)).unwrap_or_default();
+        let slept = Duration::from_millis(by_clock).checked_sub(before.at.elapsed())?;
+        (slept > SLEPT).then_some(slept)
+    }
 }
 
 impl Network {
     /// Runs until `closing` (once every session has said goodbye), until
     /// aborted, or until the member's actor stops.
-    pub async fn run(self) {
+    pub async fn run(mut self) {
         let mut closing = self.closing.clone();
         self.show_dropped_peers().await;
         let listen = async {
@@ -178,29 +251,45 @@ impl Network {
         self.member.set_own_addr(me.clone());
         self.member.bind_own_addr(&me).await;
 
-        let mut peers: BTreeMap<OnionAddr, Peer> = BTreeMap::new();
         let start = Instant::now();
+        let mut heard_of = std::mem::take(&mut self.heard_of);
+        heard_of.forget(&me);
+        let mut links = Links {
+            me: me.clone(),
+            peers: BTreeMap::new(),
+            listed: BTreeSet::new(),
+            list_changes: None,
+            heard_of,
+            connections: Connections::new(),
+        };
         for addr in self.member.known_peers() {
             if addr != me {
+                let mut peer = Peer {
+                    known: true,
+                    ..Peer::default()
+                };
                 // A dropped peer still waits after a restart.
-                let next_dial = self.retry_instant(&addr).map_or(start, |at| at.max(start));
-                peers.insert(
-                    addr,
-                    Peer {
-                        known: true,
-                        next_dial: Some(next_dial),
-                        ..Peer::default()
-                    },
-                );
+                peer.redial.held = self.retry_instant(&addr);
+                links.peers.insert(addr, peer);
             }
         }
+        // A gated map's member with no character switched on for it is
+        // disconnected from it (ADR 0014) until one is switched on: from the
+        // start, or once it switches off its last one.
+        let mut disconnected = self.member.is_disconnected();
+        self.update_list(&mut links, |book| {
+            book.set_own_addr(me.clone());
+            book.set_away(disconnected);
+            for addr in self.member.dropped_peers().keys() {
+                book.drop_member(addr);
+            }
+        });
 
         let mut tasks: JoinSet<Event> = JoinSet::new();
         let mut next_session = 0u64;
         let mut listening = true;
         let mut relisten_at = None;
         let (news_tx, mut news_rx) = mpsc::unbounded_channel::<FromSession>();
-        let mut book = PresenceBook::default();
         // A gated map re-checks its characters and its peers' (ADR 0014):
         // the first time an hour after start (as its timing says), or
         // sooner once a peer's checks go stale.
@@ -211,30 +300,52 @@ impl Network {
         let mut in_grace = false;
         let mut switches = self.member.switches_changed();
         let mut roles = self.member.roles_changed().filter(|_| self.gate.is_some());
-        // A gated map's member with no character switched on for it is
-        // disconnected from it (ADR 0014) until one is switched on: from the
-        // start, or once it switches off its last one.
-        let mut disconnected = self.member.is_disconnected();
+        let mut sleeps = Sleeps::new(self.member.clock());
         // While disconnected, a map with an owner key still fetches its
         // known peers' snapshots now and then (ADR 0018): first at once.
         let fetches = keys.is_some();
         let mut next_fetch = (fetches && disconnected).then_some(start);
         loop {
-            let next_dial = peers.values().filter_map(|p| p.next_dial).min();
+            let mut decide_at = self.close_surplus(&mut links);
+            if !disconnected {
+                let dials = self.dial_members(&mut links, &membership, &mut tasks);
+                soonest(&mut decide_at, dials);
+            }
+            let own_due = self.member.online().borrow().own_due();
             tokio::select! {
                 () = until_closing(&mut closing) => {
                     drop(listener);
-                    say_goodbye(&mut peers, &mut tasks).await;
+                    say_goodbye(&mut links.peers, &mut tasks).await;
+                    if links.heard_of.save_at().is_some() {
+                        self.member.save_heard_of(links.heard_of.save()).await;
+                    }
                     return;
                 }
-                Some(news) = news_rx.recv() => self.take_news(&mut peers, &mut book, news),
-                () = sleep_until(book.next_deadline()) => {
-                    book.expire();
-                    self.member.publish_presence(book.view());
+                Some(news) = news_rx.recv() => self.take_news(&mut links, news),
+                () = sleep_until(links.list_changes) => {
+                    self.update_list(&mut links, PresenceBook::expire);
+                }
+                () = sleep_until(own_due) => {
+                    self.update_list(&mut links, PresenceBook::renew_own);
+                }
+                // To close surplus sessions or dial, above.
+                () = sleep_until(decide_at) => {}
+                () = tokio::time::sleep_until(sleeps.at + WAKE_CHECK) => {
+                    if let Some(slept) = sleeps.check(self.member.clock()) {
+                        self.woke_up(&mut links, slept);
+                    }
+                    self.forget_old(&mut links);
+                }
+                () = sleep_until(links.heard_of.save_at()) => {
+                    let (member, saved) = (self.member.clone(), links.heard_of.save());
+                    tasks.spawn(async move {
+                        member.save_heard_of(saved).await;
+                        Event::Saved
+                    });
                 }
                 () = sleep_until(next_recheck) => {
                     next_recheck = None;
-                    self.recheck(&peers, &mut tasks);
+                    self.recheck(&links.peers, &mut tasks);
                 }
                 Ok(()) = switches.changed(), if self.gate.is_some() => {
                     let was = disconnected;
@@ -245,26 +356,30 @@ impl Network {
                         (true, true) => next_fetch,
                         (true, false) => Some(now + self.fetch_interval()),
                     };
-                    for peer in peers.values_mut() {
+                    self.update_list(&mut links, |book| book.set_away(disconnected));
+                    for peer in links.peers.values_mut() {
                         if disconnected {
-                            if let Some(gate) = &mut peer.gate
-                                && let Some(close) = gate.close.take()
+                            if let Some(Live { gate: Some(gate), close, .. }) = &mut peer.live
+                                && let Some(close) = close.take()
                             {
                                 gate.disconnected = true;
                                 let _ = close.send(Close::Disconnect);
                             }
                         } else if peer.known && peer.live.is_none() && !peer.dialing {
                             // Back with a character: dial at once.
-                            peer.next_dial = Some(now);
+                            peer.redial.at_once();
                         }
                     }
                 }
                 Ok(()) = changed(&mut roles) => {
                     // At once, with no ESI (ADR 0018). (This member's own
                     // characters are switched off by `keep_admitted`.)
-                    for (addr, peer) in &mut peers {
-                        self.carry_out(addr, peer, &mut book);
+                    for addr in links.live() {
+                        self.carry_out(&mut links, &addr);
                     }
+                    // It also decides which characters that were passed on
+                    // are shown.
+                    self.update_list(&mut links, |_| ());
                 }
                 incoming = listener.accept(), if listening => match incoming {
                     // With no character switched on for a gated map, this
@@ -296,7 +411,7 @@ impl Network {
                 }
                 () = sleep_until(next_fetch) => {
                     next_fetch = Some(Instant::now() + self.fetch_interval());
-                    for (addr, peer) in &peers {
+                    for (addr, peer) in &links.peers {
                         if peer.known && peer.live.is_none() && !peer.dialing {
                             tasks.spawn(fetch(
                                 self.transport.clone(),
@@ -308,51 +423,27 @@ impl Network {
                         }
                     }
                 }
-                () = sleep_until(next_dial) => {
-                    let now = Instant::now();
-                    for (addr, peer) in &mut peers {
-                        if peer.next_dial.is_some_and(|t| t <= now) {
-                            peer.next_dial = None;
-                            // Dialed again once a character is switched on.
-                            if peer.live.is_some() || peer.dialing || disconnected {
-                                continue;
-                            }
-                            peer.dialing = true;
-                            if self.member.peer_state(addr).is_none() {
-                                self.member.set_peer_state(addr, PeerState::Connecting);
-                            }
-                            tasks.spawn(dial(
-                                self.transport.clone(),
-                                self.map_id,
-                                membership.clone(),
-                                addr.clone(),
-                                self.member.epoch(),
-                                self.peer_gate(),
-                            ));
-                        }
-                    }
-                }
                 Some(joined) = tasks.join_next(), if !tasks.is_empty() => {
                     let Ok(event) = joined else { continue };
                     match event {
                         Event::Handshake { dialed, result, gate } => {
                             if let Some(addr) = &dialed {
-                                peers.entry(addr.clone()).or_default().dialing = false;
+                                links.peers.entry(addr.clone()).or_default().dialing = false;
                             }
                             let stopped = self.handshaken(
-                                &me, dialed, result, gate, &mut peers, &mut tasks,
+                                dialed, result, gate, &mut links, &mut tasks,
                                 &mut next_session, &news_tx, &mut next_recheck,
                             ).await;
                             if stopped {
                                 return;
                             }
                         }
-                        Event::Fetched | Event::TurnedAway => {}
+                        Event::Fetched | Event::TurnedAway | Event::Saved => {}
                         Event::Rechecked { own, started, result } => {
                             let next_in = match result {
                                 Some(rechecked) => {
                                     self.rechecked(
-                                        &rechecked, &started, &mut peers, &mut book, &mut in_grace,
+                                        &rechecked, &started, &mut links, &mut in_grace,
                                     );
                                     self.switch_off_own(&own, &rechecked.checked).await;
                                     rechecked.next_in
@@ -368,39 +459,24 @@ impl Network {
                             };
                             next_recheck = Some(Instant::now() + next_in);
                         }
-                        Event::SessionEnded { peer, id, refusal } => {
+                        Event::SessionEnded { peer, id, refusal, surplus } => {
                             // What the session took before it ended (such
                             // as a goodbye) counts, before the disconnect.
                             while let Ok(news) = news_rx.try_recv() {
-                                self.take_news(&mut peers, &mut book, news);
+                                self.take_news(&mut links, news);
                             }
                             self.member.close_session(peer.clone(), id).await;
-                            let entry = peers.entry(peer.clone()).or_default();
-                            if entry.live == Some(id) {
-                                // A peer already dropped stays dropped, also
-                                // if it hung up before its `GateDrop` went out.
-                                let answer = self.carry_out(&peer, entry, &mut book);
-                                let dropped = answer.as_ref().and_then(Answer::dropped);
+                            if links.session(&peer, id).is_some() {
                                 let was_disconnected =
-                                    entry.gate.take().is_some_and(|gate| gate.disconnected);
-                                entry.live = None;
-                                book.disconnected(&peer);
-                                self.member.publish_presence(book.view());
-                                let refusal = dropped
-                                    .map(|d| RefusalReason::TheirCharactersRefused(d.reason))
-                                    .or(refusal);
-                                let state = match refusal {
-                                    Some(reason) => PeerState::Refused(reason),
-                                    None => PeerState::Unreachable { since: now() },
-                                };
-                                self.failed(&mut peers, &peer, state, false, dropped).await;
+                                    self.session_ended(&mut links, &peer, refusal, surplus).await;
                                 // Back with a character while the session was
                                 // still ending: dial at once.
                                 if was_disconnected
                                     && !disconnected
-                                    && let Some(entry) = peers.get_mut(&peer).filter(|p| p.known)
+                                    && let Some(peer) = links.peers.get_mut(&peer)
+                                    && peer.known
                                 {
-                                    entry.next_dial = Some(Instant::now());
+                                    peer.redial.at_once();
                                 }
                             }
                         }
@@ -408,6 +484,167 @@ impl Network {
                 }
             }
         }
+    }
+
+    /// The live session with `addr` ended: because of `refusal`, as `surplus`
+    /// for the peer, or for another reason. Returns whether that is because
+    /// this member had disconnected.
+    async fn session_ended(
+        &self,
+        links: &mut Links,
+        addr: &OnionAddr,
+        refusal: Option<RefusalReason>,
+        surplus: bool,
+    ) -> bool {
+        // A peer already dropped stays dropped, also if it hung up before its
+        // `GateDrop` went out.
+        let answer = self.carry_out(links, addr);
+        let dropped = answer.as_ref().and_then(Answer::dropped);
+        let refusal = dropped
+            .map(|d| RefusalReason::TheirCharactersRefused(d.reason))
+            .or(refusal);
+        let live = links.peers.get_mut(addr).and_then(|peer| peer.live.take());
+        let live = live.expect("the session was live");
+        let closed_here = live.surplus;
+        let surplus = (surplus || closed_here) && refusal.is_none();
+        if !closed_here {
+            match surplus {
+                true => links.connections.was_surplus(),
+                false => links.connections.lost_one(),
+            }
+        }
+        self.update_list(links, |book| book.disconnected(addr, surplus));
+        let state = match refusal {
+            Some(reason) => PeerState::Refused(reason),
+            None => PeerState::Unreachable { since: now() },
+        };
+        self.failed(links, addr, state, false, dropped).await;
+        live.gate.is_some_and(|gate| gate.disconnected)
+    }
+
+    /// Changes the online list with `f`, and carries out what that changes:
+    /// what is shown of the members, and when they are dialed.
+    fn update_list<T>(&self, links: &mut Links, f: impl FnOnce(&mut PresenceBook) -> T) -> T {
+        let mut result = None;
+        let online = self.member.online();
+        online.send_modify(|book| result = Some(f(book)));
+        let (listed, view) = {
+            let book = online.borrow();
+            // First: a member that goes stale after this is taken in by it.
+            links.list_changes = book.next_deadline();
+            (book.listed(), book.view(|id| self.member.admits(id)))
+        };
+        self.member.publish_presence(view);
+        for addr in listed.difference(&links.listed) {
+            if let Some(peer) = links.peers.get_mut(addr)
+                && peer.live.is_none()
+            {
+                peer.redial.start_over();
+            }
+        }
+        links.listed = listed;
+        for (addr, peer) in &links.peers {
+            if !peer.known || peer.is_open() {
+                continue;
+            }
+            let state = self.member.peer_state(addr);
+            match (links.listed.contains(addr), state) {
+                (true, None | Some(PeerState::Connecting | PeerState::Unreachable { .. })) => {
+                    self.member.set_peer_state(addr, PeerState::OnlineIndirect)
+                }
+                (false, Some(PeerState::OnlineIndirect)) => {
+                    let state = PeerState::Unreachable { since: now() };
+                    self.member.set_peer_state(addr, state);
+                }
+                _ => {}
+            }
+        }
+        result.expect("the change was made")
+    }
+
+    /// Closes the sessions that are more than this member keeps (ADR 0022).
+    /// If there is one it can't close yet, returns when it can.
+    fn close_surplus(&self, links: &mut Links) -> Option<Instant> {
+        while open_sessions(&links.peers) > TARGET_SESSIONS {
+            match links.online().surplus(false) {
+                Ok(addr) => self.close_as_surplus(links, &addr),
+                Err(at) => return at,
+            }
+        }
+        None
+    }
+
+    fn close_as_surplus(&self, links: &mut Links, addr: &OnionAddr) {
+        let Some(peer) = links.peers.get_mut(addr) else {
+            return;
+        };
+        if let Some(live) = &mut peer.live {
+            live.surplus = true;
+            if let Some(close) = live.close.take() {
+                let _ = close.send(Close::Surplus);
+            }
+        }
+        let state = match links.listed.contains(addr) {
+            true => PeerState::OnlineIndirect,
+            false => PeerState::Unreachable { since: now() },
+        };
+        self.member.set_peer_state(addr, state);
+    }
+
+    /// Dials whom this member is to connect to now (ADR 0022). Returns when
+    /// to decide again.
+    fn dial_members(
+        &self,
+        links: &mut Links,
+        membership: &Membership,
+        tasks: &mut JoinSet<Event>,
+    ) -> Option<Instant> {
+        let online = Online {
+            me: &links.me,
+            peers: &links.peers,
+            listed: &links.listed,
+        };
+        let dials = (links.connections).dials(&online, &links.heard_of, self.member.clock());
+        for addr in dials.now {
+            let peer = links.peers.entry(addr.clone()).or_default();
+            peer.dialing = true;
+            peer.redial.dialing();
+            if peer.known && self.member.peer_state(&addr).is_none() {
+                self.member.set_peer_state(&addr, PeerState::Connecting);
+            }
+            tasks.spawn(dial(
+                self.transport.clone(),
+                self.map_id,
+                membership.clone(),
+                addr,
+                self.member.epoch(),
+                self.peer_gate(),
+            ));
+        }
+        dials.next
+    }
+
+    /// The computer has woken up after it `slept`.
+    fn woke_up(&self, links: &mut Links, slept: Duration) {
+        self.update_list(links, |book| book.slept(slept));
+        for (addr, peer) in &mut links.peers {
+            peer.redial.at_once();
+            peer.redial.held = self.retry_instant(addr);
+        }
+    }
+
+    /// Forgets addresses that nothing is known of any more.
+    fn forget_old(&self, links: &mut Links) {
+        links.heard_of.drop_old(self.member.clock());
+        let (listed, heard_of) = (&links.listed, &links.heard_of);
+        links.peers.retain(|addr, peer| {
+            peer.known
+                || peer.live.is_some()
+                || peer.dialing
+                || !peer.redial.is_over()
+                || listed.contains(addr)
+                || heard_of.contains(addr)
+        });
     }
 
     /// Starts a re-check of this member's switched-on characters and every
@@ -421,8 +658,13 @@ impl Network {
         let mut ids: BTreeSet<u64> = own.iter().copied().collect();
         let mut started = BTreeMap::new();
         for peer in peers.values() {
-            if let (Some(id), Some(gate)) = (peer.live, &peer.gate) {
-                started.insert(id, gate.theirs.check_started());
+            if let Some(Live {
+                id,
+                gate: Some(gate),
+                ..
+            }) = &peer.live
+            {
+                started.insert(*id, gate.theirs.check_started());
                 ids.extend(gate.theirs.now().passing);
             }
         }
@@ -442,16 +684,19 @@ impl Network {
         &self,
         rechecked: &Rechecked,
         started: &BTreeMap<u64, CheckStarted>,
-        peers: &mut BTreeMap<OnionAddr, Peer>,
-        book: &mut PresenceBook,
+        links: &mut Links,
         in_grace: &mut bool,
     ) {
         let checked = &rechecked.checked;
-        for (addr, peer) in peers.iter_mut() {
-            if let Some(gate) = &peer.gate {
-                let started = peer.live.and_then(|id| started.get(&id));
-                gate.theirs.rechecked(started, checked);
-                self.carry_out(addr, peer, book);
+        for addr in links.live() {
+            if let Some(Live {
+                id,
+                gate: Some(gate),
+                ..
+            }) = &links.peers[&addr].live
+            {
+                gate.theirs.rechecked(started.get(id), checked);
+                self.carry_out(links, &addr);
             }
         }
         let grace: Vec<u64> = checked
@@ -490,19 +735,15 @@ impl Network {
     /// refused and has its session close with `GateDrop`; the rest follows
     /// once the session has ended ([`failed`](Self::failed)). Returns what it
     /// carried out, in a gated map.
-    fn carry_out(
-        &self,
-        addr: &OnionAddr,
-        peer: &mut Peer,
-        book: &mut PresenceBook,
-    ) -> Option<Answer> {
-        let gate = peer.gate.as_mut()?;
+    fn carry_out(&self, links: &mut Links, addr: &OnionAddr) -> Option<Answer> {
+        let live = links.peers.get_mut(addr)?.live.as_mut()?;
+        let gate = live.gate.as_mut()?;
         let answer = gate.theirs.now();
         if let Some(&Dropped { reason, .. }) = answer.dropped()
             && !gate.drop_carried_out
         {
             gate.drop_carried_out = true;
-            if let Some(close) = gate.close.take() {
+            if let Some(close) = live.close.take() {
                 let _ = close.send(Close::Drop(reason));
             }
             let state = PeerState::Refused(RefusalReason::TheirCharactersRefused(reason));
@@ -512,9 +753,10 @@ impl Network {
                 reason,
             });
         }
-        if book.show_only(addr, &answer.passing) {
-            self.member.publish_presence(book.view());
-        }
+        self.update_list(links, |book| match answer.dropped() {
+            Some(_) => book.drop_member(addr),
+            None => book.show_only(addr, &answer.passing),
+        });
         self.member.update_gate_characters(addr, |characters| {
             characters.clone_from(&answer.shown);
         });
@@ -523,49 +765,62 @@ impl Network {
 
     /// Takes in what a session told, if that session is still the peer's
     /// live one.
-    fn take_news(
-        &self,
-        peers: &mut BTreeMap<OnionAddr, Peer>,
-        book: &mut PresenceBook,
-        news: FromSession,
-    ) {
+    fn take_news(&self, links: &mut Links, news: FromSession) {
         let FromSession {
             peer: addr,
             id,
             news,
         } = news;
-        let Some(peer) = peers.get_mut(&addr).filter(|p| p.live == Some(id)) else {
+        let Some(live) = links.session(&addr, id) else {
             return;
         };
         match news {
-            News::Heard(snapshot) => {
-                let passing = peer.gate.as_ref().map(|gate| gate.theirs.now().passing);
-                book.heard(addr, snapshot, passing);
-                self.member.publish_presence(book.view());
+            News::Heard(entries) => {
+                let passing = live.gate.as_ref().map(|gate| gate.theirs.now().passing);
+                let known = links.known();
+                let online = self.update_list(links, |book| {
+                    book.heard(&addr, entries, passing.as_ref(), &known)
+                });
+                let clock = self.member.clock().0;
+                for (member, age) in online {
+                    let ago = i64::try_from(age.as_millis()).unwrap_or(i64::MAX);
+                    let at = Timestamp(clock.saturating_sub(ago));
+                    let is_known = known.contains(&member);
+                    let on_list = |addr: &OnionAddr| links.listed.contains(addr);
+                    links.heard_of.online(&member, &addr, at, is_known, on_list);
+                }
             }
             News::Gate => {
-                self.carry_out(&addr, peer, book);
+                self.carry_out(links, &addr);
             }
         }
     }
 
-    /// A peer failed a handshake, or its session ended: records how it
-    /// stands, and when it is dialed again if it is known. `dialed` is
-    /// whether this member dialed it; `dropped` why this member's gate
-    /// turned the peer down, if it did.
+    /// A dial or a handshake with a peer failed, or its session ended:
+    /// records how it stands, and when it may be dialed again. `dialed` is
+    /// whether this member dialed it; `dropped` why this member's gate turned
+    /// the peer down, if it did.
     async fn failed(
         &self,
-        peers: &mut BTreeMap<OnionAddr, Peer>,
+        links: &mut Links,
         addr: &OnionAddr,
         state: PeerState,
         dialed: bool,
         dropped: Option<&Dropped>,
     ) {
-        let peer = peers.entry(addr.clone()).or_default();
+        let peer = links.peers.entry(addr.clone()).or_default();
         if peer.live.is_some() {
             return;
         }
-        if peer.known {
+        match dialed {
+            true => peer.redial.failed(),
+            false => peer.redial.wait(),
+        }
+        let known = peer.known;
+        if let PeerState::Refused(RefusalReason::TheirCharactersRefused(_)) = state {
+            self.update_list(links, |book| book.drop_member(addr));
+        }
+        if known {
             let contact = match state {
                 PeerState::Refused(RefusalReason::TheirCharactersRefused(
                     GateReason::NotAllowed,
@@ -581,14 +836,40 @@ impl Network {
                 }
                 _ => Contact::Other,
             };
-            if self.contact(addr, contact, dialed).await {
-                // Forgotten: it is only checked again if it dials in.
-                peer.known = false;
-                peer.next_dial = None;
+            let forgotten = self.contact(addr, contact, dialed).await;
+            if let Some(peer) = links.peers.get_mut(addr) {
+                peer.known = !forgotten;
+                peer.redial.held = self.retry_instant(addr);
+            }
+            if forgotten {
+                // It is only checked again if it dials in.
+                links.heard_of.forget(addr);
                 return;
             }
-            peer.next_dial = Some(self.redial_at(addr));
+        } else {
+            match state {
+                PeerState::Refused(RefusalReason::TheirCharactersRefused(_)) => {
+                    links.heard_of.forget(addr);
+                }
+                // As with a known peer that dropped this member.
+                PeerState::Refused(RefusalReason::OurCharactersRefused(_)) => {
+                    if let Some(peer) = links.peers.get_mut(addr) {
+                        peer.redial.held = Some(Instant::now() + DROPPED_REDIAL);
+                    }
+                }
+                _ => {}
+            }
+            // One that was only heard of isn't shown until it connects.
+            if dialed {
+                return;
+            }
         }
+        let state = match state {
+            PeerState::Unreachable { .. } if links.listed.contains(addr) => {
+                PeerState::OnlineIndirect
+            }
+            state => state,
+        };
         self.member.set_peer_state(addr, state);
     }
 
@@ -620,13 +901,6 @@ impl Network {
         let now = self.gate.as_ref()?.services.now();
         let at = dropped::retry_at(&self.member.gate_drops(), addr.as_str())?;
         Some(Instant::now() + at.duration_since(now).unwrap_or_default())
-    }
-
-    /// When a known peer that just failed or disconnected is dialed again.
-    fn redial_at(&self, addr: &OnionAddr) -> Instant {
-        let soonest = Instant::now() + REDIAL_INTERVAL;
-        self.retry_instant(addr)
-            .map_or(soonest, |at| at.max(soonest))
     }
 
     /// Shows each dropped peer's last gate characters, as the map's cache
@@ -669,11 +943,10 @@ impl Network {
     #[allow(clippy::too_many_arguments)]
     async fn handshaken(
         &self,
-        me: &OnionAddr,
         dialed: Option<OnionAddr>,
         result: Result<Accepted<BoxedStream>, HandshakeError>,
         gate: Option<Box<PeerGate>>,
-        peers: &mut BTreeMap<OnionAddr, Peer>,
+        links: &mut Links,
         tasks: &mut JoinSet<Event>,
         next_session: &mut u64,
         news: &mpsc::UnboundedSender<FromSession>,
@@ -687,7 +960,7 @@ impl Network {
                 self.show_handshake_checks(&peer, answer.as_ref());
                 let state = PeerState::Refused(refusal.into());
                 let dropped = answer.as_ref().and_then(Answer::dropped);
-                self.failed(peers, &peer, state, was_dialed, dropped).await;
+                self.failed(links, &peer, state, was_dialed, dropped).await;
                 return false;
             }
             // A peer with no character switched on fetched our snapshots
@@ -709,14 +982,14 @@ impl Network {
                             },
                         },
                     };
-                    self.failed(peers, &addr, state, true, None).await;
+                    self.failed(links, &addr, state, true, None).await;
                 }
                 return false;
             }
         };
 
         let peer = accepted.peer;
-        if peer == *me {
+        if peer == links.me {
             return false;
         }
         // The ACL may have changed since the handshake checked it, and the
@@ -727,13 +1000,13 @@ impl Network {
             self.show_handshake_checks(&peer, answer.as_ref());
             let reason = dropped.reason;
             let state = PeerState::Refused(RefusalReason::TheirCharactersRefused(reason));
-            self.failed(peers, &peer, state, was_dialed, Some(dropped))
+            self.failed(links, &peer, state, was_dialed, Some(dropped))
                 .await;
             tasks.spawn(turn_away(accepted.stream, self.member.clone(), reason));
             return false;
         }
         let dialer = if dialed.is_some() {
-            me.clone()
+            links.me.clone()
         } else {
             peer.clone()
         };
@@ -744,7 +1017,7 @@ impl Network {
             .member
             .open_session(SessionStart {
                 peer: peer.clone(),
-                me: me.clone(),
+                me: links.me.clone(),
                 dialer,
                 epoch: accepted.epoch,
                 id,
@@ -754,22 +1027,38 @@ impl Network {
         match opened {
             SessionOutcome::Opened => {
                 self.show_handshake_checks(&peer, answer.as_ref());
-                let (gate_close, closed) = oneshot::channel();
-                let entry = peers.entry(peer.clone()).or_default();
-                entry.live = Some(id);
-                entry.next_dial = None;
-                entry.known = true;
-                entry.gate = gate.as_ref().map(|gate| {
+                let is_open = links.peers.get(&peer).is_some_and(Peer::is_open);
+                if !is_open && open_sessions(&links.peers) >= MAX_SESSIONS {
+                    // Full: another one makes room for it.
+                    if let Ok(surplus) = links.online().surplus(true) {
+                        self.close_as_surplus(links, &surplus);
+                    }
+                }
+                let (close, closed) = oneshot::channel();
+                let live_gate = gate.as_ref().map(|gate| {
                     // Re-checked once the handshake's checks go stale.
                     let due = Instant::now() + gate.due_in();
                     *next_recheck = Some(next_recheck.map_or(due, |t| t.min(due)));
                     LiveGate {
                         theirs: gate.theirs().clone(),
-                        close: Some(gate_close),
                         drop_carried_out: false,
                         disconnected: false,
                     }
                 });
+                if !links.is_known(&peer) {
+                    links.heard_of.is_known_now(&peer);
+                }
+                let entry = links.peers.entry(peer.clone()).or_default();
+                entry.known = true;
+                entry.redial.connected();
+                entry.live = Some(Live {
+                    id,
+                    since: Instant::now(),
+                    close: Some(close),
+                    surplus: false,
+                    gate: live_gate,
+                });
+                self.update_list(links, |book| book.connected(peer.clone()));
                 self.contact(&peer, Contact::Passed, was_dialed).await;
                 self.member.set_peer_state(&peer, PeerState::Connected);
                 self.member.connected_to(&peer).await;
@@ -788,11 +1077,11 @@ impl Network {
             SessionOutcome::Duplicate => {}
             SessionOutcome::Refused(refusal) => {
                 let state = PeerState::Refused(refusal.into());
-                self.failed(peers, &peer, state, was_dialed, None).await;
+                self.failed(links, &peer, state, was_dialed, None).await;
             }
             SessionOutcome::Failed => {
                 let state = PeerState::Unreachable { since: now() };
-                self.failed(peers, &peer, state, was_dialed, None).await;
+                self.failed(links, &peer, state, was_dialed, None).await;
             }
             SessionOutcome::Stopped => return true,
         }
@@ -824,14 +1113,14 @@ async fn until_closing(closing: &mut watch::Receiver<bool>) {
     }
 }
 
-/// The map is stopping: waits until every session has sent its peer an
-/// empty presence snapshot and closed.
+/// The map is stopping: waits until every session has told its peer that this
+/// member is gone, and closed.
 async fn say_goodbye(peers: &mut BTreeMap<OnionAddr, Peer>, tasks: &mut JoinSet<Event>) {
     while peers.values().any(|p| p.live.is_some()) {
         match tasks.join_next().await {
             Some(Ok(Event::SessionEnded { peer, id, .. })) => {
-                if let Some(p) = peers.get_mut(&peer).filter(|p| p.live == Some(id)) {
-                    p.live = None;
+                if let Some(p) = peers.get_mut(&peer) {
+                    p.live.take_if(|live| live.id == id);
                 }
             }
             Some(_) => {}
@@ -907,11 +1196,11 @@ async fn turn_away(mut stream: BoxedStream, member: Member, reason: GateReason) 
 /// either side closes. The actor closes its side by dropping the sender of
 /// `out` (a duplicate connection, or garbage from the peer).
 ///
-/// Also sends the member's own presence: first thing, then on each change
-/// (at most once per [`PRESENCE_INTERVAL`]) and every
-/// [`PRESENCE_HEARTBEAT`], and an empty snapshot when the map stops. Takes
-/// the peer's snapshots in order and at the allowed rate, and drops the
-/// rest.
+/// Also sends the online list, with the member's own presence: first thing,
+/// then what is news to the peer (at most once per
+/// [`PRESENCE_INTERVAL`](crate::PRESENCE_INTERVAL)), and that this member is
+/// gone when the map stops. Takes the peer's at the allowed rate, and drops
+/// the rest.
 ///
 /// Sends the peer the map's kills it doesn't have, after everything else, and
 /// takes its kills, dropping messages that come too fast (ADR 0019).
@@ -936,9 +1225,9 @@ async fn turn_away(mut stream: BoxedStream, member: Member, reason: GateReason) 
 /// the peer's to the member to keep. A peer sending snapshots in any other
 /// map is closed on.
 ///
-/// `close` closes the session: with `GateDrop` (ADR 0014), or with a
-/// goodbye when this member has disconnected. A `GateDrop` from the peer
-/// closes it too.
+/// `close` closes the session: with `GateDrop` (ADR 0014), with a goodbye
+/// when this member has disconnected, or with `Surplus` when it has too many
+/// (ADR 0022). A `GateDrop` or `Surplus` from the peer closes it too.
 ///
 /// This member often disconnects because of the very ACL its peer is about to
 /// drop it for (ADR 0018). So after that goodbye, as after a failed write, it
@@ -967,8 +1256,9 @@ async fn session(
     let mut reader = FrameReader::new(IdleReader::new(reader));
     let phase = watch::Sender::new(Phase::Open);
     let peer_has = PeerHas::default();
+    let reports_held = ReportsHeld::default();
     let read = async {
-        let mut admission = Admission::default();
+        let mut online_pace = online_sharing::pace_received();
         let tell = |what: News| {
             let _ = news.send(FromSession {
                 peer: peer.clone(),
@@ -1107,7 +1397,7 @@ async fn session(
                 // Disconnected, it takes in nothing of the map (ADR 0014).
                 Ok(
                     PeerMsg::Sync(_)
-                    | PeerMsg::Presence(_)
+                    | PeerMsg::Online(_)
                     | PeerMsg::Kills(_)
                     | PeerMsg::GateToken { .. },
                 ) if phase.disconnected()
@@ -1124,9 +1414,12 @@ async fn session(
                 Ok(PeerMsg::GateDrop(reason)) if gated => {
                     return End::Ended(Some(RefusalReason::OurCharactersRefused(reason)));
                 }
-                Ok(PeerMsg::Presence(snapshot)) => {
-                    if admission.admit(&snapshot) {
-                        tell(News::Heard(snapshot));
+                Ok(PeerMsg::Surplus) => return End::Surplus,
+                Ok(PeerMsg::Online(entries)) => {
+                    if online_pace.wait_until().is_none() {
+                        online_pace.count_one();
+                        reports_held.sent_us(&entries);
+                        tell(News::Heard(entries));
                     }
                 }
                 // Disconnected, it takes none (ADR 0020). The session is about
@@ -1173,7 +1466,7 @@ async fn session(
                         None => {}
                     }
                 }
-                // Includes an oversized presence frame, a gate frame in an
+                // Includes an oversized online list, a gate frame in an
                 // ungated map, and snapshots in a map without an owner key.
                 Ok(
                     PeerMsg::GateDrop(_)
@@ -1188,7 +1481,7 @@ async fn session(
     let write = async {
         enum Next {
             Sync(Vec<u8>),
-            Presence,
+            Online,
             Gate(Outgoing),
             Roles,
             Kills,
@@ -1196,20 +1489,16 @@ async fn session(
             Close(Close),
             Done,
         }
-        let mut own = member.own_presence();
         let mut switches = member.switches_changed();
-        let mut seq = 1;
-        // Presence goes before the first sync message.
-        let first = own.borrow_and_update().clone();
-        if send_snapshot(&mut writer, seq, first).await.is_err() {
+        // The online list goes before the first sync message.
+        let mut reports = ReportsToSend::new(&reports_held, member.online().subscribe());
+        if reports.send(&mut writer).await.is_err() {
             return End::HungUp;
         }
         // The snapshots go once more after the handshake, in case they
         // changed in between, then on every change.
         let mut roles_due = roles.is_some();
-        let mut sent_at = Instant::now();
-        let mut own_changed = false;
-        let mut close_open = gated;
+        let mut close_open = true;
         let mut phases = phase.subscribe();
         // Characters switched on or off since the handshake are sent first.
         let mut switched = gated;
@@ -1217,13 +1506,8 @@ async fn session(
         let mut kills_to_send = KillsToSend::new(&peer_has);
         kills_to_send.take_in(&kills.borrow_and_update());
         loop {
-            let due = sent_at
-                + if own_changed {
-                    PRESENCE_INTERVAL
-                } else {
-                    PRESENCE_HEARTBEAT
-                };
             let renewal = ours.as_ref().and_then(OwnCharacters::next_renewal);
+            let reports_due = reports.due();
             let next = tokio::select! {
                 biased;
                 () = until_closing(&mut closing) => Next::Goodbye,
@@ -1257,28 +1541,19 @@ async fn session(
                     let ours = ours.as_mut().expect("only gated sessions renew");
                     Next::Gate(ours.renew().await)
                 }
-                Ok(()) = own.changed(), if !own_changed => {
-                    own_changed = true;
-                    continue;
-                }
+                Ok(()) = reports.changed() => continue,
                 Ok(()) = kills.changed() => {
                     kills_to_send.take_in(&kills.borrow_and_update());
                     continue;
                 }
-                () = tokio::time::sleep_until(due) => Next::Presence,
+                () = sleep_until(reports_due) => Next::Online,
                 bytes = out.recv() => bytes.map_or(Next::Done, Next::Sync),
                 // Last, so that catching up on kills never delays the map.
                 () = sleep_until(kills_to_send.due()) => Next::Kills,
             };
             let written = match next {
                 Next::Sync(bytes) => write_msg(&mut writer, &PeerMsg::Sync(bytes)).await,
-                Next::Presence => {
-                    seq += 1;
-                    own_changed = false;
-                    sent_at = Instant::now();
-                    let characters = own.borrow_and_update().clone();
-                    send_snapshot(&mut writer, seq, characters).await
-                }
+                Next::Online => reports.send(&mut writer).await,
                 Next::Gate(outgoing) => send_gate(&mut writer, outgoing).await,
                 Next::Roles => {
                     let held = roles.as_mut().expect("only maps with an owner key");
@@ -1306,11 +1581,16 @@ async fn session(
                     if let Some(ours) = &mut ours {
                         let _ = send_gate(&mut writer, ours.switched(&[]).await).await;
                     }
-                    let _ = send_snapshot(&mut writer, seq + 1, Vec::new()).await;
+                    let _ = reports.say_goodbye(&mut writer).await;
                     return End::Disconnected;
                 }
+                Next::Close(Close::Surplus) => {
+                    let _ = write_msg(&mut writer, &PeerMsg::Surplus).await;
+                    let _ = writer.shutdown().await;
+                    return End::Surplus;
+                }
                 Next::Goodbye => {
-                    let _ = send_snapshot(&mut writer, seq + 1, Vec::new()).await;
+                    let _ = reports.say_goodbye(&mut writer).await;
                     break;
                 }
                 Next::Done => break,
@@ -1322,6 +1602,7 @@ async fn session(
         let _ = writer.shutdown().await;
         End::Ended(None)
     };
+    let mut surplus = false;
     let refusal = 'ended: {
         let mut read = std::pin::pin!(read);
         let mut write = std::pin::pin!(write);
@@ -1331,6 +1612,10 @@ async fn session(
         };
         phase.send_replace(match ended {
             End::Ended(refusal) => break 'ended refusal,
+            End::Surplus => {
+                surplus = true;
+                break 'ended None;
+            }
             End::Dropped(reason) => {
                 phase.send_replace(Phase::Dropping(reason));
                 let _ = tokio::time::timeout(GATE_DROP_TIMEOUT, write).await;
@@ -1345,18 +1630,29 @@ async fn session(
         tokio::select! {
             end = read => match end {
                 End::Ended(refusal) => refusal,
+                End::Surplus => {
+                    surplus = true;
+                    None
+                }
                 _ => None,
             },
             () = until_closing(&mut stopping) => None,
         }
     };
-    Event::SessionEnded { peer, id, refusal }
+    Event::SessionEnded {
+        peer,
+        id,
+        refusal,
+        surplus,
+    }
 }
 
 /// How a session's reading or writing ended.
 enum End {
     /// It is over, because of a refusal if `Some`.
     Ended(Option<RefusalReason>),
+    /// One of the two has more sessions than it keeps, and said so.
+    Surplus,
     /// This member said goodbye, as it has disconnected.
     Disconnected,
     /// The peer, which this member drops, switched its last character off.

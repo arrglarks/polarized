@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::common::*;
 use polarized_core::SystemId;
-use polarized_net::{PeerMsg, PresenceSnapshot};
+use polarized_net::{PeerMsg, Presence};
 use polarized_runtime::{
     CharacterPresence, Member, MemoryNetwork, PRESENCE_BURST, PeerCharacter, PresenceShown,
     Reported, Ship, ShipShown, Status,
@@ -106,7 +106,7 @@ async fn a_peer_sees_a_members_characters_on_connecting_and_within_a_second_of_a
     b.installation.shutdown().await.unwrap();
 }
 
-fn pilots(snapshot: &PresenceSnapshot) -> Vec<u64> {
+fn pilots(snapshot: &SelfReport) -> Vec<u64> {
     snapshot.characters.iter().map(|c| c.character_id).collect()
 }
 
@@ -126,10 +126,13 @@ async fn a_new_peer_gets_presence_before_any_sync_message() {
     map_a.set_presence(vec![pilot(1, "Alpha", Some(31000001))]);
     let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
     let first = peer.reader.read().await.unwrap();
-    let PeerMsg::Presence(snapshot) = first else {
-        panic!("expected presence first, got {first:?}");
+    let PeerMsg::Online(entries) = first else {
+        panic!("expected the online list first, got {first:?}");
     };
-    assert_eq!(pilots(&snapshot), [1]);
+    assert_eq!(entries.len(), 1, "only itself");
+    assert_eq!(entries[0].member, peer.target.public_key());
+    let alpha = vec![pilot(1, "Alpha", Some(31000001))];
+    assert_eq!(entries[0].snapshot.presence, Presence::Online(alpha));
     a.installation.shutdown().await.unwrap();
 }
 
@@ -195,12 +198,12 @@ async fn switching_off_the_last_character_sends_an_empty_snapshot() {
 
     map_a.set_presence(Vec::new());
     let next = peer.next_presence().await.unwrap();
-    assert!(next.characters.is_empty());
+    assert!(next.characters.is_empty() && !next.gone);
     a.installation.shutdown().await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]
-async fn quitting_sends_an_empty_snapshot_before_closing() {
+async fn quitting_says_that_the_member_is_gone_before_closing() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a) = lone_member(&network, &dirs).await;
@@ -209,8 +212,8 @@ async fn quitting_sends_an_empty_snapshot_before_closing() {
     assert_eq!(pilots(&peer.next_presence().await.unwrap()), [1]);
 
     a.installation.shutdown().await.unwrap();
-    let last = peer.next_presence().await.expect("a goodbye snapshot");
-    assert!(last.characters.is_empty());
+    let last = peer.next_presence().await.expect("a goodbye");
+    assert!(last.gone);
     assert!(
         peer.next_presence().await.is_none(),
         "then the stream closes"
@@ -218,7 +221,7 @@ async fn quitting_sends_an_empty_snapshot_before_closing() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn leaving_sends_an_empty_snapshot_before_closing() {
+async fn leaving_says_that_the_member_is_gone_before_closing() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a) = lone_member(&network, &dirs).await;
@@ -227,8 +230,8 @@ async fn leaving_sends_an_empty_snapshot_before_closing() {
     assert_eq!(pilots(&peer.next_presence().await.unwrap()), [1]);
 
     a.installation.leave(map_a.map_id()).await.unwrap();
-    let last = peer.next_presence().await.expect("a goodbye snapshot");
-    assert!(last.characters.is_empty());
+    let last = peer.next_presence().await.expect("a goodbye");
+    assert!(last.gone);
     assert!(
         peer.next_presence().await.is_none(),
         "then the stream closes"
@@ -453,15 +456,15 @@ async fn a_character_one_peer_reports_online_and_another_offline_is_online() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_oversized_snapshot_closes_the_session() {
+async fn an_oversized_online_list_closes_the_session() {
     let network = MemoryNetwork::new();
     let dirs = Dirs::new();
     let (a, map_a) = lone_member(&network, &dirs).await;
     let mut peer = FakePeer::connect(&network, &map_a, "fake").await;
     wait_for_peer(&map_a, &peer.addr, Kind::Connected).await;
 
-    // A presence frame (type byte 1) of 5 KiB: over the 4 KiB cap.
-    let len: u32 = 5 * 1024;
+    // An online list (type byte 1) of 33 KiB: over the 32 KiB cap.
+    let len: u32 = 33 * 1024;
     let mut frame = len.to_be_bytes().to_vec();
     frame.push(1);
     frame.resize(4 + len as usize, 0);

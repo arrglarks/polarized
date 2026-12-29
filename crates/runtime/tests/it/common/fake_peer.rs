@@ -2,7 +2,8 @@
 
 use polarized_core::SigningKey;
 use polarized_net::{
-    BoxFuture, FrameReader, GateReason, GateStep, Membership, PeerMsg, PresenceSnapshot, write_msg,
+    BoxFuture, FrameReader, GateReason, GateStep, Membership, OnlineEntry, PeerMsg, Presence,
+    PresenceSnapshot, write_msg,
 };
 use polarized_runtime::{
     BoxedStream, CharacterPresence, Member, MemoryNetwork, OnionAddr, Transport,
@@ -27,9 +28,32 @@ impl GateStep for Shows {
 /// then reads and writes frames directly.
 pub struct FakePeer {
     pub addr: OnionAddr,
+    /// The member it is connected to.
+    pub target: OnionAddr,
     pub reader: FrameReader<ReadHalf<BoxedStream>>,
     pub writer: WriteHalf<BoxedStream>,
+    /// The run its reports are from.
+    pub run: u64,
     pub seq: u64,
+}
+
+/// What a member reported of itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reported {
+    pub seq: u64,
+    pub characters: Vec<CharacterPresence>,
+    /// It is gone.
+    pub gone: bool,
+}
+
+/// An entry of the online list for the member at `addr`, with a report made
+/// just now.
+pub fn listed(addr: &OnionAddr, (run, seq): (u64, u64), presence: Presence) -> OnlineEntry {
+    OnlineEntry {
+        member: addr.public_key(),
+        age_ms: 0,
+        snapshot: PresenceSnapshot { run, seq, presence },
+    }
 }
 
 impl FakePeer {
@@ -68,31 +92,61 @@ impl FakePeer {
         let (reader, writer) = tokio::io::split(accepted.stream);
         Self {
             addr,
+            target,
             reader: FrameReader::new(reader),
             writer,
+            run: 1,
             seq: 0,
         }
     }
 
-    /// The next presence snapshot, skipping the rest. `None` once the member closed the
-    /// stream.
-    pub async fn next_presence(&mut self) -> Option<PresenceSnapshot> {
+    /// The next entries of the online list, skipping other messages. `None`
+    /// once the member closed the stream.
+    pub async fn next_online(&mut self) -> Option<Vec<OnlineEntry>> {
         loop {
             match self.reader.read().await {
-                Ok(PeerMsg::Presence(snapshot)) => return Some(snapshot),
+                Ok(PeerMsg::Online(entries)) => return Some(entries),
                 Ok(_) => {}
                 Err(_) => return None,
             }
         }
     }
 
+    /// The member's next report of itself, skipping the rest. `None` once it
+    /// closed the stream.
+    pub async fn next_presence(&mut self) -> Option<Reported> {
+        loop {
+            let entries = self.next_online().await?;
+            let own = self.target.public_key();
+            if let Some(entry) = entries.into_iter().find(|e| e.member == own) {
+                let seq = entry.snapshot.seq;
+                let (characters, gone) = match entry.snapshot.presence {
+                    Presence::Online(characters) => (characters, false),
+                    Presence::Gone => (Vec::new(), true),
+                };
+                return Some(Reported {
+                    seq,
+                    characters,
+                    gone,
+                });
+            }
+        }
+    }
+
+    /// Reports itself.
     pub async fn send_presence(&mut self, characters: Vec<CharacterPresence>) {
+        let own = self.own_entry(Presence::Online(characters));
+        self.send_online(vec![own]).await;
+    }
+
+    /// Its next report of itself.
+    pub fn own_entry(&mut self, presence: Presence) -> OnlineEntry {
         self.seq += 1;
-        let msg = PeerMsg::Presence(PresenceSnapshot {
-            seq: self.seq,
-            characters,
-        });
-        self.send_msg(&msg).await;
+        listed(&self.addr, (self.run, self.seq), presence)
+    }
+
+    pub async fn send_online(&mut self, entries: Vec<OnlineEntry>) {
+        self.send_msg(&PeerMsg::Online(entries)).await;
     }
 
     pub async fn send_msg(&mut self, msg: &PeerMsg) {

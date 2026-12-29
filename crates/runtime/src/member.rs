@@ -25,10 +25,11 @@ use tokio::time::Instant;
 use crate::affiliation::{AffiliationLookup, Checked};
 use crate::dropped::DroppedPeer;
 use crate::gate::{GateServices, MapGate};
+use crate::heard_of::Saved;
 use crate::kill_sharing::PeerHas;
 use crate::kills::{Kills, OwnKills};
 use crate::pace::{Pace, sleep_until};
-use crate::presence::{PeerCharacter, as_shown, tidy};
+use crate::presence::{PeerCharacter, PresenceBook, as_shown, tidy};
 use crate::roles::RolesShared;
 use crate::switching::{OffReason, SwitchError, off_status};
 use crate::{MemberError, now};
@@ -105,8 +106,16 @@ pub enum PeerState {
     Connecting,
     /// A sync session is running.
     Connected,
-    /// Couldn't be reached, or the connection dropped, since `since`. Known
-    /// peers are dialed again every [`REDIAL_INTERVAL`](crate::REDIAL_INTERVAL).
+    /// Online, as the map's other members say, but without a session: with
+    /// enough members online, not everyone connects to everyone (ADR 0022).
+    /// It may also be out of reach for this member alone. Either way the two
+    /// sync through the others.
+    OnlineIndirect,
+    /// Couldn't be reached, or the connection dropped, since `since`, and
+    /// nobody else says it is online. While this member has too few
+    /// sessions, it is dialed again after
+    /// [`REDIAL_INTERVAL`](crate::REDIAL_INTERVAL), then ever less often, up
+    /// to [`MAX_REDIAL_INTERVAL`](crate::MAX_REDIAL_INTERVAL).
     Unreachable { since: Timestamp },
     /// Reachable, but the two won't sync.
     Refused(RefusalReason),
@@ -230,10 +239,10 @@ struct NetShared {
     /// This member's own presence as last set, before presence shown hides
     /// anything, so a change of presence shown can apply to it again.
     own_presence_in_full: Mutex<Vec<CharacterPresence>>,
-    /// This member's own presence as sent to every peer: what presence
-    /// shown hides is already gone from it.
-    own_presence: watch::Sender<Vec<CharacterPresence>>,
-    /// The peers' presence, kept by the network task.
+    /// Who is online in the map, and this member's own presence as every
+    /// other one gets it: what presence shown hides is already gone from it.
+    online: watch::Sender<PresenceBook>,
+    /// The other members' presence, kept by the network task.
     peer_presence: watch::Sender<Vec<PeerCharacter>>,
     /// The map's recent kills (see [`crate::kills`]).
     kills: watch::Sender<Kills>,
@@ -631,13 +640,7 @@ impl Member {
                 .map(|c| as_shown(c.clone(), switches.presence_shown(c.character_id)))
                 .collect()
         };
-        self.net.own_presence.send_if_modified(|own| {
-            if *own == characters {
-                return false;
-            }
-            *own = characters;
-            true
-        });
+        (self.net.online).send_if_modified(|online| online.set_own(characters));
     }
 
     /// The peers' presence: each character a peer reported, once, by
@@ -704,7 +707,7 @@ impl Member {
     /// Takes in what a peer of this map sent, which goes on to the others.
     /// The number goes with it only if the map has all the kills up to it.
     pub(crate) fn kills_heard(&self, news: &KillNews, peer_has: &PeerHas) {
-        let now = self.now_for_kills();
+        let now = self.clock();
         self.net.kills.send_if_modified(|kills| {
             let counts = peer_has.number_counts(news, kills, now);
             let changed = kills.hear(news, counts, now);
@@ -715,7 +718,7 @@ impl Member {
 
     /// Drops what a peer of this map sent, as it came too fast.
     pub(crate) fn drop_kills_heard(&self, news: &KillNews, peer_has: &PeerHas) {
-        let now = self.now_for_kills();
+        let now = self.clock();
         self.net.kills.send_if_modified(|kills| {
             peer_has.dropped(news, kills, now);
             false
@@ -732,7 +735,7 @@ impl Member {
     }
 
     /// The time now, as this installation's clock has it.
-    fn now_for_kills(&self) -> Timestamp {
+    pub(crate) fn clock(&self) -> Timestamp {
         #[cfg(feature = "fixtures")]
         return Timestamp(now().0 + lock(&self.net.own_kills).clock_ahead);
         #[cfg(not(feature = "fixtures"))]
@@ -1833,8 +1836,17 @@ impl Member {
         self.net.own_addr.subscribe()
     }
 
-    pub(crate) fn own_presence(&self) -> watch::Receiver<Vec<CharacterPresence>> {
-        self.net.own_presence.subscribe()
+    /// Who is online in the map, as this member knows.
+    pub(crate) fn online(&self) -> &watch::Sender<PresenceBook> {
+        &self.net.online
+    }
+
+    /// Saves the addresses heard of. Best effort: a failed write is put
+    /// right by the next.
+    pub(crate) async fn save_heard_of(&self, saved: Saved) {
+        let _ = self
+            .with_files(move |files| files.update_record(|r| saved.store(r)))
+            .await;
     }
 
     pub(crate) fn publish_presence(&self, view: Vec<PeerCharacter>) {
@@ -2107,7 +2119,9 @@ pub(crate) fn spawn(
                 .collect(),
         ),
         own_presence_in_full: Mutex::default(),
-        own_presence: watch::Sender::new(Vec::new()),
+        online: watch::Sender::new(PresenceBook::new(
+            u64::try_from(crate::now().0).unwrap_or_default(),
+        )),
         peer_presence: watch::Sender::new(Vec::new()),
         kills: watch::Sender::new(Kills::default()),
         own_kills,
