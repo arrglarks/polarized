@@ -20,6 +20,7 @@ import {
   waitForCard,
   waitForGhosts,
   waitForNotice,
+  waitForScanPasted,
   waitForText,
 } from "../lib/ui.js";
 
@@ -35,7 +36,7 @@ appTest("a signature is claimed from the prompt and the Sig picker", "claims", a
 
   // The paste leaves Jita's end open with one candidate: the prompt asks.
   await paste(browser, FULL_SCAN);
-  await waitForNotice(browser, "Scan pasted into Jita: 2 added");
+  await waitForScanPasted(browser, "Jita", "2 added");
   const asking = await browser.$(
     `//section[contains(@class, "prompt")][.//strong[normalize-space(.)="Which signature is the hole to J214534?"]]`,
   );
@@ -52,7 +53,7 @@ appTest("a signature is claimed from the prompt and the Sig picker", "claims", a
   const toast = await browser.$(".toast");
   await waitForText(browser, toast, /Deleted signature DEF-456/);
   await paste(browser, SMALLER_SCAN);
-  await waitForNotice(browser, "Scan pasted into Jita: nothing new");
+  await waitForScanPasted(browser, "Jita", "nothing new");
   const [promptBox, noticeBox, toastBox, panelBox] = await boxes(
     browser,
     "section.prompt",

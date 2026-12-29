@@ -19,7 +19,7 @@ import {
   openWormhole,
   waitForColours,
   waitForGhosts,
-  waitForNotice,
+  waitForScanPasted,
   waitForText,
 } from "../lib/ui.js";
 
@@ -34,7 +34,7 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
 
   // Only the wormhole signature (ABC-123) gets a ghost, not DEF-456.
   await paste(browser, FULL_SCAN);
-  await waitForNotice(browser, "Scan pasted into Jita: 2 added");
+  await waitForScanPasted(browser, "Jita", "2 added");
   await fitView(browser);
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   const abc = await ghost(browser, JITA, "ABC-123");
@@ -152,7 +152,7 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
 
   // A paste still goes to Jita, the selected system.
   await paste(browser, FULL_SCAN + wormholeScan("GHI-789"));
-  await waitForNotice(browser, "Scan pasted into Jita: 1 added");
+  await waitForScanPasted(browser, "Jita", "1 added");
   await waitForGhosts(browser, [`${JITA}/ABC-123`, `${JITA}/GHI-789`]);
   assert.ok(await unknownPanel.isDisplayed(), "the unknown system's panel stays open");
 

@@ -703,6 +703,15 @@ export async function waitForNotice(browser, text, timeout = 10000) {
 }
 
 /**
+ * Waits for the notice that a scan was pasted into the system named `system`,
+ * with `summary` as what came of it ("2 added", "nothing new"). Rust sends it
+ * once the scan is on disk, so it may take as long as a write.
+ */
+export function waitForScanPasted(browser, system, summary) {
+  return waitForNotice(browser, `Scan pasted into ${system}: ${summary}`, WRITE_TIMEOUT);
+}
+
+/**
  * Keeps the undo toast from running out, as the pointer over it does. Focus
  * in it would too, but only until the test uses another control: then the
  * countdown goes on with the time that was left, and on a slow machine it

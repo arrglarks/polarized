@@ -23,8 +23,8 @@ import {
   waitForConnection,
   waitForGhosts,
   waitForLeadsTo,
-  waitForNotice,
   waitForOnlyConnection,
+  waitForScanPasted,
   wormholeButton,
 } from "../lib/ui.js";
 
@@ -39,7 +39,7 @@ appTest("Leads to names an unknown system, or claims onto an open hole", "leads-
   await (await card(browser, JITA)).click();
   await (await browser.$("aside[aria-label='System Jita']")).waitForDisplayed();
   await paste(browser, wormholeScan("ABC-123", "GHI-789", "JKL-012"));
-  await waitForNotice(browser, "Scan pasted into Jita: 3 added");
+  await waitForScanPasted(browser, "Jita", "3 added");
   await fitView(browser);
   await waitForGhosts(browser, [`${JITA}/ABC-123`, `${JITA}/GHI-789`, `${JITA}/JKL-012`]);
 
@@ -103,7 +103,7 @@ appTest("With several open holes, Leads to asks which one", "leads-to-which-hole
   await (await card(browser, AMARR)).click();
   await (await browser.$("aside[aria-label='System Amarr']")).waitForDisplayed();
   await paste(browser, wormholeScan("MNO-345", "PQR-678"));
-  await waitForNotice(browser, "Scan pasted into Amarr: 2 added");
+  await waitForScanPasted(browser, "Amarr", "2 added");
   await leadToFromRow(browser, "MNO-345", "Jita");
   await waitForLeadsTo(browser, "MNO-345", "Jita");
   await leadToFromRow(browser, "PQR-678", "Jita");
@@ -116,7 +116,7 @@ appTest("With several open holes, Leads to asks which one", "leads-to-which-hole
   await (await card(browser, JITA)).click();
   await (await browser.$("aside[aria-label='System Jita']")).waitForDisplayed();
   await paste(browser, wormholeScan("JKL-012"));
-  await waitForNotice(browser, "Scan pasted into Jita: 1 added");
+  await waitForScanPasted(browser, "Jita", "1 added");
   const row = await leadToFromRow(browser, "JKL-012", "Amarr");
   const question = await row.$(".ask[role=group]");
   await question.waitForDisplayed({ timeoutMsg: "two open holes asked nothing" });

@@ -19,8 +19,8 @@ import {
   waitForCardGone,
   waitForConnection,
   waitForGone,
-  waitForNotice,
   waitForPanel,
+  waitForScanPasted,
   waitForText,
   waitUntil,
 } from "../lib/ui.js";
@@ -78,7 +78,7 @@ appTest("a pasted scan adds signatures and offers to remove missing ones", "sign
   await signatures.waitForDisplayed();
 
   await paste(browser, FULL_SCAN);
-  await waitForNotice(browser, "Scan pasted into Jita: 2 added");
+  await waitForScanPasted(browser, "Jita", "2 added");
   await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123", {
     timeoutMsg: "the signatures never showed",
   });
@@ -94,7 +94,7 @@ appTest("a pasted scan adds signatures and offers to remove missing ones", "sign
   await app.shot("pasted");
 
   await paste(browser, SMALLER_SCAN);
-  await waitForNotice(browser, "1 not in the scan");
+  await waitForScanPasted(browser, "Jita", "1 not in the scan");
   const offer = await browser.$(".stack .offer");
   await offer.waitForDisplayed();
   assert.equal(await browser.$("aside .offer").isExisting(), false, "the panel shows an offer");

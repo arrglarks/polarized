@@ -28,7 +28,7 @@ import {
   waitForGhosts,
   waitForLeadsTo,
   waitForMarks,
-  waitForNotice,
+  waitForScanPasted,
   waitForSwitcher,
   waitForSyncedCard,
   waitForText,
@@ -63,7 +63,7 @@ async function shareJita(a, b, connected = []) {
     await waitForCard(ba, id);
   }
   await paste(ba, wormholeScan("ABC-123"));
-  await waitForNotice(ba, "Scan pasted into Jita: 1 added");
+  await waitForScanPasted(ba, "Jita", "1 added");
   // Each open connection asks whether ABC-123 is its hole: claim nothing.
   for (const { name } of connected) {
     const asking = await ba.$(

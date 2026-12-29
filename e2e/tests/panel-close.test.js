@@ -16,8 +16,8 @@ import {
   searchAndPick,
   waitForCard,
   waitForGhosts,
-  waitForNotice,
   waitForPanel,
+  waitForScanPasted,
   waitForText,
 } from "../lib/ui.js";
 
@@ -150,7 +150,7 @@ appTest("panels commit a field being edited and close with × or Esc", "panel-cl
 
   // Closing an Unknown panel puts focus on its ghost card.
   await paste(browser, FULL_SCAN);
-  await waitForNotice(browser, "Scan pasted into Jita");
+  await waitForScanPasted(browser, "Jita", "2 added");
   await fitView(browser);
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   const abc = await ghost(browser, JITA, "ABC-123");
@@ -209,7 +209,7 @@ appTest("a push with an older selection doesn't bring a panel back", "older-push
   assert.deepEqual(await panelsAfterPush(browser, older), ["System Amarr"]);
   // A paste goes to the system whose panel shows.
   await paste(browser, FULL_SCAN);
-  await waitForNotice(browser, "Scan pasted into Amarr");
+  await waitForScanPasted(browser, "Amarr", "2 added");
 
   await (await browser.$("aside button[aria-label=Close]")).click();
   await waitForPanel(browser, null);
