@@ -328,9 +328,9 @@ export class Harness {
    * kills it and fails.
    *
    * Except the page's process: WebKit's network process holds the
-   * `localStorage`, so once that has ended, a page process that hangs as it
-   * exits is only killed. The hangs in #654 were crashes: the kernel was still
-   * writing the core dump.
+   * `localStorage`, so once that has ended, a page process that is still there
+   * after 5 s is only killed. Those in #654 had crashed as they exited, and
+   * the kernel was still writing their core dumps.
    */
   async #end(end) {
     const processes = await this.#processes();
