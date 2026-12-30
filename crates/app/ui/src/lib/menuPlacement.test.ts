@@ -4,16 +4,20 @@ import { placeMenu } from "./menuPlacement";
 const WINDOW = { width: 640, height: 480 };
 
 test("a menu opens under its toggle, level with its left edge", () => {
-  expect(placeMenu({ left: 100, bottom: 50 }, 300, WINDOW)).toEqual({ left: 0, maxHeight: 418 });
+  expect(placeMenu({ left: 100, bottom: 50 }, 300, WINDOW)).toEqual({
+    left: 100,
+    top: 54,
+    maxHeight: 418,
+  });
 });
 
 test("a menu that would run past the right edge moves left, to stay in the window", () => {
   // 640 wide less the 8px margin less the menu's 300.
-  expect(placeMenu({ left: 500, bottom: 50 }, 300, WINDOW).left).toBe(332 - 500);
+  expect(placeMenu({ left: 500, bottom: 50 }, 300, WINDOW).left).toBe(332);
 });
 
 test("a menu as wide as the window keeps its left edge in view", () => {
-  expect(placeMenu({ left: 200, bottom: 50 }, 700, WINDOW).left).toBe(8 - 200);
+  expect(placeMenu({ left: 200, bottom: 50 }, 700, WINDOW).left).toBe(8);
 });
 
 test("a toggle at the very edge still gives its menu a margin", () => {
