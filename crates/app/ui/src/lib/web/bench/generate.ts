@@ -23,6 +23,8 @@ export interface Recipe {
   unknowns?: number;
   /** Pinned systems with no connection. */
   pins?: number;
+  /** Has chains without a home that get connected. */
+  joins?: boolean;
   /** Ends with a sync that brings more systems than the map has. */
   largeSync?: boolean;
 }
@@ -131,7 +133,7 @@ export function generate(recipe: Recipe): TestMap {
     s.pins.push(pin);
   }
   s.systems.sort((p, q) => p - q);
-  return { name: recipe.name, about: recipe.about, start: s, steps: steps(r, names, s, recipe.largeSync ?? false) };
+  return { name: recipe.name, about: recipe.about, start: s, steps: steps(r, names, s, recipe) };
 }
 
 /** Two systems not connected yet, `least` to `most` hops apart, or else as near to `least` as there are. */
@@ -145,7 +147,7 @@ function loopEnds(r: Random, s: Shape, not: ReadonlySet<number>, least: number, 
 }
 
 /** The changes each map goes through, one step after another. */
-function steps(r: Random, names: Names, start: Shape, largeSync: boolean): Step[] {
+function steps(r: Random, names: Names, start: Shape, recipe: Recipe): Step[] {
   const out: Step[] = [];
   let s = structuredClone(start);
   let taken: Parameters<typeof applied>[2] = null;
@@ -173,6 +175,54 @@ function steps(r: Random, names: Names, start: Shape, largeSync: boolean): Step[
     const sizes = some.length > 0 ? some : all;
     const fits = sizes.filter((x) => x.n >= least && x.n <= most);
     return (fits.length > 0 ? fits : sizes.sort((p, q) => Math.abs(p.n - least) - Math.abs(q.n - least)).slice(0, 1)).map((x) => x.c);
+  };
+
+  /**
+   * Chains without a home and pinned systems that get connected (#688 D11).
+   * They have their own random numbers, so that the steps before stay the same.
+   */
+  const joins = () => {
+    const q = random(recipe.seed + 500_000);
+    let made = 0;
+    const loose = (count: number, unknowns = 0, pinned = false): { systems: number[]; changes: Change[] } => {
+      const systems = [names.system()];
+      const changes: Change[] = [{ do: "appear", system: systems[0], pinned }];
+      while (systems.length < count) {
+        const system = names.system();
+        changes.push({ do: "add", from: pick(q, systems), system, connection: names.connection() });
+        systems.push(system);
+      }
+      if (count > 4) changes.push({ do: "connect", a: systems[1], b: systems[count - 1], connection: names.connection() });
+      for (let i = 0; i < unknowns; i++) changes.push({ do: "scan", system: pick(q, systems), sig_ids: [`w${++made}`] });
+      return { systems, changes };
+    };
+    const connect = (a: number, b: number, unknown?: string): Change =>
+      ({ do: "connect", a, b, connection: names.connection(), ...(unknown !== undefined && { unknown }) });
+    const some = () => pick(q, open());
+
+    const size = Math.max(3, Math.min(15, Math.round(s.systems.length * 0.15)));
+    const [large, one, other, late] = [loose(size, 2), loose(3), loose(3), loose(4, 1)];
+    const [pin, second] = [loose(1, 0, true), loose(1, 0, true)];
+    const seen = some();
+    step("Chains without a home appear", seen, [
+      ...[large, one, other, pin, second, late].flatMap((c) => c.changes),
+      { do: "scan", system: seen, sig_ids: ["w0"] },
+    ]);
+    step("Two chains without a home are joined", one.systems[0], [connect(pick(q, one.systems), pick(q, other.systems))]);
+    let at = some();
+    step("A chain without a home is joined to one with a home", at, [connect(at, pick(q, large.systems))]);
+    step("An unknown system turns out to be in a chain without a home", seen, [connect(seen, pick(q, one.systems), "w0")]);
+
+    at = some();
+    const between = add(at) as Extract<Change, { do: "add" }>;
+    step("Several chains without a home are joined at once", at, [
+      connect(pick(q, late.systems), pin.systems[0]),
+      connect(pick(q, late.systems), some()),
+      between,
+      connect(between.system, second.systems[0]),
+    ]);
+    step("What leads to a pinned system is cut off", at, [{ do: "cut", connection: between.connection }]);
+    step("That is undone", at, [{ do: "undo" }], 2);
   };
 
   const from = pick(r, open());
@@ -241,7 +291,8 @@ function steps(r: Random, names: Names, start: Shape, largeSync: boolean): Step[
     step("A hub's dead ends are unfolded", hub, [{ do: "unfold", hub }]);
     step("They are folded again", hub, [{ do: "fold", hub }], 2);
   }
-  if (largeSync) {
+  if (recipe.joins) joins();
+  if (recipe.largeSync) {
     const known = open();
     const all = [...known];
     const changes: Change[] = [];

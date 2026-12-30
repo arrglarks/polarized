@@ -122,9 +122,10 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
   });
 
   test("an undone removal puts every system back exactly where it was (D6)", () => {
-    const undone = testMap.steps.findIndex((s) => s.changes.some((c) => c.do === "undo")) + 1;
-    expect(undone).toBeGreaterThan(0);
-    const before = pictures[undone - testMap.steps[undone - 1].sameAs!];
-    expect(pictures[undone].cards).toEqual(before.cards);
+    const undone = testMap.steps.flatMap((s, i) => (s.changes.some((c) => c.do === "undo") ? [i + 1] : []));
+    expect(undone.length).toBeGreaterThan(0);
+    for (const i of undone) {
+      expect(pictures[i].cards, names[i]).toEqual(pictures[i - testMap.steps[i - 1].sameAs!].cards);
+    }
   });
 });
