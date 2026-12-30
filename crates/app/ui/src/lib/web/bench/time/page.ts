@@ -14,8 +14,9 @@ import { bulk } from "../recipes";
 import { webMapOf } from "../rules";
 
 /** A `join` is one of the changes around chains without a home that get
- * connected (#688 D11), which come last on a random map and bring 30 systems. */
-export type Kind = "first" | "change" | "join" | "sync";
+ * connected (#688 D11), which come last on a random map and bring 30 systems.
+ * A `tidyBoth` is a tidy up that takes in a change made meanwhile (D49). */
+export type Kind = "first" | "change" | "join" | "sync" | "tidy" | "tidyBoth";
 
 export interface Timed {
   kind: Kind;
@@ -27,8 +28,9 @@ export interface Timed {
   took: number[];
 }
 
-/** D35, in ms. A sync that brings most of a map is a change like any other. */
-const MOST: Record<Kind, number> = { first: 2000, change: 1500, join: 1500, sync: 1500 };
+/** D35, in ms. A sync that brings most of a map is a change like any other.
+ * D35 doesn't name a tidy up, which draws the map from scratch as well. */
+const MOST: Record<Kind, number> = { first: 2000, change: 1500, join: 1500, sync: 1500, tidy: 2000, tidyBoth: 2000 };
 /** What takes too long is measured so often in all, as other programs may have slowed it down. */
 const TIMES = 4;
 /** The limits are for 100 systems. Some random maps grow well beyond that. */
@@ -40,7 +42,7 @@ worker.onerror = (e) => void send({ error: e.message || "the worker didn't start
 /** The picture of `shape` after `previous`, and how long that takes. */
 async function draw(kind: Kind, what: string, previous: Picture | null, shape: Shape): Promise<Picture> {
   const map = webMapOf(shape);
-  const order: Order = { previous, map, labelWidths: labelWidthsOf(map) };
+  const order: Order = { previous, map, labelWidths: labelWidthsOf(map), tidyUp: kind.startsWith("tidy") };
   const took: number[] = [];
   let picture: Picture;
   let systems: number;
@@ -77,10 +79,16 @@ async function measure(): Promise<void> {
     for (const [i, step] of m.steps.entries()) {
       if (i === joins) await draw("first", what(", before chains without a home appear"), null, shapes[i]);
       const isJoin = joins !== -1 && i >= joins;
+      // The next picture doesn't go on from a tidy up, so the changes stay what they were.
+      if (!upTo100.includes(m)) {
+        if (i === joins) await draw("tidy", `${m.name}, before chains without a home appear`, picture, shapes[i]);
+        else if (!isJoin) await draw("tidyBoth", `${m.name}: ${step.name}, during a tidy up`, picture, shapes[i + 1]);
+      }
       const name = isJoin ? `${m.name}: ${step.name}` : what(`: ${step.name}`);
       picture = await draw(isJoin ? "join" : "change", name, picture, shapes[i + 1]);
     }
     await draw("first", `${m.name}, after its changes`, null, shapes.at(-1)!);
+    await draw("tidy", `${m.name}, after its changes`, picture, shapes.at(-1)!);
   }
   // A map that only had a few systems, and is on screen, gets the rest at once.
   for (const m of maps) {
