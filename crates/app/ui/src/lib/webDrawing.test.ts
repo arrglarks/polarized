@@ -656,6 +656,32 @@ test("a map left before its tidy up was undone comes back with the old picture",
   }
 });
 
+test("the undo of a tidy up isn't lost if the tree is picked before it gets here (#688 D52)", async () => {
+  // Rust is asked first, so the page can hear of it after the pick.
+  const { drawn, started, before, cards } = await tidiedAndChanged();
+  drawn.stop();
+  drawn.undoTidyUp(before);
+  // Nothing is worked out while the tree shows (D32).
+  expect(started).toHaveLength(1);
+  expect(drawn.showsTree).toBe(true);
+  await drawn.draw(LARGER, {});
+  expect(cards()).toBeNull();
+  started[1].answer();
+  expect(cards()).toEqual(["1", "2", "3", "4", "5"]);
+  expect(placesOf(drawn.picture, CORNERS)).toEqual(placesOf(before, CORNERS));
+});
+
+test("nor if the web has been picked again by then", async () => {
+  const { drawn, started, before, cards } = await tidiedAndChanged();
+  drawn.stop();
+  await drawn.draw(LARGEST, {});
+  drawn.undoTidyUp(before);
+  expect(started[1].stopped).toBe(true);
+  started[2].answer();
+  expect(cards()).toEqual(["1", "2", "3", "4", "5", "6"]);
+  expect(placesOf(drawn.picture, CORNERS)).toEqual(placesOf(before, CORNERS));
+});
+
 test("a tidy up or its undo that fails leaves the picture, and what has changed is drawn (#688 D28)", async () => {
   const { drawn, started, errors, tidyUps, before, cards } = await untidy();
   drawn.tidyUp();
