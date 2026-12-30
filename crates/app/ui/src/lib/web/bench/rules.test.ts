@@ -1,12 +1,15 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import { unknownCardId } from "../../picture";
+import { chainsOf } from "../cards";
+import { drawLines } from "../lines";
 import { web, type Picture, type WebMap } from "../web";
 import { mapOf } from "./handMade";
 import { labelWidthsOf } from "./labels";
 import { RANDOM_MAPS, SLOW, TEST_MAPS } from "./maps";
 import { beginningOf, play } from "./model";
-import { broken, brokenBy, drawingOf, drawnOf, inAnotherOrder, movedBy, webMapOf } from "./rules";
+import { broken, brokenBy, brokenByTidyUp, drawingOf, drawnOf, inAnotherOrder, movedBy, webMapOf } from "./rules";
 import { distanceTo, score, type Card, type Line } from "./score";
+import { withTidyUp } from "./tidyUps";
 
 describe("the rule checker, on one picture", () => {
   const card = (id: string, x: number, y: number): Card => ({ id, x, y, width: 168, height: 64 });
@@ -82,6 +85,19 @@ describe("the rule checker, on an update", () => {
     expect(check([1], near, ["2-5"])).toEqual(["R2", "R3", "R4"]);
   });
 
+  test("a tidy up may move anything, but not leave more faults, nor move a thing if it found nothing better (D47)", () => {
+    const [before, after] = [cards, undone].map((places) => web(pictureOf(places), connected));
+    const check = (previous: Picture, picture: Picture, tidiedUp: boolean) =>
+      brokenByTidyUp({ previous, map: connected, picture: { ...picture, tidiedUp } }).map((what) => what.slice(0, 3));
+    // The web undoes the crossing by itself, so this is only drawn like that.
+    const crossed = { ...before, cards, lines: drawLines(chainsOf(connected), cards) };
+    expect(check(crossed, after, true)).toEqual([]);
+    expect(check(after, crossed, true)).toEqual(["D47"]);
+    expect(check(after, after, true)).toEqual(["D47"]);
+    expect(check(after, after, false)).toEqual([]);
+    expect(check(crossed, after, false)).toEqual(["D47"]);
+  });
+
   test("D8 is for the cards an update placed or moved", () => {
     const split = mapOf([1, 2, 3, 4], [[1, 2], [2, 3]], { homes: [1] });
     const near = { ...cards, 4: { x: 600, y: 80 } };
@@ -91,14 +107,22 @@ describe("the rule checker, on an update", () => {
   });
 });
 
-const MAPS = [...TEST_MAPS, ...RANDOM_MAPS].map((m, i) => ({ ...m, name: `${i + 1}: ${m.name}` }));
+const MAPS = [...TEST_MAPS, ...RANDOM_MAPS].map(withTidyUp).map((m, i) => ({ ...m, name: `${i + 1}: ${m.name}` }));
 
 describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
   const maps = play(testMap).map(webMapOf);
   const names = ["the first drawing", ...testMap.steps.map((s) => s.name)];
+  /** Which map and picture each step went on from: the ones before it, or before the tidy up that it undoes. */
+  const from = [0, ...testMap.steps.map(({ undoTidyUp = 1 }, i) => i + 1 - undoTidyUp)];
+  /** The picture of `map`, which is that of step `i`, after the pictures `soFar`. */
+  const next = (soFar: readonly Picture[], map: WebMap, i: number) => web(soFar.at(-1) ?? null, map, {
+    labelWidths: labelWidthsOf(map),
+    tidyUp: testMap.steps[i - 1]?.tidyUp,
+    ...(from[i] < i - 1 && { undoTidyUp: soFar[from[i]] }),
+  });
   const pictures: Picture[] = [];
   beforeAll(() => {
-    for (const map of maps) pictures.push(web(pictures.at(-1) ?? null, map, { labelWidths: labelWidthsOf(map) }));
+    maps.forEach((map, i) => pictures.push(next(pictures, map, i)));
   }, SLOW);
 
   test("the first drawing keeps R7 and D8", () => {
@@ -106,14 +130,22 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
   });
 
   test("every update keeps R1 to R4, R7 and D8", () => {
-    const earlier = new Set<string>();
-    const found = maps.slice(1).flatMap((map, i) => {
-      for (const c of maps[i].connections) earlier.add(c.id);
-      const isBack = testMap.steps[i].sameAs !== undefined;
-      return brokenBy({ was: maps[i], previous: pictures[i], map, picture: pictures[i + 1], earlier, isBack })
-        .map((what) => `${names[i + 1]}: ${what}`);
+    const found = testMap.steps.flatMap(({ sameAs, tidyUp }, k) => {
+      const [i, was] = [k + 1, from[k + 1]];
+      const update = { was: maps[was], previous: pictures[was], map: maps[i], picture: pictures[i] };
+      if (tidyUp) return brokenByTidyUp(update).map((what) => `${names[i]}: ${what}`);
+      const earlier = new Set(maps.slice(0, was + 1).flatMap((map) => map.connections.map((c) => c.id)));
+      return brokenBy({ ...update, earlier, isBack: sameAs !== undefined }).map((what) => `${names[i]}: ${what}`);
     });
     expect(found).toEqual([]);
+  });
+
+  test("hubs stay folded or unfolded in a tidy up, and no place from before is remembered (D46, D48)", () => {
+    const i = testMap.steps.findIndex((s) => s.tidyUp) + 1;
+    expect(i).toBeGreaterThan(0);
+    const cards = (p: Picture) => Object.keys(p.cards).sort();
+    expect(cards(pictures[i])).toEqual(cards(pictures[i - 1]));
+    if (pictures[i].tidiedUp) expect(pictures[i]).toMatchObject({ removed: { cards: {} }, unfolded: [] });
   });
 
   test("no line as drawn passes behind a card, nor runs on top of another (D18, D19)", () => {
@@ -135,17 +167,18 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
   });
 
   test("every picture comes out the same whatever order the map is listed in (R5)", () => {
-    let other: Picture | null = null;
+    const others: Picture[] = [];
     maps.forEach((map, i) => {
-      other = web(other, inAnotherOrder(map), { labelWidths: labelWidthsOf(map) });
-      expect(other, names[i]).toEqual(pictures[i]);
+      others.push(next(others, inAnotherOrder(map), i));
+      expect(others[i], names[i]).toEqual(pictures[i]);
     });
   });
 
-  test("takes at most 250,000 tries for a first drawing and 150,000 for an update (D3)", () => {
+  test("takes at most 250,000 tries for a first drawing or a tidy up, and 150,000 for an update (D3)", () => {
     expect(pictures[0].tries).toBeGreaterThan(0);
     expect(pictures[0].tries).toBeLessThanOrEqual(250_000);
-    for (const p of pictures.slice(1)) expect(p.tries).toBeLessThanOrEqual(150_000);
+    testMap.steps.forEach(({ tidyUp }, i) =>
+      expect(pictures[i + 1].tries, names[i + 1]).toBeLessThanOrEqual(tidyUp ? 250_000 : 150_000));
   });
 
   test("the whole map arriving at once on its first few systems keeps the rules while it is shown", () => {
@@ -164,14 +197,14 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
   });
 
   test("a card that folding a hub moves goes back to where it was before (D15)", () => {
-    maps.slice(1).forEach((map, i) => {
-      if (!maps[i].unfolded.some((hub) => !map.unfolded.includes(hub))) return;
-      for (const id of movedBy({ previous: pictures[i], picture: pictures[i + 1] }).moved) {
+    maps.forEach((map, i) => {
+      if (!maps[from[i]].unfolded.some((hub) => !map.unfolded.includes(hub))) return;
+      for (const id of movedBy({ previous: pictures[from[i]], picture: pictures[i] }).moved) {
         // Or its unknown system was, if it was one (D4).
         const was = map.connections.filter((c) => String(c.b) === id && c.a_wormhole.sig_id !== null)
           .map((c) => unknownCardId({ system: c.a, sig_id: c.a_wormhole.sig_id! }));
-        const places = pictures.slice(0, i).flatMap((p) => [id, ...was].map((card) => p.cards[card]));
-        expect(places, `${names[i + 1]}: ${id}`).toContainEqual(pictures[i + 1].cards[id]);
+        const places = pictures.slice(0, from[i]).flatMap((p) => [id, ...was].map((card) => p.cards[card]));
+        expect(places, `${names[i]}: ${id}`).toContainEqual(pictures[i].cards[id]);
       }
     });
   });

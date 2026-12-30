@@ -216,6 +216,24 @@ export function brokenBy(u: Update): string[] {
   return out;
 }
 
+/**
+ * What a tidy up breaks, a line each: R7, D8, and that it never leaves more
+ * faults than there were, with lines as drawn (D47). One that found nothing
+ * better may not have moved anything.
+ */
+export function brokenByTidyUp({ previous, map, picture }: Pick<Update, "previous" | "map" | "picture">): string[] {
+  const { moved } = movedBy({ previous, picture });
+  if (!picture.tidiedUp) return moved.length === 0 ? [] : [`D47: ${moved} moved, though nothing better was found`];
+  const out = broken(drawingOf(map, picture));
+  const [before, after] = [previous, picture].map((p) => {
+    const { crossings, behind } = score(drawnOf(map, p));
+    return crossings + behind;
+  });
+  if (after > before) out.push(`D47: ${after} faults, for ${before} before`);
+  if (moved.length === 0) out.push("D47: it is the same picture");
+  return out;
+}
+
 /** A card of each card's chain, the same for all cards of the chain. */
 function chainOf(d: Drawing): Map<string, string> {
   const chain = new Map(d.cards.map((c) => [c.id, c.id]));

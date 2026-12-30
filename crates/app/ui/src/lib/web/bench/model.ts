@@ -53,6 +53,10 @@ export interface Step {
   follow: number;
   /** After an undo, a folding or a character leaving: how many steps ago the map looked the same. */
   sameAs?: number;
+  /** The member tidies up the map (#688 D46). */
+  tidyUp?: true;
+  /** They undo that: how many steps ago the picture is that they had before it (D52). */
+  undoTidyUp?: number;
 }
 
 export interface TestMap {
