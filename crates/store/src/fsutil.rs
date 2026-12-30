@@ -34,16 +34,26 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8], access: Access) -> io::Res
     let _ = access;
     let mut file = options.open(&tmp)?;
     file.write_all(bytes)?;
-    file.sync_all()?;
+    sync(&file)?;
     drop(file);
     fs::rename(&tmp, path)?;
     sync_dir(path.parent().unwrap_or(Path::new(".")))
 }
 
+/// Fsyncs `file`, except in tests with the `no-fsync` feature: many
+/// installations at once keep the disk so busy that a shutdown takes longer
+/// than it may (#707).
+fn sync(file: &fs::File) -> io::Result<()> {
+    if cfg!(feature = "no-fsync") {
+        return Ok(());
+    }
+    file.sync_all()
+}
+
 /// Makes a rename, creation or removal inside `dir` durable.
 #[cfg(unix)]
 pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
-    fs::File::open(dir)?.sync_all()
+    sync(&fs::File::open(dir)?)
 }
 
 /// Windows has no way to fsync a directory through `std`; NTFS journals the

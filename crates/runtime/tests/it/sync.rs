@@ -433,6 +433,15 @@ async fn the_status_stream_reports_peer_states_and_syncs() {
     let mut status = map_a.status();
 
     add_system(&map_b, 31000002).await;
+    // The first sync may still be reporting `Synced`. Only one after B's edit
+    // arrived is about that edit (#470).
+    let written = map_b.heads().await.unwrap();
+    next_matching(
+        &mut status,
+        "B's edit to arrive",
+        |s| matches!(s, Status::Changed { heads } if *heads == written),
+    )
+    .await;
     let synced = next_matching(
         &mut status,
         "Synced with B",

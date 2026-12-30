@@ -3,6 +3,7 @@
 //! edits between members who are never online together.
 #![cfg(unix)]
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -11,10 +12,11 @@ use polarized_headless::Config;
 use polarized_headless::command::state_text;
 use polarized_headless::control::{self, Request};
 use polarized_headless::gate::Eve;
+use polarized_net::{FrameReader, Membership, PeerMsg};
 use polarized_releases::fake::FakeGitHub;
 use polarized_runtime::{
     FeedTurns, Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, PeerState,
-    SystemId, Timestamp,
+    SystemId, Timestamp, Transport,
 };
 use polarized_zkillboard::Feed;
 use polarized_zkillboard::fake::{FakeKill, FakeZkillboard};
@@ -325,15 +327,41 @@ async fn read_up_to(
     panic!("number {number} wasn't read");
 }
 
-/// Waits until `peer` has the kills `member` read, by adding `systems`.
-/// Kills go out after the map's changes, so the first system may get there
-/// before them, but the second can't.
-async fn passed_on(member: &Member, peer: &OnionAddr, systems: [u32; 2]) {
-    for id in systems {
-        let mut status = member.status();
-        add_system(member, id).await;
-        common::synced_with(member, &mut status, peer).await;
-    }
+/// Waits until the box, at `box_addr`, has `kills` and `number` to pass on,
+/// so that `member` can leave. A peer driven by hand asks the box itself: it
+/// connects as `nickname` and reads what it is sent. Kills go out after the
+/// map's changes, so an edit that got there says nothing about them (#707).
+async fn box_has(
+    network: &MemoryNetwork,
+    member: &Member,
+    box_addr: &OnionAddr,
+    nickname: &str,
+    (kills, number): (&[u64], u64),
+) {
+    let invite = member.invite().await.unwrap();
+    let me = Membership::new(
+        invite.map_id(),
+        invite.secret(),
+        MemoryNetwork::address_of(nickname),
+    );
+    let sent_all = async {
+        let transport = network.transport();
+        let stream = transport.dial(invite.map_id(), box_addr).await.unwrap();
+        let session = polarized_net::dial(stream, &me, box_addr, member.epoch())
+            .await
+            .unwrap();
+        let mut reader = FrameReader::new(session.stream);
+        let (mut sent, mut up_to) = (BTreeSet::new(), None);
+        while !(kills.iter().all(|id| sent.contains(id)) && up_to == Some(number)) {
+            if let PeerMsg::Kills(news) = reader.read().await.unwrap() {
+                sent.extend(news.kills.iter().map(|kill| kill.id.0));
+                up_to = up_to.max(news.number);
+            }
+        }
+    };
+    tokio::time::timeout(PATIENCE, sent_all)
+        .await
+        .expect("the box to pass the kills on");
 }
 
 /// With `box_feed`, the box may read that feed; without, it is as with
@@ -363,7 +391,7 @@ async fn carries_kills_between_members_never_online_together(box_feed: Option<&F
     })
     .await;
     let box_addr = other_peer(&map_a, None);
-    passed_on(&map_a, &box_addr, [31000001, 31000002]).await;
+    box_has(&network, &map_a, &box_addr, "first", (&[1], first)).await;
     a.shutdown().await.unwrap();
 
     // B joins from the box's invite and gets it, and the number with it.
@@ -377,13 +405,9 @@ async fn carries_kills_between_members_never_online_together(box_feed: Option<&F
         kills(&map_b) == (vec![1], Some(first))
     })
     .await;
-    eventually("B to get the map", || async {
-        systems(&map_b).await == [31000001, 31000002]
-    })
-    .await;
     let second = zkillboard.publish(FakeKill::new(2, 31000001, SystemTime::now()));
     read_up_to(&b, &map_b, &zkillboard, second).await;
-    passed_on(&map_b, &box_addr, [31000003, 31000004]).await;
+    box_has(&network, &map_b, &box_addr, "second", (&[1, 2], second)).await;
     b.shutdown().await.unwrap();
 
     // A comes back, having forgotten its own, and gets both from the box.

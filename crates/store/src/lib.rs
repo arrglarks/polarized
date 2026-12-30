@@ -42,6 +42,11 @@
 //!
 //! This crate stores bytes and records; it never interprets a map document.
 
+// Without fsync, a crash of the machine can lose or cut short what was written
+// (ADR 0005). Runtime's `fixtures` feature turns this one on (#707).
+#[cfg(all(feature = "no-fsync", not(debug_assertions)))]
+compile_error!("the `no-fsync` feature is for tests of debug builds only");
+
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
