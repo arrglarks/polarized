@@ -3,7 +3,7 @@
 // menu's questions ask on the character's row, and Log out… asks first.
 
 import { appTest } from "../lib/harness.js";
-import { assert, createMap, openCharacters, pressesLikeMacWebKit, waitForSwitcher, waitForText, WRITE_TIMEOUT } from "../lib/ui.js";
+import { assert, createMap, openCharacters, pressesLikeMacWebKit, pressSwitch, waitForSwitcher, waitForText, WRITE_TIMEOUT } from "../lib/ui.js";
 
 const PILOT = 90000001;
 const NAME = "Test Pilot";
@@ -47,7 +47,7 @@ appTest("a character logs in and asks before being shared by two maps", "charact
   await second.waitForExist();
   assert.equal(await second.isSelected(), false, "off in the new map");
 
-  await second.click();
+  await pressSwitch(second);
   // The question asks on the character's row, in the switch's place.
   const question = await (await row(panel, NAME)).$("[role=group]");
   await question.waitForDisplayed({ timeoutMsg: "switching on in a second map didn't ask" });
@@ -70,12 +70,12 @@ appTest("a character logs in and asks before being shared by two maps", "charact
   });
 
   // Asked once only: off and on again doesn't ask.
-  await second.click();
+  await pressSwitch(second);
   await browser.waitUntil(async () => !(await second.isSelected()), {
     timeout: WRITE_TIMEOUT,
     timeoutMsg: "the switch never went off",
   });
-  await second.click();
+  await pressSwitch(second);
   await browser.waitUntil(async () => second.isSelected(), {
     timeout: WRITE_TIMEOUT,
     timeoutMsg: "the switch never came on again",
