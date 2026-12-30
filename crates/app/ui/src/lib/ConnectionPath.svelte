@@ -10,11 +10,13 @@
   import LineLabel from "./LineLabel.svelte";
   import MapLine from "./MapLine.svelte";
   import { getPlayback } from "./playback.svelte";
-  import { lifeState, lineLabel } from "./wormhole";
+  import { getWebLines } from "./webLines.svelte";
+  import { lifeState } from "./wormhole";
 
   let { id, data }: EdgeProps<ConnectionPath> = $props();
 
   const playback = getPlayback();
+  const web = getWebLines();
   const drawn = $derived(playback.line(id, data!));
   const line = $derived(data!.line);
   const life = $derived(lifeState(line, clock.now));
@@ -23,7 +25,7 @@
   const conflict = $derived(isConflicted(line));
   // One mark for a conflict or a warning (#261): facts that can't all be
   // true. The size leads, in the inferred style when inferred (#259).
-  const label = $derived(lineLabel(line, clock.now, { conflict }));
+  const label = $derived(web.label(line, clock.now, { conflict }));
   // An import's label dims with it, and lights up with it on hover, next to
   // the selected system or on the picked route (spec #131 §12.2): labels are drawn apart from
   // their line, so the line's state is carried over.
@@ -44,15 +46,13 @@
     conflict && "conflict",
     hovered && "lit",
   ]}
-  onpointerenter={() => (hovered = true)}
-  onpointerleave={() => (hovered = false)}
+  bind:hovered
 />
 <LineLabel
   line={drawn}
   {label}
   onclick={() => open(id)}
-  onpointerenter={() => (hovered = true)}
-  onpointerleave={() => (hovered = false)}
+  bind:hovered
   class={[
     "connection-label",
     "opens",

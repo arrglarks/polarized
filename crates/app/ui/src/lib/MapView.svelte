@@ -1,7 +1,7 @@
 <script lang="ts">
-  // The active map drawn as a graph. Layout is automatic and the same for
-  // every member with the same tree direction (#17, #447): nobody can drag
-  // systems; pan and zoom are local.
+  // The active map drawn as a graph. Layout is automatic: nobody can drag
+  // systems; pan and zoom are local. The tree is the same for every member
+  // with the same tree direction (#17, #447), the web isn't (#688).
   import {
     Background,
     Controls,
@@ -12,7 +12,7 @@
   } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { notificationCorner, panelSide, treeDirection } from "./arrangement";
+  import { mapLayout, notificationCorner, panelSide, treeDirection } from "./arrangement";
   import {
     commands,
     events,
@@ -59,7 +59,7 @@
   import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
   import { markHandled, shortcutFires } from "./shortcuts";
   import { PickedRoute } from "./pickedRoute.svelte";
-  import { groupCardId, unknownCardId, unknownKey } from "./picture";
+  import { groupCardId, unknownCardId, unknownKey, type Picture } from "./picture";
   import { routeMarks } from "./routeMarks";
   import { placeCards, Playback, setPlayback } from "./playback.svelte";
   import { placePresence } from "./presence";
@@ -82,6 +82,9 @@
   import UnknownPathLine from "./UnknownPath.svelte";
   import { expiredKeys, sameKeys } from "./unknown";
   import { FIT_VIEW, keepGrab, PannedView, viewports, type PanSurface } from "./viewports";
+  import { WebDrawing } from "./webDrawing.svelte";
+  import { WebLines, setWebLines } from "./webLines.svelte";
+  import { labelTextWidth, labelWidthsOf, webMapOf } from "./webMap";
   import {
     clampWidth,
     DEFAULT_WIDTH,
@@ -278,8 +281,16 @@
     outline = null;
   });
 
+  /** A click on a line or its label. One to an unknown system or a hub's
+   * folded dead ends opens nothing: it counts as a click beside it. The
+   * tree's let clicks through. */
+  function clickLine(id: string) {
+    if (edges.find((e) => e.id === id)?.type === "connection") openPanel.openConnection(id);
+    else openPanel.select(null);
+  }
+
   // A connection's label opens it too, wherever on its line it sits.
-  setOpenConnection((id) => openPanel.openConnection(id));
+  setOpenConnection(clickLine);
 
   // An Unpin, Remove home or Remove system that takes the system off the
   // view closes its panel; focus then goes to the canvas, not to the page (rule 21).
@@ -314,11 +325,30 @@
       untrack(() => clock.now),
     );
   });
-  const picture = $derived(treePicture(drawn, treeDirection.value));
 
-  // The tree direction `nodes` are laid out in. The canvas is rebuilt when
-  // it changes and fits the map: its viewport has been forgotten.
-  let laidDirection = $state(treeDirection.value);
+  // The web is worked out in a worker, each update from the picture before.
+  // A map it can't draw shows as a tree, which has everything on it.
+  const NOTHING: Picture = { cards: {}, lines: [] };
+  const web = new WebDrawing(untrack(() => view.map_id), { onError: (e) => onError(e) });
+  onDestroy(() => web.stop());
+  const showsWeb = $derived(mapLayout.value === "web" && !web.failed);
+  $effect(() => {
+    if (mapLayout.value !== "web") return;
+    const now = untrack(() => clock.now);
+    const map = webMapOf(view, unfolded, now);
+    const widths = labelWidthsOf(drawn, now, labelTextWidth);
+    untrack(() => web.draw(map, widths));
+  });
+  setWebLines(new WebLines({ shown: () => showsWeb, edges: () => edges }));
+
+  const picture: Picture = $derived(
+    showsWeb ? (web.picture ?? NOTHING) : treePicture(drawn, treeDirection.value),
+  );
+
+  // How `nodes` are laid out: as the web, or as a tree in this direction. The
+  // canvas is rebuilt when it changes, and fits the map.
+  const arrangement = $derived(showsWeb ? "web" : treeDirection.value);
+  let laidOut = $state(untrack(() => arrangement));
 
   // Plays each update as one movement (#688 section 7). The first drawing
   // and a change of tree direction play nothing (D26, D33).
@@ -330,13 +360,15 @@
   // Writes `nodes` and `edges`, which the marks below then update alone, so
   // the marks are untracked here.
   $effect(() => {
-    const direction = treeDirection.value;
+    const arranged = arrangement;
     const graph = flowGraph(drawn, picture, selected, openGhost);
     const near = withImports(graph.nodes, graph.edges, selected);
     const scene = { map: view, picture };
     untrack(() => {
-      if (direction === laidDirection) playback.update(scene);
-      else playback.show(scene);
+      const rebuilds = arranged !== laidOut;
+      if (rebuilds) viewports.forget(view.map_id);
+      if (rebuilds || arranged === "web") playback.show(scene);
+      else playback.update(scene);
       const outlined = withOutline(near.nodes, near.edges, outline);
       const removed = withRemoval(outlined.nodes, outlined.edges, view.removal);
       const routed = withRoute(removed.nodes, removed.edges, marks);
@@ -344,10 +376,10 @@
       const next = withKills(placedNodes, systemKills);
       // A rebuilt canvas measures its cards itself. Given their old sizes it
       // would find nothing changed, and never draw their lines.
-      const sized = direction === laidDirection ? keepMeasured(next, nodes) : next;
+      const sized = rebuilds ? next : keepMeasured(next, nodes);
       const marked = withMarks(sized, routed.edges, playback.marked);
       ({ nodes, edges } = withLeaving(marked.nodes, marked.edges, { nodes, edges }, playback.moving));
-      laidDirection = direction;
+      laidOut = arranged;
     });
   });
 
@@ -642,6 +674,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div
     class="canvas"
+    class:web={showsWeb}
     id={CANVAS_ID}
     tabindex="-1"
     role="region"
@@ -696,7 +729,7 @@
         {/if}
       </p>
     {:else}
-      {#key laidDirection}
+      {#key laidOut}
         <SvelteFlow
           bind:nodes
           bind:edges
@@ -715,9 +748,7 @@
           proOptions={{ hideAttribution: true }}
           onnodeclick={({ node }) => openCard(node as MapNode)}
           onpaneclick={() => openPanel.select(null)}
-          onedgeclick={({ edge }) => {
-            if (edge.type === "connection") openPanel.openConnection(edge.id);
-          }}
+          onedgeclick={({ edge }) => clickLine(edge.id)}
         >
           <Background gap={24} />
           <Controls showLock={false} fitViewOptions={FIT_VIEW} position={controlsCorner}>
@@ -1214,6 +1245,29 @@
     100% {
       opacity: 0;
     }
+  }
+
+  /* A line of the web glows its whole way while it or its label is pointed at
+     (#688 D21), faded lines as well. There each kind of line can be. */
+  .canvas :global(.svelte-flow__edge path.glow) {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 11;
+    stroke-linecap: round;
+    stroke-dasharray: none;
+    opacity: 0.35;
+  }
+
+  .canvas.web :global(.svelte-flow__edge:not(.leaving)) {
+    pointer-events: visiblestroke;
+  }
+
+  .canvas.web :global(.svelte-flow__edge:has(.glow)) {
+    opacity: 1;
+  }
+
+  .canvas.web :global(.connection-label) {
+    pointer-events: all !important;
   }
 
   .canvas :global(.svelte-flow__edge-label) {
