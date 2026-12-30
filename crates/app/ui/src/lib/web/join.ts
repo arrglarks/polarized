@@ -17,7 +17,7 @@ const NEAR_ENOUGH = 500;
 const AROUND = { step: 30, rings: 20 };
 
 /** A new line between a card of a piece and one of the rest. */
-interface Link {
+interface NewLine {
   line: number;
   mine: number;
   other: number;
@@ -59,22 +59,22 @@ export function join(
   const flips = new Map<number, Flip>();
 
   /** The lines from `p` to other cards on the sheet. */
-  const linksOf = (p: Piece): Link[] => p.cards.flatMap((mine) => linesOf[mine].flatMap((line) => {
+  const newLinesOf = (p: Piece): NewLine[] => p.cards.flatMap((mine) => linesOf[mine].flatMap((line) => {
     const other = from[line] === mine ? to[line] : from[line];
     return p.has[other] === 0 && on[other] === 1 ? [{ line, mine, other }] : [];
   }));
 
-  /** Where to try a piece connected by `links`, the best places first. */
-  const ringsFor = (links: readonly Link[]): Spot[][] => {
+  /** Where to try a piece connected by `lines`, the best places first. */
+  const ringsFor = (lines: readonly NewLine[]): Spot[][] => {
     for (const f of found) {
       const [card, owner] = [index.get(f.system)!, index.get(f.owner)!];
-      const link = links.find((l) => l.mine === card && l.other === owner);
-      if (!link) continue;
+      const newLine = lines.find((l) => l.mine === card && l.other === owner);
+      if (!newLine) continue;
       const [was, beside] = [previous.cards[f.unknown], previous.cards[f.owner]];
       const [flipX, flipY] = flips.get(owner) ?? [1, 1];
       const at = { x: x[owner] + flipX * (was.x - beside.x), y: y[owner] + flipY * (was.y - beside.y) };
       const rings: Spot[][] = Array.from({ length: AROUND.rings + 1 }, () => []);
-      rings[0].push({ card, at, line: link.line });
+      rings[0].push({ card, at, line: newLine.line });
       for (let i = -AROUND.rings; i <= AROUND.rings; i++) {
         for (let j = -AROUND.rings; j <= AROUND.rings; j++) {
           const far = Math.ceil(Math.sqrt(i * i + j * j));
@@ -83,12 +83,12 @@ export function join(
           }
         }
       }
-      return [...rings, ...ringsAround(links)];
+      return [...rings, ...ringsAround(lines)];
     }
-    return ringsAround(links);
+    return ringsAround(lines);
   };
-  const ringsAround = (links: readonly Link[]): Spot[][] =>
-    NEAREST.map((far) => links.flatMap(({ mine, other }) => RING.map(([dx, dy]) =>
+  const ringsAround = (lines: readonly NewLine[]): Spot[][] =>
+    NEAREST.map((far) => lines.flatMap(({ mine, other }) => RING.map(([dx, dy]) =>
       ({ card: mine, at: rounded(x[other] + dx * far * SPAN, y[other] + (dy * far * SPAN) / FLAT) }))));
 
   /**
@@ -143,7 +143,7 @@ export function join(
     for (const p of waiting) for (const i of p.cards) on[i] = 0;
 
     while (waiting.length > 0) {
-      const next = waiting.findIndex((p) => linksOf(p).length > 0);
+      const next = waiting.findIndex((p) => newLinesOf(p).length > 0);
       if (next === -1) {
         const i = onTheWay(s, waiting);
         tries += findRoom(s, i);
@@ -151,17 +151,17 @@ export function join(
         continue;
       }
       const [p] = waiting.splice(next, 1);
-      const links = linksOf(p);
+      const lines = newLinesOf(p);
       for (const i of p.cards) on[i] = 1;
       // It stays if it can.
-      const isFine = ({ line }: Link) => {
+      const isFine = ({ line }: NewLine) => {
         const dx = x[from[line]] - x[to[line]], dy = y[from[line]] - y[to[line]];
         return dx * dx + dy * dy <= NEAR_ENOUGH * NEAR_ENOUGH && s.faultsOf(line) === 0;
       };
       const isTaken = (i: number) => arrived.some((j) => overlap(x[i] - x[j], y[i] - y[j]));
-      if (links.every(isFine) && !p.cards.some(isTaken)) continue;
+      if (lines.every(isFine) && !p.cards.some(isTaken)) continue;
 
-      const carried = carry(s, p, ringsFor(links), waiting.flatMap((w) => w.cards), Math.max(0, most - tries));
+      const carried = carry(s, p, ringsFor(lines), waiting.flatMap((w) => w.cards), Math.max(0, most - tries));
       tries += carried.tries;
       if (carried.spot?.line !== undefined) fixed.add(carried.spot.card);
       for (const i of p.cards) {

@@ -1,4 +1,4 @@
-/** Hand-made maps for tests: systems by number, and the links between them. */
+/** Hand-made maps for tests: systems by number, and the connections between them. */
 import type { WebMap } from "../web";
 
 /**
