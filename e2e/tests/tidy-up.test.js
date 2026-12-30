@@ -6,7 +6,6 @@ import { push } from "../lib/corners.js";
 import { appTest } from "../lib/harness.js";
 import {
   assert,
-  fitView,
   holdToast,
   restoringSettings,
   waitForConnection,
@@ -17,35 +16,10 @@ import {
   waitForText,
   waitUntil,
 } from "../lib/ui.js";
-import { createParts, holdWeb, letGo, partsOf, places, showMap, showWeb, standIn, waitForMessage } from "../lib/web.js";
+import { holdWeb, letGo, pickLayout, places, showSquare, waitForMessage } from "../lib/web.js";
 
-const JITA = 30000142;
-const J214534 = 31000100;
 const TIDY_UP = "Tidy up the map";
 const BUTTON = `button[aria-label="${TIDY_UP}"]`;
-
-/** Shows the web of a map whose home, system 1, is one of a square. The
- * corners come one by one, so that drawn from scratch it looks different.
- * `withTail` has one more system. */
-async function showSquare(app, name) {
-  await createParts(app.browser, name);
-  const browser = await showWeb(app);
-  await waitForConnection(browser, JITA, J214534);
-  const parts = await partsOf(browser);
-  const mapOf = (systems, lines) =>
-    standIn(parts, { systems, connections: lines.map(([a, b]) => ({ id: `${a}:${b}`, a, b })) });
-  await showMap(browser, mapOf([1, 2], [[1, 2]]), [1, 2]);
-  await showMap(browser, mapOf([1, 2, 3], [[1, 2], [2, 3]]), [1, 2, 3]);
-  await showMap(browser, mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [3, 4]]), [1, 2, 3, 4]);
-  // This changes no card, so it is there once its line is.
-  const square = [[1, 2], [2, 3], [3, 4], [1, 4]];
-  await push(browser, "active-map-view", { map: mapOf([1, 2, 3, 4], square) });
-  await waitForConnection(browser, 1, 4);
-  await waitForRest(browser);
-  await fitView(browser);
-  await waitForGone(browser, ".svelte-flow .marked", { timeoutMsg: "the new line stayed marked" });
-  return { browser, withTail: mapOf([1, 2, 3, 4, 5], [...square, [4, 5]]) };
-}
 
 /** Waits until the map's cards are at `want`, but for those it doesn't name. */
 async function waitForPlaces(browser, want) {
@@ -129,41 +103,26 @@ appTest("a tidy up can be undone, and every card is back", "tidy-up", async (app
   });
 });
 
-appTest("showing the tree ends the offer to undo a tidy up, but no other", "tidy-up-tree", async (app, browser) => {
+appTest("picking the tree ends the offer to undo a tidy up, but no other", "tidy-up-tree", async (app, browser) => {
   await restoringSettings(app, async () => {
     let withTail;
-    ({ browser, withTail } = await showSquare(app, "Fallback"));
-    // Members can't choose the tree yet (#704). It also shows when the web
-    // can't be drawn.
-    const showTree = async (map) => {
-      await browser.execute(() => {
-        const post = Worker.prototype.postMessage;
-        window.__repair = () => (Worker.prototype.postMessage = post);
-        Worker.prototype.postMessage = () => {
-          throw new Error("a stand-in problem");
-        };
-      });
-      await push(browser, "active-map-view", { map });
-      await waitForGone(browser, BUTTON);
-    };
+    ({ browser, withTail } = await showSquare(app, "Back to the tree"));
     await tidyUp(browser);
-    await showTree(withTail);
+    await pickLayout(browser, "Tree");
+    await waitForGone(browser, BUTTON);
     // The toast is held, so it can't have run out.
     await waitForGone(browser, ".toast");
     await app.shot("tree");
 
-    await browser.execute(() => window.__repair());
-    const { systems, connections } = withTail;
-    const without = { ...withTail, systems: systems.slice(0, 3), connections: connections.slice(0, 2) };
-    await push(browser, "active-map-view", { map: without });
+    await pickLayout(browser, "Web");
     await (await browser.$(BUTTON)).waitForExist();
     await push(browser, "notice", {
       kind: "Undoable", map_id: withTail.map_id, token: 1000, action: { kind: "Unpinned", system: "Jita" },
     });
     await waitForText(browser, await browser.$(".toast"), /^Unpinned Jita/);
     await holdToast(browser);
-    await showTree(withTail);
-    await waitForRest(browser);
+    await pickLayout(browser, "Tree");
+    await waitForGone(browser, BUTTON);
     assert.equal(await browser.$(".toast").isExisting(), true, "the other offer went too");
   });
 });

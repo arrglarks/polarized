@@ -40,9 +40,10 @@ test("each setting has its own options, and is saved apart from the others", () 
     "Bottom left",
     "Bottom right",
   ]);
+  expect(labels(mapLayout)).toEqual(["Tree", "Web"]);
   expect(labels(treeDirection)).toEqual(["Left to right", "Top to bottom"]);
-  const keys = [panelSide, notificationCorner, treeDirection].map((c) => c.setting.key);
-  expect(new Set(keys).size).toBe(3);
+  const keys = [panelSide, notificationCorner, mapLayout, treeDirection].map((c) => c.setting.key);
+  expect(new Set(keys).size).toBe(4);
 });
 
 test("what is picked applies at once and is remembered", () => {
@@ -86,11 +87,18 @@ test("only a change counts as one", () => {
   expect(changed).toHaveBeenCalledOnce();
 });
 
-test("changing the tree direction has every map fitted again; the others leave them be", () => {
-  viewports.remember("a", { x: 1, y: 2, zoom: 1 });
+test("changing the layout or the tree direction has every map fitted again; the others leave them be", () => {
+  const remember = () => viewports.remember("a", { x: 1, y: 2, zoom: 1 });
+  remember();
   panelSide.pick("left");
   notificationCorner.pick("top-left");
   expect(viewports.get("a")).toBeDefined();
   treeDirection.pick("top-to-bottom");
   expect(viewports.get("a")).toBeUndefined();
+  for (const layout of ["web", "tree"] as const) {
+    remember();
+    mapLayout.pick(layout);
+    expect(viewports.get("a"), layout).toBeUndefined();
+  }
+  expect(treeDirection.value).toBe("top-to-bottom");
 });

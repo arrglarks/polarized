@@ -14,12 +14,20 @@ async fn open(dir: &Path) -> Shell<Recorder> {
         .unwrap()
 }
 
-/// Whether `text` is in any file under `dir`.
+/// Whether `text` is in any file under the data directory `dir`. The app's
+/// `LOCK` is left out: Windows refuses to read it while the app is open.
 fn is_on_disk(dir: &Path, text: &str) -> bool {
+    is_under(dir, text, &dir.join("LOCK"))
+}
+
+fn is_under(dir: &Path, text: &str, lock: &Path) -> bool {
     std::fs::read_dir(dir).unwrap().any(|entry| {
         let path = entry.unwrap().path();
+        if path == lock {
+            return false;
+        }
         if path.is_dir() {
-            return is_on_disk(&path, text);
+            return is_under(&path, text, lock);
         }
         let bytes = std::fs::read(&path).unwrap();
         bytes.windows(text.len()).any(|w| w == text.as_bytes())

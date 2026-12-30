@@ -1,6 +1,7 @@
 // #447: how the main view is arranged. The Settings panel offers the side
-// panel's side, the notifications' corner and the tree's direction. Each
-// applies at once, is kept across restarts and never changes another.
+// panel's side, the notifications' corner, the layout (#688; see also
+// `layout.test.js`) and the tree's direction. Each applies at once, is kept
+// across restarts and never changes another.
 
 import { push, raiseAll, showUnfoldedDeadEnds, unfoldDeadEnds } from "../lib/corners.js";
 import { BOX, destinationsButton } from "../lib/destinations.js";
@@ -36,6 +37,7 @@ import {
   waitForPanel,
   waitForSwitcher,
 } from "../lib/ui.js";
+import { pickLayout } from "../lib/web.js";
 
 const JITA = 30000142;
 const AMARR = 30002187;
@@ -45,7 +47,7 @@ const J214534 = 31000100;
 const EDGE = "[role='separator'][aria-label='Resize panel']";
 const CORNERS = ["Top left", "Top right", "Bottom left", "Bottom right"];
 
-const ARRANGEMENT = ["Side panel", "Notifications", "Tree direction"];
+const ARRANGEMENT = ["Side panel", "Notifications", "Layout", "Tree direction"];
 
 /** What each of these settings reads in the open Settings panel. */
 function picked(browser) {
@@ -80,6 +82,7 @@ appTest("each setting is picked by keyboard, and kept", "arrangement", async (ap
     const defaults = {
       "Side panel": "Right",
       Notifications: "Bottom right",
+      Layout: "Tree",
       "Tree direction": "Left to right",
     };
     assert.deepEqual(await picked(browser), defaults);
@@ -99,13 +102,20 @@ appTest("each setting is picked by keyboard, and kept", "arrangement", async (ap
       "Side panel": "Left",
       Notifications: "Top left",
     });
-    for (let i = 0; i < 5; i++) await browser.keys("Tab");
+    // Past the other three corners and the layout's two.
+    for (let i = 0; i < 7; i++) await browser.keys("Tab");
     await browser.keys("Enter");
-    const all = {
+    const tree = {
       "Side panel": "Left",
       Notifications: "Top left",
+      Layout: "Tree",
       "Tree direction": "Top to bottom",
     };
+    assert.deepEqual(await picked(browser), tree);
+    // The web has no direction (#688 D54). The tree's is kept.
+    for (let i = 0; i < 2; i++) await browser.keys(["Shift", "Tab"]);
+    await browser.keys(" ");
+    const { "Tree direction": _, ...all } = { ...tree, Layout: "Web" };
     assert.deepEqual(await picked(browser), all);
     await browser.keys("Escape");
     await settings.waitForExist({ reverse: true });
@@ -114,20 +124,25 @@ appTest("each setting is picked by keyboard, and kept", "arrangement", async (ap
     await waitForWritten(browser, {
       panelSide: "left",
       notificationCorner: "top-left",
+      layout: "web",
       treeDirection: "top-to-bottom",
     });
     browser = await app.restart();
     settings = await openSettings(browser);
     assert.deepEqual(await picked(browser), all, "kept across a restart");
+    await (await settings.$("[role=radiogroup][aria-label=Layout]").$("button=Tree")).click();
+    assert.deepEqual(await picked(browser), tree, "the tree has the direction it had");
 
     await browser.execute(() => {
       localStorage.setItem("polarized.panelSide", "middle");
       localStorage.setItem("polarized.notificationCorner", "");
+      localStorage.setItem("polarized.layout", "graph");
       localStorage.removeItem("polarized.treeDirection");
     });
     await waitForWritten(browser, {
       panelSide: "middle",
       notificationCorner: "",
+      layout: "graph",
       treeDirection: null,
     });
     browser = await app.restart();
@@ -565,17 +580,18 @@ appTest("at 200% in the smallest window, every arrangement is in reach", "arrang
     await setTextSize(browser, 200);
 
     const found = [];
-    for (const direction of ["Top to bottom", "Left to right"]) {
+    for (const layout of ["Top to bottom", "Left to right", "Web"]) {
       for (const side of ["Left", "Right"]) {
         for (const corner of CORNERS) {
           await resize(browser, 1200, 860);
-          await pickSetting(browser, "Tree direction", direction);
+          if (layout === "Web") await pickLayout(browser, "Web");
+          else await pickSetting(browser, "Tree direction", layout);
           await pickSetting(browser, "Side panel", side);
           await pickSetting(browser, "Notifications", corner);
           await resize(browser, 640, 480);
           await holdToast(browser);
           await browser.pause(150);
-          const name = `${direction}, ${side}, ${corner}`;
+          const name = `${layout}, ${side}, ${corner}`;
           await app.shot(name.replace(/[ ,]+/g, "-"));
           for (const problem of await cutOff(browser)) found.push(`${name}: ${problem}`);
           const controls =

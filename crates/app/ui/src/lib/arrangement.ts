@@ -37,20 +37,24 @@ export const notificationCorner = new Choice<Corner>({
 /** How the map is laid out (GLOSSARY "Layout"). */
 export type MapLayout = "tree" | "web";
 
-/** Not in the Settings panel yet, so nobody can choose the web (#688 step 8):
- * only what is saved says so. */
-export const mapLayout = new Choice<MapLayout>({
-  key: "polarized.layout",
-  label: "Layout",
-  options: [
-    { value: "tree", label: "Tree" },
-    { value: "web", label: "Web" },
-  ],
-  initial: "tree",
-});
+/** The chosen layout (#688 D53). Changing it or the tree direction arranges
+ * every map anew, so each is fitted to the window again when it next shows
+ * (`viewports.ts`). */
+export const mapLayout = new Choice<MapLayout>(
+  {
+    key: "polarized.layout",
+    label: "Layout",
+    options: [
+      { value: "tree", label: "Tree" },
+      { value: "web", label: "Web" },
+    ],
+    initial: "tree",
+  },
+  { onChange: () => viewports.forgetAll() },
+);
 
-/** Changing it lays every map out anew, so each is fitted to the window
- * again when it next shows (`viewports.ts`). */
+/** Which way the tree grows. The web has no direction, so the Settings panel
+ * shows it for the tree only (#688 D54). */
 export const treeDirection = new Choice<TreeDirection>(
   {
     key: "polarized.treeDirection",
