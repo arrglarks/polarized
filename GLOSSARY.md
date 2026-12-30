@@ -310,6 +310,10 @@ _Avoid_: Member list, character list, offline list
 Where each system sits in the map view, worked out automatically from the systems and connections shown. It is never part of the map. There are two, the **tree** and the **web**, and which one an installation uses is a setting.
 _Avoid_: Positions (when meaning something members set or share)
 
+**Picture**:
+One result of a layout: the place of every card, the way every line goes, and where its label sits. In the **web** each picture is worked out from the one before, so an installation keeps the last one of every map.
+_Avoid_: Drawing, layout (that is how a picture comes about), screenshot
+
 **Tree**:
 The layout in which chains grow from their home in one direction, the **tree direction**. It comes out the same for every member who sees the same systems and connections with the same tree direction.
 _Avoid_: Chain (a chain is drawn as a tree, but may contain loops)
