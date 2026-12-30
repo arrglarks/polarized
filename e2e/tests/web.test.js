@@ -10,6 +10,7 @@ import {
   clickConnection,
   clickMiddleOf,
   fitView,
+  pickSetting,
   restoringSettings,
   spotOnLine,
   waitForConnection,
@@ -176,6 +177,26 @@ appTest("every state of a line looks in the web as it does on the tree, in both 
   });
 });
 
+/** Waits until the open panel is that of the connection `between` two systems
+ * that claims `sig`. */
+async function waitForClaim(browser, between, sig) {
+  await waitForPanel(browser, between);
+  await browser.waitUntil(
+    () => browser.execute((sig) => document.querySelector("aside").textContent.includes(sig), sig),
+    { timeoutMsg: `the open connection never was the one through ${sig}` },
+  );
+}
+
+async function closePanel(browser) {
+  await (await browser.$("aside button[aria-label=Close]")).click();
+  await waitForPanel(browser, null);
+}
+
+/** The label on a line that says `text`. */
+function label(browser, text) {
+  return browser.$(`//div[contains(@class, "connection-label")][normalize-space(.)="${text}"]`);
+}
+
 appTest("a click on a line of the web, or on its label, opens its connection", "web-clicks", async (app, browser) => {
   await restoringSettings(app, async () => {
     await createParts(browser, "Clicks");
@@ -197,34 +218,57 @@ appTest("a click on a line of the web, or on its label, opens its connection", "
     await fitView(browser);
     await app.shot("parallel");
 
-    /** Waits until the open panel is the connection's that claims `sig`. */
-    const waitForClaim = async (sig) => {
-      await waitForPanel(browser, "Connection S1 to S2");
-      await browser.waitUntil(
-        () => browser.execute((sig) => document.querySelector("aside").textContent.includes(sig), sig),
-        { timeoutMsg: `the open connection never was the one through ${sig}` },
-      );
-    };
-    const close = async () => {
-      await (await browser.$("aside button[aria-label=Close]")).click();
-      await waitForPanel(browser, null);
-    };
-    const label = async (text) => browser.$(`//div[contains(@class, "connection-label")][normalize-space(.)="${text}"]`);
-
+    const between = "Connection S1 to S2";
     await clickConnection(browser, 1, 2);
-    await waitForClaim("AAA-111");
-    await close();
+    await waitForClaim(browser, between, "AAA-111");
+    await closePanel(browser);
     await clickConnection(browser, 1, 2, via);
-    await waitForClaim("BBB-222");
+    await waitForClaim(browser, between, "BBB-222");
     // From one to the other, with the panel open.
-    await clickMiddleOf(browser, await label("L"));
-    await waitForClaim("AAA-111");
-    await clickMiddleOf(browser, await label("XL"));
-    await waitForClaim("BBB-222");
+    await clickMiddleOf(browser, await label(browser, "L"));
+    await waitForClaim(browser, between, "AAA-111");
+    await clickMiddleOf(browser, await label(browser, "XL"));
+    await waitForClaim(browser, between, "BBB-222");
     // The one to an unknown system opens nothing, as on the tree: it counts as
     // a click on the map beside it.
-    await clickMiddleOf(browser, await label("M"));
+    await clickMiddleOf(browser, await label(browser, "M"));
     await waitForPanel(browser, null);
+  });
+});
+
+// #714: on the tree they are arcs beside the two cards, one inside the other.
+appTest("each of three connections between neighbours on the tree opens by its line and its label", "tree-parallel-clicks", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await createParts(browser, "Neighbours");
+    const map = await partsOf(browser);
+    const three = [["AAA-111", "S"], ["BBB-222", "L"], ["CCC-333", "XL"]];
+    const shown = standIn(map, {
+      systems: [1, 2, 3],
+      connections: [
+        { id: "1:2", a: 1, b: 2 },
+        { id: "1:3", a: 1, b: 3 },
+        ...three.map(([sig, size]) => (
+          { id: `2:3@2/${sig}`, a: 2, b: 3, size, a_wormhole: { ...map.connections[0].a_wormhole, system: 2, sig_id: sig } }
+        )),
+      ],
+    });
+    await showMap(browser, shown, [1, 2, 3]);
+    for (const direction of ["Left to right", "Top to bottom"]) {
+      await pickSetting(browser, "Tree direction", direction);
+      await waitForRest(browser);
+      await fitView(browser);
+      // The marks of what is new, which take clicks on the line too, have gone.
+      await waitForGone(browser, ".svelte-flow__edge.marked");
+      await app.shot(direction.replaceAll(" ", "-").toLowerCase());
+      for (const [sig, size] of three) {
+        await clickConnection(browser, 2, 3, { system: 2, sig });
+        await waitForClaim(browser, "Connection S2 to S3", sig);
+        await closePanel(browser);
+        await clickMiddleOf(browser, await label(browser, size));
+        await waitForClaim(browser, "Connection S2 to S3", sig);
+        await closePanel(browser);
+      }
+    }
   });
 });
 
