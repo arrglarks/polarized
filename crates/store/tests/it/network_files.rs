@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use polarized_core::{ActorId, Epoch, MapId};
-use polarized_store::{DataDir, MapFiles, MapRecord, MapSecret};
+use polarized_store::{DataDir, MapFiles, MapRecord, MapSecret, SeenOnline};
 
 const PEER_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion";
 const PEER_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.onion";
@@ -32,6 +32,8 @@ fn joined_record(n: u8) -> MapRecord {
         gate_drops: Default::default(),
         roles: None,
         presence_shown: Default::default(),
+        heard_of: Default::default(),
+        known_seen: Default::default(),
     }
 }
 
@@ -66,6 +68,41 @@ fn a_joined_map_has_no_document_until_it_adopts_an_epoch() {
     let stored = map.load().unwrap().unwrap();
     assert_eq!(stored.snapshot, b"empty doc");
     assert_eq!(stored.changes, vec![b"first sync".to_vec()]);
+}
+
+#[test]
+fn heard_of_addresses_are_kept_apart_from_the_known_peers_and_older_files_load() {
+    let tmp = tempfile::tempdir().unwrap();
+    let seen = SeenOnline {
+        last_heard_at: 1_798_113_600_000,
+        hours: 1 << 12,
+    };
+    let path = {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        let mut map = dir.join_map(&joined_record(1)).unwrap();
+        let path = map.dir().join("map.json");
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        // As a file from before they were kept.
+        assert!(json.get("heard_of").is_none(), "{json}");
+        assert!(json.get("known_seen").is_none(), "{json}");
+        map.update_record(|r| {
+            r.heard_of.insert(PEER_B.to_owned(), seen);
+            r.known_seen.insert(PEER_A.to_owned(), seen);
+        })
+        .unwrap();
+        path
+    };
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(json["known_peers"], serde_json::json!([PEER_A]));
+
+    let (_dir, map) = reopen_only_map(tmp.path());
+    let record = map.record();
+    assert_eq!(record.known_peers, [PEER_A]);
+    assert_eq!(record.heard_of, BTreeMap::from([(PEER_B.to_owned(), seen)]));
+    assert_eq!(
+        record.known_seen,
+        BTreeMap::from([(PEER_A.to_owned(), seen)])
+    );
 }
 
 #[test]

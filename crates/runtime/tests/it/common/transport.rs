@@ -29,6 +29,8 @@ pub struct TestTransport {
 struct Ctl {
     /// Refuse every dial.
     blocked: AtomicBool,
+    /// No dial ever finishes.
+    held: AtomicBool,
     /// The next dial waits here first, so two installations can dial each
     /// other at the same moment.
     gate: Mutex<Option<Arc<Barrier>>>,
@@ -69,6 +71,12 @@ impl TestTransport {
     /// While blocked, every dial fails as if the peer were unreachable.
     pub fn set_blocked(&self, blocked: bool) {
         self.ctl.blocked.store(blocked, Ordering::SeqCst);
+    }
+
+    /// From now on, no dial finishes, as over Tor to a service that is slow
+    /// to answer.
+    pub fn hold_dials(&self) {
+        self.ctl.held.store(true, Ordering::SeqCst);
     }
 
     /// From now on, writes on connections this installation dialed never
@@ -143,6 +151,9 @@ impl Transport for TestTransport {
             self.ctl.dials.fetch_add(1, Ordering::SeqCst);
             if self.ctl.blocked.load(Ordering::SeqCst) {
                 return Err(io::ErrorKind::ConnectionRefused.into());
+            }
+            if self.ctl.held.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await;
             }
             let gate = self.ctl.gate.lock().unwrap().take();
             if let Some(gate) = gate {

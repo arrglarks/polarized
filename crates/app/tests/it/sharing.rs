@@ -7,12 +7,13 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use crate::common::{FakeClipboard, Recorder, eventually, invite, offline_login};
+use crate::common::kill_world::released;
+use crate::common::{FakeClipboard, Recorder, eventually, invite, offline_login, own_address};
 use polarized_app::topic::{
     self, MapEntry, PeerLine, PeerRefusal, PolicyIds, TorState, UiMapId, UtcMillis,
 };
 use polarized_app::{ErrorKind, INVITE_TIMEOUT, Network, OpenOptions, Shell, TorStatus};
-use polarized_runtime::{Invite, MapName, MemoryNetwork};
+use polarized_runtime::{Invite, MapName, MemoryNetwork, OnionAddr};
 use tokio::sync::watch;
 
 const J123555: u32 = 31000709;
@@ -411,4 +412,47 @@ async fn a_peer_that_refuses_shows_why_in_both_topics() {
             reason: PeerRefusal::NotAMember
         }
     );
+}
+
+#[tokio::test]
+async fn a_known_peer_only_others_are_connected_to_is_shown_as_online_not_directly_connected() {
+    let dir = tempfile::tempdir().unwrap();
+    let network = MemoryNetwork::new();
+    let (a, _tor_a) = open(&dir.path().join("a"), &network).await;
+    let (map, invite) = create_and_invite(&a).await;
+    let mut shells = Vec::new();
+    for name in ["b", "c"] {
+        let (shell, tor) = open(&dir.path().join(name), &network).await;
+        shell.join_map(invite.clone()).await.unwrap();
+        shells.push((shell, tor));
+    }
+    // The invite lists only A.
+    let mut addresses = Vec::new();
+    for (shell, _) in &shells {
+        eventually("everyone to connect", || async {
+            let e = entry(shell, &map)?;
+            (e.arrived && e.reachable_peers == 2).then_some(())
+        })
+        .await;
+        addresses.push(own_address(shell, &map).await);
+    }
+    for (shell, _) in shells.drain(..) {
+        shell.shutdown().await;
+    }
+    for name in ["b", "c"] {
+        released(&dir.path().join(name)).await;
+    }
+
+    network.keep_apart(&addresses[0], &addresses[1]);
+    for name in ["b", "c"] {
+        shells.push(open(&dir.path().join(name), &network).await);
+    }
+    let (b, _) = &shells[0];
+    eventually("C to be listed as online", || async {
+        let peers = b.get_active_map_peers().peers;
+        let line = |addr: &OnionAddr| peers.iter().find(|p| p.address == addr.as_str());
+        (line(&addresses[1])?.state == PeerLine::OnlineIndirect).then_some(())
+    })
+    .await;
+    assert_eq!(entry(b, &map).unwrap().reachable_peers, 2);
 }

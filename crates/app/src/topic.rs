@@ -382,9 +382,10 @@ pub struct MapEntry {
     /// first sync with a peer; until then it can't be shown or edited, and
     /// `name` is the one from the invite.
     pub arrived: bool,
-    /// Peers with a sync session running now.
+    /// Known peers that are online: those with a sync session running now,
+    /// and while there are any, those they say are online.
     pub reachable_peers: u32,
-    /// Peers this member tries to reach (see `GLOSSARY.md`, known peer).
+    /// The known peers (see `GLOSSARY.md`), online or not.
     pub known_peers: u32,
     /// When this member last held the same map as some peer, since the app
     /// started.
@@ -620,8 +621,15 @@ pub enum PeerLine {
     Connecting,
     /// A sync session is running.
     Connected,
+    /// Online, as other members say, but without a session of its own with
+    /// this one: with many members online, not everyone connects to
+    /// everyone (ADR 0022). Its changes come through the others.
+    OnlineIndirect,
+    /// Nobody says it is online, and this member has enough sessions without
+    /// dialing it.
+    NotOnline,
     /// Couldn't be reached, or the connection dropped, at `since`. It is
-    /// dialed again every minute.
+    /// dialed again, ever less often.
     Unreachable { since: UtcMillis },
     /// Reachable, but the two won't sync; `reason` says why.
     Refused { reason: PeerRefusal },
@@ -1473,14 +1481,14 @@ pub struct PresenceEntry {
     /// For our own characters, when this entry last changed. Rust pushes
     /// presence only when it changes (ADR 0008), so this is not a sign of
     /// life: a character sitting still keeps its old time. For a peer's
-    /// character, when its last snapshot arrived (peers send one at least
-    /// every minute); the UI shows a stale one's age from it.
+    /// character, when its member made its last report (one at least every
+    /// minute), whoever passed that on; the UI shows a stale one's age from it.
     pub last_heard_at: UtcMillis,
     /// The entry may be out of date. Ours: polling this character isn't
     /// working (its status is `TokenExpired`, `EsiError` or `Offline`). A
-    /// peer's: nothing heard from the peer for 150 s, or its connection
-    /// dropped. A peer's characters are removed 10 min after its last
-    /// snapshot.
+    /// peer's: its last report is 150 s old, or its connection to this
+    /// member dropped. A peer's characters are removed 10 min after its last
+    /// report.
     pub stale: bool,
 }
 

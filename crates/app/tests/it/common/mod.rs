@@ -17,7 +17,7 @@ use polarized_app::topic::{CharacterId, SwitchOutcome, UiMapId};
 use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_esi::fake::{FakeSso, MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, Keychain, SsoConfig};
-use polarized_runtime::MemoryNetwork;
+use polarized_runtime::{Invite, MemoryNetwork, OnionAddr};
 use tokio::sync::watch;
 
 use self::kill_world::files;
@@ -138,6 +138,12 @@ pub async fn invite(shell: &Shell<Recorder>, map: &UiMapId) -> String {
     shell.watch_clipboard_every(clipboard.clone(), Duration::from_millis(10));
     shell.copy_invite(map.clone()).await.unwrap();
     clipboard.text().expect("the invite is on the clipboard")
+}
+
+/// `shell`'s own address in `map`, once it has the map.
+pub async fn own_address(shell: &Shell<Recorder>, map: &UiMapId) -> OnionAddr {
+    let invite: Invite = invite(shell, map).await.parse().unwrap();
+    invite.addresses()[0].clone()
 }
 
 /// Logs `character` in through `sso`.

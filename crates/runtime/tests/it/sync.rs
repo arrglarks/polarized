@@ -72,7 +72,8 @@ async fn edits_made_while_disconnected_converge_after_reconnecting() {
     for node in [&a, &b] {
         node.transport.set_blocked(false);
     }
-    tokio::time::sleep(REDIAL_INTERVAL).await;
+    // Two dials have failed, so the next is 2 minutes after the second.
+    tokio::time::sleep(REDIAL_INTERVAL * 2).await;
     converge(&[&map_a, &map_b]).await;
     assert_eq!(systems(&map_b).await, [31000001, 31000002, 31000003]);
     a.installation.shutdown().await.unwrap();
@@ -356,6 +357,8 @@ async fn a_peer_on_another_epoch_is_reported_as_refused_and_nothing_is_exchanged
             gate_drops: Default::default(),
             roles: None,
             presence_shown: Default::default(),
+            heard_of: Default::default(),
+            known_seen: Default::default(),
         };
         dir.create_map(&record, &doc.save()).unwrap();
     }

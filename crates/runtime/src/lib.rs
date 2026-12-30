@@ -57,12 +57,11 @@
 //!   starts a member with no document. Characters start switched off. The
 //!   epoch of the first peer to accept it is adopted; nothing from a peer
 //!   reaches disk before that `Accept`.
-//! - Every map listens on the transport and dials its known peers once its
-//!   service is up, then every [`REDIAL_INTERVAL`] while disconnected. Known
-//!   peers are the invite's addresses plus every address that completed a
-//!   handshake (`map.json`). There is one session per peer; when both sides
-//!   dial at once, the connection dialed by the smaller onion address is
-//!   kept.
+//! - Every map listens on the transport and, once its service is up, dials
+//!   other members until it has about [`TARGET_SESSIONS`] sessions (see
+//!   [Who connects to whom](#who-connects-to-whom)). There is one session per
+//!   peer; when both sides dial at once, the connection dialed by the smaller
+//!   onion address is kept.
 //! - After `Accept`, Automerge sync messages go both ways until neither side
 //!   has anything left to send, and again once the map changes. Incoming
 //!   changes are persisted once per message; each peer's sync state is kept
@@ -95,7 +94,38 @@
 //! - [`Installation::leave`] stops the map, takes its onion service down,
 //!   asks the transport to forget it and deletes `maps/<map_id>/`. The
 //!   connected members hear of it only through the roster, which it takes
-//!   its characters off first, and an empty presence snapshot.
+//!   its characters off first, and that it is gone from the online list.
+//!
+//! # Who connects to whom
+//!
+//! Members pass on to each other who is online in the map, and connect to
+//! each other from that (ADR 0022).
+//!
+//! - Known peers are the invite's addresses plus every address that
+//!   completed a handshake. Addresses only heard of from others are saved
+//!   too, at most [`MAX_HEARD_OF`] and for [`HEARD_OF_FOR`], but apart, and
+//!   aren't shown until they connect.
+//! - With no more than [`TARGET_SESSIONS`] other members online, each member
+//!   connects to all of them. Above that, it dials the [`RING_NEIGHBOURS`]
+//!   whose addresses come after its own, and random others up to the target.
+//!   While it has fewer sessions, it also tries known peers and saved
+//!   addresses that nobody lists as online, and every [`PROBE_INTERVAL`] or
+//!   so it tries one even with enough. So it does with known peers that
+//!   refused it or that it dropped, whenever they may be dialed again.
+//! - A member takes up to [`MAX_SESSIONS`]. It closes those above the target
+//!   after [`SURPLUS_GRACE`] (or at once, to make room at the limit), and says
+//!   why. Such a peer is
+//!   [`PeerState::OnlineIndirect`], as is any known peer that others say is
+//!   online.
+//! - A peer that can't be reached is dialed again after [`REDIAL_INTERVAL`],
+//!   then ever less often, up to [`MAX_REDIAL_INTERVAL`]. That starts over
+//!   when it connects, when a peer starts listing it as online, and when the
+//!   computer wakes up.
+//! - Peers can make addresses up. Besides that one every
+//!   [`PROBE_INTERVAL`], those only heard of are dialed at most
+//!   [`HEARD_OF_DIALS`] at once, and one per [`HEARD_OF_DIAL_INTERVAL`] after
+//!   a burst of [`HEARD_OF_DIAL_BURST`], and each goes through the whole
+//!   handshake.
 //!
 //! # Roster
 //!
@@ -174,8 +204,10 @@
 //! they expire, and a character switched on or off with
 //! [`Member::set_switch`] reaches live peers (`GateToken`, `GateForget`)
 //! without a reconnect. Only a peer's characters that currently pass are
-//! shown in [`Member::presence`]; one whose token lapses is dropped, and a
-//! peer left with none is disconnected. A member with no gate character
+//! shown in [`Member::presence`] and passed on; one whose token lapses is
+//! dropped, and a peer left with none is disconnected. The characters of
+//! members this one isn't connected to are shown if the ACL lists them:
+//! those that passed them on checked them (ADR 0022). A member with no gate character
 //! switched on (from the start, or once it switches off its last one) is
 //! disconnected from the map's peers: it neither dials nor accepts them
 //! until one is switched on again, and keeps its copy. In a map with an
@@ -196,18 +228,23 @@
 //!
 //! - [`Member::set_presence`] sets this member's own characters switched on
 //!   for the map. Each peer gets them right after `Accept` (before any sync
-//!   message), on change (at most once per [`PRESENCE_INTERVAL`]), every
-//!   [`PRESENCE_HEARTBEAT`], and as an empty snapshot when the map stops
-//!   (quit, leave).
-//! - [`Member::presence`] is a watch stream of the peers' characters
-//!   ([`PeerCharacter`]), each once, even if several peers report it
+//!   message), on change (at most once per [`PRESENCE_INTERVAL`]) and every
+//!   [`PRESENCE_HEARTBEAT`]. When the map stops (quit, leave), each peer is
+//!   told that this member is gone.
+//! - They travel in the online list (ADR 0022): each member's last report,
+//!   which members pass on to each other once, with its age. So a member's
+//!   characters also reach those not connected to it.
+//! - [`Member::presence`] is a watch stream of the other members' characters
+//!   ([`PeerCharacter`]), each once, even if several members report it
 //!   ([`PeerCharacter::peer`] says from which one it is then).
-//!   A peer's characters go stale [`PRESENCE_STALE_AFTER`] its last
-//!   snapshot or as soon as its connection drops, and are removed
+//!   A member's characters go stale [`PRESENCE_STALE_AFTER`] it made its last
+//!   report, or as soon as its connection to this one drops, and are removed
 //!   [`PRESENCE_EXPIRES_AFTER`] it.
-//! - Snapshots from a peer that come faster than one per
-//!   [`PRESENCE_INTERVAL`], after a burst of [`PRESENCE_BURST`], or out of
-//!   order are dropped. An oversized one closes the session.
+//! - Lists from a peer that come faster than one per [`PRESENCE_INTERVAL`],
+//!   after a burst of [`PRESENCE_BURST`], are dropped. An oversized one
+//!   closes the session. Besides known and connected peers, at most
+//!   [`MAX_LISTED`] members are held, and at most [`MAX_LISTED_BY_ONE`] of
+//!   them because of one peer alone.
 //!
 //! # Kills
 //!
@@ -254,9 +291,11 @@ use polarized_store::{DataDir, InstallationRecord, MapFiles, MapRecord, MapSecre
 use tokio::task::JoinHandle;
 
 mod affiliation;
+mod connections;
 mod dropped;
 mod feed_turns;
 mod gate;
+mod heard_of;
 mod homes;
 mod idle;
 pub mod kill_feed;
@@ -266,6 +305,7 @@ mod map_destinations;
 mod member;
 mod network;
 mod offline;
+mod online_sharing;
 mod pace;
 mod peer_characters;
 mod presence;
@@ -280,12 +320,17 @@ pub use affiliation::{
     AFFILIATION_FRESH_FOR, AFFILIATION_GRACE, AffiliationLookup, CachedAffiliation,
     CharacterAffiliation, Checked, LookedUp, LookupUnreachable, Verdict,
 };
+pub use connections::{
+    HEARD_OF_DIAL_BURST, HEARD_OF_DIAL_INTERVAL, HEARD_OF_DIALS, MAX_REDIAL_INTERVAL, MAX_SESSIONS,
+    PROBE_INTERVAL, PROBE_SPREAD, RING_NEIGHBOURS, SURPLUS_GRACE, TARGET_SESSIONS,
+};
 pub use dropped::{DroppedPeer, FORGET_AFTER};
 pub use feed_turns::{FeedTurns, KillSource, NO_NEWS_AFTER, WAIT_SPREAD};
 pub use gate::{
     GATE_RENEW_BEFORE, GateServices, GateTokenCheck, LoginsUnreadable, OwnToken, RecheckTiming,
     TokenRejected, VerifiedToken,
 };
+pub use heard_of::{HEARD_OF_FOR, MAX_FROM_ONE_PEER, MAX_HEARD_OF};
 pub use homes::HomesRefused;
 pub use idle::IDLE_TIMEOUT;
 pub use kill_sharing::{KILLS_BURST, KILLS_INTERVAL, KILLS_SENT_BURST, KILLS_SENT_INTERVAL};
@@ -328,8 +373,8 @@ pub use polarized_store::{
     ShipShown, SmallestHole, StoreError,
 };
 pub use presence::{
-    MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER, PRESENCE_HEARTBEAT, PRESENCE_INTERVAL,
-    PRESENCE_STALE_AFTER, PeerCharacter,
+    MAX_LISTED, MAX_LISTED_BY_ONE, MAX_SHIP_NAME, PRESENCE_BURST, PRESENCE_EXPIRES_AFTER,
+    PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PRESENCE_STALE_AFTER, PeerCharacter,
 };
 pub use roles::{AclEdit, SignError};
 pub use switching::{
@@ -389,8 +434,8 @@ struct Running {
 }
 
 impl Running {
-    /// Asks the network side to stop: each session sends its peer an empty
-    /// presence snapshot, then closes.
+    /// Asks the network side to stop: each session tells its peer that this
+    /// member is gone, then closes.
     fn begin_stop_network(&self) {
         self.closing.send_replace(true);
     }
@@ -676,6 +721,8 @@ impl Installation {
             gate_drops: Default::default(),
             roles,
             presence_shown: BTreeMap::new(),
+            heard_of: Default::default(),
+            known_seen: Default::default(),
         };
         let snapshot = doc.save();
         let data_dir = dir.clone();
@@ -755,6 +802,8 @@ impl Installation {
                 .owner_key()
                 .map(|owner| roles::RolesShared::record(owner, &SigningKey::generate())),
             presence_shown: BTreeMap::new(),
+            heard_of: Default::default(),
+            known_seen: Default::default(),
         };
         let doc = member::not_yet_arrived(&record);
         let data_dir = dir.clone();
@@ -917,6 +966,7 @@ fn start(
     let nickname = record.onion_nickname.clone();
     let map_id = record.map_id;
     let secret = polarized_net::MapSecret(record.secret.0);
+    let heard_of = heard_of::HeardOf::load(record, now());
     let (member, task) = member::spawn(doc, files, gate, own_kills.clone());
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
     // Not waited for: they hold nothing but the member's handle.
@@ -931,6 +981,7 @@ fn start(
         gate: member.gate(),
         transport: transport.clone(),
         member: member.clone(),
+        heard_of,
         closing: closing_rx,
     };
     let network = tokio::spawn(network.run());
@@ -984,6 +1035,12 @@ fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
     getrandom::fill(&mut bytes).expect("the OS random number source failed");
     bytes
+}
+
+/// A random number below `n`, which isn't 0.
+fn random_below(n: usize) -> usize {
+    let below = u64::from_le_bytes(random()) % n as u64;
+    usize::try_from(below).expect("below a usize")
 }
 
 /// A random Arti nickname (`[a-z0-9-]`), unrelated to anything else so it

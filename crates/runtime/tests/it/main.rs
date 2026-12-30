@@ -11,6 +11,7 @@ mod kills;
 mod m1_data;
 mod manual_edits;
 mod offline;
+mod online_list;
 mod presence;
 mod roster;
 mod session_limits;

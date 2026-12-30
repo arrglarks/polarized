@@ -4,10 +4,10 @@
 
 use std::time::Duration;
 
-use crate::common::invite;
 use crate::common::kill_world::{
     J150625, KillWorld, MINUTE, SECOND, connected, create, feed, join, shows,
 };
+use crate::common::{invite, own_address};
 use polarized_app::topic::{Installation, KillFeedState, Kills, KillsChoice};
 use polarized_zkillboard::fake::FakeAnswer;
 
@@ -69,16 +69,19 @@ async fn off_is_no_danger_whatever_went_wrong_before_and_needs_a_map() {
 #[tokio::test]
 async fn switched_off_it_still_passes_kills_and_numbers_on() {
     let world = KillWorld::new().await;
-    // A and C are connected only through B: A is offline when C joins.
+    // A and C are connected only through B: A is offline when C joins, and
+    // the two can't reach each other.
     let a = world.reader("a", Duration::ZERO).await;
     let map = create(&a, "Chain").await;
     let b = world.reader("b", Duration::ZERO).await;
     b.set_kills(KillsChoice::Off).await.unwrap();
     join(&b, invite(&a, &map).await, &map, 1).await;
+    let addr_a = own_address(&a, &map).await;
     a.shutdown().await;
     drop(a);
     let c = world.reader("c", Duration::ZERO).await;
     join(&c, invite(&b, &map).await, &map, 1).await;
+    (world.network).keep_apart(&addr_a, &own_address(&c, &map).await);
     let a = world.reader("a", Duration::ZERO).await;
     connected(&a, 1).await;
 

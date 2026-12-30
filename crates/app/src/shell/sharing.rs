@@ -201,12 +201,11 @@ impl<S: Sink> Shared<S> {
                     entry.may_rename = member.may_rename();
                     let peers = member.peers();
                     entry.known_peers = count(member.known_peers().len());
-                    entry.reachable_peers = count(
-                        peers
-                            .values()
-                            .filter(|p| p.state == PeerState::Connected)
-                            .count(),
-                    );
+                    let in_state = |state| peers.values().filter(|p| p.state == state).count();
+                    entry.reachable_peers = count(match in_state(PeerState::Connected) {
+                        0 => 0,
+                        connected => connected + in_state(PeerState::OnlineIndirect),
+                    });
                     entry.last_synced_at = peers
                         .values()
                         .filter_map(|p| p.synced_at)
@@ -240,6 +239,7 @@ impl<S: Sink> Shared<S> {
         let statuses = member.peers();
         let dropped = member.dropped_peers();
         let mut gate_characters = member.peer_gate_characters();
+        let connected = statuses.values().any(|s| s.state == PeerState::Connected);
         let mut addresses: BTreeSet<_> = member.known_peers().into_iter().collect();
         addresses.extend(statuses.keys().cloned());
         let peers = addresses
@@ -248,6 +248,7 @@ impl<S: Sink> Shared<S> {
                 let status = statuses.get(&address);
                 let state = match status.map(|s| s.state) {
                     Some(PeerState::Connected) => PeerLine::Connected,
+                    Some(PeerState::OnlineIndirect) => PeerLine::OnlineIndirect,
                     Some(PeerState::Unreachable { since }) => PeerLine::Unreachable {
                         since: since.into(),
                     },
@@ -263,6 +264,7 @@ impl<S: Sink> Shared<S> {
                     _ if dropped.contains_key(&address) => PeerLine::Dropped {
                         retry_at: dropped[&address].retry_at.into(),
                     },
+                    None if connected => PeerLine::NotOnline,
                     _ => PeerLine::Connecting,
                 };
                 let characters = gate_characters

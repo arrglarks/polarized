@@ -8,12 +8,13 @@ use std::time::{Duration, SystemTime};
 
 use polarized_core::System;
 use polarized_headless::Config;
+use polarized_headless::command::state_text;
 use polarized_headless::control::{self, Request};
 use polarized_headless::gate::Eve;
 use polarized_releases::fake::FakeGitHub;
 use polarized_runtime::{
-    FeedTurns, Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, SystemId,
-    Timestamp,
+    FeedTurns, Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, PeerState,
+    SystemId, Timestamp,
 };
 use polarized_zkillboard::Feed;
 use polarized_zkillboard::fake::{FakeKill, FakeZkillboard};
@@ -450,4 +451,10 @@ async fn it_reads_the_feed_when_it_is_its_turn_for_those_who_come_later() {
     .await;
     b.shutdown().await.unwrap();
     headless.stop().await;
+}
+
+#[test]
+fn a_peer_only_others_are_connected_to_is_listed_as_online() {
+    let text = state_text(&PeerState::OnlineIndirect);
+    assert_eq!(text, "online, not directly connected");
 }

@@ -60,7 +60,7 @@ mod map;
 pub use affiliations::{AffiliationRecord, read_affiliations, write_affiliations};
 pub use map::{
     DroppedPeerRecord, GateDrops, MapFiles, MapRecord, MapSecret, PresenceShown, RolesRecord,
-    ShipShown, SigningSecret, StoredDocument,
+    SeenOnline, ShipShown, SigningSecret, StoredDocument,
 };
 
 use fsutil::Access;

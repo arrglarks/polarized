@@ -47,6 +47,10 @@ export function peerStateText(state: PeerLine, now: number): string {
       return "connecting";
     case "Connected":
       return "connected";
+    case "OnlineIndirect":
+      return "online, not directly connected";
+    case "NotOnline":
+      return "not online";
     case "Unreachable":
       return `unreachable since ${agoText(state.since, now)}`;
     case "Refused":

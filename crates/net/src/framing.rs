@@ -1,4 +1,4 @@
-//! Framing of peer messages after `Accept` (`proto_version` 7 to 9).
+//! Framing of peer messages after `Accept` (`proto_version` 10 to 12).
 //!
 //! Each frame is a big-endian `u32` body length, then the body: a postcard
 //! encoded [`PeerMsg`]. Every incoming frame is untrusted (security invariant
@@ -20,8 +20,12 @@ use crate::handshake::MAX_ROLES_FRAME;
 /// The largest Automerge sync message (Automerge may send the whole document
 /// in one message).
 pub const MAX_SYNC_BYTES: usize = 4 * 1024 * 1024;
-/// The largest frame body carrying a [`PeerMsg::Presence`].
-pub const MAX_PRESENCE_FRAME: usize = 4 * 1024;
+/// The most one member's characters take in an [`OnlineEntry`], encoded.
+pub const MAX_PRESENCE_BYTES: usize = 4 * 1024;
+/// The largest frame body carrying a [`PeerMsg::Online`].
+pub const MAX_ONLINE_FRAME: usize = 32 * 1024;
+/// How many entries a [`PeerMsg::Online`] holds at most.
+pub const MAX_ONLINE_ENTRIES: usize = 100;
 /// Type byte, plus at most 5 bytes of varint length, plus the bytes.
 const MAX_SYNC_FRAME: usize = 1 + 5 + MAX_SYNC_BYTES;
 /// The largest gate token in a [`PeerMsg::GateToken`]. EVE SSO's tokens
@@ -34,6 +38,8 @@ const MAX_GATE_FORGET_FRAME: usize = 1 + 10;
 
 /// The largest frame body carrying a [`PeerMsg::GateDrop`].
 const MAX_GATE_DROP_FRAME: usize = 16;
+/// A [`PeerMsg::Surplus`] is its type byte alone.
+const MAX_SURPLUS_FRAME: usize = 1;
 /// The largest frame body carrying a [`PeerMsg::Kills`]. A kill takes 23
 /// bytes or so and 37 at most, so [`MAX_KILLS_PER_MESSAGE`] always fit.
 pub const MAX_KILLS_FRAME: usize = 8 * 1024;
@@ -41,21 +47,24 @@ pub const MAX_KILLS_FRAME: usize = 8 * 1024;
 pub const MAX_KILLS_PER_MESSAGE: usize = 200;
 
 const TAG_SYNC: u8 = 0;
-const TAG_PRESENCE: u8 = 1;
+const TAG_ONLINE: u8 = 1;
 const TAG_GATE_DROP: u8 = 2;
 const TAG_GATE_TOKEN: u8 = 3;
 const TAG_GATE_FORGET: u8 = 4;
 const TAG_ROLES: u8 = 5;
 const TAG_KILLS: u8 = 6;
+const TAG_SURPLUS: u8 = 7;
 
 /// A message between two members after the handshake.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PeerMsg {
     /// An Automerge sync message, at most [`MAX_SYNC_BYTES`].
     Sync(Vec<u8>),
-    /// The sender's presence, replacing its previous snapshot. At most
-    /// [`MAX_PRESENCE_FRAME`] encoded. Rate limiting is the caller's job.
-    Presence(PresenceSnapshot),
+    /// What the sender knows of the members online in the map, itself
+    /// included, that is news to the receiver (ADR 0022). At most
+    /// [`MAX_ONLINE_ENTRIES`] and [`MAX_ONLINE_FRAME`] encoded; a longer list
+    /// takes several messages. Rate limiting is the caller's job.
+    Online(Vec<OnlineEntry>),
     /// In a gated map, none of the receiver's gate characters pass any more
     /// (ADR 0014): the sender closes the session after this.
     GateDrop(GateReason),
@@ -74,6 +83,9 @@ pub enum PeerMsg {
     /// ADR 0020). At most [`MAX_KILLS_PER_MESSAGE`] and [`MAX_KILLS_FRAME`]
     /// encoded. Rate limiting is the caller's job.
     Kills(KillNews),
+    /// The sender has more sessions than it keeps, and closes this one after
+    /// this message (ADR 0022). It is still online.
+    Surplus,
 }
 
 /// What one member passes on to another of zKillboard's feed (ADR 0019).
@@ -88,15 +100,53 @@ pub struct KillNews {
     pub number: Option<u64>,
 }
 
-/// All the characters a member has switched on for the map (Decide:
-/// presence, #30). No wall-clock time: the receiver times it on arrival.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// One member on the online list (ADR 0022): what the sender last heard of
+/// it, from the member itself or passed on. Only the sender's own entry is
+/// proven to be from the member it is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnlineEntry {
+    /// The member's onion service key: its address
+    /// ([`OnionAddr::from_public_key`](crate::OnionAddr::from_public_key)).
+    /// Whether a service with it exists only shows on dialing.
+    pub member: [u8; 32],
+    /// How long ago the member made the snapshot, in milliseconds, when this
+    /// was sent. No wall-clock time: clocks differ.
+    pub age_ms: u32,
+    pub snapshot: PresenceSnapshot,
+}
+
+/// A member's presence (Decide: presence, #30), as the member itself made it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PresenceSnapshot {
-    /// Counts up per session; a lower `seq` than the last one arrived out of
-    /// order.
+    /// Higher each time the member starts. With [`seq`](Self::seq) it tells
+    /// which of two of the member's snapshots is newer, whichever way they
+    /// came.
+    pub run: u64,
+    /// Counts up with every snapshot of the same run.
     pub seq: u64,
-    /// Empty when the member quits, leaves or switches its last character off.
-    pub characters: Vec<CharacterPresence>,
+    pub presence: Presence,
+}
+
+/// Whether a member is there, and its characters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Presence {
+    /// All the characters it has switched on for the map; none for an
+    /// always-on member, say. At most [`MAX_PRESENCE_BYTES`] encoded.
+    Online(Vec<CharacterPresence>),
+    /// It quit, left the map, or disconnected from it.
+    Gone,
+}
+
+/// How many bytes `characters` take in an [`OnlineEntry`].
+pub fn presence_bytes(characters: &[CharacterPresence]) -> usize {
+    postcard::to_allocvec(characters).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+impl OnlineEntry {
+    /// How many bytes it takes in a [`PeerMsg::Online`].
+    pub fn encoded_len(&self) -> usize {
+        postcard::to_allocvec(self).map_or(usize::MAX, |bytes| bytes.len())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,7 +202,7 @@ pub enum FrameError {
     /// A message type this version doesn't know.
     UnknownType,
     /// The body doesn't decode to exactly one message, or has more kills
-    /// than [`MAX_KILLS_PER_MESSAGE`].
+    /// than [`MAX_KILLS_PER_MESSAGE`] or entries than [`MAX_ONLINE_ENTRIES`].
     Malformed,
 }
 
@@ -188,12 +238,13 @@ impl From<io::Error> for FrameError {
 fn max_for(tag: u8) -> Option<usize> {
     match tag {
         TAG_SYNC => Some(MAX_SYNC_FRAME),
-        TAG_PRESENCE => Some(MAX_PRESENCE_FRAME),
+        TAG_ONLINE => Some(MAX_ONLINE_FRAME),
         TAG_GATE_DROP => Some(MAX_GATE_DROP_FRAME),
         TAG_GATE_TOKEN => Some(MAX_GATE_TOKEN_FRAME),
         TAG_GATE_FORGET => Some(MAX_GATE_FORGET_FRAME),
         TAG_ROLES => Some(MAX_ROLES_FRAME),
         TAG_KILLS => Some(MAX_KILLS_FRAME),
+        TAG_SURPLUS => Some(MAX_SURPLUS_FRAME),
         _ => None,
     }
 }
@@ -207,6 +258,22 @@ fn check(msg: &PeerMsg) -> Result<(), FrameError> {
         }),
         PeerMsg::Kills(news) if news.kills.len() > MAX_KILLS_PER_MESSAGE => {
             Err(FrameError::Malformed)
+        }
+        PeerMsg::Online(entries) if entries.len() > MAX_ONLINE_ENTRIES => {
+            Err(FrameError::Malformed)
+        }
+        PeerMsg::Online(entries) => {
+            let sizes = entries.iter().map(|entry| match &entry.snapshot.presence {
+                Presence::Online(characters) => presence_bytes(characters),
+                Presence::Gone => 0,
+            });
+            match sizes.max() {
+                Some(len) if len > MAX_PRESENCE_BYTES => Err(FrameError::TooLarge {
+                    len,
+                    max: MAX_PRESENCE_BYTES,
+                }),
+                _ => Ok(()),
+            }
         }
         _ => Ok(()),
     }

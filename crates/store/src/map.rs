@@ -53,6 +53,15 @@ pub struct MapRecord {
     /// most recently connected come first, so invites can list them first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_peers: Vec<String>,
+    /// Onion addresses of members this one has only heard of from others
+    /// (ADR 0022): it may dial them, but they aren't known peers. The
+    /// runtime limits how many are kept, and for how long.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub heard_of: BTreeMap<String, SeenOnline>,
+    /// When each of [`known_peers`](Self::known_peers) was online, for those
+    /// it is known of.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub known_seen: BTreeMap<String, SeenOnline>,
     /// A gated map's access policy (ADR 0014), set on create or join and
     /// copied into every invite this member makes. It is never written to
     /// the shared document. `None` for an ungated map, as for every record
@@ -76,6 +85,17 @@ pub struct MapRecord {
     /// it hid before.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub presence_shown: BTreeMap<u64, PresenceShown>,
+}
+
+/// When a member of the map was online, as far as this one has heard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenOnline {
+    /// When it was last heard of, in Unix milliseconds.
+    pub last_heard_at: u64,
+    /// The UTC hours of the day at which it was: bit 0 for 00:00 to 01:00,
+    /// up to bit 23.
+    #[serde(default)]
+    pub hours: u32,
 }
 
 /// Which parts of a character's presence the map's other members see. A

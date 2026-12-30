@@ -17,8 +17,9 @@ mod transport;
 
 pub use framing::{
     CharacterPresence, FrameError, FrameReader, KillNews, MAX_GATE_TOKEN_BYTES, MAX_KILLS_FRAME,
-    MAX_KILLS_PER_MESSAGE, MAX_PRESENCE_FRAME, MAX_SYNC_BYTES, PeerMsg, PresenceSnapshot, Reported,
-    Ship, write_msg,
+    MAX_KILLS_PER_MESSAGE, MAX_ONLINE_ENTRIES, MAX_ONLINE_FRAME, MAX_PRESENCE_BYTES,
+    MAX_SYNC_BYTES, OnlineEntry, PeerMsg, Presence, PresenceSnapshot, Reported, Ship,
+    presence_bytes, write_msg,
 };
 pub use handshake::{
     ACL_PROTO_VERSION, Accepted, FAILURES_BEFORE_BACKOFF, FIRST_BACKOFF, GATED_PROTO_VERSION,

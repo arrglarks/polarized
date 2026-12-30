@@ -592,7 +592,7 @@ async fn the_map_goes_ahead_of_the_kills() {
     let mut kinds = Vec::new();
     while kinds.len() < 3 {
         kinds.push(match peer.reader.read().await.unwrap() {
-            PeerMsg::Presence(_) => "presence",
+            PeerMsg::Online(_) => "presence",
             PeerMsg::Sync(_) => "sync",
             PeerMsg::Kills(_) => "kills",
             other => panic!("{other:?}"),

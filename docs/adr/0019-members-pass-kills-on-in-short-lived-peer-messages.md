@@ -20,3 +20,7 @@ Members of a map share the kills one of them reads from zKillboard, so they don'
 - Someone in the map can cause false warnings, or crowd real kills out with made-up ones. Limits keep that from filling memory: at most 200 kills and 8 KiB per message, one message a second to each peer after a burst of 25 (faster ones are dropped), and the 5,000 newest kills kept per map.
 - An installation in several maps can hold the same kill once per map.
 - When nobody who holds recent kills is online, they have to be read from zKillboard again, which keeps them for at least 24 hours.
+
+## Amendment: presence is passed on too (ADR 0022)
+
+Members now pass presence on as well, and find each other through the online list ([#680](https://github.com/arrglarks/polarized/issues/680)). So "like presence" under *Not passing kills on* no longer holds, and members connect to others than those they know from an invite or an earlier connection. Kills still travel as described here.

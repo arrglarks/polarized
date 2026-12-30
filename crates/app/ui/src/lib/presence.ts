@@ -1,7 +1,7 @@
 /**
  * Where characters are shown, from the `presence` topic. Rust says which
  * entries are stale (ADR 0008): ours when polling them fails, a peer's 150 s
- * after its last snapshot or as soon as its connection drops (#30). A stale
+ * after its last report or as soon as its connection drops (#30, ADR 0022). A stale
  * peer's entry shows its age from `last_heard_at`.
  */
 import { agoText } from "./ago";

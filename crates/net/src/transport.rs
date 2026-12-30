@@ -1,6 +1,6 @@
 //! The transport trait and the in-memory transport.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
@@ -114,6 +114,8 @@ pub struct MemoryNetwork {
     directions: Arc<Mutex<Vec<Weak<Direction>>>>,
     /// The bytes ever sent.
     sent: Arc<AtomicU64>,
+    /// Who can't dial whom: see [`keep_apart`](Self::keep_apart).
+    apart: Arc<Mutex<HashSet<(OnionAddr, OnionAddr)>>>,
 }
 
 impl MemoryNetwork {
@@ -125,7 +127,16 @@ impl MemoryNetwork {
     pub fn transport(&self) -> MemoryTransport {
         MemoryTransport {
             network: self.clone(),
+            own: Arc::default(),
         }
+    }
+
+    /// From now on, the members at `a` and `b` can't dial each other. A
+    /// stream they already have stays open. For tests in which two members
+    /// must stay strangers: those in one map find each other otherwise.
+    pub fn keep_apart(&self, a: &OnionAddr, b: &OnionAddr) {
+        let both_ways = [(a.clone(), b.clone()), (b.clone(), a.clone())];
+        lock(&self.apart).extend(both_ways);
     }
 
     /// The address a service with this nickname gets: derived from the
@@ -179,12 +190,16 @@ impl MemoryNetwork {
     }
 
     fn services(&self) -> MutexGuard<'_, HashMap<OnionAddr, mpsc::Sender<BoxedStream>>> {
-        self.services.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.services)
     }
 
     fn directions(&self) -> MutexGuard<'_, Vec<Weak<Direction>>> {
-        self.directions.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.directions)
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// One direction of an in-memory stream.
@@ -277,6 +292,8 @@ impl Drop for MemoryStream {
 #[derive(Debug, Clone)]
 pub struct MemoryTransport {
     network: MemoryNetwork,
+    /// Its own address in each map it has listened in.
+    own: Arc<Mutex<HashMap<MapId, OnionAddr>>>,
 }
 
 fn refused() -> io::Error {
@@ -287,7 +304,7 @@ fn refused() -> io::Error {
 }
 
 impl Transport for MemoryTransport {
-    fn listen<'a>(&'a self, _map: MapId, nickname: &'a str) -> BoxFuture<'a, io::Result<Listener>> {
+    fn listen<'a>(&'a self, map: MapId, nickname: &'a str) -> BoxFuture<'a, io::Result<Listener>> {
         Box::pin(async move {
             let addr = MemoryNetwork::address_of(nickname);
             let mut services = self.network.services();
@@ -299,16 +316,17 @@ impl Transport for MemoryTransport {
             }
             let (tx, rx) = mpsc::channel(BACKLOG);
             services.insert(addr.clone(), tx);
+            lock(&self.own).insert(map, addr.clone());
             Ok(Listener::new(addr, rx))
         })
     }
 
-    fn dial<'a>(
-        &'a self,
-        _map: MapId,
-        to: &'a OnionAddr,
-    ) -> BoxFuture<'a, io::Result<BoxedStream>> {
+    fn dial<'a>(&'a self, map: MapId, to: &'a OnionAddr) -> BoxFuture<'a, io::Result<BoxedStream>> {
         Box::pin(async move {
+            let own = lock(&self.own).get(&map).cloned();
+            if own.is_some_and(|own| lock(&self.network.apart).contains(&(own, to.clone()))) {
+                return Err(refused());
+            }
             let mut services = self.network.services();
             let tx = services.get(to).ok_or_else(refused)?;
             let (ours, theirs) = self.network.stream();

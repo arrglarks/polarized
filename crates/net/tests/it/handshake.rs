@@ -204,13 +204,13 @@ async fn an_unknown_protocol_version_gets_unsupported_before_auth() {
 
     let mut reply = Vec::new();
     stream.read_to_end(&mut reply).await.unwrap();
-    // Frame: length, then ListenerMsg::Unsupported { min: 7, max: 7 }.
+    // Frame: length, then ListenerMsg::Unsupported { min: 10, max: 10 }.
     let len = u32::from_be_bytes(reply[..4].try_into().unwrap()) as usize;
     assert_eq!(reply.len(), 4 + len);
     let body = &reply[4..];
     assert_eq!(
         body,
-        &[1, 7, 7],
+        &[1, 10, 10],
         "Unsupported is variant 1, then min and max"
     );
     assert!(matches!(
@@ -301,7 +301,7 @@ async fn a_dialer_tells_an_older_listener_from_a_newer_one() {
         "{dialed:?}"
     );
     // A gated map's version, old or new: not this kind of map at all.
-    for version in [2, 5, 8] {
+    for version in [2, 5, 8, 11] {
         let dialed = refused_by(version).await;
         assert!(
             matches!(
@@ -580,7 +580,7 @@ async fn gated_members_with_the_same_policy_are_accepted() {
     let network = MemoryNetwork::new();
     let d = gated_member(&network, "dialer", &policy(98_000_001)).await;
     let mut l = gated_member(&network, "listener", &policy(98_000_001)).await;
-    assert_eq!(d.membership.proto_version(), 8);
+    assert_eq!(d.membership.proto_version(), 11);
     let e = epoch(1, 5);
     let (mut d_gate, mut l_gate) = (FakeGate::passing(&[1]), FakeGate::passing(&[2]));
     let (dialed, accepted) =
@@ -617,15 +617,15 @@ async fn a_gated_listener_answers_an_ungated_dialer_with_unsupported() {
         matches!(
             dialed,
             Err(HandshakeError::Unsupported {
-                min: 8,
-                max: 8,
+                min: 11,
+                max: 11,
                 peer: PeerVersion::OtherKind
             })
         ),
         "{dialed:?}"
     );
     assert!(
-        matches!(accepted, Err(HandshakeError::UnsupportedVersion(7))),
+        matches!(accepted, Err(HandshakeError::UnsupportedVersion(10))),
         "{accepted:?}"
     );
 }
@@ -640,15 +640,15 @@ async fn an_ungated_listener_answers_a_gated_dialer_with_unsupported() {
         matches!(
             dialed,
             Err(HandshakeError::Unsupported {
-                min: 7,
-                max: 7,
+                min: 10,
+                max: 10,
                 peer: PeerVersion::OtherKind
             })
         ),
         "{dialed:?}"
     );
     assert!(
-        matches!(accepted, Err(HandshakeError::UnsupportedVersion(8))),
+        matches!(accepted, Err(HandshakeError::UnsupportedVersion(11))),
         "{accepted:?}"
     );
 }
@@ -1019,7 +1019,7 @@ async fn members_with_the_same_owner_key_show_each_other_their_snapshots_before_
     );
     let d = acl_member(&network, "dialer", owner().public(), &d_key).await;
     let mut l = acl_member(&network, "listener", owner().public(), &l_key).await;
-    assert_eq!(d.membership.proto_version(), 9);
+    assert_eq!(d.membership.proto_version(), 12);
     assert_eq!(d.membership.owner_key(), Some(owner().public()));
 
     let mut d_gate = FakeGate::passing(&[1]);
@@ -1082,23 +1082,23 @@ async fn a_gated_listener_without_an_owner_key_answers_a_dialer_with_one_with_un
         matches!(
             dialed,
             Err(HandshakeError::Unsupported {
-                min: 8,
-                max: 8,
+                min: 11,
+                max: 11,
                 peer: PeerVersion::OtherKind
             })
         ),
         "{dialed:?}"
     );
     assert!(
-        matches!(accepted, Err(HandshakeError::UnsupportedVersion(9))),
+        matches!(accepted, Err(HandshakeError::UnsupportedVersion(12))),
         "{accepted:?}"
     );
 }
 
-/// Kill messages came with versions 7 to 9 (#501). A peer on the ones
+/// The online list came with versions 10 to 12 (#680). A peer on the ones
 /// before would close the session at the first.
 #[tokio::test]
-async fn the_versions_before_kill_messages_are_refused_on_every_kind_of_map() {
+async fn the_versions_before_the_online_list_are_refused_on_every_kind_of_map() {
     let network = MemoryNetwork::new();
     let policy = policy(98_000_001);
     let ungated = [
@@ -1113,7 +1113,7 @@ async fn the_versions_before_kill_messages_are_refused_on_every_kind_of_map() {
         acl_member(&network, "e", owner().public(), &owner()).await,
         acl_member(&network, "f", owner().public(), &owner()).await,
     ];
-    for ([d, mut l], before, now) in [(ungated, 4, 7), (gated, 5, 8), (with_owner, 6, 9)] {
+    for ([d, mut l], before, now) in [(ungated, 7, 10), (gated, 8, 11), (with_owner, 9, 12)] {
         // Its Hello is answered with the version it would need.
         let to = l.membership.onion_addr().clone();
         let mut stream = network.transport().dial(MAP, &to).await.unwrap();

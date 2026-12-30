@@ -15,7 +15,7 @@ use polarized_runtime::{
 };
 use tokio::sync::broadcast;
 
-pub use fake_peer::FakePeer;
+pub use fake_peer::{FakePeer, SelfReport, listed};
 pub use kills::{ids, kill_at, news, next_kills, now};
 pub use scripted_feed::ScriptedFeed;
 pub use transport::TestTransport;
@@ -131,7 +131,19 @@ pub async fn systems(member: &Member) -> Vec<u32> {
 /// is written to. So there both have to run out: simulated time, as a slow
 /// disk takes only real time (#519), and real time, as reconnecting can take
 /// minutes of simulated time.
-pub async fn eventually<F, Fut>(what: &str, mut check: F)
+pub async fn eventually<F, Fut>(what: &str, check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    eventually_within(PATIENCE, what, check).await;
+}
+
+/// [`eventually`], for something that can take up to `limit` of simulated
+/// time, such as a redial after a failed one. (How far simulated time gets in
+/// [`PATIENCE`] of real time depends on the machine.) The longer it can take,
+/// the less often it looks: each look costs real time, and other tests' CPU.
+pub async fn eventually_within<F, Fut>(limit: Duration, what: &str, mut check: F)
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = bool>,
@@ -142,11 +154,12 @@ where
         if check().await {
             return;
         }
+        let (real, simulated) = (start.elapsed(), simulated.elapsed());
         assert!(
-            start.elapsed() < PATIENCE || simulated.elapsed() < PATIENCE,
-            "timed out waiting for {what}"
+            real < PATIENCE || simulated < limit,
+            "timed out waiting for {what}, after {real:?} ({simulated:?} simulated)"
         );
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::sleep(limit / 4000).await;
     }
 }
 
@@ -197,6 +210,7 @@ pub fn peer_is(member: &Member, peer: &polarized_runtime::OnionAddr, kind: Kind)
 #[derive(Debug, Clone, Copy)]
 pub enum Kind {
     Connected,
+    OnlineIndirect,
     Unreachable,
     Refused,
 }
@@ -206,6 +220,7 @@ impl Kind {
         matches!(
             (self, state),
             (Kind::Connected, PeerState::Connected)
+                | (Kind::OnlineIndirect, PeerState::OnlineIndirect)
                 | (Kind::Unreachable, PeerState::Unreachable { .. })
                 | (Kind::Refused, PeerState::Refused(_))
         )

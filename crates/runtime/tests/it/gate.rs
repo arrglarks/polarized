@@ -15,10 +15,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::common;
 use crate::common::{
     Dirs, FakePeer, Kind, PATIENCE, ScriptedFeed, add_system, address, converge, eventually,
-    kill_at, name, systems, wait_for_peer,
+    kill_at, listed, name, systems, wait_for_peer,
 };
 use polarized_core::{SystemId, Timestamp};
-use polarized_net::PeerMsg;
+use polarized_net::{Invite, OnlineEntry, PeerMsg, Presence};
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
     CharacterAffiliation, CharacterPresence, CreateMapError, FeedTurns, GateReason, GateServices,
@@ -1980,7 +1980,10 @@ async fn a_snapshot_signed_during_a_session_reaches_a_third_peer_through_a_secon
     let map_b = join(&b, &map_a, &[BEE]).await;
     converge(&[&map_a, &map_b]).await;
 
-    // C's invite lists only B, so C never talks to A.
+    // C's invite lists only B, and it joins while A is offline. The two can't
+    // reach each other later either.
+    let (map_id, addr_a) = (map_a.map_id(), address(&map_a).await);
+    a.installation.shutdown().await.unwrap();
     let c = Node::open(&network, &dirs, "c").await;
     let from_b = map_b.invite().await.unwrap();
     let addr_b = address(&map_b).await;
@@ -2000,15 +2003,19 @@ async fn a_snapshot_signed_during_a_session_reaches_a_third_peer_through_a_secon
         .unwrap();
     wait_for_peer(&map_c, &addr_b, Kind::Connected).await;
     assert_eq!(acl_version(&map_c), None);
+    // `address` needs the map.
+    converge(&[&map_b, &map_c]).await;
+    let addr_c = address(&map_c).await;
+    network.keep_apart(&addr_a, &addr_c);
+    let a = Node::open_with(&network, &dirs, "a", a.esi.clone()).await;
+    let map_a = a.installation.member(map_id).unwrap();
+    wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
 
     map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
     eventually("C to get A's ACL through B", || async {
         acl_version(&map_c) == Some(1)
     })
     .await;
-    // The ACL can reach C before the map does, which `address` needs.
-    converge(&[&map_b, &map_c]).await;
-    let addr_c = address(&map_c).await;
     assert!(!map_a.peers().contains_key(&addr_c), "A never met C");
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
@@ -2140,6 +2147,8 @@ async fn old_gated_map(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member) {
             gate_drops: Default::default(),
             roles: None,
             presence_shown: Default::default(),
+            heard_of: Default::default(),
+            known_seen: Default::default(),
         };
         dir.create_map(&record, &doc.save()).unwrap();
     }
@@ -4463,6 +4472,8 @@ fn unsigned_homes_map(
             snapshots: managers.into_iter().collect(),
         }),
         presence_shown: Default::default(),
+        heard_of: Default::default(),
+        known_seen: Default::default(),
     };
     dir.create_map(&record, &doc.save()).unwrap();
     map_id
@@ -4821,4 +4832,162 @@ async fn fetching_snapshots_passes_no_kills_on_either_way() {
     .await;
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
+}
+
+// --- The online list in gated maps (ADR 0022) ---
+
+/// A peer that shows a token for `character`, and has reported it online.
+async fn peer_with(
+    network: &MemoryNetwork,
+    (a, map_a): (&Node, &Member),
+    nickname: &str,
+    character: u64,
+) -> FakePeer {
+    let tokens = vec![token(&a.esi, character, TOKEN_LIFETIME)];
+    let mut peer = FakePeer::connect_with(network, map_a, nickname, tokens).await;
+    peer.send_presence(vec![online(character)]).await;
+    wait_for_peer(map_a, &peer.addr, Kind::Connected).await;
+    peer
+}
+
+/// What `entries` say of the member at `addr`.
+fn says_of(entries: &[OnlineEntry], addr: &polarized_runtime::OnionAddr) -> Option<Presence> {
+    let entry = entries.iter().find(|e| e.member == addr.public_key())?;
+    Some(entry.snapshot.presence.clone())
+}
+
+#[tokio::test(start_paused = true)]
+async fn characters_that_were_passed_on_are_shown_only_while_the_acl_lists_them() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    map_a.sign_acl(true, vec![ARR, BEE]).await.unwrap();
+    let mut peer = peer_with(&network, (&a, &map_a), "peer", BEE).await;
+    let far = MemoryNetwork::address_of("far");
+    let entry = listed(
+        &far,
+        (1, 1),
+        Presence::Online(vec![online(CEE), online(ARR)]),
+    );
+    peer.send_online(vec![entry]).await;
+    wait_until_shown(&map_a, &[ARR, BEE]).await;
+    assert_eq!(shown_from(&map_a, ARR), Some(far));
+
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    wait_until_shown(&map_a, &[ARR, BEE, CEE]).await;
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_connected_peers_passing_characters_are_passed_on() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    let mut one = peer_with(&network, (&a, &map_a), "one", BEE).await;
+    one.send_presence(vec![online(BEE), online(CEE)]).await;
+    settle().await;
+    let mut two = peer_with(&network, (&a, &map_a), "two", CEE).await;
+    let list = two.next_online().await.unwrap();
+    let bee = Presence::Online(vec![online(BEE)]);
+    assert_eq!(says_of(&list, &one.addr), Some(bee));
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_peer_is_neither_shown_nor_listed_whoever_lists_it() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    let mut dropped = peer_with(&network, (&a, &map_a), "dropped", BEE).await;
+    let mut other = peer_with(&network, (&a, &map_a), "other", CEE).await;
+    wait_until_shown(&map_a, &[BEE, CEE]).await;
+    map_a.sign_acl(true, vec![ARR, CEE]).await.unwrap();
+    assert_eq!(
+        hears_gate_drop(&mut dropped).await,
+        Some(GateReason::NotAdmitted)
+    );
+    wait_until_shown(&map_a, &[CEE]).await;
+
+    // Another lists it, with a character that is on the ACL.
+    let own = other.own_entry(Presence::Online(vec![online(CEE)]));
+    let entry = listed(&dropped.addr, (9, 9), Presence::Online(vec![online(ARR)]));
+    other.send_online(vec![own, entry]).await;
+    tokio::time::sleep(REDIAL_INTERVAL * 2).await;
+    assert_eq!(shown(&map_a), [CEE]);
+    assert_eq!(a.transport.dials(), 0);
+    let mut late = peer_with(&network, (&a, &map_a), "late", CEE).await;
+    let list = late.next_online().await.unwrap();
+    assert!(says_of(&list, &other.addr).is_some());
+    assert_eq!(says_of(&list, &dropped.addr), None);
+
+    // Once the ACL may admit it, what others say of it counts again, though
+    // the two aren't connected.
+    map_a.sign_acl(true, vec![ARR, BEE, CEE]).await.unwrap();
+    settle().await;
+    let own = other.own_entry(Presence::Online(vec![online(CEE)]));
+    let entry = listed(&dropped.addr, (9, 10), Presence::Online(vec![online(BEE)]));
+    other.send_online(vec![own, entry]).await;
+    wait_until_shown(&map_a, &[BEE, CEE]).await;
+    assert_eq!(shown_from(&map_a, BEE), Some(dropped.addr.clone()));
+
+    // Once it passes, it is back.
+    let _back = peer_with(&network, (&a, &map_a), "dropped", BEE).await;
+    wait_until_shown(&map_a, &[BEE, CEE]).await;
+    a.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_address_heard_of_becomes_a_known_peer_only_once_it_passes_the_gate() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    let mut peer = peer_with(&network, (&a, &map_a), "peer", BEE).await;
+    let known = map_a.known_peers();
+
+    // Two members that A has never heard of, nor they of it.
+    let invite = map_a.invite().await.unwrap();
+    let nobody = vec![MemoryNetwork::address_of("nobody")];
+    let lost = Invite::new(
+        invite.map_id(),
+        invite.secret().clone(),
+        name("Chain"),
+        nobody,
+    )
+    .unwrap()
+    .with_policy(policy())
+    .with_owner_key(map_a.owner_key().unwrap());
+    let mut nodes = Vec::new();
+    for (node, character) in [("allowed", CEE), ("outsider", OUTSIDER)] {
+        let node = Node::open(&network, &dirs, node).await;
+        node.esi.believe_outsiders();
+        let characters = [character];
+        let join = (node.installation).join_switched_on(lost.clone(), &characters);
+        let member = join.await.unwrap();
+        let addr = member.wait_for_onion_service().await.unwrap();
+        nodes.push((node, member, addr));
+    }
+    let own = peer.own_entry(Presence::Online(vec![online(BEE)]));
+    let entry = |i: usize| listed(&nodes[i].2, (1, 1), Presence::Online(Vec::new()));
+    peer.send_online(vec![own, entry(0), entry(1)]).await;
+
+    let (_, outsider, outsider_addr) = &nodes[1];
+    let not_allowed = RefusalReason::OurCharactersRefused(GateReason::NotAllowed);
+    let addr_a = invite.addresses()[0].clone();
+    wait_for_refusal(outsider, &addr_a, not_allowed).await;
+    wait_for_peer(&map_a, &nodes[0].2, Kind::Connected).await;
+    converge(&[&map_a, &nodes[0].1]).await;
+    settle().await;
+    let mut expected = vec![nodes[0].2.clone()];
+    expected.extend(known);
+    assert_eq!(map_a.known_peers(), expected);
+    assert!(!map_a.peers().contains_key(outsider_addr));
+
+    // Nor is it tried again.
+    let dials = a.transport.dials();
+    tokio::time::sleep(REDIAL_INTERVAL * 2).await;
+    assert_eq!(a.transport.dials(), dials);
+    a.installation.shutdown().await.unwrap();
+    for (node, ..) in nodes {
+        node.installation.shutdown().await.unwrap();
+    }
 }

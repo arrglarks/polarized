@@ -466,6 +466,7 @@ pub fn state_text(state: &PeerState) -> String {
     match state {
         PeerState::Connecting => "connecting".to_owned(),
         PeerState::Connected => "connected".to_owned(),
+        PeerState::OnlineIndirect => "online, not directly connected".to_owned(),
         PeerState::Unreachable { since } => format!("unreachable since {}", time(*since)),
         PeerState::Refused(reason) => format!("refused: {reason}"),
         other => format!("{other:?}"),
