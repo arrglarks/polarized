@@ -124,7 +124,8 @@ describe("a label when time passes (D23)", () => {
 
   test("keeps its spot when only the text changes, longer or shorter, even if the longer one covers another", () => {
     const first = pictureOf(map, places, { "1-2": 40, "3-4": 40 });
-    for (const labelWidths of [{ "1-2": 400, "3-4": 400 }, { "1-2": 10, "3-4": 90, "1-5": 60 }, {}]) {
+    const later: Widths[] = [{ "1-2": 400, "3-4": 400 }, { "1-2": 10, "3-4": 90, "1-5": 60 }, {}];
+    for (const labelWidths of later) {
       const next = web(first, map, { labelWidths });
       expect(spots(next)).toEqual(spots(first));
       // The pictures that follow go on from there.

@@ -10,7 +10,7 @@
  */
 import type { PictureLine, Point } from "../picture";
 import { chainsOf, type Chain, type WebMap } from "./cards";
-import { placeLabels } from "./labels";
+import { placeLabels, type LabelWidths } from "./labels";
 import { drawLines } from "./lines";
 import { forgetPlaces, remember, type Memory, type Remembered } from "./memory";
 import { addToRows, isSingle, stack } from "./stack";
@@ -56,7 +56,7 @@ export interface Occasion {
    * only the page can measure text. A line that shows no label is left out,
    * and still gets a spot, for when time gives it one.
    */
-  labelWidths?: Readonly<Record<string, number>>;
+  labelWidths?: LabelWidths;
 }
 
 /** The picture of `map` that follows `previous`, or a first drawing if there is none. */

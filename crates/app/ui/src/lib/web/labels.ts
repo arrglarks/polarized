@@ -77,9 +77,9 @@ export function placeLabels(
   const labels = lines.flatMap((l, line): Label[] => {
     if (!hasLabel(l)) return [];
     const width = widths[l.id] ?? NO_TEXT;
-    const [was, spots] = [spotBefore(l), spotsOn(drawn[line], width, isAlone(l))];
-    const at = was && spotAt(was, width, 0);
-    return [{ line, spots, was: at, at }];
+    const at = spotBefore(l);
+    const was = at && spotAt(at, width, 0);
+    return [{ line, spots: spotsOn(drawn[line], width, isAlone(l)), was, at: was }];
   });
   const shows = ({ line }: Label) => Object.hasOwn(widths, lines[line].id);
   const cards = Object.values(places).map(boxOf);
