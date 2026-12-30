@@ -669,8 +669,9 @@ export async function clickMiddleOf(browser, element) {
  * pointer, on the path itself so it works on a curved line too.
  */
 export async function clickConnection(browser, a, b, via = null) {
+  await waitForRest(browser);
   const { x, y } = await browser.execute((id) => {
-    const path = document.querySelector(`.svelte-flow__edge[data-id="${id}"] path`);
+    const path = document.querySelector(`.svelte-flow__edge[data-id="${id}"] .svelte-flow__edge-path`);
     const p = path.getPointAtLength(path.getTotalLength() / 4);
     const m = path.getScreenCTM();
     return {
@@ -921,7 +922,7 @@ export function variableColour(browser, variable) {
  */
 export function lineStroke(browser, edgeId) {
   return browser.execute(
-    (id) => getComputedStyle(document.querySelector(`.svelte-flow__edge[data-id="${id}"] path`)).stroke,
+    (id) => getComputedStyle(document.querySelector(`.svelte-flow__edge[data-id="${id}"] .svelte-flow__edge-path`)).stroke,
     edgeId,
   );
 }

@@ -43,7 +43,7 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   assert.equal(await (await abc.$(".name")).getText(), "ABC-123 unknown");
   assert.equal(await (await abc.$(".meta")).getText(), "type ?");
   const dashes = await browser.execute(
-    (line) => getComputedStyle(line.querySelector("path")).strokeDasharray,
+    (line) => getComputedStyle(line.querySelector(".svelte-flow__edge-path")).strokeDasharray,
     await ghostLine(browser, JITA, "ABC-123"),
   );
   assert.notEqual(dashes, "none", "the line to the ghost is dashed");

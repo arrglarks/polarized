@@ -430,7 +430,7 @@ appTest("changing the tree direction fits each map once", "tree-direction", asyn
     await assertFitted("when next opened");
     const [home, next] = [await onScreen(browser, JITA), await onScreen(browser, J214534)];
     assert.ok(next.top > home.bottom && Math.abs(next.left - home.left) < 1, "the chain runs down");
-    const [line] = await boxes(browser, ".svelte-flow__edge path");
+    const [line] = await boxes(browser, ".svelte-flow__edge-path");
     assert.ok(line.top >= home.bottom - 2 && line.bottom <= next.top + 2, "the line joins bottom and top");
     await app.shot("first");
     await zoomOut();
