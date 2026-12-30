@@ -9,11 +9,10 @@ use polarized_core::SystemId;
 use polarized_net::{OnlineEntry, PeerMsg, Presence};
 use polarized_runtime::{
     CharacterPresence, HEARD_OF_DIAL_BURST, HEARD_OF_DIAL_INTERVAL, HEARD_OF_DIALS, Installation,
-    Invite, MAX_FROM_ONE_PEER, MAX_SESSIONS, Member, MemoryNetwork, OnionAddr,
-    PRESENCE_EXPIRES_AFTER, PRESENCE_STALE_AFTER, PeerState, REDIAL_INTERVAL, Reported,
-    SURPLUS_GRACE, TARGET_SESSIONS,
+    MAX_FROM_ONE_PEER, MAX_SESSIONS, Member, MemoryNetwork, OnionAddr, PRESENCE_EXPIRES_AFTER,
+    PRESENCE_STALE_AFTER, PeerState, REDIAL_INTERVAL, Reported, SURPLUS_GRACE, TARGET_SESSIONS,
 };
-use polarized_store::{DataDir, MapRecord, SeenOnline};
+use polarized_store::SeenOnline;
 use tokio::time::Instant;
 
 fn pilot(id: u64) -> CharacterPresence {
@@ -49,19 +48,6 @@ fn sessions(member: &Member) -> usize {
     let peers = member.peers();
     let connected = peers.values().filter(|p| p.state == PeerState::Connected);
     connected.count()
-}
-
-/// An invite to `member`'s map that lists only `member`.
-async fn invite_to(member: &Member) -> Invite {
-    let invite = member.invite().await.unwrap();
-    let only = vec![invite.addresses()[0].clone()];
-    Invite::new(
-        invite.map_id(),
-        invite.secret().clone(),
-        name("Chain"),
-        only,
-    )
-    .unwrap()
 }
 
 /// A map with these members, `m0` and on. All but the first joined from an
@@ -117,14 +103,6 @@ impl Map {
             node.installation.shutdown().await.unwrap();
         }
     }
-}
-
-/// Changes the record (`map.json`) of the only map in the closed
-/// installation at `dir`.
-fn edit_record(dir: &Path, edit: impl FnOnce(&mut MapRecord)) {
-    let dir = DataDir::open(dir).unwrap();
-    let mut map = dir.maps().unwrap().pop().unwrap();
-    map.update_record(edit).unwrap();
 }
 
 /// The `map.json` of the only map in the installation at `dir`.

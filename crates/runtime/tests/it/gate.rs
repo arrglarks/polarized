@@ -4936,16 +4936,13 @@ async fn a_dropped_peer_is_neither_shown_nor_listed_whoever_lists_it() {
     a.installation.shutdown().await.unwrap();
 }
 
-#[tokio::test(start_paused = true)]
-async fn an_address_heard_of_becomes_a_known_peer_only_once_it_passes_the_gate() {
-    let network = MemoryNetwork::new();
-    let dirs = Dirs::new();
-    let (a, map_a, _b) = gated_map(&network, &dirs).await;
-    let mut peer = peer_with(&network, (&a, &map_a), "peer", BEE).await;
-    let known = map_a.known_peers();
-
-    // Two members that A has never heard of, nor they of it.
-    let invite = map_a.invite().await.unwrap();
+/// Two members of the map of `invite` that its creator has never heard of,
+/// nor they of it: "allowed" with CEE, and "outsider" with OUTSIDER.
+async fn strangers(
+    network: &MemoryNetwork,
+    dirs: &Dirs,
+    invite: &Invite,
+) -> Vec<(Node, Member, polarized_runtime::OnionAddr)> {
     let nobody = vec![MemoryNetwork::address_of("nobody")];
     let lost = Invite::new(
         invite.map_id(),
@@ -4955,10 +4952,10 @@ async fn an_address_heard_of_becomes_a_known_peer_only_once_it_passes_the_gate()
     )
     .unwrap()
     .with_policy(policy())
-    .with_owner_key(map_a.owner_key().unwrap());
+    .with_owner_key(invite.owner_key().unwrap());
     let mut nodes = Vec::new();
     for (node, character) in [("allowed", CEE), ("outsider", OUTSIDER)] {
-        let node = Node::open(&network, &dirs, node).await;
+        let node = Node::open(network, dirs, node).await;
         node.esi.believe_outsiders();
         let characters = [character];
         let join = (node.installation).join_switched_on(lost.clone(), &characters);
@@ -4966,6 +4963,19 @@ async fn an_address_heard_of_becomes_a_known_peer_only_once_it_passes_the_gate()
         let addr = member.wait_for_onion_service().await.unwrap();
         nodes.push((node, member, addr));
     }
+    nodes
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_address_heard_of_becomes_a_known_peer_only_once_it_passes_the_gate() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    let mut peer = peer_with(&network, (&a, &map_a), "peer", BEE).await;
+    let known = map_a.known_peers();
+
+    let invite = map_a.invite().await.unwrap();
+    let nodes = strangers(&network, &dirs, &invite).await;
     let own = peer.own_entry(Presence::Online(vec![online(BEE)]));
     let entry = |i: usize| listed(&nodes[i].2, (1, 1), Presence::Online(Vec::new()));
     peer.send_online(vec![own, entry(0), entry(1)]).await;
@@ -4989,5 +4999,159 @@ async fn an_address_heard_of_becomes_a_known_peer_only_once_it_passes_the_gate()
     a.installation.shutdown().await.unwrap();
     for (node, ..) in nodes {
         node.installation.shutdown().await.unwrap();
+    }
+}
+
+// --- Addresses on the roster (ADR 0022, #719) ---
+
+/// Restarts `a` with these on its map's roster besides who is on it:
+/// characters, each with its member's address.
+async fn restart_with_roster(
+    network: &MemoryNetwork,
+    dirs: &Dirs,
+    a: Node,
+    roster: &[(&polarized_runtime::OnionAddr, u64)],
+) -> (Node, Member) {
+    a.installation.shutdown().await.unwrap();
+    let entries: Vec<_> = roster.iter().map(|(m, id)| (m.as_str(), *id)).collect();
+    common::add_to_roster(&dirs.path("a"), &entries);
+    let a = Node::open_with(network, dirs, "a", a.esi.clone()).await;
+    let map_a = a.installation.members().pop().unwrap();
+    (a, map_a)
+}
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+#[tokio::test(start_paused = true)]
+async fn an_address_on_the_roster_becomes_a_known_peer_only_once_it_passes_the_gate() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, _b) = gated_map(&network, &dirs).await;
+    let acl = vec![ARR, CEE, OUTSIDER];
+    map_a.sign_acl(true, acl.clone()).await.unwrap();
+    let invite = map_a.invite().await.unwrap();
+    let mut nodes = strangers(&network, &dirs, &invite).await;
+    let (allowed, outsider) = (nodes[0].2.clone(), nodes[1].2.clone());
+    let unlisted = MemoryNetwork::address_of("unlisted");
+    let roster = [
+        (&allowed, DEE),
+        (&allowed, CEE),
+        (&outsider, OUTSIDER),
+        (&unlisted, BEE),
+    ];
+    let (a, map_a) = restart_with_roster(&network, &dirs, a, &roster).await;
+
+    let not_allowed = RefusalReason::OurCharactersRefused(GateReason::NotAllowed);
+    wait_for_refusal(&nodes[1].1, &invite.addresses()[0], not_allowed).await;
+    let refused_at = tokio::time::Instant::now();
+    wait_for_peer(&map_a, &allowed, Kind::Connected).await;
+    settle().await;
+    assert_eq!(map_a.known_peers(), std::slice::from_ref(&allowed));
+    assert!(!map_a.peers().contains_key(&outsider));
+    assert_eq!(
+        a.transport.dials_to(&unlisted),
+        0,
+        "no character on the ACL"
+    );
+
+    // Even without a session, the refused one waits an hour, ten minutes of
+    // which the computer sleeps.
+    let (node, ..) = nodes.remove(0);
+    node.installation.shutdown().await.unwrap();
+    wait_for_peer(&map_a, &allowed, Kind::Unreachable).await;
+    a.installation.set_clock_ahead(10 * 60 * 1000);
+    tokio::time::sleep_until(refused_at + 49 * MINUTE).await;
+    assert_eq!(a.transport.dials_to(&outsider), 1);
+    tokio::time::sleep_until(refused_at + 52 * MINUTE).await;
+    assert_eq!(a.transport.dials_to(&outsider), 2);
+    assert!(!map_a.peers().contains_key(&outsider));
+
+    // The ACL says who is a candidate as it is now.
+    assert_eq!(a.transport.dials_to(&unlisted), 0);
+    let mut with_bee = acl.clone();
+    with_bee.push(BEE);
+    map_a.sign_acl(true, with_bee).await.unwrap();
+    common::eventually("the one now on the ACL to be dialed", || async {
+        a.transport.dials_to(&unlisted) == 1
+    })
+    .await;
+    map_a.sign_acl(true, acl).await.unwrap();
+    settle().await;
+    tokio::time::sleep(HOUR).await;
+    assert_eq!(a.transport.dials_to(&unlisted), 1);
+
+    // With no character on, it only fetches snapshots from known peers.
+    map_a.set_switch(ARR, false).await.unwrap();
+    settle().await;
+    let dials = |a: &Node| {
+        (
+            a.transport.dials_to(&outsider),
+            a.transport.dials_to(&allowed),
+        )
+    };
+    let before = dials(&a);
+    tokio::time::sleep(3 * HOUR).await;
+    assert_eq!(dials(&a).0, before.0);
+    assert!(dials(&a).1 > before.1);
+    a.installation.shutdown().await.unwrap();
+    for (node, ..) in nodes {
+        node.installation.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_peer_on_the_roster_is_not_dialed_sooner() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, _, b, map_b) = dropped_pair(&network, &dirs).await;
+    let dropped_at = tokio::time::Instant::now();
+    let addr_b = address(&map_b).await;
+    let (a, map_a) = restart_with_roster(&network, &dirs, a, &[(&addr_b, BEE)]).await;
+    assert!(map_a.dropped_peers().contains_key(&addr_b));
+    tokio::time::sleep_until(dropped_at + HOUR - MINUTE).await;
+    assert_eq!(a.transport.dials_to(&addr_b), 0);
+    tokio::time::sleep_until(dropped_at + HOUR + MINUTE).await;
+    assert_eq!(a.transport.dials_to(&addr_b), 1);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_forgotten_for_the_acl_is_dialed_for_the_roster_an_hour_later_or_once_the_acl_changes()
+ {
+    for acl_changes in [false, true] {
+        let network = MemoryNetwork::new();
+        let dirs = Dirs::new();
+        let (a, map_a, b) = gated_map(&network, &dirs).await;
+        let map_b = join(&b, &map_a, &[BEE]).await;
+        converge(&[&map_a, &map_b]).await;
+        let addr_b = address(&map_b).await;
+        // Another of its characters is on the roster and stays on the ACL.
+        let (a, map_a) = restart_with_roster(&network, &dirs, a, &[(&addr_b, CEE)]).await;
+        wait_for_peer(&map_a, &addr_b, Kind::Connected).await;
+        map_a.sign_acl(true, vec![ARR, CEE]).await.unwrap();
+        common::eventually("B to be forgotten", || async {
+            map_a.known_peers().is_empty()
+        })
+        .await;
+        let forgotten_at = tokio::time::Instant::now();
+        let before = a.transport.dials_to(&addr_b);
+
+        tokio::time::sleep_until(forgotten_at + 30 * MINUTE).await;
+        assert_eq!(a.transport.dials_to(&addr_b), before);
+        if acl_changes {
+            map_a.sign_acl(true, vec![ARR, CEE, DEE]).await.unwrap();
+        } else {
+            tokio::time::sleep_until(forgotten_at + HOUR - MINUTE).await;
+            assert_eq!(a.transport.dials_to(&addr_b), before);
+            tokio::time::sleep_until(forgotten_at + HOUR).await;
+        }
+        tokio::time::sleep(MINUTE / 2).await;
+        // The second may be the one every half hour or so.
+        let dials = a.transport.dials_to(&addr_b) - before;
+        assert!((1..=2).contains(&dials), "{dials}");
+        assert!(map_a.known_peers().is_empty());
+        a.installation.shutdown().await.unwrap();
+        b.installation.shutdown().await.unwrap();
     }
 }

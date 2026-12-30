@@ -6,7 +6,8 @@
 //! [`RING_NEIGHBOURS`] after its own, which keeps the map in one piece, and
 //! fills the rest with random online members. While it has too few, it also
 //! tries addresses that aren't on the online list: its known peers and
-//! those it has saved ([`HeardOf`]).
+//! those it has saved ([`HeardOf`]), and after them the other ones on the
+//! map's roster ([`RosterAddresses`]).
 //!
 //! This module only decides, from what the map's network task knows.
 
@@ -24,6 +25,7 @@ use crate::heard_of::HeardOf;
 use crate::network::{Close, LiveGate, REDIAL_INTERVAL};
 use crate::pace::Pace;
 use crate::random_below;
+use crate::roster_addresses::RosterAddresses;
 
 /// How many live sessions a member aims for in each map.
 pub const TARGET_SESSIONS: usize = 10;
@@ -53,16 +55,40 @@ pub const HEARD_OF_DIAL_INTERVAL: Duration = Duration::from_secs(5);
 /// How many addresses that were only heard of are dialed back to back before
 /// [`HEARD_OF_DIAL_INTERVAL`] applies.
 pub const HEARD_OF_DIAL_BURST: u32 = 20;
+/// How many addresses that only the roster has are dialed at once, besides
+/// the one every [`PROBE_INTERVAL`]. These limits are apart from those for
+/// the addresses heard of, so that dead ones on the roster can't hold up
+/// members that are online.
+pub const ROSTER_DIALS: usize = 3;
+/// Past a burst of [`ROSTER_DIAL_BURST`], one address that only the roster
+/// has is dialed per this long.
+pub const ROSTER_DIAL_INTERVAL: Duration = Duration::from_secs(30);
+/// How many addresses that only the roster has are dialed back to back
+/// before [`ROSTER_DIAL_INTERVAL`] applies.
+pub const ROSTER_DIAL_BURST: u32 = 10;
+
+/// Where the address of a peer comes from, which says how freely it is
+/// dialed. The first that applies counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// It is a known peer.
+    Known,
+    /// It is on the online list, or saved as heard of.
+    HeardOf,
+    /// Only the map's roster has it.
+    Roster,
+}
 
 /// What the network task keeps of one peer.
 #[derive(Debug, Default)]
 pub(crate) struct Peer {
-    /// Whether it is a known peer. One that isn't has only been heard of, or
-    /// has been refused.
+    /// Whether it is a known peer. One that isn't has only been heard of, is
+    /// only on the roster, or has been refused.
     pub known: bool,
     /// The session running with it, if any.
     pub live: Option<Live>,
-    pub dialing: bool,
+    /// While it is being dialed, where its address came from.
+    pub dialing: Option<Source>,
     pub redial: Redial,
 }
 
@@ -87,8 +113,9 @@ pub(crate) struct Redial {
     dialed_at: Option<Instant>,
     /// Not before this.
     next: Option<Instant>,
-    /// Nor before this, by the rules for dropped peers (ADR 0014), which
-    /// nothing heard of the peer changes.
+    /// Nor before this, by the rules for dropped peers (ADR 0014) or as one
+    /// of the two refused the other for good. Nothing heard of the peer
+    /// changes that.
     pub held: Option<Instant>,
     /// Whether one of the two refused or dropped the other, and they haven't
     /// connected since. It is then dialed however many sessions there are:
@@ -164,7 +191,13 @@ impl Peer {
     }
 
     fn is_idle(&self) -> bool {
-        self.live.is_none() && !self.dialing
+        self.live.is_none() && self.dialing.is_none()
+    }
+
+    /// Whether it is being dialed as an address from `source`, and hasn't
+    /// become a known peer meanwhile.
+    fn is_dialed_from(&self, source: Source) -> bool {
+        self.dialing == Some(source) && !self.known
     }
 }
 
@@ -181,6 +214,7 @@ pub(crate) struct Connections {
     /// odd number between them would close and dial for ever.
     goal: usize,
     heard_of_pace: Pace,
+    roster_pace: Pace,
     probe_at: Instant,
     /// Whether the next address off the online list is one that was online
     /// around this time of day, so that every other one is.
@@ -190,8 +224,14 @@ pub(crate) struct Connections {
 /// Whom to dial now, and when to decide again if nothing happens before.
 #[derive(Debug, Default)]
 pub(crate) struct Dials {
-    pub now: Vec<OnionAddr>,
+    pub now: Vec<(OnionAddr, Source)>,
     pub next: Option<Instant>,
+}
+
+impl Dials {
+    fn contains(&self, addr: &OnionAddr) -> bool {
+        self.now.iter().any(|(dialed, _)| dialed == addr)
+    }
 }
 
 /// What a decision about sessions goes by: the map's other members.
@@ -200,9 +240,21 @@ pub(crate) struct Members<'a> {
     pub peers: &'a BTreeMap<OnionAddr, Peer>,
     /// The members on the online list, but for this one.
     pub listed: &'a BTreeSet<OnionAddr>,
+    pub heard_of: &'a HeardOf,
+    pub on_roster: &'a RosterAddresses,
 }
 
 impl Members<'_> {
+    fn source(&self, addr: &OnionAddr) -> Source {
+        if self.peers.get(addr).is_some_and(|p| p.known) {
+            Source::Known
+        } else if self.listed.contains(addr) || self.heard_of.contains(addr) {
+            Source::HeardOf
+        } else {
+            Source::Roster
+        }
+    }
+
     /// The other members online: listed, or with a session.
     fn others(&self) -> BTreeSet<&OnionAddr> {
         let open = self.peers.iter().filter(|(_, p)| p.is_open());
@@ -253,11 +305,16 @@ impl Members<'_> {
 
     /// The known peers and the saved addresses that aren't on the online
     /// list.
-    fn off_list<'a>(&'a self, heard_of: &'a HeardOf) -> impl Iterator<Item = &'a OnionAddr> {
+    fn off_list(&self) -> impl Iterator<Item = &OnionAddr> {
         let known = self.peers.iter().filter(|(_, p)| p.known);
         (known.map(|(addr, _)| addr))
-            .chain(heard_of.addresses())
+            .chain(self.heard_of.addresses())
             .filter(|addr| !self.listed.contains(*addr))
+    }
+
+    /// The addresses that only the roster has.
+    fn only_on_roster(&self) -> impl Iterator<Item = &OnionAddr> {
+        (self.on_roster.iter()).filter(|addr| self.source(addr) == Source::Roster)
     }
 
     /// The session to close as surplus now that there are more than the
@@ -291,6 +348,7 @@ impl Connections {
         Self {
             goal: TARGET_SESSIONS,
             heard_of_pace: Pace::new(HEARD_OF_DIAL_INTERVAL, HEARD_OF_DIAL_BURST),
+            roster_pace: Pace::new(ROSTER_DIAL_INTERVAL, ROSTER_DIAL_BURST),
             probe_at: next_probe(),
             by_hour: true,
         }
@@ -307,16 +365,29 @@ impl Connections {
     }
 
     /// Whom to dial now. `time` is the time of day.
-    pub fn dials(&mut self, members: &Members<'_>, heard_of: &HeardOf, time: Timestamp) -> Dials {
+    pub fn dials(&mut self, members: &Members<'_>, time: Timestamp) -> Dials {
         let now = Instant::now();
-        let busy = |p: &&Peer| p.is_open() || p.dialing;
+        // Dials to addresses that only the roster has take no place from the
+        // others.
+        let busy =
+            |p: &&Peer| p.is_open() || (p.dialing.is_some() && !p.is_dialed_from(Source::Roster));
+        let dialed_from = |source| {
+            let peers = members.peers.values();
+            peers.filter(|p| p.is_dialed_from(source)).count()
+        };
         let mut round = Round {
             members,
-            pace: &mut self.heard_of_pace,
             busy: members.peers.values().filter(busy).count(),
-            heard_of_dials: (members.peers.values())
-                .filter(|p| p.dialing && !p.known)
-                .count(),
+            heard_of: Limit {
+                pace: &mut self.heard_of_pace,
+                dials: dialed_from(Source::HeardOf),
+                most: HEARD_OF_DIALS,
+            },
+            roster: Limit {
+                pace: &mut self.roster_pace,
+                dials: dialed_from(Source::Roster),
+                most: ROSTER_DIALS,
+            },
             now,
             dials: Dials::default(),
         };
@@ -350,22 +421,30 @@ impl Connections {
             alone || peer.is_none_or(|p| p.known || p.redial.failures == 0)
         };
         if round.busy < self.goal {
-            let around = |addr: &OnionAddr| heard_of.online_around(addr, time);
-            let choice = members.off_list(heard_of).filter(worth_a_try).collect();
+            let around = |addr: &OnionAddr| members.heard_of.online_around(addr, time);
+            let choice = members.off_list().filter(worth_a_try).collect();
             round.fill(self.goal, choice, &mut self.by_hour, around);
+        }
+        // Then those that only the roster has, by the same rule, once all of
+        // the others have been tried.
+        round.busy += round.roster.dials;
+        if round.busy < self.goal && !round.is_one_untried() {
+            let choice = members.only_on_roster().filter(worth_a_try).collect();
+            round.fill(self.goal, choice, &mut false, |_| true);
         }
         // And one of them now and then, unless it has all the sessions it can.
         if now >= self.probe_at {
             self.probe_at = next_probe();
             let may_be_dialed = |addr: &&OnionAddr| {
                 let peer = members.peers.get(*addr);
-                !round.dials.now.contains(addr)
+                !round.dials.contains(addr)
                     && peer.is_none_or(|p| p.is_idle() && p.redial.held.is_none_or(|at| at <= now))
             };
-            let choice: Vec<_> = members.off_list(heard_of).filter(may_be_dialed).collect();
+            let choice = members.off_list().chain(members.only_on_roster());
+            let choice: Vec<_> = choice.filter(may_be_dialed).collect();
             if round.busy < MAX_SESSIONS && !choice.is_empty() {
                 let addr = choice[random_below(choice.len())];
-                round.dials.now.push(addr.clone());
+                round.dials.now.push((addr.clone(), members.source(addr)));
             }
         }
         let mut dials = round.dials;
@@ -377,33 +456,67 @@ impl Connections {
 /// One decision whom to dial.
 struct Round<'a> {
     members: &'a Members<'a>,
-    pace: &'a mut Pace,
     /// The sessions there are or may be soon.
     busy: usize,
-    /// How many of them are dials to addresses only heard of.
-    heard_of_dials: usize,
+    /// For the addresses only heard of.
+    heard_of: Limit<'a>,
+    /// For the addresses that only the roster has.
+    roster: Limit<'a>,
     now: Instant,
     dials: Dials,
 }
 
-impl Round<'_> {
+/// How freely addresses from one source are dialed.
+struct Limit<'a> {
+    pace: &'a mut Pace,
+    /// How many of them are being dialed.
+    dials: usize,
+    /// How many may be at once.
+    most: usize,
+}
+
+impl<'a> Round<'a> {
+    /// The limit for addresses from `source`, if there is one.
+    fn limit(&mut self, source: Source) -> Option<&mut Limit<'a>> {
+        match source {
+            Source::Known => None,
+            Source::HeardOf => Some(&mut self.heard_of),
+            Source::Roster => Some(&mut self.roster),
+        }
+    }
+
+    /// Whether an address from elsewhere than the roster could be dialed now
+    /// for the first time, but for the limits.
+    fn is_one_untried(&self) -> bool {
+        let mut others = self.members.listed.iter().chain(self.members.off_list());
+        others.any(|addr| {
+            let peer = self.members.peers.get(addr);
+            !self.dials.contains(addr)
+                && peer.is_none_or(|p| {
+                    p.is_idle() && p.redial.failures == 0 && p.redial.is_due(self.now)
+                })
+        })
+    }
+
     /// Whether `addr` may be dialed now. If only time has to pass, notes
     /// when it may.
     fn may_dial(&mut self, addr: &OnionAddr) -> bool {
         let peer = self.members.peers.get(addr);
-        if peer.is_some_and(|p| !p.is_idle()) || self.dials.now.contains(addr) {
+        if peer.is_some_and(|p| !p.is_idle()) || self.dials.contains(addr) {
             return false;
         }
         if let Some(at) = peer.and_then(|p| p.redial.wait_until(self.now)) {
             soonest(&mut self.dials.next, Some(at));
             return false;
         }
-        if peer.is_some_and(|p| p.known) {
+        let source = self.members.source(addr);
+        let Some(limit) = self.limit(source) else {
             return true;
-        }
-        let wait = self.pace.wait_until();
+        };
+        let has_room = limit.dials < limit.most;
+        let wait = limit.pace.wait_until();
         soonest(&mut self.dials.next, wait);
-        wait.is_none() && self.heard_of_dials < HEARD_OF_DIALS
+        wait.is_none() && has_room
     }
 
     /// Dials `addr` if it may be dialed now.
@@ -411,12 +524,13 @@ impl Round<'_> {
         if !self.may_dial(addr) {
             return;
         }
-        if !self.members.peers.get(addr).is_some_and(|p| p.known) {
-            self.pace.count_one();
-            self.heard_of_dials += 1;
+        let source = self.members.source(addr);
+        if let Some(limit) = self.limit(source) {
+            limit.pace.count_one();
+            limit.dials += 1;
         }
         self.busy += 1;
-        self.dials.now.push(addr.clone());
+        self.dials.now.push((addr.clone(), source));
     }
 
     /// Dials random ones of `choice` until there are `goal` sessions. Every
@@ -464,6 +578,8 @@ pub(crate) fn soonest(next: &mut Option<Instant>, at: Option<Instant>) {
 
 #[cfg(test)]
 mod tests {
+    use polarized_core::RosterEntry;
+
     use super::*;
 
     /// 2026-12-24T12:00:00Z.
@@ -509,12 +625,14 @@ mod tests {
             me,
             peers: &peers,
             listed: &listed,
+            heard_of: &HeardOf::default(),
+            on_roster: &RosterAddresses::default(),
         };
-        let dials = Connections::new().dials(&members, &HeardOf::default(), NOON);
+        let dials = Connections::new().dials(&members, NOON);
         assert_eq!(dials.now.len(), TARGET_SESSIONS);
         assert_eq!(
             dials.now[..3],
-            [ring[29].clone(), ring[0].clone(), ring[1].clone()]
+            [&ring[29], &ring[0], &ring[1]].map(|addr| (addr.clone(), Source::HeardOf))
         );
     }
 
@@ -529,6 +647,8 @@ mod tests {
             me: &ring[0],
             peers: &peers,
             listed: &listed,
+            heard_of: &HeardOf::default(),
+            on_roster: &RosterAddresses::default(),
         };
         let (next, _) = members.neighbours();
         assert_eq!(next, [&ring[1], &ring[3], &ring[4]]);
@@ -556,9 +676,11 @@ mod tests {
                 me: &ring[0],
                 peers: &peers,
                 listed: &on_list,
+                heard_of: &HeardOf::default(),
+                on_roster: &RosterAddresses::default(),
             };
-            let round = connections.dials(&members, &HeardOf::default(), NOON);
-            for addr in round.now {
+            let round = connections.dials(&members, NOON);
+            for (addr, _) in round.now {
                 dials[ring.iter().position(|a| *a == addr).unwrap()] += 1;
                 let redial = &mut peers.get_mut(&addr).unwrap().redial;
                 redial.dialing();
@@ -594,6 +716,143 @@ mod tests {
         assert!(tried > RING_NEIGHBOURS, "{dials:?}");
     }
 
+    /// The addresses on the roster of these.
+    fn on_roster(addrs: &[OnionAddr]) -> RosterAddresses {
+        let roster: Vec<_> = (addrs.iter())
+            .map(|addr| RosterEntry {
+                character_id: 1,
+                name: "Pilot".to_owned(),
+                member: addr.as_str().to_owned(),
+                joined_at: NOON,
+            })
+            .collect();
+        let mut on_roster = RosterAddresses::default();
+        on_roster.update(&roster, &OnionAddr::from_public_key([255; 32]), |_| true);
+        on_roster
+    }
+
+    /// These addresses, heard of from one peer.
+    fn heard_of(addrs: &[OnionAddr]) -> HeardOf {
+        let mut heard_of = HeardOf::default();
+        for addr in addrs {
+            let via = OnionAddr::from_public_key([254; 32]);
+            heard_of.saw_online(addr, &via, NOON, false, |_| false);
+        }
+        heard_of
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn addresses_only_on_the_roster_are_dialed_last_and_three_at_once() {
+        let ring = ring(30);
+        let (me, others) = ring.split_first().unwrap();
+        let listed: BTreeSet<_> = others[..2].iter().cloned().collect();
+        let peers = BTreeMap::from([(others[2].clone(), known()), (others[3].clone(), known())]);
+        // The roster has everyone, however else they are known.
+        let members = Members {
+            me,
+            peers: &peers,
+            listed: &listed,
+            heard_of: &heard_of(&others[4..6]),
+            on_roster: &on_roster(others),
+        };
+        let dials = Connections::new().dials(&members, NOON).now;
+        let place = |addr| others.iter().position(|a| a == addr).unwrap();
+        let mut first: Vec<_> = dials[..6].iter().map(|(a, _)| place(a)).collect();
+        first.sort_unstable();
+        assert_eq!(first, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(dials.len(), 6 + ROSTER_DIALS);
+        let last = &dials[6..];
+        assert!(last.iter().all(|(_, source)| *source == Source::Roster));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_roster_waits_until_every_address_heard_of_has_been_tried() {
+        let ring = ring(60);
+        let (me, others) = ring.split_first().unwrap();
+        // More than are dialed back to back.
+        let (heard, only_on_roster) = others.split_at(40);
+        let (heard_of, on_roster) = (heard_of(heard), on_roster(only_on_roster));
+        let mut connections = Connections::new();
+        let mut peers: BTreeMap<OnionAddr, Peer> = BTreeMap::new();
+        let mut order = Vec::new();
+        while !order.contains(&Source::Roster) {
+            let members = Members {
+                me,
+                peers: &peers,
+                listed: &BTreeSet::new(),
+                heard_of: &heard_of,
+                on_roster: &on_roster,
+            };
+            let round = connections.dials(&members, NOON);
+            for (addr, source) in round.now {
+                let redial = &mut peers.entry(addr).or_default().redial;
+                redial.dialing();
+                redial.failed();
+                order.push(source);
+            }
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+        let tried = peers.keys().filter(|addr| heard.contains(addr)).count();
+        assert_eq!(tried, heard.len());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn with_enough_sessions_the_roster_is_only_dialed_every_half_hour_or_so() {
+        let ring = ring(40);
+        let (me, others) = ring.split_first().unwrap();
+        let (with_session, only_on_roster) = others.split_at(TARGET_SESSIONS);
+        let mut peers: BTreeMap<_, _> = with_session.iter().map(|a| (a.clone(), open())).collect();
+        let on_roster = on_roster(only_on_roster);
+        let dial = |connections: &mut Connections, peers: &BTreeMap<_, _>| {
+            let members = Members {
+                me,
+                peers,
+                listed: &BTreeSet::new(),
+                heard_of: &HeardOf::default(),
+                on_roster: &on_roster,
+            };
+            connections.dials(&members, NOON).now
+        };
+        let mut connections = Connections::new();
+        let mut in_a_day = 0;
+        for _ in 0..24 * 60 {
+            in_a_day += dial(&mut connections, &peers).len();
+            tokio::time::advance(Duration::from_secs(60)).await;
+        }
+        assert!((40..=60).contains(&in_a_day), "{in_a_day}");
+
+        // With one session less it dials another one, but no more meanwhile.
+        peers.remove(&with_session[0]);
+        let mut connections = Connections::new();
+        let now = dial(&mut connections, &peers);
+        assert_eq!(now.len(), 1);
+        let (addr, source) = now[0].clone();
+        peers.entry(addr).or_default().dialing = Some(source);
+        assert_eq!(dial(&mut connections, &peers), []);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dials_for_the_roster_take_no_place_from_members_that_are_online() {
+        let ring = ring(40);
+        let (me, others) = ring.split_first().unwrap();
+        let (dead, online) = others.split_at(ROSTER_DIALS);
+        let dialing = || Peer {
+            dialing: Some(Source::Roster),
+            ..Peer::default()
+        };
+        let peers: BTreeMap<_, _> = dead.iter().map(|a| (a.clone(), dialing())).collect();
+        let members = Members {
+            me,
+            peers: &peers,
+            listed: &online.iter().cloned().collect(),
+            heard_of: &HeardOf::default(),
+            on_roster: &on_roster(others),
+        };
+        let dials = Connections::new().dials(&members, NOON).now;
+        assert_eq!(dials.len(), TARGET_SESSIONS);
+        assert!(dials.iter().all(|(addr, _)| online.contains(addr)));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_surplus_session_is_never_one_with_a_ring_neighbour_nor_a_new_one() {
         let ring = ring(12);
@@ -605,6 +864,8 @@ mod tests {
                 me: &ring[0],
                 peers,
                 listed: &listed,
+                heard_of: &HeardOf::default(),
+                on_roster: &RosterAddresses::default(),
             };
             members.surplus(urgent)
         };
@@ -638,12 +899,14 @@ mod tests {
             me,
             peers: &peers,
             listed: &BTreeSet::new(),
+            heard_of: &heard_of,
+            on_roster: &RosterAddresses::default(),
         };
         let mut around = 0;
         for _ in 0..20 {
-            let dials = Connections::new().dials(&members, &heard_of, NOON).now;
+            let dials = Connections::new().dials(&members, NOON).now;
             assert_eq!(dials.len(), TARGET_SESSIONS);
-            let at_noon = |a: &&OnionAddr| heard_of.online_around(a, NOON);
+            let at_noon = |(a, _): &&(OnionAddr, Source)| heard_of.online_around(a, NOON);
             let these = dials.iter().filter(at_noon).count();
             assert!(these >= 5, "{these}");
             around += these;
