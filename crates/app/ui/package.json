@@ -9,6 +9,7 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run",
+    "web:save": "node src/lib/web/bench/save.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
