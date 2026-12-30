@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { placeMenu } from "./menuPlacement";
+import { clearOfBar, placeMenu } from "./menuPlacement";
 
 const WINDOW = { width: 640, height: 480 };
 
@@ -27,4 +27,12 @@ test("a toggle at the very edge still gives its menu a margin", () => {
 test("a menu ends above the bottom of the window, however low its toggle", () => {
   expect(placeMenu({ left: 100, bottom: 200 }, 300, WINDOW).maxHeight).toBe(268);
   expect(placeMenu({ left: 100, bottom: 600 }, 300, WINDOW).maxHeight).toBe(0);
+});
+
+test("a menu opens right under a toggle in the bar's last row, though another control is taller", () => {
+  expect(clearOfBar({ top: 12, bottom: 43 }, 48)).toBe(43);
+});
+
+test("a menu whose toggle has a row below it opens under that row", () => {
+  expect(clearOfBar({ top: 12, bottom: 56 }, 113)).toBe(113);
 });

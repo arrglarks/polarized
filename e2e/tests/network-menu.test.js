@@ -2,7 +2,8 @@
 // feed and zKillboard's (#500), and its button the status that matters most.
 // #283: the link to eve-scout.com opens in the system's default browser, and
 // the app's window stays where it is. So does zkillboard.com's.
-// #713: an open menu stays put while that button gets wider or narrower.
+// #713: an open menu stays put while that button gets wider or narrower,
+// #716: unless the bar wraps or unwraps, when the menu would cover it.
 
 import { push } from "../lib/corners.js";
 import { appTest } from "../lib/harness.js";
@@ -16,6 +17,8 @@ import {
   openMapMenu,
   openNetwork,
   resize,
+  restoringSettings,
+  setTextSize,
   waitForSwitcher,
   waitForText,
   waitForTor,
@@ -240,4 +243,94 @@ appTest("in a small window, the Map menu stays put too", "network-menus-stay-sma
   const connecting = () => pushTor(browser, { kind: "Bootstrapping", percent: 5 });
   assert.deepEqual(await menuOnceButtonReads(browser, "Tor 5 %", connecting), menu);
   await app.shot("shorter-status");
+}, { kills: true });
+
+/** What the Network button reads, the row of the open menu's button and of
+ * the gear (0 is the top bar's first), how far the menu is below the lowest
+ * button of its bar, and where it is, all at one moment. */
+function rowsAndMenu(browser) {
+  return browser.execute(() => {
+    const box = (el) => el.getBoundingClientRect();
+    const firstRow = box(document.querySelector("header .switcher"));
+    const row = (el) => (box(el).top < firstRow.bottom ? 0 : 1);
+    const open = document.querySelector("[data-menu-toggle][aria-expanded=true]");
+    const bar = open.closest("header, .toolbar");
+    const bottoms = [...bar.querySelectorAll("[data-menu-toggle]")].map((el) => box(el).bottom);
+    const { left, top } = box(bar.querySelector(".menu-panel"));
+    const network = document.querySelector("header button.network").textContent;
+    return {
+      button: network.replace("Network:", "").replace(/\s+/g, " ").trim(),
+      rows: { open: row(open), gear: row(document.querySelector("header .settings [data-menu-toggle]")) },
+      gap: top - Math.max(...bottoms),
+      menu: { left, top },
+    };
+  });
+}
+
+/** Shows Tor as `tor` until the Network button reads `text`, the bar is laid
+ * out as `rows`, and the open menu is right under its bar's buttons, so that
+ * it covers none. Returns where the menu is. */
+async function menuClearOfBar(browser, tor, text, rows) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      await pushTor(browser, tor);
+      last = await rowsAndMenu(browser);
+      const inRows = last.rows.open === rows.open && last.rows.gear === rows.gear;
+      return last.button === text && inRows && last.gap > 0 && last.gap < 8;
+    },
+    () => `no menu right under the bar with "${text}" in rows ${JSON.stringify(rows)}; last: ${JSON.stringify(last)}`,
+  );
+  return last.menu;
+}
+
+const connecting = (percent) => ({ kind: "Bootstrapping", percent });
+
+appTest("an open menu makes way when the bar wraps", "network-menus-wrap", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await createMapWithoutBadge(browser, "The home chain of Hole Dwellers");
+    await resize(browser, 640, 480);
+
+    // The longer status leaves no room for the gear beside Characters.
+    await setTextSize(browser, 150);
+    await pushTor(browser, connecting(5));
+    await openCharacters(browser);
+    const oneRow = await menuClearOfBar(browser, connecting(5), "Tor 5 %", { open: 0, gear: 0 });
+    await app.shot("one-row");
+    const wrapped = await menuClearOfBar(browser, connecting(100), "Tor 100 %", { open: 0, gear: 1 });
+    await app.shot("gear-wrapped");
+    const wider = await menuClearOfBar(browser, { kind: "Ready" }, "no peers yet", { open: 0, gear: 1 });
+    assert.deepEqual(wider, wrapped, "it moved though the rows stayed");
+    const unwrapped = await menuClearOfBar(browser, connecting(5), "Tor 5 %", { open: 0, gear: 0 });
+    assert.deepEqual(unwrapped, oneRow, "it isn't back where it was");
+    await app.shot("unwrapped");
+    await (await browser.$("header [data-menu-toggle][aria-expanded=true]")).click();
+
+    // Here Characters itself goes to the second row, where the gear is already.
+    await setTextSize(browser, 160);
+    await pushTor(browser, connecting(100));
+    await openCharacters(browser);
+    await menuClearOfBar(browser, connecting(100), "Tor 100 %", { open: 0, gear: 1 });
+    await app.shot("characters-above");
+    await menuClearOfBar(browser, { kind: "Ready" }, "no peers yet", { open: 1, gear: 1 });
+    await app.shot("characters-wrapped");
+  });
+}, { kills: true });
+
+appTest("a menu below the bar makes way too when the bar wraps", "network-counts-wrap", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await createMapWithoutBadge(browser, "The home chain of Hole Dwellers");
+    await resize(browser, 640, 480);
+    await setTextSize(browser, 150);
+    await pushTor(browser, connecting(5));
+    await (await browser.$("button.online-count")).click();
+    const oneRow = await menuClearOfBar(browser, connecting(5), "Tor 5 %", { open: 1, gear: 0 });
+    await app.shot("one-row");
+    await menuClearOfBar(browser, connecting(100), "Tor 100 %", { open: 1, gear: 1 });
+    await app.shot("wrapped");
+    const unwrapped = await menuClearOfBar(browser, connecting(5), "Tor 5 %", { open: 1, gear: 0 });
+    assert.deepEqual(unwrapped, oneRow, "it isn't back where it was");
+    await app.shot("unwrapped");
+  });
 }, { kills: true });
