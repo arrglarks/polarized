@@ -3,7 +3,7 @@
  * to the system it is now connected to, so that a member recognises it there
  * (#688 D11). `carry.ts` says where to and in what shape.
  */
-import type { Point } from "../picture";
+import { systemCardId, type Point } from "../picture";
 import { systemOf, type Chain, type WebMap } from "./cards";
 import { carry, type Flip, type Piece, type Spot } from "./carry";
 import { findRoom, NEAREST, RING } from "./chain";
@@ -45,9 +45,8 @@ export function join(
   s: Sheet, ids: readonly string[], chains: readonly Chain[], map: WebMap, previous: Remembered,
   given: ReadonlySet<number>, most: number,
 ): Joined {
-  const { x, y, on, from, to, near, linesOf } = s;
-  const index = new Map(ids.map((id, i) => [id, i]));
-  const homes = new Set(map.homes.map(String));
+  const { x, y, on, from, to, near, linesOf, index } = s;
+  const homes = new Set(map.homes.map(systemCardId));
   const found = foundSince(previous, map).filter((f) => index.has(f.system) && index.has(f.owner));
   const wasThere = linesBefore(s, ids, map, previous);
 

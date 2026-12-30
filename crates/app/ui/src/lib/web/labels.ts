@@ -2,9 +2,9 @@
  * Where the web puts the lines' labels (#688 D22): on the middle of the line,
  * or as near to it along the line as there is room, or else beside it.
  */
-import { groupCardId, type LineRoute, type PictureLine, type Point } from "../picture";
+import { groupCardId, samePlaces, sameRoute, type Box, type PictureLine, type Point } from "../picture";
 import type { Places } from "./stack";
-import { boxOf, drawnOf, meet, mix, passes, type Box, type Drawn } from "./stroke";
+import { boxOf, drawnOf, meet, mix, passes, type Drawn } from "./stroke";
 
 /** The width of each line's label in px, by the line's ID. A line that shows none is left out. */
 export type LabelWidths = Readonly<Record<string, number>>;
@@ -122,18 +122,6 @@ function settle(labels: readonly Label[], taken: readonly Label[], cards: readon
 /** Whether a line can have a label: all but the one to folded dead ends. */
 function hasLabel({ source, target }: PictureLine): boolean {
   return target !== groupCardId(Number(source));
-}
-
-function samePlaces(p: Places, q: Places): boolean {
-  const ids = Object.keys(p);
-  return ids.length === Object.keys(q).length &&
-    ids.every((id) => Object.hasOwn(q, id) && p[id].x === q[id].x && p[id].y === q[id].y);
-}
-
-function sameRoute(p: LineRoute, q: LineRoute): boolean {
-  const same = (a: Point, b: Point) => a.x === b.x && a.y === b.y;
-  return same(p.from, q.from) && p.curves.length === q.curves.length &&
-    p.curves.every((c, i) => same(c.c1, q.curves[i].c1) && same(c.c2, q.curves[i].c2) && same(c.to, q.curves[i].to));
 }
 
 /** The spot for a label `width` wide with its middle at `x`, `y`. */

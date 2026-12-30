@@ -1,5 +1,5 @@
 /** The cards the web places and the lines between them, whatever they stand for. */
-import { groupCardId, unknownCardId, type UnknownRef } from "../picture";
+import { groupCardId, systemCardId, unknownCardId, type UnknownRef } from "../picture";
 
 /** The map as shown: a `MapView` without what has expired, and the hubs unfolded on this screen. */
 export interface WebMap {
@@ -66,7 +66,7 @@ export function chainsOf(map: WebMap): Chain[] {
   const shown = new Set(systems);
 
   const lines = new Map<string, Pair>();
-  const cards = systems.sort((p, q) => p - q).map(String);
+  const cards = systems.sort((p, q) => p - q).map(systemCardId);
   const connect = (a: string, b: string, id: string) => {
     const key = `${a} ${b}`;
     const line = lines.get(key);
@@ -74,19 +74,19 @@ export function chainsOf(map: WebMap): Chain[] {
     else lines.set(key, { a, b, ids: [id] });
   };
   for (const c of [...map.connections].sort((p, q) => low(p) - low(q) || high(p) - high(q) || compare(p.id, q.id))) {
-    if (c.a !== c.b && shown.has(c.a) && shown.has(c.b)) connect(String(low(c)), String(high(c)), c.id);
+    if (c.a !== c.b && shown.has(c.a) && shown.has(c.b)) connect(systemCardId(low(c)), systemCardId(high(c)), c.id);
   }
   for (const { hub } of [...folded].sort((p, q) => p.hub - q.hub)) {
     if (!shown.has(hub)) continue;
     const group = groupCardId(hub);
     cards.push(group);
-    connect(String(hub), group, group);
+    connect(systemCardId(hub), group, group);
   }
   const unknowns = map.unknowns.filter((u) => shown.has(u.system));
   for (const u of unknowns.sort((p, q) => p.system - q.system || compare(p.sig_id, q.sig_id))) {
     const unknown = unknownCardId(u);
     cards.push(unknown);
-    connect(String(u.system), unknown, unknown);
+    connect(systemCardId(u.system), unknown, unknown);
   }
 
   const near = new Map<string, string[]>(cards.map((id) => [id, []]));
@@ -95,7 +95,7 @@ export function chainsOf(map: WebMap): Chain[] {
     near.get(b)!.push(a);
   }
   const chainOf = new Map<string, number>();
-  const homes = map.homes.map(String).filter((id) => near.has(id));
+  const homes = map.homes.map(systemCardId).filter((id) => near.has(id));
   const chains: Chain[] = [];
   for (const first of [...homes, ...cards]) {
     if (chainOf.has(first)) continue;

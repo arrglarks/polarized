@@ -17,6 +17,14 @@ export interface Point {
 /** Size of a card, in px. */
 export const CARD = { width: 168, height: 64 } as const;
 
+/** The middle of the card whose top-left corner is `card`. */
+export function middleOf(card: Point): Point {
+  return { x: card.x + CARD.width / 2, y: card.y + CARD.height / 2 };
+}
+
+/** A box on the map: its left, top, right and bottom edges. */
+export type Box = readonly [left: number, top: number, right: number, bottom: number];
+
 /** An unknown system, identified by its signature's system and sig ID. */
 export interface UnknownRef {
   system: number;
@@ -92,6 +100,21 @@ export interface Picture {
   cards: Readonly<Record<string, Point>>;
   /** Every line, in the order they are drawn: later ones go over earlier ones. */
   lines: readonly PictureLine[];
+}
+
+/** Whether two pictures have the same cards, each in the same place. */
+export function samePlaces(p: Picture["cards"], q: Picture["cards"]): boolean {
+  const ids = Object.keys(p);
+  return ids.length === Object.keys(q).length && ids.every((id) => Object.hasOwn(q, id) && samePoint(p[id], q[id]));
+}
+
+export function samePoint(p: Point, q: Point): boolean {
+  return p.x === q.x && p.y === q.y;
+}
+
+export function sameRoute(p: LineRoute, q: LineRoute): boolean {
+  return samePoint(p.from, q.from) && p.curves.length === q.curves.length && p.curves.every((c, i) =>
+    samePoint(c.c1, q.curves[i].c1) && samePoint(c.c2, q.curves[i].c2) && samePoint(c.to, q.curves[i].to));
 }
 
 /** `route` as an SVG path. */

@@ -4,11 +4,11 @@
  * other card. They follow from the cards' places alone, so the same picture
  * always has the same lines.
  */
-import type { LineRoute, PictureLine, Point } from "../picture";
+import { middleOf, type Box, type LineRoute, type PictureLine, type Point } from "../picture";
 import { roundedOff, wayAround } from "./around";
 import { compare, type Chain, type Pair } from "./cards";
 import type { Places } from "./stack";
-import { boxOf, coincide, crossings, drawnOf, meet, middleOf, passes, piece, routeOf, strokeOf, type Box, type Drawn, type Stroke } from "./stroke";
+import { boxOf, coincide, crossings, drawnOf, meet, passes, piece, routeOf, strokeOf, type Drawn, type Stroke } from "./stroke";
 import { leaving } from "./turns";
 
 /** Between the middles of two lines between the same two cards (D19), in px. */

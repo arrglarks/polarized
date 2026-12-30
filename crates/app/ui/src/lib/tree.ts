@@ -12,7 +12,6 @@ import {
   LABEL_BOX,
   LABEL_GAP,
   labelSpot,
-  type Box,
   type LabelEnd,
 } from "./labelSpot";
 import { layout, type LaidEdge, type TreeDirection } from "./layout";
@@ -22,6 +21,7 @@ import {
   systemCardId,
   unknownCardId,
   unknownKey,
+  type Box,
   type LabelSpot,
   type Picture,
   type PictureLine,

@@ -9,8 +9,13 @@ import { alike, bend, between, distance, firstPart, pointsOn, reversed, shifted,
 import {
   CARD,
   groupCardId,
+  middleOf,
+  samePlaces,
+  samePoint,
+  sameRoute,
   systemCardId,
   unknownCardId,
+  type Box,
   type LineRoute,
   type Picture,
   type PictureLine,
@@ -223,7 +228,7 @@ function heldCard(
   { homes }: MapContents,
   stays: ReadonlyMap<string, Point>,
 ): string | null {
-  const far = (id: string) => distance(middle(stays.get(id)!), near);
+  const far = (id: string) => distance(middleOf(stays.get(id)!), near);
   for (const cards of [hubs, selected === null ? [] : [systemCardId(selected)], homes.map(systemCardId)]) {
     const [nearest] = cards.filter((id) => stays.has(id)).sort((p, q) => far(p) - far(q));
     if (nearest !== undefined) return nearest;
@@ -241,20 +246,7 @@ function atRest({ cards, lines }: Picture): Shown {
 }
 
 function samePicture(p: Picture, q: Picture): boolean {
-  return p === q || (sameCards(p.cards, q.cards) && JSON.stringify(p.lines) === JSON.stringify(q.lines));
-}
-
-function sameCards(p: Picture["cards"], q: Picture["cards"]): boolean {
-  const ids = Object.keys(p);
-  return ids.length === Object.keys(q).length && ids.every((id) => q[id] && samePoint(p[id], q[id]));
-}
-
-function samePoint(p: Point, q: Point): boolean {
-  return p.x === q.x && p.y === q.y;
-}
-
-function sameRoute(p: LineRoute, q: LineRoute): boolean {
-  return JSON.stringify(p) === JSON.stringify(q);
+  return p === q || (samePlaces(p.cards, q.cards) && JSON.stringify(p.lines) === JSON.stringify(q.lines));
 }
 
 /**
@@ -516,7 +508,7 @@ class Movement {
       const route = shifted(line.whole, apart(p, from), apart(q, to));
       return {
         ...line,
-        ...grownTo(bend(route, straight(middle(p), middle(q)))(eased(t)), line.grown),
+        ...grownTo(bend(route, straight(middleOf(p), middleOf(q)))(eased(t)), line.grown),
         opacity: line.opacity * Math.min(1, 2 - 2 * t),
         labelOpacity: line.labelOpacity * Math.max(0, 1 - 2 * t),
       };
@@ -536,7 +528,7 @@ class Movement {
     if (ways.includes("out")) {
       // Straight between its two cards at first, as one is under the other.
       return (t) => {
-        const [p, q] = ends.map((id) => middle(this.#at(id, t)));
+        const [p, q] = ends.map((id) => middleOf(this.#at(id, t)));
         const shape = bend(straight(p, q), route(t))(eased(t));
         return { ...line, ...grownTo(shape, 1), opacity: Math.min(1, 2 * t), labelOpacity: labelOpacity(t) };
       };
@@ -624,9 +616,7 @@ function grownTo(whole: LineRoute, grown: number): Pick<ShownLine, "route" | "wh
   return { route: firstPart(whole, grown), whole, grown };
 }
 
-type Edges = [left: number, top: number, right: number, bottom: number];
-
-function boxOf(points: Point[]): Edges {
+function boxOf(points: Point[]): Box {
   const [xs, ys] = [points.map((p) => p.x), points.map((p) => p.y)];
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
@@ -634,12 +624,12 @@ function boxOf(points: Point[]): Edges {
 /** Whether the line through `points` passes behind the card at `card`. One
  * that only touches its edge doesn't. */
 function isBehind(points: Point[], card: Point): boolean {
-  const box: Edges = [card.x + 1, card.y + 1, card.x + CARD.width - 1, card.y + CARD.height - 1];
+  const box: Box = [card.x + 1, card.y + 1, card.x + CARD.width - 1, card.y + CARD.height - 1];
   return points.some((p, i) => i > 0 && crosses(points[i - 1], p, box));
 }
 
 /** Whether the piece from `p` to `q` has any part in `box`. */
-function crosses(p: Point, q: Point, [left, top, right, bottom]: Edges): boolean {
+function crosses(p: Point, q: Point, [left, top, right, bottom]: Box): boolean {
   // How much of the piece is within the box's left and right, and its top and bottom.
   let [from, to] = [0, 1];
   for (const [at, by, low, high] of [
@@ -673,9 +663,4 @@ function mixShift(p: readonly [number, number], q: readonly [number, number], t:
 /** How far `p` is from `q`, each way. */
 function apart(p: Point, q: Point): Point {
   return { x: p.x - q.x, y: p.y - q.y };
-}
-
-/** The middle of `card`. */
-function middle(card: Point): Point {
-  return { x: card.x + CARD.width / 2, y: card.y + CARD.height / 2 };
 }

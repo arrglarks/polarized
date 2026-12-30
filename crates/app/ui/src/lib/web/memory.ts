@@ -2,7 +2,7 @@
  * What a picture remembers besides its places, for the updates that follow:
  * which connections there were, and what has gone since (#688 D6, D30).
  */
-import { groupCardId, unknownCardId, type PictureLine, type Point } from "../picture";
+import { groupCardId, systemCardId, unknownCardId, type PictureLine, type Point } from "../picture";
 import { compare, systemOf, type WebMap } from "./cards";
 import type { UnfoldedHub } from "./hubs";
 
@@ -122,7 +122,7 @@ export function hasNewLine(previous: Remembered, map: WebMap, cards: readonly st
   const connected = new Set(previous.connections.map(pairOf));
   const back = new Set(broughtBack(previous, map));
   return map.connections.some((c) =>
-    c.a !== c.b && shown.has(String(c.a)) && shown.has(String(c.b)) && !connected.has(pairOf(c)) && !back.has(c)) ||
+    c.a !== c.b && shown.has(systemCardId(c.a)) && shown.has(systemCardId(c.b)) && !connected.has(pairOf(c)) && !back.has(c)) ||
     map.dead_ends.some((d) => map.unfolded.includes(d.hub) && wasFolded(previous, d.hub));
 }
 

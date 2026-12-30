@@ -1,10 +1,10 @@
 /** The picture that follows an earlier one: few cards move (#688 D1, R1 to R4). */
-import { systemCardId } from "../picture";
+import { middleOf, systemCardId } from "../picture";
 import { systemOf, type Chain, type WebMap } from "./cards";
 import { fold, unfold, type UnfoldedHub, type Way } from "./hubs";
 import { join } from "./join";
 import { hasNewLine, placeBefore, wasFolded, type Remembered } from "./memory";
-import { corner, foundSince, middle, placeAsBefore, placeNew } from "./place";
+import { corner, foundSince, placeAsBefore, placeNew } from "./place";
 import { settle } from "./settle";
 import { Sheet } from "./sheet";
 import type { Places } from "./stack";
@@ -31,7 +31,7 @@ export function update(previous: Remembered, map: WebMap, chains: readonly Chain
   s.clash = NEVER;
   const was = ids.flatMap((id, i) => (Object.hasOwn(previous.cards, id) ? [i] : []));
   for (const i of was) {
-    const at = middle(previous.cards[ids[i]]);
+    const at = middleOf(previous.cards[ids[i]]);
     [s.x[i], s.y[i], s.on[i]] = [at.x, at.y, 1];
   }
   const places = () => Object.fromEntries(ids.map((id, i) => [id, corner({ x: s.x[i], y: s.y[i] })]));
@@ -47,7 +47,7 @@ export function update(previous: Remembered, map: WebMap, chains: readonly Chain
   // A chain still in a fault is rearranged on, not in anybody's way.
   const there = was.filter((i) => !joined.inFault.has(i));
   if (hasNewLine(previous, map, ids)) {
-    const homes = new Set(map.homes.map(String));
+    const homes = new Set(map.homes.map(systemCardId));
     const hubs = new Set(map.dead_ends.filter((d) => map.unfolded.includes(d.hub)).map((d) => systemCardId(d.hub)));
     // A chain that moved counts as there like any other, in its new place. If
     // it is still in a fault it may be rearranged on, as if it were new.

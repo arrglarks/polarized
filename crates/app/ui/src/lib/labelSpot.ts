@@ -6,7 +6,8 @@
  * get a spot of their own instead (`clearSpot`).
  */
 import { bezier, type Ends, type Side } from "./bezier";
-import type { LabelSpot, Point } from "./picture";
+import { pointsOn } from "./lineRoute";
+import type { Box, LabelSpot, Point } from "./picture";
 
 /** Along the line, between the card and its label's near edge, in px. */
 export const LABEL_GAP = 16;
@@ -31,8 +32,8 @@ export type LabelEnd = "source" | "target" | null;
  * centred on the middle.
  */
 export function labelSpot(ends: Ends, end: LabelEnd): LabelSpot {
-  if (end === null) return centred(middle(ends));
-  const points = pointsAlong(ends);
+  if (end === null) return centred(pointsOn(bezier(ends), 2)[1]);
+  const points = pointsOn(bezier(ends), STEPS);
   // Walk in from the label end.
   if (end === "target") points.reverse();
   const steps = points.slice(1).map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y));
@@ -56,9 +57,6 @@ export function centred(p: Point): LabelSpot {
   return { ...p, shift: [0, 0] };
 }
 
-/** A box on the map: its left, top, right and bottom edges. */
-export type Box = readonly [left: number, top: number, right: number, bottom: number];
-
 /** The box of a label centred on `(x, y)`, as big as a label gets. */
 export function labelBox({ x, y }: Point): Box {
   const [w, h] = [LABEL_BOX.width / 2, LABEL_BOX.height / 2];
@@ -72,7 +70,7 @@ export function labelBox({ x, y }: Point): Box {
  * The middle itself when there is no such place.
  */
 export function clearSpot(ends: Ends, taken: readonly Box[]): Point {
-  const points = pointsAlong(ends);
+  const points = pointsOn(bezier(ends), STEPS);
   const middle = STEPS / 2;
   const outwards = points
     .map((p, i) => ({ p, off: Math.abs(i - middle) }))
@@ -96,30 +94,3 @@ const AWAY: Record<Side, [number, number]> = {
   top: [0, -50],
   bottom: [0, 50],
 };
-
-/** The middle of the line from `ends`. */
-function middle(ends: Ends): Point {
-  const { from, curves } = bezier(ends);
-  const [{ c1, c2, to }] = curves;
-  return {
-    x: from.x * 0.125 + c1.x * 0.375 + c2.x * 0.375 + to.x * 0.125,
-    y: from.y * 0.125 + c1.y * 0.375 + c2.y * 0.375 + to.y * 0.125,
-  };
-}
-
-/** Points along the line from `ends`, from source to target. */
-function pointsAlong(ends: Ends): Point[] {
-  const { from, curves } = bezier(ends);
-  const [{ c1, c2, to }] = curves;
-  const points: Point[] = [];
-  for (let i = 0; i <= STEPS; i++) {
-    const t = i / STEPS;
-    const u = 1 - t;
-    const [a, b, c, d] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
-    points.push({
-      x: a * from.x + b * c1.x + c * c2.x + d * to.x,
-      y: a * from.y + b * c1.y + c * c2.y + d * to.y,
-    });
-  }
-  return points;
-}

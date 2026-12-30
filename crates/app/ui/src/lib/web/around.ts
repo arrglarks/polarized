@@ -1,6 +1,6 @@
 /** Leads a line around the corners of cards that no curve gets past (#688 D18). */
-import type { Curve, LineRoute, Point } from "../picture";
-import { hits, mix, type Box } from "./stroke";
+import type { Box, Curve, LineRoute, Point } from "../picture";
+import { hits, mix } from "./stroke";
 
 /** What a corner costs, in px of way. */
 const CORNER = 12;
