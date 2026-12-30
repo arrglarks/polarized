@@ -79,7 +79,7 @@ export function fold(
   const index = new Map(ids.map((id, i) => [id, i]));
   const homes = new Set(map.homes.map(systemCardId));
   const changed = hasChanged(previous, map, ids);
-  const known = new Map(foundOut(map, previous));
+  const known = new Map(foundOut(map, previous).map((f) => [f.unknown, f.system]));
   // Copies, as they are changed below.
   let open = previous.unfolded.map((h): UnfoldedHub => ({
     ...h,

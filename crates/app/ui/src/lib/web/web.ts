@@ -32,7 +32,8 @@ export interface Picture extends Memory {
    */
   lines: PictureLine[];
   /**
-   * Where each card that is new was put before any other card moved: with
+   * Where each card that is new was put before any other card moved, and each
+   * of a chain without a home that moved to its new connection (D11): with
    * those, the picture before is what the rules compare this one with (R3, R4).
    */
   placed: Record<string, Point>;

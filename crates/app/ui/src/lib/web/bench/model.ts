@@ -32,7 +32,10 @@ export interface Shape {
 export type Change =
   /** A new system past `from`, in place of unknown system `unknown` if given, or by an import. */
   | { do: "add"; from: number; system: number; connection: string; unknown?: string; imported?: true }
-  | { do: "connect"; a: number; b: number; connection: string }
+  /** A system nothing leads to yet. A pinned one stays when it is cut off. */
+  | { do: "appear"; system: number; pinned: boolean }
+  /** A connection between two systems that are there, in place of `a`'s unknown system `unknown` if given. */
+  | { do: "connect"; a: number; b: number; connection: string; unknown?: string }
   | { do: "scan"; system: number; sig_ids: string[] }
   | { do: "collapse"; connection: string }
   /** Removes a connection and all that no home reaches without it. */
@@ -135,8 +138,16 @@ export function applied(s: Shape, c: Change, taken: Taken | null): [Shape, Taken
       });
       s.unknowns = s.unknowns.filter((u) => u.system !== c.from || u.sig_id !== c.unknown);
       return [s, taken];
+    case "appear":
+      s.systems.push(c.system);
+      if (c.pinned) s.pins.push(c.system);
+      return [s, taken];
     case "connect":
-      s.connections.push({ id: c.connection, a: c.a, b: c.b, collapsed: false, imported: false });
+      s.connections.push({
+        id: c.connection, a: c.a, b: c.b, collapsed: false, imported: false,
+        ...(c.unknown !== undefined && { a_sig: c.unknown }),
+      });
+      s.unknowns = s.unknowns.filter((u) => u.system !== c.a || u.sig_id !== c.unknown);
       return [s, taken];
     case "scan":
       s.unknowns.push(...c.sig_ids.map((sig_id) => ({ system: c.system, sig_id })));

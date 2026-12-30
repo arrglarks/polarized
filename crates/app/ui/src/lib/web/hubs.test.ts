@@ -226,6 +226,23 @@ describe("what goes back, on a small map (D15)", () => {
     expect(all.cards).toEqual(old);
   });
 
+  test("an unfolded hub whose chain moves to its new connection folds in its new place (D11)", () => {
+    const chain: [number, number][] = [[1, 2], [5, 6], [5, 51], [5, 52]];
+    const mapWith = (more: [number, number][] = []) =>
+      mapOf([1, 2, 5, 6, 51, 52], [...chain, ...more], { homes: [1], dead_ends: [{ hub: 5, systems: [51, 52] }] });
+    const start: Picture = {
+      ...web(null, mapWith()),
+      cards: { 1: { x: 0, y: 0 }, 2: { x: 300, y: 0 }, 5: { x: 3000, y: 900 }, 6: { x: 2700, y: 900 }, "group:5": { x: 3300, y: 900 } },
+    };
+    const joined = mapWith([[2, 6]]);
+    const [, fan, there, back] = playedFrom(start, open(mapWith(), 5), open(joined, 5), joined);
+    const by = (p: Picture, id: string) => ({ x: p.cards[id].x - p.cards[5].x, y: p.cards[id].y - p.cards[5].y });
+    expect(there.cards[5]).not.toEqual(fan.cards[5]);
+    expect(moved(there, back)).toEqual([]);
+    expect(by(back, "group:5")).toEqual(by(start, "group:5"));
+    expect(broken(drawingOf(joined, back))).toEqual([]);
+  });
+
   test("a folded card finds its place taken by another hub's fan until that is folded", () => {
     const before = pictureOf(open(small(), 2, 9), { 3: way.to, 92: old["group:2"] }, [two(), nine()]);
     const [, one, both] = playedFrom(before, open(small(), 9), small());
