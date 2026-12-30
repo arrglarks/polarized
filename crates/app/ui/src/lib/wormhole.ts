@@ -100,10 +100,19 @@ export function lineLabel(
   line: Lifeline & { size_inferred: boolean; warning: boolean },
   now: number,
   { conflict = false }: { conflict?: boolean } = {},
-): { mark: string; size: Shown | null; rest: string } | null {
-  const mark = warningMark({ conflict, warning: line.warning });
+): LineText | null {
   const size = line.size === null ? null : { text: line.size, inferred: line.size_inferred };
-  const rest = connectionLabel(line, now);
+  return lineText(warningMark({ conflict, warning: line.warning }), size, connectionLabel(line, now));
+}
+
+/** What a line's label on the map says, in this order. */
+export interface LineText {
+  mark: string;
+  size: Shown | null;
+  rest: string;
+}
+
+function lineText(mark: string, size: Shown | null, rest: string): LineText | null {
   return mark === "" && size === null && rest === "" ? null : { mark, size, rest };
 }
 
@@ -139,6 +148,20 @@ export function shortState(
   if (mass !== null) parts.push(MASS_LEFT[mass.mass]);
   const size = line.size === null ? null : { text: line.size, inferred: line.size_inferred };
   return { life, size, rest: parts.join(" · ") };
+}
+
+/**
+ * `lineLabel` as the web words it (#688 D23): with the short state of the
+ * System panel's rows after the ⚠, as long labels cover more of the map. The
+ * exact countdown is in the connection's panel.
+ */
+export function shortLabel(
+  line: Lifeline & { size_inferred: boolean; warning: boolean },
+  now: number,
+  { conflict = false }: { conflict?: boolean } = {},
+): LineText | null {
+  const { size, rest } = shortState(line, now);
+  return lineText(warningMark({ conflict, warning: line.warning }), size, rest);
 }
 
 /** A hole type's lifetime, as `24h` or `4h 30m`. */
