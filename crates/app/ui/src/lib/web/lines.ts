@@ -183,10 +183,11 @@ function ledAround(own: Bundle, cards: readonly Box[], bundles: readonly Bundle[
       const way = (out: number) => wayAround(a.middle, b.middle, { cards, room, out: room + 4 + out, toll });
       const first = way(0);
       if (first === null) continue;
-      // Which side it goes by says whether the first line is the inner or the outer one.
+      // The way bends to one side of the straight line. On its left, the last line is the inner one.
       const aside = first.reduce((sum, p) => sum + dx * (p.y - a.middle.y) - dy * (p.x - a.middle.x), 0);
       const drawn = ids.map((_, i) => {
-        const along = i === (aside < 0 ? ids.length - 1 : 0) ? first : way(lane * (aside < 0 ? ids.length - 1 - i : i));
+        const inside = aside < 0 ? ids.length - 1 - i : i;
+        const along = inside === 0 ? first : way(lane * inside);
         return along && softened(along, own, cards);
       });
       if (drawn.every((s) => s !== null)) return drawn;
