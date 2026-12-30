@@ -79,7 +79,7 @@ export async function createParts(browser, name) {
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
 }
 
-/** The active map as Rust has it, made by `createParts`. */
+/** The active map as Rust has it, made by `createParts` or in a like way. */
 export async function partsOf(browser) {
   const { map } = await browser.execute(() => window.__TAURI_INTERNALS__.invoke("get_active_map_view"));
   return map;
@@ -88,8 +88,9 @@ export async function partsOf(browser) {
 /**
  * A stand-in map made of `map`'s parts. `systems` are IDs, the first of them
  * the home; `connections` and `unknowns` say what is different about each.
+ * Anything else is as given.
  */
-export function standIn(map, { systems, connections, unknowns = [], ...more }) {
+export function standIn(map, { systems, connections, unknowns = [], dead_ends = [], ...more }) {
   const line = { estimate: null, size: null, size_inferred: false, warning: false };
   const [system, connection, unknown] = [map.systems[0], map.connections[0], map.unknowns[0]];
   return {
@@ -97,10 +98,12 @@ export function standIn(map, { systems, connections, unknowns = [], ...more }) {
     homes: [systems[0]],
     selected: null,
     systems: systems.map((id) => ({
-      ...system, id, name: `S${id}`, home: id === systems[0], pinned: false, hub: false, signatures: [],
+      ...system, id, name: `S${id}`, home: id === systems[0], pinned: false, signatures: [],
+      hub: dead_ends.some((g) => g.hub === id),
     })),
     connections: connections.map((c) => ({ ...connection, ...line, ...c })),
     unknowns: unknowns.map((u) => ({ ...unknown, ...line, ...u })),
+    dead_ends,
     ...more,
   };
 }

@@ -22,28 +22,15 @@ import {
 } from "../lib/ui.js";
 import { waitUntil } from "../lib/waitUntil.js";
 import { watch, watched } from "../lib/watch.js";
+import { partsOf, standIn } from "../lib/web.js";
 
 const JITA = 30000142;
 const AMARR = 30002187;
 
-/** The active map with these systems and lines in place of its own, all made
- * from its first system and `line`. The first of `systems` is its home. */
-async function standIn(browser, line, { systems, lines, selected = null, dead_ends = [] }) {
-  const { map } = await browser.execute(() => window.__TAURI_INTERNALS__.invoke("get_active_map_view"));
-  return {
-    ...map,
-    homes: [systems[0]],
-    selected,
-    systems: systems.map((id, i) => ({
-      ...map.systems[0], id, name: `S${id}`, home: i === 0, pinned: false, hub: dead_ends.some((g) => g.hub === id), signatures: [],
-    })),
-    connections: lines.map(([a, b]) => ({ ...line, id: `${a}:${b}`, a, b })),
-    unknowns: [],
-    dead_ends,
-  };
-}
+/** Connections for `standIn` between these pairs of systems. */
+const lines = (...pairs) => pairs.map(([a, b]) => ({ id: `${a}:${b}`, a, b }));
 
-/** A map of Jita and Amarr, connected. Returns their connection. */
+/** A map of Jita and Amarr, connected. Returns it, for `standIn`. */
 async function connected(browser, name) {
   await createMap(browser, name);
   await addHome(browser, "Jita", JITA);
@@ -51,8 +38,7 @@ async function connected(browser, name) {
   await waitForPanel(browser, "System Jita");
   await searchAndPick(browser, "Connect to a system", "Amarr", await panel(browser));
   await waitForCard(browser, AMARR);
-  const { map } = await browser.execute(() => window.__TAURI_INTERNALS__.invoke("get_active_map_view"));
-  return map.connections[0];
+  return partsOf(browser);
 }
 
 appTest("an update leaves the selected system where it is on screen", "held-selected", async (app, browser) => {
@@ -85,12 +71,12 @@ appTest("an update leaves the selected system where it is on screen", "held-sele
 });
 
 appTest("a hub stays where it is on screen while it unfolds and folds", "held-hub", async (app, browser) => {
-  const line = await connected(browser, "Hub");
+  const parts = await connected(browser, "Hub");
   const [home, hub, other] = [1, 2, 3];
   const deadEnds = [10, 11, 12, 13, 14];
-  const map = await standIn(browser, line, {
+  const map = standIn(parts, {
     systems: [home, hub, other, ...deadEnds],
-    lines: [[home, other], [home, hub], ...deadEnds.map((id) => [hub, id])],
+    connections: lines([home, other], [home, hub], ...deadEnds.map((id) => [hub, id])),
     // Another one is selected.
     selected: other,
     dead_ends: [{ hub, systems: deadEnds, hs: 0, ls: 0, ns: 0, wh: deadEnds.length }],
@@ -121,10 +107,10 @@ appTest("a hub stays where it is on screen while it unfolds and folds", "held-hu
 });
 
 appTest("a pan or zoom during an update is the user's, and isn't cut short", "held-pan", async (app, browser) => {
-  const line = await connected(browser, "Panned");
-  const small = await standIn(browser, line, { systems: [1, 2], lines: [[1, 2]], selected: 1 });
+  const parts = await connected(browser, "Panned");
+  const small = standIn(parts, { systems: [1, 2], connections: lines([1, 2]), selected: 1 });
   const systems = [1, 2, 3, 4, 5, 6];
-  const large = await standIn(browser, line, { systems, lines: systems.slice(1).map((id) => [1, id]), selected: 1 });
+  const large = standIn(parts, { systems, connections: lines(...systems.slice(1).map((id) => [1, id])), selected: 1 });
 
   /** Pushes `map` and, once its cards move, has the user do `what`, which the
    * page does itself: a movement is over in ½ s. Returns the view as it was
