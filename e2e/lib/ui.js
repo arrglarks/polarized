@@ -758,6 +758,16 @@ export async function openCharacters(browser) {
   return browser.$("[role=region][aria-label=Characters]");
 }
 
+/**
+ * Clicks a character's switch, given its checkbox, on the label around it. A
+ * feed that isn't reached puts a "!" on the Network button, which moves the
+ * open Characters menu by a checkbox's width. If that comes during the click,
+ * the checkbox is missed, but not the label, which is as wide as the row (#711).
+ */
+export async function pressSwitch(checkbox) {
+  await (await checkbox.$("..")).click();
+}
+
 /** The map toolbar's count of `kind` ("online" or "offline") characters. */
 export function presenceCount(browser, kind) {
   return browser.$(`.toolbar button.${kind}-count`);

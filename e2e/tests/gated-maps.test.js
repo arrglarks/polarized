@@ -43,6 +43,7 @@ import {
   openJoin,
   mapMenuToggle,
   openNetwork,
+  pressSwitch,
   waitForNotice,
   waitForMapSaved,
   waitForSwitcher,
@@ -438,7 +439,7 @@ appTest(
     // A character logged in now was never checked, so it can't be switched on.
     await logIn(app, BEE);
     const panel = await openCharacters(browser);
-    await (await mapSwitch(await characterRow(panel, BEE.name), MAP)).click();
+    await pressSwitch(await mapSwitch(await characterRow(panel, BEE.name), MAP));
     await waitInRow(
       browser,
       BEE,
@@ -505,7 +506,7 @@ appTest(
     // Switching BEE off asks nothing: ARR is still on.
     const panel2 = await openCharacters(browser);
     const bee = await characterRow(panel2, BEE.name);
-    await (await mapSwitch(bee, MAP)).click();
+    await pressSwitch(await mapSwitch(bee, MAP));
     await browser.waitUntil(async () => !(await (await mapSwitch(bee, MAP)).isSelected()), {
       timeout: WRITE_TIMEOUT,
       timeoutMsg: `${BEE.name} was never switched off`,
@@ -514,7 +515,7 @@ appTest(
     // The last gated character off asks on its row, in the switch's place;
     // Cancel puts focus back on the switch.
     const arr = await characterRow(panel2, ARR.name);
-    await (await mapSwitch(arr, MAP)).click();
+    await pressSwitch(await mapSwitch(arr, MAP));
     const question = await rowQuestion(arr, "Switch off");
     await question.waitForDisplayed({ timeoutMsg: "switching the last character off didn't ask" });
     assert.match(
@@ -533,7 +534,7 @@ appTest(
     assert.equal(await (await mapSwitch(arr, MAP)).isSelected(), true, "Cancel leaves it on");
 
     // Switch off switches it off.
-    await (await mapSwitch(arr, MAP)).click();
+    await pressSwitch(await mapSwitch(arr, MAP));
     await question.waitForDisplayed();
     await (await question.$("button=Switch off")).click();
     await question.waitForExist({ reverse: true, timeout: WRITE_TIMEOUT });
