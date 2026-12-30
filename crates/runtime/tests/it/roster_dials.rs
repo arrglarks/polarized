@@ -5,26 +5,15 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use crate::common::*;
-use polarized_core::SystemId;
 use polarized_net::Presence;
 use polarized_runtime::{
-    CharacterPresence, MAX_ROSTER_ADDRESSES, MapId, Member, MemoryNetwork, OnionAddr,
-    ROSTER_DIAL_BURST, ROSTER_DIAL_INTERVAL, ROSTER_DIALS, Reported, TARGET_SESSIONS,
+    MAX_ROSTER_ADDRESSES, MapId, Member, MemoryNetwork, OnionAddr, ROSTER_DIAL_BURST,
+    ROSTER_DIAL_INTERVAL, ROSTER_DIALS, TARGET_SESSIONS,
 };
 use tokio::time::Instant;
 
 /// Long enough for a few redials in a row.
 const REDIALS: Duration = Duration::from_secs(20 * 60);
-
-fn pilot(id: u64) -> CharacterPresence {
-    CharacterPresence {
-        character_id: id,
-        name: format!("Pilot {id}"),
-        online: true,
-        system: Reported::Known(SystemId(31000001)),
-        ship: Reported::Unknown,
-    }
-}
 
 /// Logs `node` in as character `id`, and waits until that is on `member`'s
 /// roster.
@@ -218,20 +207,17 @@ async fn a_dead_address_is_dialed_once_while_the_member_has_a_session_and_is_not
     ];
     add_to_roster(&dirs.path("a"), &roster);
 
-    let transport = TestTransport::new(&network);
-    let installation = polarized_runtime::Installation::open(dirs.path("a"), transport.clone())
-        .await
-        .unwrap();
-    let map = installation.member(map_id).unwrap();
+    let a = Node::open(&network, &dirs, "a").await;
+    let map = a.installation.member(map_id).unwrap();
     let mut peer = FakePeer::connect(&network, &map, "peer").await;
     wait_for_peer(&map, &peer.addr, Kind::Connected).await;
     // (From 25 minutes on, one off the online list is dialed anyway.)
     stay_connected(&mut peer, Duration::from_secs(24 * 60)).await;
-    let dialed: Vec<_> = transport.dialed().into_iter().map(|(to, _)| to).collect();
+    let dialed: Vec<_> = a.transport.dialed().into_iter().map(|(to, _)| to).collect();
     assert_eq!(dialed, std::slice::from_ref(&dead));
     assert!(!map.peers().contains_key(&dead));
     assert!(!map.known_peers().contains(&dead));
-    installation.shutdown().await.unwrap();
+    a.installation.shutdown().await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]

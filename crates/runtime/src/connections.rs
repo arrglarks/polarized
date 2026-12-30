@@ -456,7 +456,8 @@ impl Connections {
 /// One decision whom to dial.
 struct Round<'a> {
     members: &'a Members<'a>,
-    /// The sessions there are or may be soon.
+    /// The sessions there are or may be soon. The dials for the roster only
+    /// count once it is the roster's turn.
     busy: usize,
     /// For the addresses only heard of.
     heard_of: Limit<'a>,

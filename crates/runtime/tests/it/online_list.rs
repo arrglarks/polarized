@@ -5,25 +5,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use crate::common::*;
-use polarized_core::SystemId;
 use polarized_net::{OnlineEntry, PeerMsg, Presence};
 use polarized_runtime::{
-    CharacterPresence, HEARD_OF_DIAL_BURST, HEARD_OF_DIAL_INTERVAL, HEARD_OF_DIALS, Installation,
-    MAX_FROM_ONE_PEER, MAX_SESSIONS, Member, MemoryNetwork, OnionAddr, PRESENCE_EXPIRES_AFTER,
-    PRESENCE_STALE_AFTER, PeerState, REDIAL_INTERVAL, Reported, SURPLUS_GRACE, TARGET_SESSIONS,
+    HEARD_OF_DIAL_BURST, HEARD_OF_DIAL_INTERVAL, HEARD_OF_DIALS, Installation, MAX_FROM_ONE_PEER,
+    MAX_SESSIONS, Member, MemoryNetwork, OnionAddr, PRESENCE_EXPIRES_AFTER, PRESENCE_STALE_AFTER,
+    PeerState, REDIAL_INTERVAL, SURPLUS_GRACE, TARGET_SESSIONS,
 };
 use polarized_store::SeenOnline;
 use tokio::time::Instant;
-
-fn pilot(id: u64) -> CharacterPresence {
-    CharacterPresence {
-        character_id: id,
-        name: format!("Pilot {id}"),
-        online: true,
-        system: Reported::Known(SystemId(31000001)),
-        ship: Reported::Unknown,
-    }
-}
 
 /// Long enough for three redials in a row (after 1, 2 and 4 minutes).
 const REDIALS: Duration = Duration::from_secs(8 * 60);

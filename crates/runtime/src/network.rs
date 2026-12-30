@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use polarized_core::{MapId, RoleSnapshots, RosterEntry, Timestamp};
+use polarized_core::{Acl, MapId, RoleSnapshots, RosterEntry, Timestamp};
 use polarized_net::{
     Accepted, BoxFuture, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper,
     HANDSHAKE_TIMEOUT, HandshakeError, MapSecret, Membership, OnionAddr, OnlineEntry, PeerMsg,
@@ -324,6 +324,7 @@ impl Network {
         let mut in_grace = false;
         let mut switches = self.member.switches_changed();
         let mut roles = self.member.roles_changed().filter(|_| self.gate.is_some());
+        let mut acl = acl_in_force(&roles);
         let mut roster = self.member.roster_changed();
         self.follow_roster(&mut links, &mut roster);
         let mut sleeps = Sleeps::new(self.member.clock());
@@ -398,14 +399,9 @@ impl Network {
                     }
                 }
                 Ok(()) = changed(&mut roles) => {
-                    // It may admit again those it refused.
-                    let known = links.known();
-                    let undropped =
-                        self.update_list(&mut links, |book| book.undrop(&known, Duration::ZERO));
-                    for addr in undropped {
-                        if let Some(peer) = links.peers.get_mut(&addr) {
-                            peer.redial.held = None;
-                        }
+                    let before = std::mem::replace(&mut acl, acl_in_force(&roles));
+                    if acl != before {
+                        self.forgive(&mut links);
                     }
                     // At once, with no ESI (ADR 0018). (This member's own
                     // characters are switched off by `keep_admitted`.)
@@ -655,6 +651,18 @@ impl Network {
             ));
         }
         dials.next
+    }
+
+    /// The ACL has changed, so it may admit those again that this member
+    /// refused and that aren't known peers: they don't wait any longer.
+    fn forgive(&self, links: &mut Links) {
+        let known = links.known();
+        let undropped = self.update_list(links, |book| book.undrop(&known, Duration::ZERO));
+        for addr in undropped {
+            if let Some(peer) = links.peers.get_mut(&addr) {
+                peer.redial.held = None;
+            }
+        }
     }
 
     /// Takes the addresses to dial from the map's `roster`. In a map with an
@@ -914,7 +922,7 @@ impl Network {
                 return;
             }
         } else {
-            let (refused, by_us) = match state {
+            let (for_good, by_us) = match state {
                 PeerState::Refused(RefusalReason::TheirCharactersRefused(reason)) => {
                     (is_final(reason), true)
                 }
@@ -923,11 +931,11 @@ impl Network {
                 }
                 _ => (false, false),
             };
-            if refused && by_us {
+            if for_good && by_us {
                 links.heard_of.forget(addr);
             }
             // As with a known peer that dropped this member.
-            if refused && let Some(peer) = links.peers.get_mut(addr) {
+            if for_good && let Some(peer) = links.peers.get_mut(addr) {
                 peer.redial.held = in_an_hour;
             }
             // One that was only heard of, or is only on the roster, isn't
@@ -1168,6 +1176,11 @@ fn is_final(reason: GateReason) -> bool {
         GateReason::NotAllowed | GateReason::NotAdmitted => true,
         GateReason::BadToken | GateReason::Unverifiable => false,
     }
+}
+
+/// The ACL in force, if there is one (ADR 0018).
+fn acl_in_force(held: &Option<watch::Receiver<RoleSnapshots>>) -> Option<Acl> {
+    held.as_ref()?.borrow().roles().acl().cloned()
 }
 
 /// Waits for `watch` to change; never, without one.

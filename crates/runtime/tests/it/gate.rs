@@ -5137,6 +5137,9 @@ async fn a_peer_forgotten_for_the_acl_is_dialed_for_the_roster_an_hour_later_or_
         let forgotten_at = tokio::time::Instant::now();
         let before = a.transport.dials_to(&addr_b);
 
+        // Other signed changes, such as of the homes, don't end the wait.
+        tokio::time::sleep_until(forgotten_at + 10 * MINUTE).await;
+        map_a.add_home(HOME, Timestamp(1)).await.unwrap();
         tokio::time::sleep_until(forgotten_at + 30 * MINUTE).await;
         assert_eq!(a.transport.dials_to(&addr_b), before);
         if acl_changes {

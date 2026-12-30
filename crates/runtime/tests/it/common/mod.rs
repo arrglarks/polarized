@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use polarized_core::{DocumentId, MapDocument, MapName, RosterEntry, System, SystemId, Timestamp};
 use polarized_runtime::{
-    Character, GateServices, Installation, Invite, Member, MemberError, MemoryNetwork, PeerState,
-    Status,
+    Character, CharacterPresence, GateServices, Installation, Invite, Member, MemberError,
+    MemoryNetwork, PeerState, Reported, Status,
 };
 use polarized_store::{DataDir, MapRecord};
 use tokio::sync::broadcast;
@@ -295,4 +295,15 @@ pub fn add_to_roster(dir: &Path, entries: &[(&str, u64)]) {
             .unwrap();
         }
     });
+}
+
+/// Character `id`, online.
+pub fn pilot(id: u64) -> CharacterPresence {
+    CharacterPresence {
+        character_id: id,
+        name: format!("Pilot {id}"),
+        online: true,
+        system: Reported::Known(SystemId(31000001)),
+        ship: Reported::Unknown,
+    }
 }

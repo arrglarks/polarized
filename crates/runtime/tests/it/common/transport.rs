@@ -40,9 +40,7 @@ struct Ctl {
     relays: Mutex<Vec<JoinHandle<()>>>,
     /// Bytes this installation wrote on connections it dialed.
     sent: Arc<AtomicU64>,
-    /// Dials tried, including those that failed.
-    dials: AtomicU64,
-    /// Whom each of them was to, and when.
+    /// Whom each dial was to, and when, including those that failed.
     dialed: Mutex<Vec<(OnionAddr, Instant)>>,
     /// Writes on connections it dialed never finish.
     stalled: Arc<AtomicBool>,
@@ -113,7 +111,7 @@ impl TestTransport {
     /// How many dials this installation has tried, including those that
     /// failed.
     pub fn dials(&self) -> u64 {
-        self.ctl.dials.load(Ordering::SeqCst)
+        self.ctl.dialed.lock().unwrap().len() as u64
     }
 
     /// Whom this installation has dialed and when, in order, also in vain.
@@ -161,7 +159,6 @@ impl Transport for TestTransport {
 
     fn dial<'a>(&'a self, map: MapId, to: &'a OnionAddr) -> BoxFuture<'a, io::Result<BoxedStream>> {
         Box::pin(async move {
-            self.ctl.dials.fetch_add(1, Ordering::SeqCst);
             let dial = (to.clone(), Instant::now());
             self.ctl.dialed.lock().unwrap().push(dial);
             if self.ctl.blocked.load(Ordering::SeqCst) {

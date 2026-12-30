@@ -116,6 +116,7 @@
 //! - Addresses that only the roster has come last, and only while there are
 //!   too few sessions. They are dialed at most [`ROSTER_DIALS`] at once, and
 //!   one per [`ROSTER_DIAL_INTERVAL`] after a burst of [`ROSTER_DIAL_BURST`].
+//!   The one every [`PROBE_INTERVAL`] can be one of them too, besides that.
 //!   In a map with an ACL, only those with a character on it are.
 //! - A member takes up to [`MAX_SESSIONS`]. It closes those above the target
 //!   after [`SURPLUS_GRACE`] (or at once, to make room at the limit), and says
