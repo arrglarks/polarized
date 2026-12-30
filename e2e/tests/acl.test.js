@@ -38,6 +38,7 @@ import {
   copyInvite,
   openCharacters,
   openNetwork,
+  pressSwitch,
   waitForNotice,
   waitForSyncedCard,
   waitForText,
@@ -161,7 +162,7 @@ async function waitForConnectedPeers(browser, count) {
 async function switchOffLast(app, character) {
   const panel = await openCharacters(app.browser);
   const row = await characterRow(panel, character.name);
-  await (await mapSwitch(row, MAP)).click();
+  await pressSwitch(await mapSwitch(row, MAP));
   const question = await rowQuestion(row, "Switch off");
   await question.waitForDisplayed({ timeoutMsg: "switching the last character off didn't ask" });
   await (await question.$("button=Switch off")).click();
@@ -347,7 +348,7 @@ sharedTest(
     // B dials A. A shows its new ACL in the handshake and refuses BEE as
     // not on it; B is told why and BEE is switched off again.
     const toggle = await mapSwitch(await characterRow(await openCharacters(bb), BEE.name), MAP);
-    await toggle.click();
+    await pressSwitch(toggle);
     await closeCharacters(bb);
     await waitForNotice(bb, `Removed from this map's ACL: ${BEE.name} is switched off`, 30000);
     await waitForSwitchedOff(bb, BEE);
@@ -407,7 +408,7 @@ sharedTest(
     // BEE back on: B reconnects. A keeps its ACL on; B learns it's no
     // longer a manager, and goes back to A's ACL.
     const toggle = await mapSwitch(await characterRow(await openCharacters(bb), BEE.name), MAP);
-    await toggle.click();
+    await pressSwitch(toggle);
     await bb.waitUntil(async () => toggle.isSelected(), {
       timeout: WRITE_TIMEOUT,
       timeoutMsg: `${BEE.name} never switched back on`,

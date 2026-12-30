@@ -10,6 +10,7 @@ import {
   joinMap,
   openCharacters,
   pressMapButton,
+  pressSwitch,
   waitForMapSaved,
   waitForSwitcher,
   waitForText,
@@ -188,7 +189,7 @@ export function rowQuestion(row, verb) {
  */
 export async function clickSwitch(browser, panel, character, map, isSettled) {
   const row = await characterRow(panel, character.name);
-  await (await mapSwitch(row, map)).click();
+  await pressSwitch(await mapSwitch(row, map));
   const question = await rowQuestion(row, "Switch on");
   await browser.waitUntil(async () => (await question.isDisplayed()) || (await isSettled()), {
     timeout: WRITE_TIMEOUT,

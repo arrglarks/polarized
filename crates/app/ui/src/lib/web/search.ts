@@ -214,6 +214,8 @@ export function untangle(
     // Moving most of a chain is the same as moving the rest the other way.
     if (!propose(toGo) || (moved.length > 1 && moved.length > cards.length / 2)) continue;
     if (moved.some((i) => free[i] === 0)) continue;
+    // Often a card goes back to where it still is. That would change nothing.
+    if (moved.every((i, u) => goalX[u] === x[i] && goalY[u] === y[i])) continue;
     for (let u = 0; u < moved.length; u++) {
       oldX[u] = x[moved[u]];
       oldY[u] = y[moved[u]];
@@ -230,7 +232,7 @@ export function untangle(
       put(oldX, oldY);
       if (more > 0 && allGone + more > held.most) continue;
     }
-    const before = s.cost(moved);
+    const before = s.costAgain(moved);
     put(goalX, goalY);
     const change = s.cost(moved, before + bar - price) - before + price;
     if (change > bar) {
@@ -264,13 +266,16 @@ export function unknot(s: Sheet, cards: readonly number[], tries: number, seed: 
   const int = (n: number) => (r() * n) | 0;
   const field = SPAN * 2 * Math.sqrt(cards.length);
   const crossings = () => s.tangles().filter((t) => t.crossing);
-  const around = (i: number) => {
+  /** Whether card `i` is in more than `most` crossings where it is now. */
+  const isInMore = (i: number, most: number) => {
     let sum = 0;
     for (const l of s.linesOf[i]) {
       if (!s.drawn(l)) continue;
-      for (let k = 0; k < s.from.length; k++) if (s.drawn(k) && !s.meet(l, k) && s.crosses(l, k)) sum++;
+      for (let k = 0; k < s.from.length; k++) {
+        if (s.drawn(k) && !s.meet(l, k) && s.crosses(l, k) && ++sum > most) return true;
+      }
     }
-    return sum;
+    return false;
   };
   const free = new Uint8Array(s.size);
   for (const i of cards) free[i] = 1;
@@ -284,7 +289,7 @@ export function unknot(s: Sheet, cards: readonly number[], tries: number, seed: 
       i = r() < 0.5 ? s.from[line] : s.to[line];
     }
     if (free[i] === 0) continue;
-    const before = around(i);
+    const before = s.crossingsAt(i);
     if (before === 0 && r() < 0.5) continue;
     const [oldX, oldY] = [x[i], y[i]];
     const next = s.near[i][int(s.near[i].length)];
@@ -295,7 +300,7 @@ export function unknot(s: Sheet, cards: readonly number[], tries: number, seed: 
       x[i] = x[next] + (r() - 0.5) * 2 * SPAN;
       y[i] = y[next] + (r() - 0.5) * 2 * SPAN;
     }
-    if (around(i) > before) [x[i], y[i]] = [oldX, oldY];
+    if (isInMore(i, before)) [x[i], y[i]] = [oldX, oldY];
     else if (before > 0) left = crossings();
   }
   return t;
