@@ -3,8 +3,8 @@ import { web, type Picture, type WebMap } from "../web";
 import { mapOf } from "./handMade";
 import { RANDOM_MAPS, SLOW, TEST_MAPS } from "./maps";
 import { beginningOf, play } from "./model";
-import { broken, brokenBy, drawingOf, inAnotherOrder, movedBy, webMapOf } from "./rules";
-import type { Card, Line } from "./score";
+import { broken, brokenBy, drawingOf, drawnOf, inAnotherOrder, movedBy, webMapOf } from "./rules";
+import { score, type Card, type Line } from "./score";
 
 describe("the rule checker, on one picture", () => {
   const card = (id: string, x: number, y: number): Card => ({ id, x, y, width: 168, height: 64 });
@@ -33,7 +33,7 @@ describe("the rule checker, on an update", () => {
   const was = mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [2, 4]], { homes: [1] });
   const connected = mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [2, 4], [3, 4]], { homes: [1] });
   const pictureOf = (places: Picture["cards"], placed: Picture["cards"] = {}): Picture =>
-    ({ cards: places, placed, tries: 0, connections: [], removed: { connections: [], cards: {} }, unfolded: [] });
+    ({ cards: places, lines: [], placed, tries: 0, connections: [], removed: { connections: [], cards: {} }, unfolded: [] });
   const check = (map: WebMap, places: Picture["cards"], placed: Picture["cards"] = {}, earlier: string[] = []) =>
     brokenBy({ was, previous: pictureOf(cards), map, picture: pictureOf(places, placed), earlier: new Set(earlier) })
       .map((what) => what.slice(0, 2));
@@ -95,6 +95,14 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
       const isBack = testMap.steps[i].sameAs !== undefined;
       return brokenBy({ was: maps[i], previous: pictures[i], map, picture: pictures[i + 1], earlier, isBack })
         .map((what) => `${names[i + 1]}: ${what}`);
+    });
+    expect(found).toEqual([]);
+  });
+
+  test("no line as drawn passes behind a card, nor runs on top of another (D18, D19)", () => {
+    const found = maps.flatMap((map, i) => {
+      const { behind, hidden } = score(drawnOf(map, pictures[i]));
+      return behind + hidden === 0 ? [] : [`${names[i]}: ${behind} behind cards, ${hidden} hidden`];
     });
     expect(found).toEqual([]);
   });

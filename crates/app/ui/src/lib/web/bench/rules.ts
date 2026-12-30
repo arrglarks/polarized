@@ -6,7 +6,7 @@
  */
 import type { MapView } from "../../bindings";
 import { folded } from "../../folding";
-import { CARD, groupCardId, unknownCardId } from "../../picture";
+import { CARD, groupCardId, unknownCardId, type LineRoute, type Point } from "../../picture";
 import type { Picture, WebMap } from "../web";
 import { deadEnds, type Shape } from "./model";
 import { score, type Card, type Drawing, type Line } from "./score";
@@ -64,6 +64,41 @@ export function drawingOf(map: WebMap, picture: Picture): Drawing {
     })),
     labels: [],
   };
+}
+
+/** Pieces each curve of a line is cut into to check it: under half a pixel off, however it bends. */
+const PIECES = 48;
+
+/** `route` as drawn, cut into straight pieces. */
+export function flattened({ from, curves }: LineRoute): Point[] {
+  const points = [from];
+  for (const { c1, c2, to } of curves) {
+    const start = points.at(-1)!;
+    for (let i = 1; i <= PIECES; i++) {
+      const [t, u] = [i / PIECES, 1 - i / PIECES];
+      const at = (axis: "x" | "y") =>
+        u ** 3 * start[axis] + 3 * u * u * t * c1[axis] + 3 * u * t * t * c2[axis] + t ** 3 * to[axis];
+      points.push({ x: at("x"), y: at("y") });
+    }
+  }
+  return points;
+}
+
+/** `map` as `picture` has it, with its lines as drawn. Throws if a line is missing, or is one too many. */
+export function drawnOf(map: WebMap, picture: Picture): Drawing {
+  const straight = drawingOf(map, picture);
+  const routes = new Map(picture.lines.map((l) => [l.id, l]));
+  if (routes.size !== picture.lines.length || routes.size !== straight.lines.length) {
+    throw new Error(`the map shows ${straight.lines.length} lines, the picture ${picture.lines.length}`);
+  }
+  const lines = straight.lines.map((l): Line => {
+    const drawn = routes.get(l.id);
+    if (!drawn || [drawn.source, drawn.target].sort().join() !== [l.source, l.target].sort().join()) {
+      throw new Error(`line ${l.id} isn't drawn between ${l.source} and ${l.target}`);
+    }
+    return { id: l.id, source: drawn.source, target: drawn.target, points: flattened(drawn.route) };
+  });
+  return { ...straight, lines };
 }
 
 /**

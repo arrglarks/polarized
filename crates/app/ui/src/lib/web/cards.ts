@@ -1,5 +1,5 @@
 /** The cards the web places and the lines between them, whatever they stand for. */
-import { unknownKey, type UnknownRef } from "../picture";
+import { groupCardId, unknownCardId, type UnknownRef } from "../picture";
 
 /** The map as shown: a `MapView` without what has expired, and the hubs unfolded on this screen. */
 export interface WebMap {
@@ -32,8 +32,18 @@ export interface Chain {
   cards: string[];
   /** Its first home in the order of the home list, if it has one. */
   home: string | null;
-  /** The pairs of cards with a line between them, and how many connections each stands for. */
-  lines: { a: string; b: string; count: number }[];
+  lines: Pair[];
+}
+
+/** Two cards with a line between them, or several. */
+export interface Pair {
+  a: string;
+  b: string;
+  /**
+   * The IDs of those lines, sorted (D19): of the connections between two
+   * systems, or that of the unknown system's or folded dead ends' card.
+   */
+  ids: string[];
 }
 
 /**
@@ -49,26 +59,28 @@ export function chainsOf(map: WebMap): Chain[] {
   const systems = [...new Set(map.systems.map((s) => s.id))].filter((id) => !hidden.has(id));
   const shown = new Set(systems);
 
-  const lines = new Map<string, { a: string; b: string; count: number }>();
+  const lines = new Map<string, Pair>();
   const cards = systems.sort((p, q) => p - q).map(String);
-  const connect = (a: string, b: string) => {
+  const connect = (a: string, b: string, id: string) => {
     const key = `${a} ${b}`;
     const line = lines.get(key);
-    if (line) line.count++;
-    else lines.set(key, { a, b, count: 1 });
+    if (line) line.ids.push(id);
+    else lines.set(key, { a, b, ids: [id] });
   };
-  for (const c of [...map.connections].sort((p, q) => low(p) - low(q) || high(p) - high(q))) {
-    if (c.a !== c.b && shown.has(c.a) && shown.has(c.b)) connect(String(low(c)), String(high(c)));
+  for (const c of [...map.connections].sort((p, q) => low(p) - low(q) || high(p) - high(q) || compare(p.id, q.id))) {
+    if (c.a !== c.b && shown.has(c.a) && shown.has(c.b)) connect(String(low(c)), String(high(c)), c.id);
   }
   for (const { hub } of [...folded].sort((p, q) => p.hub - q.hub)) {
     if (!shown.has(hub)) continue;
-    cards.push(`group:${hub}`);
-    connect(String(hub), `group:${hub}`);
+    const group = groupCardId(hub);
+    cards.push(group);
+    connect(String(hub), group, group);
   }
   const unknowns = map.unknowns.filter((u) => shown.has(u.system));
   for (const u of unknowns.sort((p, q) => p.system - q.system || compare(p.sig_id, q.sig_id))) {
-    cards.push(`unknown:${unknownKey(u)}`);
-    connect(String(u.system), `unknown:${unknownKey(u)}`);
+    const unknown = unknownCardId(u);
+    cards.push(unknown);
+    connect(String(u.system), unknown, unknown);
   }
 
   const near = new Map<string, string[]>(cards.map((id) => [id, []]));
