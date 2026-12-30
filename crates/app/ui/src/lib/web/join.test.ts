@@ -1,8 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Point } from "../picture";
-import { link, mapOf } from "./bench/handMade";
-import { broken, brokenBy, drawingOf } from "./bench/rules";
-import { score } from "./bench/score";
+import { faults, link, mapOf } from "./bench/handMade";
+import { brokenBy } from "./bench/rules";
 import { web, type Picture, type WebMap } from "./web";
 
 type Links = [number, number][];
@@ -23,10 +22,6 @@ function updated(was: WebMap, before: Picture, map: WebMap): Picture {
   return after;
 }
 
-const faults = (map: WebMap, picture: Picture) => {
-  const { crossings, behind } = score(drawingOf(map, picture));
-  return crossings + behind;
-};
 const distance = (p: Point, q: Point) => Math.hypot(p.x - q.x, p.y - q.y);
 
 function expectStill(before: Picture, after: Picture, ids: (number | string)[]): void {

@@ -212,7 +212,7 @@ export function deadEnds(s: Shape): Map<number, number[]> {
 
 /** Independent loops, not counting further connections between the same two systems. */
 export function loops(s: Shape): number {
-  const pairs = new Set(s.connections.map((c) => pairKey(c.a, c.b)));
+  const pairs = new Set(s.connections.map(pairOf));
   let chains = 0;
   const seen = new Set<number>();
   for (const id of s.systems) {
@@ -223,6 +223,7 @@ export function loops(s: Shape): number {
   return pairs.size - s.systems.length + chains;
 }
 
-export function pairKey(a: number, b: number): string {
+/** The same for all connections between the same two systems. */
+export function pairOf({ a, b }: { a: number; b: number }): string {
   return a < b ? `${a}:${b}` : `${b}:${a}`;
 }

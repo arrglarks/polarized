@@ -1,8 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { CARD, type Point } from "../picture";
-import { link, mapOf } from "./bench/handMade";
+import { faults, link, mapOf } from "./bench/handMade";
 import { broken, brokenBy, drawingOf } from "./bench/rules";
-import { score } from "./bench/score";
 import { web, type Picture, type WebMap } from "./web";
 
 /** The pictures of `maps`, each following the one before. */
@@ -19,10 +18,6 @@ function expectStill(before: Picture, after: Picture): void {
   for (const id of both) expect(after.cards[id], id).toEqual(before.cards[id]);
 }
 
-const faults = (map: WebMap, picture: Picture) => {
-  const { crossings, behind } = score(drawingOf(map, picture));
-  return crossings + behind;
-};
 /** The free space between two cards, straight from one to the other. */
 const gap = (p: Point, q: Point) =>
   Math.hypot(Math.max(0, Math.abs(p.x - q.x) - CARD.width), Math.max(0, Math.abs(p.y - q.y) - CARD.height));

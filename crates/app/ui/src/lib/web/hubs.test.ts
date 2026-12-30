@@ -1,8 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Point } from "../picture";
-import { link, mapOf } from "./bench/handMade";
+import { faults, link, mapOf, moved, withCards } from "./bench/handMade";
 import { broken, brokenBy, drawingOf } from "./bench/rules";
-import { score } from "./bench/score";
 import type { UnfoldedHub } from "./hubs";
 import { web, type Picture, type WebMap } from "./web";
 
@@ -13,17 +12,6 @@ function playedFrom(first: Picture, ...maps: WebMap[]): Picture[] {
   return pictures;
 }
 
-/** The cards in both pictures that aren't where they were. */
-const moved = (before: Picture, after: Picture) =>
-  Object.keys(before.cards).filter((id) => id in after.cards &&
-    (before.cards[id].x !== after.cards[id].x || before.cards[id].y !== after.cards[id].y));
-
-const faults = (map: WebMap, picture: Picture) => {
-  const { crossings, behind } = score(drawingOf(map, picture));
-  return crossings + behind;
-};
-/** Picture `p` with some cards elsewhere, as if other updates had put them there. */
-const withCards = (p: Picture, cards: Record<string, Point>): Picture => ({ ...p, cards: { ...p.cards, ...cards } });
 const without = <T>(all: Record<string, T>, id: string) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== id));
 
 // Hub 2 hangs on home 1, close around it a loop of 3 to 8.

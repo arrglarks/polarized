@@ -1,17 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { Point } from "../picture";
-import { mapOf } from "./bench/handMade";
+import { faults as straightFaults, mapOf, moved, withCards } from "./bench/handMade";
 import { broken, brokenBy, drawingOf, drawnOf } from "./bench/rules";
-import { score } from "./bench/score";
 import { web, type Picture, type WebMap } from "./web";
 
 const tidyUp = (previous: Picture, map: WebMap) => web(previous, map, { tidyUp: true });
-/** Picture `p` with some cards elsewhere, as if other updates had put them there. */
-const withCards = (p: Picture, cards: Record<string, Point>): Picture => ({ ...p, cards: { ...p.cards, ...cards } });
-const faults = (map: WebMap, picture: Picture) => {
-  const { crossings, behind } = score(drawnOf(map, picture));
-  return crossings + behind;
-};
+/** A tidy up is judged by the lines as drawn (D47). */
+const faults = (map: WebMap, picture: Picture) => straightFaults(map, picture, drawnOf);
 
 // A loop of 1 to 5 with a branch, a second chain with a home, one without, and two single systems.
 const links: [number, number][] = [[1, 2], [2, 3], [3, 4], [4, 5], [5, 1], [3, 6], [6, 7], [11, 12], [12, 13], [21, 22]];
@@ -84,14 +79,17 @@ describe("a tidy up that finds nothing better (D47)", () => {
     const all = Array.from({ length: n }, (_, i) => i);
     const map = mapOf(all.flatMap((i) => [i + 1, i + 21]), all.flatMap((i) => all.map((k): [number, number] => [i + 1, k + 21])));
     const cards = Object.fromEntries(all.flatMap((i) => [[i + 1, { x: at(i), y: 0 }], [i + 21, { x: 0, y: at(i) }]]));
-    return { map, picture: web({ ...web(null, map), cards, lines: [] }, map) };
+    const anew = web(null, map);
+    return { map, anew, picture: web({ ...anew, cards, lines: [] }, map) };
   };
+  // Drawing six takes long, so the tests share it.
+  const six = cross(6);
 
   test("keeps the current picture if the new one has more faults", () => {
-    const { map, picture } = cross(6);
+    const { map, anew, picture } = six;
     expect(faults(map, picture)).toBe(36);
     // What this test needs: a map the web can't draw as well as this from scratch.
-    expect(faults(map, web(null, map))).toBeGreaterThan(36);
+    expect(faults(map, anew)).toBeGreaterThan(36);
     const same = tidyUp(picture, map);
     expect(same).toEqual({ ...picture, tries: same.tries });
     expect(same.tidiedUp).toBe(false);
@@ -106,17 +104,19 @@ describe("a tidy up that finds nothing better (D47)", () => {
     expect(tidy.cards).not.toEqual(picture.cards);
   });
 
-  test("a change since the current picture is in the next one either way (D49)", () => {
+  test("a change since the current picture is in the new one (D49)", () => {
     const more = mapOf([...map.systems.map((s) => s.id), 8], [...links, [7, 8]], { homes: [1, 11] });
-    // Found something better: everything is where a first drawing of the changed map has it, but for the way round.
+    // Everything is where a first drawing of the changed map has it, but for the way round.
     const { 2: two, 5: five } = drawn.cards;
     const tidy = tidyUp(web(withCards(drawn, { 2: five, 5: two }), map), more);
     expect(tidy.tidiedUp).toBe(true);
     const anew = web(null, more).cards;
     expect([[1, 1], [-1, 1], [1, -1], [-1, -1]].flatMap((one) =>
       [[1, 1], [1, -1]].map((other) => mirrored(mirrored(anew, [...first, 8], one), second, other)))).toContainEqual(tidy.cards);
-    // Nothing better: the change is an ordinary update.
-    const { map: tangled, picture } = cross(6);
+  });
+
+  test("such a change is an ordinary update if the current one is kept (D49)", () => {
+    const { map: tangled, picture } = six;
     const single = { ...tangled, systems: [...tangled.systems, { id: 99 }] };
     const kept = tidyUp(picture, single);
     expect(kept.tidiedUp).toBe(false);
@@ -124,11 +124,6 @@ describe("a tidy up that finds nothing better (D47)", () => {
     expect(kept.cards).toMatchObject(picture.cards);
   });
 });
-
-/** The cards in both pictures that aren't where they were. */
-const moved = (before: Picture, after: Picture) =>
-  Object.keys(before.cards).filter((id) => id in after.cards &&
-    (before.cards[id].x !== after.cards[id].x || before.cards[id].y !== after.cards[id].y));
 
 // Hub 2 hangs on home 1, close around it a loop of 3 to 8, which has to make way for its dead ends.
 const ends = [21, 22, 23, 24, 25, 26, 27, 28];

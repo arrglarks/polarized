@@ -1,6 +1,7 @@
 /** Makes test maps and their steps from a seed: the same seed, the same map. */
+import { random } from "../search";
 import {
-  applied, cutOff, deadEnds, hops, loops, neighbours, pairKey,
+  applied, cutOff, deadEnds, hops, loops, neighbours, pairOf,
   type Change, type Shape, type Step, type TestMap,
 } from "./model";
 
@@ -30,17 +31,6 @@ export interface Recipe {
 }
 
 type Random = () => number;
-
-/** Numbers from 0 up to 1 (mulberry32). */
-function random(seed: number): Random {
-  let a = seed;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-  };
-}
 
 function pick<T>(r: Random, from: readonly T[], weight: (x: T) => number = () => 1): T {
   const weights = from.map(weight);
@@ -253,8 +243,8 @@ function steps(r: Random, names: Names, start: Shape, recipe: Recipe): Step[] {
     step("Two chains are joined", a, [{ do: "connect", a, b, connection: names.connection() }]);
   }
   const pairs = new Map<string, number>();
-  for (const c of s.connections) pairs.set(pairKey(c.a, c.b), (pairs.get(pairKey(c.a, c.b)) ?? 0) + 1);
-  const single = pick(r, s.connections.filter((c) => !c.imported && open().includes(c.a) && pairs.get(pairKey(c.a, c.b)) === 1));
+  for (const c of s.connections) pairs.set(pairOf(c), (pairs.get(pairOf(c)) ?? 0) + 1);
+  const single = pick(r, s.connections.filter((c) => !c.imported && open().includes(c.a) && pairs.get(pairOf(c)) === 1));
   step("Two systems get a second connection", single.a, [
     { do: "connect", a: single.a, b: single.b, connection: names.connection() },
   ]);

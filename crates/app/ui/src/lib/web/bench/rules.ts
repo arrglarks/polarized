@@ -9,7 +9,7 @@ import { folded } from "../../folding";
 import { CARD, groupCardId, unknownCardId, type LineRoute, type Point } from "../../picture";
 import type { Picture, WebMap } from "../web";
 import { HEIGHT } from "./labels";
-import { deadEnds, type Shape } from "./model";
+import { deadEnds, pairOf, type Shape } from "./model";
 import { score, type Card, type Drawing, type Label, type Line } from "./score";
 
 /** What the app passes to the web for `s`. */
@@ -154,8 +154,6 @@ export function movedBy({ previous, picture }: Pick<Update, "previous" | "pictur
   return { both: both.length, moved };
 }
 
-const pair = (c: { a: number; b: number }) => `${Math.min(c.a, c.b)}:${Math.max(c.a, c.b)}`;
-
 /**
  * The cards of the chains without a home that moved to their new connection
  * (D11). R3 and R4 don't count them, and "before" they are where they went.
@@ -163,11 +161,11 @@ const pair = (c: { a: number; b: number }) => `${Math.min(c.a, c.b)}:${Math.max(
  */
 export function carriedBy({ was, previous, map, picture, earlier }: Update): Set<string> {
   const after = drawingOf(map, picture);
-  const connected = new Set(was.connections.map(pair));
+  const connected = new Set(was.connections.map(pairOf));
   const connections = new Map(map.connections.map((c) => [c.id, c]));
   const isOld = ({ id }: Line) => {
     const c = connections.get(id);
-    return !c || earlier.has(id) || connected.has(pair(c));
+    return !c || earlier.has(id) || connected.has(pairOf(c));
   };
   const chain = chainOf(after);
   const part = chainOf({ ...after, lines: after.lines.filter(isOld) });
@@ -223,8 +221,8 @@ export function brokenBy(u: Update): string[] {
     return out;
   }
 
-  const connected = new Set(was.connections.map(pair));
-  const line = map.connections.some((c) => !connected.has(pair(c)) && !earlier.has(c.id));
+  const connected = new Set(was.connections.map(pairOf));
+  const line = map.connections.some((c) => !connected.has(pairOf(c)) && !earlier.has(c.id));
   const unfolds = map.unfolded.some((hub) => !was.unfolded.includes(hub));
   if (!line && !unfolds) out.push(`R2: ${moved} moved without a new line`);
   if (first === 0) out.push(`R3: ${moved} moved though there was no fault`);
