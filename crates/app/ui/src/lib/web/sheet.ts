@@ -264,7 +264,7 @@ export class Sheet {
       const dx = x[i] - x[j], dy = y[i] - y[j];
       if (hops[i * this.size + j] === 0) {
         if (tooClose(dx, dy, CHAIN_GAP)) return true;
-      } else if ((dx < 0 ? -dx : dx) < CARD.width + APART && (dy < 0 ? -dy : dy) < CARD.height + APART) return true;
+      } else if (overlap(dx, dy)) return true;
     }
     return false;
   }
@@ -275,18 +275,23 @@ export class Sheet {
    * `cost` are stricter, as they want room between a line and a card.
    */
   faults(): number {
+    let sum = 0;
+    for (let l = 0; l < this.from.length; l++) sum += this.faultsOf(l, l);
+    return sum;
+  }
+
+  /** The faults line `l` is in, but for crossings with line `most` and those after it. */
+  faultsOf(l: number, most = this.from.length): number {
     const { x, y, on, from, to, count } = this;
     let sum = 0;
-    for (let l = 0; l < from.length; l++) {
-      if (!this.drawn(l)) continue;
-      for (let k = 0; k < l; k++) {
-        if (this.drawn(k) && !this.meet(l, k) && this.crosses(l, k)) sum += count[l] * count[k];
-      }
-      for (let i = 0; i < this.size; i++) {
-        if (on[i] === 0 || i === from[l] || i === to[l]) continue;
-        if (behind(x[from[l]] - x[i], y[from[l]] - y[i], x[to[l]] - x[i], y[to[l]] - y[i], CARD.width / 2 - 1, CARD.height / 2 - 1)) {
-          sum += count[l];
-        }
+    if (!this.drawn(l)) return sum;
+    for (let k = 0; k < most; k++) {
+      if (k !== l && this.drawn(k) && !this.meet(l, k) && this.crosses(l, k)) sum += count[l] * count[k];
+    }
+    for (let i = 0; i < this.size; i++) {
+      if (on[i] === 0 || i === from[l] || i === to[l]) continue;
+      if (behind(x[from[l]] - x[i], y[from[l]] - y[i], x[to[l]] - x[i], y[to[l]] - y[i], CARD.width / 2 - 1, CARD.height / 2 - 1)) {
+        sum += count[l];
       }
     }
     return sum;
@@ -303,8 +308,18 @@ export class Sheet {
   }
 }
 
+/** Whether two cards of a chain whose middles are this far apart count as overlapping. */
+export function overlap(dx: number, dy: number): boolean {
+  return (dx < 0 ? -dx : dx) < CARD.width + APART && (dy < 0 ? -dy : dy) < CARD.height + APART;
+}
+
+/** Whether two cards of a chain whose middles are this far apart are closer than cards want to be. */
+export function isCrowded(dx: number, dy: number): boolean {
+  return (dx < 0 ? -dx : dx) < NEAR.x && (dy < 0 ? -dy : dy) < NEAR.y;
+}
+
 /** Whether two cards whose middles are this far apart have less than `gap` between them. */
-function tooClose(dx: number, dy: number, gap: number): boolean {
+export function tooClose(dx: number, dy: number, gap: number): boolean {
   const byX = (dx < 0 ? -dx : dx) - CARD.width, byY = (dy < 0 ? -dy : dy) - CARD.height;
   if (byX >= gap || byY >= gap) return false;
   const x = byX > 0 ? byX : 0, y = byY > 0 ? byY : 0;

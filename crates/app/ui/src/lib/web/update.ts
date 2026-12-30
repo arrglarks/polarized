@@ -1,21 +1,23 @@
 /** The picture that follows an earlier one: few cards move (#688 D1, R1 to R4). */
 import { systemCardId } from "../picture";
 import { systemOf, type Chain, type WebMap } from "./cards";
+import { join } from "./join";
 import { hasNewLine, placeBefore, wasFolded, type Remembered } from "./memory";
-import { corner, foundOut, middle, placeNew } from "./place";
+import { corner, foundOut, middle, placeAsBefore, placeNew } from "./place";
 import { settle } from "./settle";
 import { Sheet } from "./sheet";
 import type { Places } from "./stack";
 
-/** Most tries for an update (D3), and what of that finding places for what is new may take. */
+/** Most tries for an update (D3), and what of that moving whole chains and finding places for what is new may take. */
 const MOST_TRIES = 150_000;
+const TO_JOIN = 28_000;
 const TO_PLACE = 28_000;
 /** More than undoing any number of faults is worth: no card ever moves onto another (R7, D8). */
 const NEVER = 1e6;
 
 export interface Updated {
   cards: Places;
-  /** Where each new card was put before any other card moved. */
+  /** Where each new card, and each of a chain that moved to its new connection, was put before any other card moved. */
   placed: Places;
   tries: number;
 }
@@ -32,18 +34,24 @@ export function update(previous: Remembered, map: WebMap, chains: readonly Chain
   }
   const places = () => Object.fromEntries(ids.map((id, i) => [id, corner({ x: s.x[i], y: s.y[i] })]));
 
-  const { tries: placing, fixed } = placeNew(s, ids, chains, map, previous, TO_PLACE);
-  let tries = placing;
-  const placed = Object.fromEntries(Object.entries(places()).filter(([id]) => !Object.hasOwn(previous.cards, id)));
+  const given = placeAsBefore(s, ids, map, previous);
+  const joined = join(s, ids, chains, map, previous, given, TO_JOIN);
+  let tries = joined.tries + placeNew(s, ids, chains, TO_PLACE);
+  const wasPut = (id: string, i: number) => !Object.hasOwn(previous.cards, id) || joined.moved.has(i);
+  const all = places();
+  const placed = Object.fromEntries(ids.flatMap((id, i) => (wasPut(id, i) ? [[id, all[id]]] : [])));
 
   if (hasNewLine(previous, map, ids)) {
     const homes = new Set(map.homes.map(String));
+    // A chain that moved counts as there like any other, in its new place. If
+    // it is still in a fault it may be rearranged on, as if it were new.
+    const fixed = new Set([...given, ...joined.fixed].filter((i) => !joined.inFault.has(i)));
     // Single systems keep to their rows, and what a split has left nearer
     // to another chain than it may be placed stays where it is.
     const stays = (id: string, i: number) =>
       homes.has(id) || fixed.has(i) || s.near[i].length === 0 || s.overlaps(i);
     const loose = ids.flatMap((id, i) => (stays(id, i) ? [] : [i]));
-    tries += settle(s, loose, was, MOST_TRIES - tries);
+    tries += settle(s, loose, was.filter((i) => !joined.inFault.has(i)), MOST_TRIES - tries);
   }
   return { cards: places(), placed, tries };
 }
@@ -57,7 +65,7 @@ export function update(previous: Remembered, map: WebMap, chains: readonly Chain
  */
 export function isAnother(previous: Remembered, map: WebMap, chains: readonly Chain[], away: boolean): boolean {
   const unfolded = map.dead_ends.flatMap((d) => (wasFolded(previous, d.hub) ? d.systems.map(systemCardId) : []));
-  const there = new Set([...unfolded, ...foundOut(map, previous).map(([, system]) => system)]);
+  const there = new Set([...unfolded, ...foundOut(map, previous).map((f) => f.system)]);
   const systems = chains.flatMap((c) => c.cards).filter((id) => systemOf(id) !== null);
   const known = systems.filter((id) =>
     Object.hasOwn(previous.cards, id) || there.has(id) || placeBefore(previous, map, id) !== null);
