@@ -3,18 +3,7 @@
 //! it leaves.
 
 use crate::common::*;
-use polarized_runtime::{Character, Installation, Member, MemoryNetwork};
-
-async fn log_in(installation: &Installation, id: u64, name: &str) {
-    let character = Character {
-        id,
-        name: name.to_owned(),
-    };
-    installation
-        .update_characters(move |list| list.push(character))
-        .await
-        .unwrap();
-}
+use polarized_runtime::{Member, MemoryNetwork};
 
 /// The map's roster as (member, character, name).
 async fn roster(member: &Member) -> Vec<(String, u64, String)> {

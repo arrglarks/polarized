@@ -796,6 +796,11 @@ impl MapDocument {
         Ok(())
     }
 
+    /// The roster (ADR 0017), without reading the rest of the map.
+    pub fn roster(&self) -> Vec<RosterEntry> {
+        self.reader().roster()
+    }
+
     /// Takes every character of `member` off the roster. A member does this
     /// for its own as it leaves the map (ADR 0017).
     pub fn remove_from_roster(&mut self, member: &str) -> Result<(), EditError> {

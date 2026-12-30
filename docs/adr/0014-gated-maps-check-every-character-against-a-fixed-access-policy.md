@@ -105,3 +105,11 @@ Members now pass on who is online, with their characters ([#680](https://github.
 - **Presence that was passed on hasn't been checked by this member.** The one connected to the character's member passes it on only if the character passed there, and the receiver leaves out characters not on the ACL. It is shown, and never counts towards the gate.
 - A member that disconnects tells its peers that it is gone, instead of sending an empty presence snapshot.
 - Known peers that can't be reached are dialed ever less often, up to every 15 minutes.
+
+## Amendment: addresses on the roster are dialed too (ADR 0022)
+
+A member with too few sessions now also dials the addresses on the map's roster ([#719](https://github.com/arrglarks/polarized/issues/719)). For a gated map:
+
+- **An address on the roster isn't a known peer** until it passes the gate, just like one that was only heard of.
+- **The rules for dropped known peers stay as they are.** Being on the roster never makes one be dialed sooner.
+- **A forgotten peer can still be on the roster**, after 7 days of `NotAllowed` or a `NotAdmitted`. So it may be dialed again: at the earliest an hour after the last refusal (or once the ACL changes), about once per run while this member has a session, and hourly while it has none. We accept that: the gate still refuses it.

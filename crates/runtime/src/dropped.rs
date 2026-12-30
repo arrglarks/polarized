@@ -16,9 +16,13 @@
 //! allowed corporation.
 //!
 //! A known peer refused or dropped because none of its characters is on
-//! the map's ACL (`NotAdmitted`, ADR 0018) is forgotten at once and never
+//! the map's ACL (`NotAdmitted`, ADR 0018) is forgotten at once and not
 //! redialed: the ACL only changes when someone signs a new one. If a later
 //! ACL admits it again, it gets back in when it dials.
+//!
+//! A forgotten peer whose address is on the map's roster can still be dialed
+//! for that (ADR 0022), at the earliest [`DROPPED_REDIAL`] after the refusal
+//! or once the ACL changes.
 //!
 //! None of this keeps anyone out: the gate does. It spares dials and
 //! invitees' dials that would be refused anyway.

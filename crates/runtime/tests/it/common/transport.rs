@@ -40,8 +40,8 @@ struct Ctl {
     relays: Mutex<Vec<JoinHandle<()>>>,
     /// Bytes this installation wrote on connections it dialed.
     sent: Arc<AtomicU64>,
-    /// Dials tried, including those that failed.
-    dials: AtomicU64,
+    /// Whom each dial was to, and when, including those that failed.
+    dialed: Mutex<Vec<(OnionAddr, Instant)>>,
     /// Writes on connections it dialed never finish.
     stalled: Arc<AtomicBool>,
     /// Reads on connections it dialed never finish.
@@ -111,7 +111,18 @@ impl TestTransport {
     /// How many dials this installation has tried, including those that
     /// failed.
     pub fn dials(&self) -> u64 {
-        self.ctl.dials.load(Ordering::SeqCst)
+        self.ctl.dialed.lock().unwrap().len() as u64
+    }
+
+    /// Whom this installation has dialed and when, in order, also in vain.
+    pub fn dialed(&self) -> Vec<(OnionAddr, Instant)> {
+        self.ctl.dialed.lock().unwrap().clone()
+    }
+
+    /// How many of its [`dials`](Self::dials) were to `addr`.
+    pub fn dials_to(&self, addr: &OnionAddr) -> usize {
+        let dialed = self.ctl.dialed.lock().unwrap();
+        dialed.iter().filter(|(to, _)| to == addr).count()
     }
 
     /// From now on, bytes on connections this installation dials take
@@ -148,7 +159,8 @@ impl Transport for TestTransport {
 
     fn dial<'a>(&'a self, map: MapId, to: &'a OnionAddr) -> BoxFuture<'a, io::Result<BoxedStream>> {
         Box::pin(async move {
-            self.ctl.dials.fetch_add(1, Ordering::SeqCst);
+            let dial = (to.clone(), Instant::now());
+            self.ctl.dialed.lock().unwrap().push(dial);
             if self.ctl.blocked.load(Ordering::SeqCst) {
                 return Err(io::ErrorKind::ConnectionRefused.into());
             }
