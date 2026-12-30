@@ -127,6 +127,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::open_kill,
             commands::open_system_kills,
             commands::get_active_map_view,
+            commands::get_web_picture,
+            commands::save_web_picture,
             commands::add_home,
             commands::remove_home,
             commands::pin_system,

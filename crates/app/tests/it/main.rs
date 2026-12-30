@@ -53,4 +53,5 @@ mod undo_removal;
 mod unpin_undo;
 mod updates;
 mod waiting_scans;
+mod web_picture;
 mod wormholes;

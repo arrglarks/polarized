@@ -15,6 +15,8 @@
 //!                            snapshots (ACL, ADR 0018) (0600 on Unix)
 //!     affiliations.json      the affiliation cache: each character's corp,
 //!                            alliance and when ESI last said so
+//!     web.json               the UI's last picture of the map in the web
+//!                            layout, kept as it came
 //!     epochs/<seq>-<id>/
 //!       snapshot.am          a saved MapDocument
 //!       changes/             one file per change since the snapshot
@@ -61,6 +63,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 mod affiliations;
 mod fsutil;
 mod map;
+mod web_picture;
 
 pub use affiliations::{AffiliationRecord, read_affiliations, write_affiliations};
 pub use map::{
