@@ -89,8 +89,10 @@ function flowPosition(browser, systemId) {
 }
 
 // Pan and zoom are the user's: a map is fitted (never past 1:1) only the
-// first time it shows (or the tree direction changes), systems added later don't move the view, and each
-// map keeps its own pan and zoom across switches.
+// first time it shows (or the tree direction changes), and each map keeps its
+// own pan and zoom across switches. A system added later moves the view only
+// along with the card held still on screen (#688 D42; `held-card.test.js`):
+// here that one, the home, stays in its place on the map too.
 appTest("each map keeps the user's pan and zoom", "viewport", async (app, browser) => {
   await createMap(browser, "First");
   await searchAndPick(browser, "Add a home", "Jita");
@@ -106,7 +108,7 @@ appTest("each map keeps the user's pan and zoom", "viewport", async (app, browse
   await searchAndPick(browser, "Pin a system", "Amarr");
   await waitForCard(browser, AMARR);
   await browser.pause(300);
-  assert.deepEqual(await viewport(browser), mine, "adding a system doesn't move the view");
+  assert.deepEqual(await viewport(browser), mine, "adding a system beside the home doesn't move the view");
 
   await createMap(browser, "Second");
   await waitForSwitcher(browser, ["First", "Second"], "Second");

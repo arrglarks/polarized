@@ -1,9 +1,11 @@
 // Pan and zoom are the user's: the map is fitted to the window only the
 // first time a map is shown, and after that the view moves only by the
-// fit-view button or the "centre on my character" button (#271). It never
-// moves by itself, not even on a jump. The one exception is a change of the
-// tree direction (#447), which moves every card: the map is then fitted
-// once, and every other map when it next shows.
+// fit-view button or the "centre on my character" button (#271). It moves by
+// itself in two cases only. A change of the tree direction (#447) moves every
+// card: the map is then fitted once, and every other map when it next shows.
+// And when an update moves cards, the view moves along with one of them, so
+// that it stays where it is on screen (#688 D42, D44; `motion.ts` says which).
+// That never changes the zoom.
 // Each map keeps its own viewport while the app runs, so switching maps
 // doesn't carry one map's pan and zoom over to another.
 //
@@ -14,6 +16,7 @@
 // comes and goes.
 import type { FitViewOptions, Viewport } from "@xyflow/svelte";
 import type { MapId } from "./bindings";
+import type { Point } from "./picture";
 
 /** How the map is fitted, first time and by the button: never past 1:1. */
 export const FIT_VIEW: FitViewOptions = { maxZoom: 1 };
@@ -58,6 +61,19 @@ export class PannedView {
     if (inset === this.#inset) return this.#viewport;
     return { ...this.#viewport, x: this.#viewport.x + this.#inset - inset };
   }
+
+  /** The view once a card that has moved `by`, in px on the map, is where it
+   * was on screen again. */
+  movedBy(by: Point): PannedView {
+    const { x, y, zoom } = this.#viewport;
+    return new PannedView({ x: x - by.x * zoom, y: y - by.y * zoom, zoom }, this.#inset);
+  }
+
+  /** The point on the map in the middle of a canvas of this size at `inset`. */
+  middle(canvas: { width: number; height: number }, inset: number): Point {
+    const { x, y, zoom } = this.at(inset);
+    return { x: (canvas.width / 2 - x) / zoom, y: (canvas.height / 2 - y) / zoom };
+  }
 }
 
 /** The pointer of a pan or pinch in progress, in px from the canvas's edge,
@@ -66,8 +82,27 @@ type Grab = [pointer: [x: number, y: number], ...rest: unknown[]];
 
 /** The element d3-zoom, under Svelte Flow, keeps a pan in progress on. */
 export type PanSurface = {
-  __zooming?: Partial<Record<"mouse" | "touch0" | "touch1", Grab>>;
+  __zooming?: Partial<Record<"mouse" | "touch0" | "touch1", Grab>> & {
+    /** Whether the mouse has moved since it was pressed. */
+    moved?: boolean;
+    /** Set for a moment after each turn of the wheel. */
+    wheel?: unknown;
+  };
+  /** The pans and zooms that run on by themselves, such as a button's. */
+  __transition?: object;
 };
+
+/**
+ * Whether the user is moving the map on `surface` right now: with a drag, a
+ * pinch or the wheel, or with a button or double-click whose movement still
+ * runs. A viewport set meanwhile would cut that short. A press alone, as in a
+ * click, isn't a move. Svelte Flow's own events come too late for this: a
+ * button's pan has none, and a double-click's comes a frame after it.
+ */
+export function inHand(surface: PanSurface | null): boolean {
+  const { __zooming: pan, __transition: runs } = surface ?? {};
+  return !!(runs || pan?.moved || pan?.wheel || pan?.touch0);
+}
 
 /**
  * Tells a pan in progress on `surface` that the canvas's left edge has moved

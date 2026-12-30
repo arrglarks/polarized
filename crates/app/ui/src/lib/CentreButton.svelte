@@ -1,9 +1,10 @@
 <script lang="ts">
   // The map controls' "centre on my character" button (#271): pans so the
-  // followed character's card is in the middle, at the current zoom. Only
-  // a click moves the view, and it changes nothing else: not the selected
-  // system, nor a hand pick. Rendered inside the flow's <Controls>, so it
-  // also centres on a card for a control outside the flow (`centreOn`).
+  // followed character's card is in the middle, at the current zoom. The view
+  // goes to a character only on a click, and that changes nothing else: not
+  // the selected system, nor a hand pick. Rendered inside the flow's
+  // <Controls>, so it also centres on a card for a control outside the flow
+  // (`centreOn`).
   import { ControlButton, useSvelteFlow } from "@xyflow/svelte";
   import type { CentreTarget } from "./follow";
 

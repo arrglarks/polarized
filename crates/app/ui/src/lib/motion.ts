@@ -20,6 +20,7 @@ import {
 /** What is on the map, whether or not its dead ends are folded. A
  * `MapView` is one. */
 export interface MapContents {
+  homes: readonly number[];
   systems: readonly { id: number }[];
   connections: readonly {
     id: string;
@@ -39,6 +40,13 @@ export interface MapContents {
 export interface Scene {
   map: MapContents;
   picture: Picture;
+}
+
+/** What the member is looking at as an update arrives. */
+export interface Looking {
+  selected: number | null;
+  /** The middle of the screen, as a point on the map. */
+  middle: Point;
 }
 
 /** A card at one moment. */
@@ -67,6 +75,10 @@ export interface Moment extends Picture {
   /** The IDs of the cards and lines marked as new (#688 D39). A folded
    * group's or an unknown system's card and its line share one. */
   marked: ReadonlySet<string>;
+  /** How far the view has moved along with the cards held still on screen
+   * (#688 D42), in px on the map, since the map was first shown. It goes on
+   * from one update to the next. */
+  view: Point;
 }
 
 type Shown = Pick<Moment, "cards" | "lines">;
@@ -82,6 +94,19 @@ interface Playing {
   start: number;
 }
 
+/** What the view does. */
+interface Hold {
+  /** The card held still; `null` if the view stays where it is. */
+  card: string | null;
+  /** Whether it is a hub being unfolded or folded. */
+  hub: boolean;
+  /** Where that card was, and how far the view had moved, at the start. */
+  from: Point;
+  view: Point;
+}
+
+const ORIGIN: Point = { x: 0, y: 0 };
+
 /** What the map shows over time, from the last update on. */
 export class Motion {
   readonly #scene: Scene;
@@ -90,18 +115,20 @@ export class Motion {
   readonly #playing: Playing | null;
   /** Until when each marked card and line is. */
   readonly #marks: ReadonlyMap<string, number>;
+  readonly #hold: Hold;
 
-  private constructor(scene: Scene, playing: Playing | null, marks: ReadonlyMap<string, number>) {
+  private constructor(scene: Scene, playing: Playing | null, marks: ReadonlyMap<string, number>, hold: Hold) {
     this.#scene = scene;
     this.#rest = atRest(scene.picture);
     this.#playing = playing;
     this.#marks = marks;
+    this.#hold = hold;
   }
 
   /** `scene` with nothing moving and nothing marked: a map just opened, or
    * one arranged in another way. */
   static still(scene: Scene): Motion {
-    return new Motion(scene, null, new Map());
+    return new Motion(scene, null, new Map(), { card: null, hub: false, from: ORIGIN, view: ORIGIN });
   }
 
   /** From when on nothing moves. */
@@ -117,33 +144,90 @@ export class Motion {
   /**
    * The map has become `scene` at `now`. Everything goes on from where it is
    * at that moment (#688 D40). With `reducedMotion` it is in its new place
-   * at once, with the same marks (#688 D43).
+   * at once, with the same marks (#688 D43). One card is held still on
+   * screen, by what the member is `looking` at (#688 D42); without that, the
+   * view stays where it is.
    */
-  update(scene: Scene, now: number, { reducedMotion = false } = {}): Motion {
+  update(
+    scene: Scene,
+    now: number,
+    { reducedMotion = false, looking = null }: { reducedMotion?: boolean; looking?: Looking | null } = {},
+  ): Motion {
     const shown = new Set([...Object.keys(scene.picture.cards), ...scene.picture.lines.map((l) => l.id)]);
     const marks = new Map([...this.#marks].filter(([id, until]) => shown.has(id) && until > now));
     for (const id of newOn(scene.map, this.#scene)) {
       if (shown.has(id)) marks.set(id, now + MARKED);
     }
     let playing = now < this.movesUntil ? this.#playing : null;
-    if (reducedMotion) playing = null;
+    let hold = this.#hold;
     // A push that moves nothing leaves what is moving alone.
-    else if (!samePicture(scene.picture, this.#scene.picture)) {
+    if (!samePicture(scene.picture, this.#scene.picture)) {
       const movement = new Movement(this.#shownAt(now), this.#scene.map, scene);
       playing = movement.moves ? { movement, start: now } : null;
+      let hubs = hubsChanged(this.#scene, scene);
+      // Something else has changed while a hub's dead ends are on their way.
+      if (hubs.length === 0 && now < this.movesUntil && this.#hold.hub) hubs = [this.#hold.card!];
+      const held = looking && heldCard(looking, hubs, scene.map, movement.stays);
+      hold = {
+        card: held,
+        hub: held !== null && hubs.includes(held),
+        from: held === null ? ORIGIN : movement.stays.get(held)!,
+        view: this.at(now).view,
+      };
     }
-    return new Motion(scene, playing, marks);
+    if (reducedMotion) playing = null;
+    return new Motion(scene, playing, marks, hold);
+  }
+
+  /** The view follows nothing from `now` until the next update: the user has
+   * moved it (#688 D42). */
+  letGo(now: number): Motion {
+    const hold = { card: null, hub: false, from: ORIGIN, view: this.at(now).view };
+    return new Motion(this.#scene, this.#playing, this.#marks, hold);
   }
 
   at(now: number): Moment {
     const marked = [...this.#marks].filter(([, until]) => now < until).map(([id]) => id);
-    return { ...this.#shownAt(now), marked: new Set(marked) };
+    const shown = this.#shownAt(now);
+    const { card, from, view } = this.#hold;
+    const by = card === null ? ORIGIN : apart(shown.cards[card], from);
+    return { ...shown, marked: new Set(marked), view: { x: view.x + by.x, y: view.y + by.y } };
   }
 
   #shownAt(now: number): Shown {
     if (this.#playing === null || now >= this.movesUntil) return this.#rest;
     return this.#playing.movement.at((now - this.#playing.start) / PLAYS);
   }
+}
+
+/** The cards of the hubs whose dead ends are folded in one of the two scenes
+ * and open in the other. */
+function hubsChanged(before: Scene, after: Scene): string[] {
+  const had = new Set(before.map.dead_ends.map((g) => g.hub));
+  const folds = ({ picture }: Scene, hub: number) => groupCardId(hub) in picture.cards;
+  return after.map.dead_ends
+    .filter(({ hub }) => had.has(hub) && folds(before, hub) !== folds(after, hub))
+    .map(({ hub }) => systemCardId(hub));
+}
+
+/**
+ * The card to hold still (#688 D42): one of the `hubs` being unfolded or
+ * folded, or else the selected system, or else the home nearest to the
+ * middle of the screen. It has to be one of those that stay on the map,
+ * given with where they are as the update arrives; `null` if none is.
+ */
+function heldCard(
+  { selected, middle: near }: Looking,
+  hubs: string[],
+  { homes }: MapContents,
+  stays: ReadonlyMap<string, Point>,
+): string | null {
+  const far = (id: string) => distance(middle(stays.get(id)!), near);
+  for (const cards of [hubs, selected === null ? [] : [systemCardId(selected)], homes.map(systemCardId)]) {
+    const [nearest] = cards.filter((id) => stays.has(id)).sort((p, q) => far(p) - far(q));
+    if (nearest !== undefined) return nearest;
+  }
+  return null;
 }
 
 function atRest({ cards, lines }: Picture): Shown {
@@ -256,6 +340,9 @@ type Way = "there" | "out" | "back" | "fades";
 class Movement {
   /** Whether any card or line changes its place, comes or goes. */
   readonly moves: boolean;
+  /** The cards of the new picture that were there already, with where they
+   * were. One that takes over from an unknown system was where that was. */
+  readonly stays: ReadonlyMap<string, Point>;
   readonly #to: Shown;
   readonly #cards = new Map<string, Track<ShownCard>>();
   readonly #ways = new Map<string, Way>();
@@ -270,6 +357,7 @@ class Movement {
     const old = new Map(
       Object.entries(from.cards).map(([id, card]) => [(!(id in cards) && heirs.get(id)?.card) || id, card]),
     );
+    this.stays = new Map([...old].filter(([id]) => id in cards));
     const oldLines = new Map(
       from.lines.map((line) => {
         const heir = line.id in cards ? undefined : heirs.get(line.id);
