@@ -1,0 +1,23 @@
+Where the web puts every card of this test map: its Svelte Flow ID, then x,y.
+
+If this test fails after a change that wasn't meant to move cards, undo that. If it was meant to:
+npm --prefix crates/app/ui run web:save (it prints the averages for the PR, too).
+
+# Start
+110  330,665
+136  685,46
+152  271,433
+208  1566,143
+298  646,514
+440  822,731
+508  1833,0
+603  564,766
+718  478,298
+759  1065,507
+831  844,278
+838  1474,919
+870  1240,36
+892  1260,726
+929  1230,288
+unknown:110/u2  0,742
+unknown:929/u1  1571,399
