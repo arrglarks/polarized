@@ -54,7 +54,8 @@ export interface Layout {
   positions: Record<number, Point>;
   /** Top-left corner of each unknown system's card, by [`unknownKey`]. */
   unknowns: Record<string, Point>;
-  /** Every connection between two shown systems, ordered by ID. */
+  /** Every connection between two shown systems, ordered by their IDs, and those
+   * between the same two by connection ID. */
   edges: LaidEdge[];
 }
 
@@ -92,7 +93,7 @@ export function layout(
   const connections = input.connections
     .filter((c) => c.a !== c.b && shown.has(c.a) && shown.has(c.b))
     .map((c) => ({ ...c, low: Math.min(c.a, c.b), high: Math.max(c.a, c.b) }))
-    .sort((p, q) => p.low - q.low || p.high - q.high);
+    .sort((p, q) => p.low - q.low || p.high - q.high || compare(p.id, q.id));
 
   const neighbours = new Map<number, number[]>(ids.map((id) => [id, []]));
   for (const c of connections) {
