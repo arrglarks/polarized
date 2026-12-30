@@ -44,7 +44,9 @@ export class Sheet {
    */
   clash = FAULT;
   readonly size: number;
-  /** Middles of the cards, by their place in `Cards.cards`. */
+  /** Each card's place in `Cards.cards`, by its ID. */
+  readonly index: ReadonlyMap<string, number>;
+  /** Middles of the cards, by that place. */
   readonly x: Float64Array;
   readonly y: Float64Array;
   /** 1 for the cards on the sheet; the others and their lines don't count yet. */
@@ -70,7 +72,7 @@ export class Sheet {
 
   constructor(chain: Cards) {
     const n = (this.size = chain.cards.length);
-    const index = new Map(chain.cards.map((id, i) => [id, i]));
+    const index = (this.index = new Map(chain.cards.map((id, i) => [id, i])));
     this.x = new Float64Array(n);
     this.y = new Float64Array(n);
     this.on = new Uint8Array(n);

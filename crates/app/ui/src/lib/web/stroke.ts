@@ -1,7 +1,5 @@
 /** The geometry of lines: curves cut into points, and what those meet. */
-import { CARD, type Curve, type LineRoute, type Point } from "../picture";
-
-export type Box = readonly [left: number, top: number, right: number, bottom: number];
+import { CARD, type Box, type Curve, type LineRoute, type Point } from "../picture";
 
 /** A line, or a part of one, as straight pieces. */
 export interface Drawn {
@@ -29,10 +27,6 @@ const ROUNDING = 6;
 
 export function boxOf(card: Point): Box {
   return [card.x, card.y, card.x + CARD.width, card.y + CARD.height];
-}
-
-export function middleOf(card: Point): Point {
-  return { x: card.x + CARD.width / 2, y: card.y + CARD.height / 2 };
 }
 
 /** What shows of `whole`, which runs from the middle of card `from` to that of card `to`. */

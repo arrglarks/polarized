@@ -63,6 +63,7 @@
   import { PickedRoute } from "./pickedRoute.svelte";
   import { groupCardId, unknownCardId, unknownKey, type Picture } from "./picture";
   import { routeMarks } from "./routeMarks";
+  import { MARKED } from "./motion";
   import { placeCards, Playback, setPlayback } from "./playback.svelte";
   import { placePresence } from "./presence";
   import type { Committable } from "./sidePanel";
@@ -236,13 +237,14 @@
   });
 
   /** The canvas is about to be rebuilt, which can be long after the member
-   * picked the web: focus in it stays on its card, or else goes to the
-   * canvas (rule 21). */
+   * picked the web: focus in it stays on its card or its control, or else
+   * goes to the canvas (rule 21). */
   function keepFocusOnCanvas() {
     const focused = document.activeElement;
     if (!focused?.closest(`#${CANVAS_ID} .svelte-flow`)) return;
     const id = focused.closest<HTMLElement>(".svelte-flow__node")?.dataset.id;
-    focusOnceShown(() => (id === undefined ? null : cardElement(id)) ?? canvas());
+    const control = focused.closest(".svelte-flow__controls-button")?.getAttribute("aria-label") ?? null;
+    focusOnceShown(() => (id !== undefined ? cardElement(id) : control !== null ? controlElement(control) : null) ?? canvas());
   }
 
   function holdsFocus(element: Element | null | undefined): boolean {
@@ -253,6 +255,13 @@
   function cardElement(id: string): HTMLElement | null {
     return document.querySelector<HTMLElement>(
       `#${CANVAS_ID} .svelte-flow__node[data-id="${CSS.escape(id)}"]:not(.leaving)`,
+    );
+  }
+
+  /** One of the map's corner controls, by its label. */
+  function controlElement(label: string): HTMLElement | null {
+    return document.querySelector<HTMLElement>(
+      `#${CANVAS_ID} .svelte-flow__controls-button[aria-label="${CSS.escape(label)}"]`,
     );
   }
 
@@ -801,6 +810,7 @@
     bind:this={canvasElement}
     bind:clientHeight={canvasHeight}
     style:--destinations-height="{destinationsHeight}px"
+    style:--marked="{MARKED}ms"
     onkeydowncapture={cardKeydown}
   >
     <MapCorners {corner} {controlsCorner} controls={showsWeb ? 5 : 4} low={canvasHeight < LOW_CANVAS} {boxOpen} bind:wide>
@@ -879,7 +889,7 @@
               bind:this={centreButton}
             />
             {#if showsWeb}
-              <TidyUpButton busy={web.tidying} onclick={() => web.tidyUp()} />
+              <TidyUpButton off={!web.canTidyUp} onclick={() => web.tidyUp()} />
             {/if}
           </Controls>
         </SvelteFlow>
@@ -1330,7 +1340,7 @@
     stroke-dasharray: 8 4;
   }
 
-  /* What an update has just brought, in green for 3 s (#688 D39): a frame
+  /* What an update has just brought, in green for as long as `MARKED` (#688 D39): a frame
      around a card, a band under a line. */
   .canvas :global(.svelte-flow__node.marked)::after {
     content: "";
@@ -1339,7 +1349,7 @@
     border: 3px solid var(--new);
     border-radius: 11px;
     pointer-events: none;
-    animation: mark-fades 3s both;
+    animation: mark-fades var(--marked) both;
   }
 
   .canvas :global(.svelte-flow__edge path.mark) {
@@ -1349,7 +1359,7 @@
     stroke-dasharray: none;
     stroke-opacity: var(--opacity, 1);
     opacity: 0.45;
-    animation: line-mark-fades 3s both;
+    animation: line-mark-fades var(--marked) both;
   }
 
   @keyframes -global-mark-fades {

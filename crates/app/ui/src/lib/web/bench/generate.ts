@@ -1,6 +1,7 @@
 /** Makes test maps and their steps from a seed: the same seed, the same map. */
+import { random } from "../search";
 import {
-  applied, cutOff, deadEnds, hops, loops, neighbours, pairKey,
+  applied, cutOff, deadEnds, hops, loops, neighbours, pairOf,
   type Change, type Shape, type Step, type TestMap,
 } from "./model";
 
@@ -14,7 +15,7 @@ export interface Recipe {
   chains: number[];
   loops: number;
   /** Connections of the best-connected system that isn't a home, if set. */
-  hub?: number;
+  busiest?: number;
   /** Dead ends of an EVE-Scout hub, folded at the start. */
   deadEnds?: number;
   /** Further connections between two systems already connected. */
@@ -30,17 +31,6 @@ export interface Recipe {
 }
 
 type Random = () => number;
-
-/** Numbers from 0 up to 1 (mulberry32). */
-function random(seed: number): Random {
-  let a = seed;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
-  };
-}
 
 function pick<T>(r: Random, from: readonly T[], weight: (x: T) => number = () => 1): T {
   const weights = from.map(weight);
@@ -92,14 +82,14 @@ export function generate(recipe: Recipe): TestMap {
     }
   });
   const degree = (id: number) => s.connections.filter((c) => c.a === id || c.b === id).length;
-  let hub: number | null = null;
-  if (recipe.hub !== undefined) {
-    hub = grow(s.homes[0]);
-    chainOf.set(hub, 0);
-    while (degree(hub) < recipe.hub) chainOf.set(grow(hub), 0);
+  let busiest: number | null = null;
+  if (recipe.busiest !== undefined) {
+    busiest = grow(s.homes[0]);
+    chainOf.set(busiest, 0);
+    while (degree(busiest) < recipe.busiest) chainOf.set(grow(busiest), 0);
   }
   if (recipe.deadEnds !== undefined) {
-    const scout = grow(pick(r, s.systems.filter((id) => id !== hub && !s.homes.includes(id))));
+    const scout = grow(pick(r, s.systems.filter((id) => id !== busiest && !s.homes.includes(id))));
     chainOf.set(scout, 0);
     s.hubs.push(scout);
     for (let i = 0; i < recipe.deadEnds; i++) grow(scout, true);
@@ -108,7 +98,7 @@ export function generate(recipe: Recipe): TestMap {
   while (s.systems.length < recipe.systems - (recipe.pins ?? 0)) {
     const depth = hops(s, s.homes);
     const from = pick(r, [...chainOf.keys()], (id) =>
-      id === hub || s.hubs.includes(id) || depth.get(id)! > 7 ? 0
+      id === busiest || s.hubs.includes(id) || depth.get(id)! > 7 ? 0
       : s.homes.includes(id) ? 3 : [2, 2, 2, 1, 0.4, 0.1][degree(id)] ?? 0.02);
     chainOf.set(grow(from), chainOf.get(from)!);
   }
@@ -253,8 +243,8 @@ function steps(r: Random, names: Names, start: Shape, recipe: Recipe): Step[] {
     step("Two chains are joined", a, [{ do: "connect", a, b, connection: names.connection() }]);
   }
   const pairs = new Map<string, number>();
-  for (const c of s.connections) pairs.set(pairKey(c.a, c.b), (pairs.get(pairKey(c.a, c.b)) ?? 0) + 1);
-  const single = pick(r, s.connections.filter((c) => !c.imported && open().includes(c.a) && pairs.get(pairKey(c.a, c.b)) === 1));
+  for (const c of s.connections) pairs.set(pairOf(c), (pairs.get(pairOf(c)) ?? 0) + 1);
+  const single = pick(r, s.connections.filter((c) => !c.imported && open().includes(c.a) && pairs.get(pairOf(c)) === 1));
   step("Two systems get a second connection", single.a, [
     { do: "connect", a: single.a, b: single.b, connection: names.connection() },
   ]);

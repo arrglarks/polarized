@@ -12,8 +12,8 @@ export const RECIPES: Recipe[] = [
     seed: 3, systems: 40, chains: [2], loops: 2, collapsed: 2, unknowns: 5,
   },
   {
-    name: "40-hub", about: "A system with 12 connections, four loops, two connections between the same systems.",
-    seed: 4, systems: 40, chains: [1], loops: 4, hub: 12, parallels: 1, collapsed: 1, unknowns: 4,
+    name: "40-twelve-connections", about: "A system with 12 connections, four loops, two connections between the same systems.",
+    seed: 4, systems: 40, chains: [1], loops: 4, busiest: 12, parallels: 1, collapsed: 1, unknowns: 4,
   },
   { name: "40-eight-loops", about: "As many loops as we expect, in a middle-sized chain.", seed: 5, systems: 40, chains: [1], loops: 8, unknowns: 4 },
   {
@@ -22,7 +22,7 @@ export const RECIPES: Recipe[] = [
   },
   {
     name: "100-eight-loops", about: "One home, a system with 15 connections, eight loops.",
-    seed: 7, systems: 100, chains: [1], loops: 8, hub: 15, parallels: 1, collapsed: 3, unknowns: 8,
+    seed: 7, systems: 100, chains: [1], loops: 8, busiest: 15, parallels: 1, collapsed: 3, unknowns: 8,
   },
 ];
 
@@ -32,9 +32,9 @@ export function bulk(perKind: number): Recipe[] {
     [1, 2, 4, 8].flatMap((loops) =>
       Array.from({ length: perKind }, (_, i): Recipe => ({
         name: `${systems} systems, ${loops} loops`, about: "", seed: 1000 * systems + 100 * loops + i, systems, loops,
-        // A second chain or home in every other map, a hub in every third.
+        // A second chain or home in every other map, a system with many connections in every third.
         chains: [[1], [2], [1, 1], [1]][i % 4],
-        ...(i % 3 === 0 && { hub: Math.max(5, Math.round(systems * 0.15)) }),
+        ...(i % 3 === 0 && { busiest: Math.max(5, Math.round(systems * 0.15)) }),
         joins: true,
         // Maps of more than 100 systems aren't what the web is measured on.
         largeSync: systems < 100,

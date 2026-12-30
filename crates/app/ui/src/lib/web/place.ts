@@ -1,6 +1,7 @@
 /** Finds a place for each card that is new, without moving any other (#688 D4 to D8, D12). */
-import { CARD, systemCardId, unknownCardId, type Point } from "../picture";
-import { compare, type Chain, type WebMap } from "./cards";
+import { foundOut, type Found } from "../foundOut";
+import { CARD, middleOf, type Point } from "../picture";
+import type { Chain, WebMap } from "./cards";
 import { findRoom, outward, roundOff } from "./chain";
 import { placeBefore, type Remembered } from "./memory";
 import { untangle } from "./search";
@@ -10,8 +11,7 @@ import { addToRows, below, isSingle, stack, type Places } from "./stack";
 /** Tries per card that is new beside others, once each has a place. */
 const TRIES = 500;
 
-/** The middle of a card at `p`, and back. */
-export const middle = (p: Point): Point => ({ x: p.x + CARD.width / 2, y: p.y + CARD.height / 2 });
+/** The top-left corner of a card with its middle at `p`: `middleOf` the other way. */
 export const corner = (p: Point): Point => ({ x: p.x - CARD.width / 2, y: p.y - CARD.height / 2 });
 
 /**
@@ -21,12 +21,12 @@ export const corner = (p: Point): Point => ({ x: p.x - CARD.width / 2, y: p.y - 
  * sheet numbers them. Says which cards those are: they have to stay there.
  */
 export function placeAsBefore(s: Sheet, ids: readonly string[], map: WebMap, previous: Remembered): Set<number> {
-  const index = new Map(ids.map((id, i) => [id, i]));
+  const { index } = s;
   const hadCard = (id: string) => s.on[index.get(id)!] === 1;
   const fixed = new Set<number>();
   const putIfFree = (id: string, at: Point) => {
     const i = index.get(id)!;
-    put(s, i, middle(at));
+    put(s, i, middleOf(at));
     if (s.overlaps(i)) s.on[i] = 0;
     else fixed.add(i);
   };
@@ -34,7 +34,7 @@ export function placeAsBefore(s: Sheet, ids: readonly string[], map: WebMap, pre
     const at = hadCard(id) ? null : placeBefore(previous, map, id);
     if (at) putIfFree(id, at);
   }
-  for (const { unknown, system } of foundOut(map, previous)) {
+  for (const { unknown, system } of foundSince(previous, map)) {
     if (index.has(system) && !hadCard(system) && !index.has(unknown)) putIfFree(system, previous.cards[unknown]);
   }
   return fixed;
@@ -45,7 +45,7 @@ export function placeAsBefore(s: Sheet, ids: readonly string[], map: WebMap, pre
  * whole map's. Takes at most `most` tries, and says how many it took.
  */
 export function placeNew(s: Sheet, ids: readonly string[], chains: readonly Chain[], most: number): number {
-  const index = new Map(ids.map((id, i) => [id, i]));
+  const { index } = s;
   const hadCard = (id: string) => s.on[index.get(id)!] === 1;
 
   // Beside what they hang on.
@@ -70,35 +70,17 @@ export function placeNew(s: Sheet, ids: readonly string[], chains: readonly Chai
   Object.assign(places, stacked.places);
   const singles = chains.filter(isSingle).map((c) => c.cards[0]);
   addToRows(singles.filter((id) => !hadCard(id)), singles.filter(hadCard), places);
-  for (const c of alone) for (const id of c.cards) put(s, index.get(id)!, middle(places[id]));
+  for (const c of alone) for (const id of c.cards) put(s, index.get(id)!, middleOf(places[id]));
   return tries;
 }
 
-function put(s: Sheet, i: number, at: Point): void {
+/** Puts card `i` on the sheet with its middle at `at`. */
+export function put(s: Sheet, i: number, at: Point): void {
   s.on[i] = 1;
   [s.x[i], s.y[i]] = [at.x, at.y];
 }
 
-/** An unknown system that has become known. */
-export interface Found {
-  /** Its card, which is gone. */
-  unknown: string;
-  /** The card of the system it turned out to be. */
-  system: string;
-  /** The card of the system it was seen from. */
-  owner: string;
-}
-
-/**
- * The unknown systems of `previous` that have become known. What each turned
- * out to be is the far end of the connection that claims its
- * signature (D4). By connection ID, should several claim one.
- */
-export function foundOut(map: WebMap, previous: Remembered): Found[] {
-  return [...map.connections].sort((p, q) => compare(p.id, q.id)).flatMap((c) =>
-    ([[c.a, c.a_wormhole, c.b], [c.b, c.b_wormhole, c.a]] as const).flatMap(([system, { sig_id }, far]): Found[] => {
-      if (sig_id === null) return [];
-      const unknown = unknownCardId({ system, sig_id });
-      return Object.hasOwn(previous.cards, unknown) ? [{ unknown, system: systemCardId(far), owner: systemCardId(system) }] : [];
-    }));
+/** The unknown systems of `previous` that have become known (D4). */
+export function foundSince(previous: Remembered, map: WebMap): Found[] {
+  return foundOut(map.connections, (unknown) => Object.hasOwn(previous.cards, unknown));
 }

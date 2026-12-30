@@ -3,11 +3,11 @@
  * any other, but for the hub, which stays. This remembers which cards made way
  * for it, and sends them back once it is folded.
  */
-import { groupCardId, systemCardId, unknownCardId, type Point } from "../picture";
+import { groupCardId, middleOf, samePoint, systemCardId, unknownCardId, type Point } from "../picture";
 import type { WebMap } from "./cards";
 import { findRoom } from "./chain";
 import { wasFolded, type Remembered } from "./memory";
-import { corner, foundOut, middle } from "./place";
+import { corner, foundSince, put } from "./place";
 import type { Sheet } from "./sheet";
 
 /** Where a card stood before it made way, and where it went. Top-left corners. */
@@ -31,7 +31,6 @@ export interface UnfoldedHub {
   same: boolean;
 }
 
-const equal = (p: Point, q: Point) => p.x === q.x && p.y === q.y;
 const plus = (p: Point, q: Point): Point => ({ x: p.x + q.x, y: p.y + q.y });
 const minus = (p: Point, q: Point): Point => ({ x: p.x - q.x, y: p.y - q.y });
 
@@ -76,10 +75,10 @@ export function fold(
   s: Sheet, ids: readonly string[], map: WebMap, previous: Remembered,
 ): { tries: number; open: UnfoldedHub[] } {
   if (previous.unfolded.length === 0) return { tries: 0, open: [] };
-  const index = new Map(ids.map((id, i) => [id, i]));
+  const { index } = s;
   const homes = new Set(map.homes.map(systemCardId));
   const changed = hasChanged(previous, map, ids);
-  const known = new Map(foundOut(map, previous).map((f) => [f.unknown, f.system]));
+  const known = new Map(foundSince(previous, map).map((f) => [f.unknown, f.system]));
   // Copies, as they are changed below.
   let open = previous.unfolded.map((h): UnfoldedHub => ({
     ...h,
@@ -125,19 +124,14 @@ export function fold(
       const at = index.get(systemCardId(h.hub));
       if (!way || at === undefined) continue;
       const wasAt = plus(corner({ x: s.x[at], y: s.y[at] }), h.card);
-      if (equal(wasAt, way.to)) h.card = plus(h.card, minus(way.from, way.to));
+      if (samePoint(wasAt, way.to)) h.card = plus(h.card, minus(way.from, way.to));
     }
   }
   return { tries, open };
 }
 
 /** Whether card `i` has its top-left corner at `p`. */
-const isAt = (s: Sheet, i: number, p: Point) => equal(corner({ x: s.x[i], y: s.y[i] }), p);
-
-function put(s: Sheet, i: number, p: Point): void {
-  s.on[i] = 1;
-  ({ x: s.x[i], y: s.y[i] } = middle(p));
-}
+const isAt = (s: Sheet, i: number, p: Point) => samePoint(corner({ x: s.x[i], y: s.y[i] }), p);
 
 /**
  * Sends the cards `back`, and puts a folded card, `card`, where it was, or
@@ -149,10 +143,10 @@ function goBack(
   s: Sheet, back: readonly { i: number; way: Way }[], card: { i: number; at: Point } | null, exactly: boolean,
 ): number {
   let tries = 0;
-  const all = (to: keyof Way) => { for (const { i, way } of back) put(s, i, way[to]); };
+  const all = (to: keyof Way) => { for (const { i, way } of back) put(s, i, middleOf(way[to])); };
   const putCard = () => {
     if (!card) return;
-    put(s, card.i, card.at);
+    put(s, card.i, middleOf(card.at));
     if (!exactly && s.overlaps(card.i)) tries += findRoom(s, card.i);
   };
   if (exactly || back.length === 0) {
@@ -177,7 +171,7 @@ function goBack(
 
 /** What moved card `id` on from the end of `way`, if one of the hubs `later` did. */
 function nextWay(later: readonly UnfoldedHub[], id: string, way: Way): Way | undefined {
-  return later.map((h) => h.madeWay[id]).find((next) => next && equal(next.from, way.to));
+  return later.map((h) => h.madeWay[id]).find((next) => next && samePoint(next.from, way.to));
 }
 
 /**

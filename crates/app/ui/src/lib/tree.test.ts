@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { LABEL_BOX } from "./labelSpot";
 import { CARD, svgPath, type PictureLine, type Point, type ShownMap } from "./picture";
 import { treePicture } from "./tree";
+import { SAVED_TREES } from "./web/bench/maps";
 
 const [HOME, NEXT, A, B, C, D, E, HOME2] = [709, 7, 1, 2, 3, 4, 5, 6];
 
@@ -317,14 +318,6 @@ describe("connections between the same two systems (#688 D25)", () => {
   });
 });
 
-// The eight test maps of #688, as they start, as in `layout.test.ts`.
-const TEST_MAPS = Object.values(
-  import.meta.glob("./testMaps/*.ts", { import: "default", eager: true }) as Record<
-    string,
-    { name: string; start: Pick<ShownMap, "homes" | "connections" | "unknowns"> & { systems: number[] } }
-  >,
-);
-
 /** What the test maps have little or nothing of. */
 const ODDS_AND_ENDS = map(
   [HOME2, HOME, A],
@@ -364,10 +357,10 @@ If this test fails after a change that wasn't meant to change the tree's lines, 
 saving them. To save them on purpose: npx vitest run src/lib/tree.test.ts -u`;
 
 test("the tree draws every line as it always has, in both tree directions", async () => {
-  expect(TEST_MAPS).toHaveLength(8);
+  expect(SAVED_TREES).toHaveLength(8);
   const saved = [
     SAVED_HEADER,
-    ...TEST_MAPS.map(({ name, start }) =>
+    ...SAVED_TREES.map(({ name, start }) =>
       savedText(name, { ...start, systems: start.systems.map((id) => ({ id })), groups: [] }),
     ),
     savedText("odds and ends", ODDS_AND_ENDS),

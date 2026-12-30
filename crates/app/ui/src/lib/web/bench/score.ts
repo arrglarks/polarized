@@ -1,6 +1,6 @@
 /**
- * What a drawing of the map scores, and how far apart two drawings are (#644).
- * Knows nothing of how it was made, so it can judge any layout.
+ * What a drawing of the map scores (#644). Knows nothing of how it was made,
+ * so it can judge any layout.
  */
 
 export interface Point {
@@ -42,29 +42,10 @@ export interface Score {
   behind: number;
   /** Pairs of lines that run on top of each other, so one hides the other. */
   hidden: number;
-  /** Pairs of cards that overlap. */
-  overlaps: number;
   /** Labels that overlap a card or another label. */
   labels: number;
   /** Total length of the lines, px. */
   length: number;
-  /** Size of the box around cards and lines, in millions of px. */
-  area: number;
-}
-
-export interface Move {
-  /** Cards in both drawings. */
-  cards: number;
-  /** Share that stayed where they were on screen (within 1 px). */
-  stayed: number;
-  /** Share that moved further than a card's width on screen. */
-  far: number;
-  /** Average distance moved on screen, px. */
-  distance: number;
-  /** Share of card pairs that swapped left/right or above/below. */
-  swapped: number;
-  /** Homes that moved on the map, before the view follows. */
-  homes: number;
 }
 
 /** Closer than this to a card both lines end at, they are still leaving it. */
@@ -76,7 +57,7 @@ export function score(d: Drawing): Score {
   const cards = new Map(d.cards.map((c) => [c.id, c]));
   const boxes = d.cards.map(boxOf);
   const lineBoxes = d.lines.map((l) => around(l.points));
-  let [crossings, hidden, behind, overlaps] = [0, 0, 0, 0];
+  let [crossings, hidden, behind] = [0, 0, 0];
   for (let i = 0; i < d.lines.length; i++) {
     const p = d.lines[i];
     for (let j = 0; j < i; j++) {
@@ -98,52 +79,13 @@ export function score(d: Drawing): Score {
       if (meet(lineBoxes[i], boxes[k], 0) && passes(p.points, boxes[k])) behind++;
     });
   }
-  for (let i = 0; i < boxes.length; i++) {
-    for (let j = 0; j < i; j++) if (meet(boxes[i], boxes[j], -0.5)) overlaps++;
-  }
   const labels = d.labels.filter(
     (l, i) =>
       boxes.some((b) => meet(l.box, b, -0.5)) ||
       d.labels.some((m, j) => i !== j && meet(l.box, m.box, -0.5)),
   ).length;
-  const all = [...boxes, ...lineBoxes];
-  const width = Math.max(...all.map((b) => b[2])) - Math.min(...all.map((b) => b[0]));
-  const height = Math.max(...all.map((b) => b[3])) - Math.min(...all.map((b) => b[1]));
   const length = d.lines.reduce((sum, l) => sum + lengthOf(l.points), 0);
-  return { crossings, behind, hidden, overlaps, labels, length, area: (width * height) / 1e6 };
-}
-
-/**
- * How far cards moved from `before` to `after`. On screen, the view follows
- * card `follow`, so it stays put and the rest move relative to it.
- */
-export function move(before: Drawing, after: Drawing, follow: number, homes: number[]): Move {
-  const was = new Map(before.cards.map((c) => [c.id, c]));
-  const both = after.cards.filter((c) => was.has(c.id)).map((c) => [was.get(c.id)!, c] as const);
-  const [from, to] = both.find(([, c]) => c.id === String(follow)) ?? [{ x: 0, y: 0 }, { x: 0, y: 0 }];
-  const distances = both.map(([p, q]) => Math.hypot(q.x - p.x - (to.x - from.x), q.y - p.y - (to.y - from.y)));
-  const share = (n: number, of: number) => (of === 0 ? 0 : n / of);
-  let swapped = 0;
-  for (let i = 0; i < both.length; i++) {
-    for (let j = 0; j < i; j++) {
-      const [[p, p2], [q, q2]] = [both[i], both[j]];
-      if (flips(p.x - q.x, p2.x - q2.x) || flips(p.y - q.y, p2.y - q2.y)) swapped++;
-    }
-  }
-  const isHome = new Set(homes.map(String));
-  return {
-    cards: both.length,
-    stayed: share(distances.filter((x) => x < 1).length, both.length),
-    far: share(both.filter(([, c], i) => distances[i] > c.width).length, both.length),
-    distance: share(distances.reduce((a, b) => a + b, 0), both.length),
-    swapped: share(swapped, (both.length * (both.length - 1)) / 2),
-    homes: both.filter(([p, q]) => isHome.has(q.id) && Math.hypot(q.x - p.x, q.y - p.y) >= 1).length,
-  };
-}
-
-/** Whether two cards that were clearly one way round are now clearly the other. */
-function flips(was: number, is: number): boolean {
-  return (was > 1 && is < -1) || (was < -1 && is > 1);
+  return { crossings, behind, hidden, labels, length };
 }
 
 function boxOf(c: Card): Box {

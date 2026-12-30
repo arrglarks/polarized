@@ -125,6 +125,11 @@ export class WebDrawing {
     return (this.#current?.tidyUp || this.#next?.tidyUp) === true;
   }
 
+  /** Whether there is a picture to tidy up, and it isn't being tidied up already (D49). */
+  get canTidyUp(): boolean {
+    return this.#shown !== null && !this.tidying;
+  }
+
   /** What to tell the member while a picture takes long (D29). */
   get message(): string | null {
     if (!this.#slow) return null;
@@ -164,7 +169,7 @@ export class WebDrawing {
   /** Has the map that shows drawn from scratch (GLOSSARY "Tidy up"), once
    * what is being worked out is done. `onTidyUp` says what came of it. */
   tidyUp(): void {
-    if (this.#shown === null || this.#newest === null || this.tidying) return;
+    if (!this.canTidyUp || this.#newest === null) return;
     const wanted = { ...this.#newest, tidyUp: true };
     if (!this.#slow) this.#beQuiet();
     if (this.#current === null) this.#ask(wanted);
@@ -175,9 +180,11 @@ export class WebDrawing {
    * Undoes a tidy up: brings back the whole picture from `before` it, as
    * `onTidyUp` gave it, with all that has changed since as one update (D52).
    * It waits for nothing, as whatever is being worked out would be replaced.
+   * Rust is asked first, so by now the map may no longer show as the web:
+   * then `draw` goes on from the old picture.
    */
   undoTidyUp(before: Picture): void {
-    if (this.#shown === null || this.#newest === null) return;
+    if (this.#newest === null || (this.#shown === null && this.#current === null)) return this.#goOnFrom(before);
     if (this.#current !== null) this.#stopWorker();
     this.#next = null;
     this.#beQuiet();
@@ -191,8 +198,7 @@ export class WebDrawing {
   stop(): void {
     this.#stopWorker();
     const undone = this.#current?.undoTidyUp;
-    // Without a key, `draw` applies what has changed since.
-    if (undone) this.#keep({ picture: undone, key: null });
+    if (undone) this.#goOnFrom(undone);
     this.#current = this.#next = this.#shown = null;
     this.#wasTree = true;
     [this.#failed, this.#failedKey] = [false, null];
@@ -252,6 +258,11 @@ export class WebDrawing {
   #keep(last: LastPicture): void {
     this.#last = last;
     this.#pictures.keep(this.#mapId, last, this.#onError);
+  }
+
+  /** Has `draw` go on from `picture` with all that has changed since, as it has no key. */
+  #goOnFrom(picture: Picture): void {
+    this.#keep({ picture, key: null });
   }
 
   /** Says nothing for as long as `QUIET`. */

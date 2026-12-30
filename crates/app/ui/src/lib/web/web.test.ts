@@ -99,7 +99,7 @@ describe("single systems (D12)", () => {
 });
 
 describe("the code that places cards", () => {
-  const sources = import.meta.glob("./*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+  const sources = import.meta.glob(["./*.ts", "../foundOut.ts"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
   const code = Object.entries(sources).filter(([file]) => !file.endsWith(".test.ts"));
 
   test("uses nothing that may differ between engines or runs (D2)", () => {
@@ -116,7 +116,7 @@ describe("the code that places cards", () => {
   test("loads neither Svelte Flow nor anything else that wants a window (D27)", () => {
     for (const [file, text] of code) {
       for (const [, from] of text.matchAll(/\bfrom\s+"([^"]+)"/g)) {
-        expect(from, file).toMatch(/^\.\/|^\.\.\/picture$/);
+        expect(from, file).toMatch(/^\.\/|^\.\.\/(picture|foundOut)$/);
       }
     }
   });

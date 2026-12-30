@@ -239,7 +239,6 @@ describe("warnings (#261)", () => {
   });
 });
 
-// #588 (spec #585 W8): what a closed wormhole row ends in.
 describe("shortLabel", () => {
   const text = (l: ConnectionLine, now: number, conflict = false) => {
     const label = shortLabel(l, now, { conflict });
@@ -263,6 +262,7 @@ describe("shortLabel", () => {
   });
 });
 
+// #588 (spec #585 W8): what a closed wormhole row ends in.
 describe("shortState", () => {
   const MIN = 60 * 1000;
   /** What it reads as, without its style. */

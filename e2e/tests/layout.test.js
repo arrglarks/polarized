@@ -8,9 +8,9 @@ import { appTest } from "../lib/harness.js";
 import {
   addHome,
   assert,
+  assertFitted,
   card,
   createMap,
-  fitView,
   pickSetting,
   restoringSettings,
   searchAndPick,
@@ -20,31 +20,16 @@ import {
   waitForPanel,
   waitForRest,
   waitForSwitcher,
+  zoomOut,
 } from "../lib/ui.js";
 import {
   createParts, holdWeb, letGo, pickLayout, places, showSquare, showsWeb, waitForLayout, waitForMessage,
+  waitForWorkers,
 } from "../lib/web.js";
 
 const JITA = 30000142;
 const AMARR = 30002187;
 const J214534 = 31000100;
-
-/** Moves the view away from how the map is fitted, and returns it. */
-async function zoomOut(browser) {
-  for (let i = 0; i < 3; i++) await (await browser.$(".svelte-flow__controls-zoomout")).click();
-  await browser.pause(500);
-  return viewport(browser);
-}
-
-/** Asserts that the map is fitted to the window: fitting it changes nothing. */
-async function assertFitted(browser, when) {
-  const shown = await viewport(browser);
-  await fitView(browser);
-  const fitted = await viewport(browser);
-  for (const of of ["x", "y", "zoom"]) {
-    assert.ok(Math.abs(shown[of] - fitted[of]) < 1, `${when}: ${of} is ${shown[of]}, and ${fitted[of]} once fitted`);
-  }
-}
 
 appTest("the tree stays usable until the web is ready, and picking it again cancels that", "layout-waits", async (app, browser) => {
   await restoringSettings(app, async () => {
@@ -66,7 +51,7 @@ appTest("the tree stays usable until the web is ready, and picking it again canc
     await pickSetting(browser, "Layout", "Tree");
     await waitForMessage(browser, "");
     await letGo(browser);
-    await browser.pause(500);
+    await waitForWorkers(browser);
     assert.equal(await showsWeb(browser), false);
     const { [AMARR]: _, ...others } = await places(browser);
     assert.deepEqual([others, await viewport(browser)], [tree, view]);

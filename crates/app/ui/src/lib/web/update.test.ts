@@ -1,8 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { CARD, type Point } from "../picture";
-import { link, mapOf } from "./bench/handMade";
+import { faults, link, mapOf } from "./bench/handMade";
 import { broken, brokenBy, drawingOf } from "./bench/rules";
-import { score } from "./bench/score";
 import { web, type Picture, type WebMap } from "./web";
 
 /** The pictures of `maps`, each following the one before. */
@@ -19,10 +18,6 @@ function expectStill(before: Picture, after: Picture): void {
   for (const id of both) expect(after.cards[id], id).toEqual(before.cards[id]);
 }
 
-const faults = (map: WebMap, picture: Picture) => {
-  const { crossings, behind } = score(drawingOf(map, picture));
-  return crossings + behind;
-};
 /** The free space between two cards, straight from one to the other. */
 const gap = (p: Point, q: Point) =>
   Math.hypot(Math.max(0, Math.abs(p.x - q.x) - CARD.width), Math.max(0, Math.abs(p.y - q.y) - CARD.height));
@@ -231,6 +226,45 @@ describe("chains and single systems", () => {
     expect(two.cards[3]).toEqual(before.cards[12]);
     expectStill(two, three);
     expect(three.cards[4]).toEqual({ x: before.cards[12].x, y: before.cards[17].y });
+  });
+
+  describe("a chain's leftmost card that becomes a single system is no row, wherever it stands (D9, D12)", () => {
+    const below = (picture: Picture, ids: number[]) =>
+      Math.max(...ids.map((id) => picture.cards[id].y)) + CARD.height + 90;
+    // 2 is the chain's leftmost card, as far left as every chain starts, level with others or between them.
+    const links: [number, number][] = [[1, 2], [1, 3], [1, 4]];
+    const places = { 1: { x: 330, y: 200 }, 2: { x: 0, y: 200 }, 3: { x: 330, y: 0 }, 4: { x: 330, y: 420 } };
+    const drawn: Picture = { ...web(null, mapOf([1, 2, 3, 4], links, { homes: [1] })), cards: places };
+    const cutOff = (...singles: number[]) => mapOf([1, 2, 3, 4, ...singles], links.slice(1), { homes: [1] });
+
+    test("later single systems go below its chain, in rows of their own", () => {
+      const cut = web(drawn, cutOff());
+      expect(cut.cards).toEqual(places);
+      const one = web(cut, cutOff(11));
+      expect(one.cards).toEqual({ ...places, 11: { x: 0, y: below(drawn, [1, 3, 4]) } });
+      const two = web(one, cutOff(11, 12));
+      expect(two.cards).toEqual({ ...one.cards, 12: { x: 258, y: one.cards[11].y } });
+      // The first free spot is in those rows, too.
+      expect(web(web(two, cutOff(12)), cutOff(12, 13)).cards[13]).toEqual(one.cards[11]);
+    });
+
+    test("also above it, or with other chains below", () => {
+      const top = { ...places, 2: { x: 0, y: -300 } };
+      expect(web(web({ ...drawn, cards: top }, cutOff()), cutOff(11)).cards[11].y).toBe(below(drawn, [1, 3, 4]));
+      const other = (...singles: number[]) =>
+        mapOf([1, 2, 3, 4, 21, 22, ...singles], [...links.slice(1), [21, 22]], { homes: [1] });
+      const cards = { ...places, 21: { x: 0, y: 700 }, 22: { x: 330, y: 700 } };
+      expect(web(web({ ...drawn, cards }, other()), other(11)).cards[11]).toEqual({ x: 0, y: 700 + CARD.height + 90 });
+    });
+
+    test("with the rest of its chain gone it may start the rows, below the chains there are", () => {
+      const all = mapOf([1, 2, 3, 4, 21, 22], [...links, [21, 22]], { homes: [21] });
+      const gone = (...singles: number[]) => mapOf([2, 21, 22, ...singles], [[21, 22]], { homes: [21] });
+      const at = (y: number): Picture["cards"] => ({ ...places, 21: { x: 0, y }, 22: { x: 330, y } });
+      const drawnAt = (y: number): Picture => ({ ...web(null, all), cards: at(y) });
+      expect(web(web(drawnAt(-300), gone()), gone(11)).cards[11]).toEqual({ x: 258, y: places[2].y });
+      expect(web(web(drawnAt(700), gone()), gone(11)).cards[11]).toEqual({ x: 0, y: 700 + CARD.height + 90 });
+    });
   });
 
   test("with the rows empty, the next single system starts new ones below everything", () => {

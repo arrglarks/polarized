@@ -79,7 +79,7 @@ export async function createParts(browser, name) {
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
 }
 
-/** The active map as Rust has it, made by `createParts`. */
+/** The active map as Rust has it, made by `createParts` or in a like way. */
 export async function partsOf(browser) {
   const { map } = await browser.execute(() => window.__TAURI_INTERNALS__.invoke("get_active_map_view"));
   return map;
@@ -88,8 +88,9 @@ export async function partsOf(browser) {
 /**
  * A stand-in map made of `map`'s parts. `systems` are IDs, the first of them
  * the home; `connections` and `unknowns` say what is different about each.
+ * Anything else is as given.
  */
-export function standIn(map, { systems, connections, unknowns = [], ...more }) {
+export function standIn(map, { systems, connections, unknowns = [], dead_ends = [], ...more }) {
   const line = { estimate: null, size: null, size_inferred: false, warning: false };
   const [system, connection, unknown] = [map.systems[0], map.connections[0], map.unknowns[0]];
   return {
@@ -97,10 +98,12 @@ export function standIn(map, { systems, connections, unknowns = [], ...more }) {
     homes: [systems[0]],
     selected: null,
     systems: systems.map((id) => ({
-      ...system, id, name: `S${id}`, home: id === systems[0], pinned: false, hub: false, signatures: [],
+      ...system, id, name: `S${id}`, home: id === systems[0], pinned: false, signatures: [],
+      hub: dead_ends.some((g) => g.hub === id),
     })),
     connections: connections.map((c) => ({ ...connection, ...line, ...c })),
     unknowns: unknowns.map((u) => ({ ...unknown, ...line, ...u })),
+    dead_ends,
     ...more,
   };
 }
@@ -159,12 +162,27 @@ export async function showSquare(app, name) {
  */
 export function holdWeb(browser) {
   return browser.execute(() => {
-    const post = Worker.prototype.postMessage;
+    const { postMessage, terminate } = Worker.prototype;
     window.__orders = [];
+    /** The workers that have an order and haven't answered. */
+    window.__atWork = new Set();
+    const stopped = new WeakSet();
     Worker.prototype.postMessage = function (...order) {
-      window.__orders.push(() => post.apply(this, order));
+      window.__orders.push(() => {
+        if (!stopped.has(this)) {
+          window.__atWork.add(this);
+          // The app listens too, and the page has changed before the next task.
+          this.addEventListener("message", () => setTimeout(() => window.__atWork.delete(this)), { once: true });
+        }
+        postMessage.apply(this, order);
+      });
     };
-    window.__holdNoMore = () => (Worker.prototype.postMessage = post);
+    Worker.prototype.terminate = function () {
+      stopped.add(this);
+      window.__atWork.delete(this);
+      terminate.call(this);
+    };
+    window.__holdNoMore = () => (Worker.prototype.postMessage = postMessage);
   });
 }
 
@@ -175,6 +193,16 @@ export function letGo(browser, { last = false } = {}) {
     if (last) window.__holdNoMore();
     for (const order of window.__orders.splice(0)) order();
   }, last);
+}
+
+/** Waits until every order that `letGo` has let the worker have is answered,
+ * and the answer shows, or can't be any more as the worker was stopped. */
+export async function waitForWorkers(browser) {
+  await waitUntil(
+    browser,
+    () => browser.execute(() => window.__atWork.size === 0),
+    () => "the web's worker never answered",
+  );
 }
 
 /** Waits until the message over the map says `text`; "" is no message. */

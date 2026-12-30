@@ -9,7 +9,7 @@ import { folded } from "../../folding";
 import { CARD, groupCardId, unknownCardId, type LineRoute, type Point } from "../../picture";
 import type { Picture, WebMap } from "../web";
 import { HEIGHT } from "./labels";
-import { deadEnds, type Shape } from "./model";
+import { deadEnds, pairOf, type Shape } from "./model";
 import { score, type Card, type Drawing, type Label, type Line } from "./score";
 
 /** What the app passes to the web for `s`. */
@@ -154,8 +154,6 @@ export function movedBy({ previous, picture }: Pick<Update, "previous" | "pictur
   return { both: both.length, moved };
 }
 
-const pair = (c: { a: number; b: number }) => `${Math.min(c.a, c.b)}:${Math.max(c.a, c.b)}`;
-
 /**
  * The cards of the chains without a home that moved to their new connection
  * (D11). R3 and R4 don't count them, and "before" they are where they went.
@@ -163,11 +161,11 @@ const pair = (c: { a: number; b: number }) => `${Math.min(c.a, c.b)}:${Math.max(
  */
 export function carriedBy({ was, previous, map, picture, earlier }: Update): Set<string> {
   const after = drawingOf(map, picture);
-  const connected = new Set(was.connections.map(pair));
+  const connected = new Set(was.connections.map(pairOf));
   const connections = new Map(map.connections.map((c) => [c.id, c]));
   const isOld = ({ id }: Line) => {
     const c = connections.get(id);
-    return !c || earlier.has(id) || connected.has(pair(c));
+    return !c || earlier.has(id) || connected.has(pairOf(c));
   };
   const chain = chainOf(after);
   const part = chainOf({ ...after, lines: after.lines.filter(isOld) });
@@ -177,7 +175,22 @@ export function carriedBy({ was, previous, map, picture, earlier }: Update): Set
     there.some((o) => chain.get(o) === chain.get(id) && part.get(o) !== part.get(id) && !(o in picture.placed))));
 }
 
-/** What an update breaks of R1 to R4, R7, D8, D14 and D15, a line each. */
+/**
+ * The single systems of `isNew` that weren't put below every chain, a
+ * line each (D12). `d` has the cards where they were put.
+ */
+function besideChains(d: Drawing, homes: readonly number[], isNew: readonly string[]): string[] {
+  const chain = chainOf(d);
+  const sizes = new Map<string, number>();
+  for (const c of chain.values()) sizes.set(c, (sizes.get(c) ?? 0) + 1);
+  // A home without a connection has its place among the chains.
+  const isSingle = ({ id }: Card) => sizes.get(chain.get(id)!) === 1 && !homes.map(String).includes(id);
+  const low = Math.max(...d.cards.filter((c) => !isSingle(c)).map((c) => c.y + c.height));
+  return d.cards.filter((c) => isSingle(c) && isNew.includes(c.id) && c.y < low)
+    .map((c) => `D12: single system ${c.id} is ${low - c.y} px too high to be below the chains`);
+}
+
+/** What an update breaks of R1 to R4, R7, D8, D12, D14 and D15, a line each. */
 export function brokenBy(u: Update): string[] {
   const { was, previous, map, picture, earlier } = u;
   const { both, moved: all } = movedBy(u);
@@ -191,14 +204,16 @@ export function brokenBy(u: Update): string[] {
   if (homes.length > 0) out.push(`R1: home ${homes} moved`);
   const hub = map.dead_ends.find((d) => map.unfolded.includes(d.hub) && moved.includes(String(d.hub)))?.hub;
   if (hub !== undefined) out.push(`D14: hub ${hub} moved while unfolded`);
+  const places = Object.keys(picture.cards).map((id) => [id, (carried.has(id) ? null : previous.cards[id]) ?? picture.placed[id]] as const);
+  const before = drawingOf(map, { ...picture, cards: Object.fromEntries(places) });
+  out.push(...besideChains(before, map.homes, isNew));
   if (moved.length === 0) return out;
 
   const faults = (d: Drawing) => {
     const { crossings, behind } = score(d);
     return crossings + behind;
   };
-  const places = Object.keys(picture.cards).map((id) => [id, (carried.has(id) ? null : previous.cards[id]) ?? picture.placed[id]] as const);
-  const first = faults(drawingOf(map, { ...picture, cards: Object.fromEntries(places) }));
+  const first = faults(before);
   const left = faults(after);
   // R2 to R4 aren't for folding, which brings back the picture from before.
   if (was.unfolded.some((hub) => !map.unfolded.includes(hub))) {
@@ -206,8 +221,8 @@ export function brokenBy(u: Update): string[] {
     return out;
   }
 
-  const connected = new Set(was.connections.map(pair));
-  const line = map.connections.some((c) => !connected.has(pair(c)) && !earlier.has(c.id));
+  const connected = new Set(was.connections.map(pairOf));
+  const line = map.connections.some((c) => !connected.has(pairOf(c)) && !earlier.has(c.id));
   const unfolds = map.unfolded.some((hub) => !was.unfolded.includes(hub));
   if (!line && !unfolds) out.push(`R2: ${moved} moved without a new line`);
   if (first === 0) out.push(`R3: ${moved} moved though there was no fault`);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { move, score, type Card, type Drawing, type Line } from "./score";
+import { score, type Card, type Drawing, type Line } from "./score";
 
 const card = (id: string, x: number, y: number): Card => ({ id, x, y, width: 100, height: 40 });
 const line = (source: string, target: string, ...points: [number, number][]): Line => ({
@@ -39,27 +39,8 @@ describe("score", () => {
     expect([beside.hidden, beside.crossings]).toEqual([0, 0]);
   });
 
-  test("overlapping cards, length and area", () => {
-    const s = score(drawing([card("a", 0, 0), card("b", 50, 20), card("c", 100, 0)], [line("a", "c", [0, 0], [30, 40])]));
-    expect([s.overlaps, s.length]).toEqual([2, 50]);
-    expect(s.area).toBeCloseTo((200 * 60) / 1e6);
-  });
-});
-
-describe("move", () => {
-  test("the view follows one card, so a shift of the whole map moves nothing on screen", () => {
-    const after = drawing(corners.map((c) => ({ ...c, id: { a: "1", b: "2", c: "3", d: "4" }[c.id]!, x: c.x + 70 })));
-    const before = drawing(after.cards.map((c) => ({ ...c, x: c.x - 70 })));
-    expect(move(before, after, 1, [1])).toMatchObject({ stayed: 1, distance: 0, swapped: 0, homes: 1 });
-  });
-
-  test("one card swapping places with another", () => {
-    const before = drawing([card("1", 0, 0), card("2", 200, 0), card("3", 400, 0)]);
-    const after = drawing([card("1", 0, 0), card("2", 400, 0), card("3", 200, 0), card("4", 600, 0)]);
-    const m = move(before, after, 1, [1]);
-    expect(m).toMatchObject({ cards: 3, homes: 0 });
-    expect(m.stayed).toBeCloseTo(1 / 3);
-    expect(m.far).toBeCloseTo(2 / 3);
-    expect(m.swapped).toBeCloseTo(1 / 3);
+  test("the length of the lines", () => {
+    const bent = line("a", "c", [0, 0], [30, 40], [30, 50]);
+    expect(score(drawing(corners, [bent, line("a", "b", [100, 20], [400, 20])])).length).toBe(360);
   });
 });

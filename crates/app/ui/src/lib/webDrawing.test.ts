@@ -71,6 +71,7 @@ function drawing(pictures = new WebPictures(files()), mapId = "a") {
     tidyUp: () => web.tidyUp(),
     undoTidyUp: (before: Picture) => web.undoTidyUp(before),
     get tidying() { return web.tidying; },
+    get canTidyUp() { return web.canTidyUp; },
     get picture() { return web.picture; },
     get map() { return web.map; },
     get drawnAnew() { return web.drawnAnew; },
@@ -455,6 +456,27 @@ test("a tidy up draws the map anew from the picture there is, and hands that ove
   expect(tidyUps).toEqual([before]);
 });
 
+test("a map can be tidied up once its first picture shows, and not while it is", async () => {
+  const { drawn, started } = drawing();
+  const press = () => {
+    const orders = started.flatMap((w) => w.orders).length;
+    drawn.tidyUp();
+    return started.flatMap((w) => w.orders).length - orders;
+  };
+  expect([drawn.canTidyUp, press()]).toEqual([false, 0]);
+  await drawn.draw(ONE, {});
+  expect([drawn.canTidyUp, press()]).toEqual([false, 0]);
+  started[0].answer();
+  expect([drawn.canTidyUp, press()]).toEqual([true, 1]);
+  expect([drawn.canTidyUp, press()]).toEqual([false, 0]);
+  started[0].answer();
+  // An ordinary update doesn't keep anybody from asking for one.
+  await drawn.draw(TWO, {});
+  expect(drawn.canTidyUp).toBe(true);
+  drawn.stop();
+  expect([drawn.canTidyUp, press()]).toEqual([false, 0]);
+});
+
 test("the places of a tidy up are saved (#688 D48)", async () => {
   const disk = files();
   const { drawn, started } = await untidy(disk);
@@ -469,11 +491,7 @@ test("the places of a tidy up are saved (#688 D48)", async () => {
 
 test("a tidy up that finds nothing better leaves the picture, and says so (#688 D47)", async () => {
   const { drawn, started, tidyUps } = drawing();
-  // There is no picture to tidy up yet.
-  drawn.tidyUp();
   await drawn.draw(ONE, {});
-  drawn.tidyUp();
-  expect(started[0].orders).toHaveLength(1);
   started[0].answer();
   const { cards } = drawn.picture!;
   drawn.tidyUp();
@@ -654,6 +672,32 @@ test("a map left before its tidy up was undone comes back with the old picture",
     again.started[0].answer();
     expect(again.drawn.picture!.cards).toEqual(before.cards);
   }
+});
+
+test("the undo of a tidy up isn't lost if the tree is picked before it gets here (#688 D52)", async () => {
+  // Rust is asked first, so the page can hear of it after the pick.
+  const { drawn, started, before, cards } = await tidiedAndChanged();
+  drawn.stop();
+  drawn.undoTidyUp(before);
+  // Nothing is worked out while the tree shows (D32).
+  expect(started).toHaveLength(1);
+  expect(drawn.showsTree).toBe(true);
+  await drawn.draw(LARGER, {});
+  expect(cards()).toBeNull();
+  started[1].answer();
+  expect(cards()).toEqual(["1", "2", "3", "4", "5"]);
+  expect(placesOf(drawn.picture, CORNERS)).toEqual(placesOf(before, CORNERS));
+});
+
+test("nor if the web has been picked again by then", async () => {
+  const { drawn, started, before, cards } = await tidiedAndChanged();
+  drawn.stop();
+  await drawn.draw(LARGEST, {});
+  drawn.undoTidyUp(before);
+  expect(started[1].stopped).toBe(true);
+  started[2].answer();
+  expect(cards()).toEqual(["1", "2", "3", "4", "5", "6"]);
+  expect(placesOf(drawn.picture, CORNERS)).toEqual(placesOf(before, CORNERS));
 });
 
 test("a tidy up or its undo that fails leaves the picture, and what has changed is drawn (#688 D28)", async () => {
