@@ -49,13 +49,17 @@ export function below(places: Places): number {
 
 /**
  * Gives each of `singles` the first free spot in the rows of six (D12). The
- * rows are where `there`, the single systems already on the map, are; without
- * any they start below everything in `places`. Adds the spots to `places`.
+ * rows are where `there`, the single systems already on the map, stand below
+ * every chain; without any they start below everything in `places`. One that
+ * isn't below is no row: it was a chain's leftmost card until its connection
+ * went (D9), or a chain has grown past it. Adds the spots to `places`.
  */
 export function addToRows(singles: readonly string[], there: readonly string[], places: Places): void {
   if (singles.length === 0) return;
+  const single = new Set(there);
+  const low = Math.max(-Infinity, ...Object.keys(places).filter((id) => !single.has(id)).map((id) => places[id].y + CARD.height));
   const rows = there.map((id) => places[id])
-    .filter((p) => p.x >= 0 && p.x < ROW_LENGTH * COLUMN && p.x % COLUMN === 0);
+    .filter((p) => p.y >= low && p.x >= 0 && p.x < ROW_LENGTH * COLUMN && p.x % COLUMN === 0);
   const top = rows.length > 0 ? Math.min(...rows.map((p) => p.y)) : below(places);
   const taken = Object.values(places);
   const isFree = (x: number, y: number) => !taken.some((p) => {

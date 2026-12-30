@@ -177,7 +177,22 @@ export function carriedBy({ was, previous, map, picture, earlier }: Update): Set
     there.some((o) => chain.get(o) === chain.get(id) && part.get(o) !== part.get(id) && !(o in picture.placed))));
 }
 
-/** What an update breaks of R1 to R4, R7, D8, D14 and D15, a line each. */
+/**
+ * The single systems of `isNew` that weren't put below every chain, a
+ * line each (D12). `d` has the cards where they were put.
+ */
+function besideChains(d: Drawing, homes: readonly number[], isNew: readonly string[]): string[] {
+  const chain = chainOf(d);
+  const sizes = new Map<string, number>();
+  for (const c of chain.values()) sizes.set(c, (sizes.get(c) ?? 0) + 1);
+  // A home without a connection has its place among the chains.
+  const isSingle = ({ id }: Card) => sizes.get(chain.get(id)!) === 1 && !homes.map(String).includes(id);
+  const low = Math.max(...d.cards.filter((c) => !isSingle(c)).map((c) => c.y + c.height));
+  return d.cards.filter((c) => isSingle(c) && isNew.includes(c.id) && c.y < low)
+    .map((c) => `D12: single system ${c.id} is ${low - c.y} px too high to be below the chains`);
+}
+
+/** What an update breaks of R1 to R4, R7, D8, D12, D14 and D15, a line each. */
 export function brokenBy(u: Update): string[] {
   const { was, previous, map, picture, earlier } = u;
   const { both, moved: all } = movedBy(u);
@@ -191,14 +206,16 @@ export function brokenBy(u: Update): string[] {
   if (homes.length > 0) out.push(`R1: home ${homes} moved`);
   const hub = map.dead_ends.find((d) => map.unfolded.includes(d.hub) && moved.includes(String(d.hub)))?.hub;
   if (hub !== undefined) out.push(`D14: hub ${hub} moved while unfolded`);
+  const places = Object.keys(picture.cards).map((id) => [id, (carried.has(id) ? null : previous.cards[id]) ?? picture.placed[id]] as const);
+  const before = drawingOf(map, { ...picture, cards: Object.fromEntries(places) });
+  out.push(...besideChains(before, map.homes, isNew));
   if (moved.length === 0) return out;
 
   const faults = (d: Drawing) => {
     const { crossings, behind } = score(d);
     return crossings + behind;
   };
-  const places = Object.keys(picture.cards).map((id) => [id, (carried.has(id) ? null : previous.cards[id]) ?? picture.placed[id]] as const);
-  const first = faults(drawingOf(map, { ...picture, cards: Object.fromEntries(places) }));
+  const first = faults(before);
   const left = faults(after);
   // R2 to R4 aren't for folding, which brings back the picture from before.
   if (was.unfolded.some((hub) => !map.unfolded.includes(hub))) {

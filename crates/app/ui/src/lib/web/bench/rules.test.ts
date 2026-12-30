@@ -98,6 +98,25 @@ describe("the rule checker, on an update", () => {
     expect(check(crossed, after, false)).toEqual(["D47"]);
   });
 
+  test("a new single system goes below the chains (D12)", () => {
+    const more = mapOf([1, 2, 3, 4, 5, 6], [[1, 2], [2, 3], [2, 4]], { homes: [1, 6] });
+    const home = { x: 0, y: 1000 };
+    const at = (y: number, homes = [1, 6]) =>
+      check({ ...more, homes }, { ...cards, 5: { x: 900, y }, 6: home }, { 5: { x: 900, y }, 6: home });
+    expect(at(1064)).toEqual([]);
+    // A home without a connection is among the chains.
+    expect(at(1063)).toEqual(["D1"]);
+    expect(at(0)).toEqual(["D1"]);
+    // Both are single systems then, and only 5 is beside a chain.
+    expect(at(0, [1])).toEqual(["D1"]);
+    expect(at(264, [1])).toEqual([]);
+    // One that was there stays wherever it is.
+    expect(brokenBy({
+      was: more, previous: pictureOf({ ...cards, 5: { x: 900, y: 0 }, 6: home }), map: more,
+      picture: pictureOf({ ...cards, 5: { x: 900, y: 0 }, 6: home }), earlier: new Set(),
+    })).toEqual([]);
+  });
+
   test("D8 is for the cards an update placed or moved", () => {
     const split = mapOf([1, 2, 3, 4], [[1, 2], [2, 3]], { homes: [1] });
     const near = { ...cards, 4: { x: 600, y: 80 } };
@@ -188,6 +207,30 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
     expect(brokenBy({ was, previous, map: maps[0], picture, earlier: new Set() })).toEqual([]);
     expect(web(previous, inAnotherOrder(maps[0]))).toEqual(picture);
     expect(picture.tries).toBeLessThanOrEqual(150_000);
+  });
+
+  test("the leftmost system cut off from its chain is no row for the next single system (D9, D12)", () => {
+    // As far left as every chain that is drawn from scratch.
+    const { cards } = pictures[0];
+    const [left] = maps[0].systems.map((s) => String(s.id)).filter((id) => id in cards && !maps[0].homes.includes(Number(id)))
+      .sort((p, q) => cards[p].x - cards[q].x);
+    const previous: Picture = {
+      ...pictures[0],
+      cards: Object.fromEntries(Object.entries(cards).map(([id, p]) => [id, { x: p.x - cards[left].x, y: p.y }])),
+    };
+    const isLeft = (id: number) => String(id) === left;
+    const cut: WebMap = {
+      ...maps[0],
+      connections: maps[0].connections.filter((c) => !isLeft(c.a) && !isLeft(c.b)),
+      unknowns: maps[0].unknowns.filter((u) => !isLeft(u.system)),
+      dead_ends: maps[0].dead_ends.filter((d) => !isLeft(d.hub)),
+    };
+    const alone = web(previous, cut);
+    expect(alone.cards[left]).toEqual(previous.cards[left]);
+    const map = { ...cut, systems: [...cut.systems, { id: 99_999 }] };
+    const picture = web(alone, map);
+    expect(picture.cards).toHaveProperty("99999");
+    expect(brokenBy({ was: cut, previous: alone, map, picture, earlier: new Set() })).toEqual([]);
   });
 
   test("an undone removal, a hub folded again and a character leaving a dead end bring the old picture back (D6, D15, D16)", () => {
