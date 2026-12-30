@@ -2,18 +2,24 @@
 // feed and zKillboard's (#500), and its button the status that matters most.
 // #283: the link to eve-scout.com opens in the system's default browser, and
 // the app's window stays where it is. So does zkillboard.com's.
+// #713: an open menu stays put while that button gets wider or narrower.
 
+import { push } from "../lib/corners.js";
 import { appTest } from "../lib/harness.js";
 import {
   assert,
   closeNetwork,
   createMap,
+  invoke,
   networkButton,
+  openCharacters,
   openMapMenu,
   openNetwork,
+  resize,
   waitForSwitcher,
   waitForText,
   waitForTor,
+  waitUntil,
 } from "../lib/ui.js";
 
 /** The app header's controls, in order, as their kind or text. */
@@ -161,3 +167,77 @@ appTest("with no maps, a character logs in from the bar", "no-maps-login", async
   await waitForText(browser, await browser.$("[role=region][aria-label=Characters]"), /Test Pilot\s+Logged in/);
   assert.ok(await (await browser.$("h1=No maps yet")).isDisplayed());
 });
+
+/** What the Network button reads, with the "!" of its badge, and where the
+ * open menu is, both at one moment. */
+function buttonAndMenu(browser) {
+  return browser.execute(() => {
+    const { left, top } = document.querySelector("header .menu-panel").getBoundingClientRect();
+    const text = document.querySelector("header button.network").textContent;
+    return { button: text.replace("Network:", "").replace(/\s+/g, " ").trim(), menu: { left, top } };
+  });
+}
+
+/** Waits until the Network button reads `text`, running `cause` before each
+ * look, and returns where the open menu is then. */
+async function menuOnceButtonReads(browser, text, cause = () => {}) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      await cause();
+      last = await buttonAndMenu(browser);
+      return last.button === text;
+    },
+    () => `the Network button never read "${text}"; last: "${last?.button}"`,
+    { timeout: 30000 },
+  );
+  return last.menu;
+}
+
+/** Creates the map `name`, whose Network button reads "no peers yet" and has
+ * no badge: with the EVE-Scout import off, every feed it takes is reached. */
+async function createMapWithoutBadge(browser, name) {
+  await waitForTor(browser);
+  await createMap(browser, name);
+  await invoke(browser, "set_eve_scout_import", { on: false });
+  await waitForText(browser, await networkButton(browser), /no peers yet$/);
+}
+
+/** Shows Tor as `tor` until Rust's next push of the installation. */
+async function pushTor(browser, tor) {
+  const installation = await browser.execute(() => window.__TAURI_INTERNALS__.invoke("get_installation"));
+  await push(browser, "installation", { ...installation, tor });
+}
+
+appTest("an open menu stays put while the Network button changes", "network-menus-stay", async (app, browser) => {
+  await createMapWithoutBadge(browser, "Home chain");
+  await openCharacters(browser);
+  const menu = await menuOnceButtonReads(browser, "no peers yet");
+  await app.shot("before");
+
+  // Another member switches EVE-Scout's import, whose feed isn't reached.
+  await invoke(browser, "set_eve_scout_import", { on: true });
+  assert.deepEqual(await menuOnceButtonReads(browser, "no peers yet!"), menu, "the badge came");
+  await app.shot("badge");
+  await invoke(browser, "set_eve_scout_import", { on: false });
+  assert.deepEqual(await menuOnceButtonReads(browser, "no peers yet"), menu, "the badge went");
+
+  const connecting = () => pushTor(browser, { kind: "Bootstrapping", percent: 5 });
+  assert.deepEqual(await menuOnceButtonReads(browser, "Tor 5 %", connecting), menu, "a shorter status");
+  await app.shot("shorter-status");
+}, { kills: true });
+
+appTest("in a small window, the Map menu stays put too", "network-menus-stay-small", async (app, browser) => {
+  // The switcher before the Map menu cuts this name short, by as much as the
+  // Network button needs.
+  await createMapWithoutBadge(browser, "The home chain of Hole Dwellers");
+  await resize(browser, 640, 480);
+  await openMapMenu(browser);
+  const menu = await menuOnceButtonReads(browser, "no peers yet");
+  await app.shot("before");
+
+  const connecting = () => pushTor(browser, { kind: "Bootstrapping", percent: 5 });
+  assert.deepEqual(await menuOnceButtonReads(browser, "Tor 5 %", connecting), menu);
+  await app.shot("shorter-status");
+}, { kills: true });
