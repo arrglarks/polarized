@@ -14,14 +14,18 @@ import {
   withCharacters,
   withImports,
   withKills,
+  withLeaving,
+  withMarks,
   withOutline,
   withRemoval,
   withRoute,
   type ConnectionPath,
   type GroupNode,
+  type MapEdge,
   type MapNode,
   type SystemNode,
 } from "./flow";
+import { Motion } from "./motion";
 import { treePicture } from "./tree";
 
 const HOME = 31000709;
@@ -675,4 +679,46 @@ describe("keepMeasured", () => {
     expect(after.find((n) => n.id === String(HOME))!.measured).toEqual({ width: 168, height: 64 });
     expect(after.find((n) => n.id === String(JITA))!.measured).toBeUndefined();
   });
+});
+
+describe("withLeaving", () => {
+  const without = { ...view, systems: [card(NEXT), card(HOME, { home: true })], connections: [link(NEXT, HOME, false)] };
+  const scene = (v: MapView) => ({ map: v, picture: treePicture(drawnMap({ view: v, groups: [] }, 0), "left-to-right") });
+  const motion = Motion.still(scene(view)).update(scene(without), 0);
+  const [before, after] = [drawn(view, JITA), drawn(without)];
+  const ids = (of: { id: string }[]) => of.map((n) => n.id).sort();
+
+  test("what has left the map stays while it fades, out of reach", () => {
+    const g = withLeaving(after.nodes, after.edges, before, motion.at(100));
+    expect(ids(g.nodes)).toEqual(ids(before.nodes));
+    expect(ids(g.edges)).toEqual(ids(before.edges));
+    const gone = g.nodes.find((n) => n.id === String(JITA))!;
+    expect(gone).toMatchObject({ selected: false, focusable: false, domAttributes: { inert: true } });
+    expect(gone.class).toContain("leaving");
+    expect(gone.position).toEqual(before.nodes.find((n) => n.id === String(JITA))!.position);
+    expect(g.edges.find((e) => e.id === `${JITA}:${NEXT}`)!.class).toBe("collapsed leaving");
+    expect(g.nodes.find((n) => n.id === String(HOME))!.class ?? "").not.toContain("leaving");
+    // Also when the map is drawn again meanwhile.
+    expect(withLeaving(after.nodes, after.edges, g, motion.at(200))).toEqual(g);
+  });
+
+  test("it goes once it has faded, or when nothing plays", () => {
+    for (const moving of [motion.at(300), null]) {
+      const g = withLeaving(after.nodes, after.edges, before, moving);
+      expect(g).toEqual({ nodes: after.nodes, edges: after.edges });
+    }
+  });
+});
+
+test("withMarks marks these cards and lines, and nothing else", () => {
+  const g = drawn(view);
+  const marked = withMarks(g.nodes, g.edges, new Set([String(JITA), `${JITA}:${NEXT}`]));
+  const classOf = (of: (MapNode | MapEdge)[], id: string | number) => of.find((n) => n.id === String(id))!.class;
+  expect(classOf(marked.nodes, JITA)).toBe("marked");
+  expect(classOf(marked.nodes, HOME)).toBe("");
+  expect(classOf(marked.edges, `${JITA}:${NEXT}`)).toBe("collapsed marked");
+  expect(classOf(marked.edges, `${NEXT}:${HOME}`)).toBe("");
+  const cleared = withMarks(marked.nodes, marked.edges, new Set());
+  expect(classOf(cleared.nodes, JITA)).toBe("");
+  expect(classOf(cleared.edges, `${JITA}:${NEXT}`)).toBe("collapsed");
 });

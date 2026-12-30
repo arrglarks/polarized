@@ -7,6 +7,7 @@ import {
   assert,
   card,
   connection,
+  connectionId,
   createMap,
   fitView,
   hasClass,
@@ -16,6 +17,9 @@ import {
   switchTo,
   viewport,
   waitForCard,
+  waitForConnection,
+  waitForGone,
+  waitForRest,
   waitForSwitcher,
 } from "../lib/ui.js";
 
@@ -116,6 +120,42 @@ appTest("each map keeps the user's pan and zoom", "viewport", async (app, browse
   await browser.pause(300);
   assert.deepEqual(await viewport(browser), mine, "First comes back as the user left it");
   await app.shot("kept");
+});
+
+// #688 section 7: an update plays as one movement and marks what is new for a
+// while. A slow machine may not look in time, so the page keeps what it showed.
+appTest("an update marks what is new, and leaves the map at rest", "update-plays", async (app, browser) => {
+  await createMap(browser, "Moving");
+  await searchAndPick(browser, "Add a home", "Jita");
+  await (await waitForCard(browser, JITA)).click();
+  const marked = ":is(.svelte-flow__node, .svelte-flow__edge).marked";
+  await waitForGone(browser, marked);
+  await browser.execute(() => {
+    window.__seen = new Set();
+    const look = () => {
+      for (const card of document.querySelectorAll(".svelte-flow__node.marked")) window.__seen.add(card.dataset.id);
+      for (const band of document.querySelectorAll(".svelte-flow__edge path.mark")) {
+        window.__seen.add(band.parentElement.dataset.id);
+      }
+      for (const card of document.querySelectorAll(".svelte-flow__node[data-under]")) {
+        window.__seen.add(`${card.dataset.id} from under`);
+      }
+    };
+    new MutationObserver(look).observe(document.querySelector("#map-canvas"), {
+      attributes: true,
+      childList: true,
+      subtree: true,
+    });
+  });
+  const jita = await browser.$("aside[aria-label='System Jita']");
+  await jita.waitForDisplayed();
+  await searchAndPick(browser, "Connect to a system", "J214534", jita);
+  await waitForCard(browser, J214534);
+  await waitForConnection(browser, JITA, J214534);
+  await waitForGone(browser, marked);
+  await waitForRest(browser);
+  const seen = await browser.execute(() => [...window.__seen].sort());
+  assert.deepEqual(seen, [connectionId(JITA, J214534), String(J214534), `${J214534} from under`].sort());
 });
 
 // The side panel is resizable by dragging its inner edge, and keeps its

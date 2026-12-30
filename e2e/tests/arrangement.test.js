@@ -430,7 +430,7 @@ appTest("changing the tree direction fits each map once", "tree-direction", asyn
     await assertFitted("when next opened");
     const [home, next] = [await onScreen(browser, JITA), await onScreen(browser, J214534)];
     assert.ok(next.top > home.bottom && Math.abs(next.left - home.left) < 1, "the chain runs down");
-    const [line] = await boxes(browser, ".svelte-flow__edge path");
+    const [line] = await boxes(browser, ".svelte-flow__edge-path");
     assert.ok(line.top >= home.bottom - 2 && line.bottom <= next.top + 2, "the line joins bottom and top");
     await app.shot("first");
     await zoomOut();
@@ -446,7 +446,22 @@ appTest("changing the tree direction fits each map once", "tree-direction", asyn
     await browser.pause(300);
     assert.deepEqual(await viewport(browser), kept);
 
-    await pickSetting(browser, "Tree direction", "Left to right");
+    // The line is there at once, not only when something has the map drawn
+    // again, which any push may do. So it changes a few times, and looks
+    // after a set number of frames, which any machine has time for.
+    await openSettings(browser);
+    const lines = await browser.execute(async () => {
+      const chips = [...document.querySelectorAll("[role=radiogroup][aria-label='Tree direction'] button")];
+      const seen = [];
+      for (const way of ["Left to right", "Top to bottom", "Left to right", "Top to bottom", "Left to right"]) {
+        chips.find((chip) => chip.textContent.trim() === way).click();
+        for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+        seen.push(document.querySelectorAll(".svelte-flow__edge").length);
+      }
+      return seen;
+    });
+    assert.deepEqual(lines, [1, 1, 1, 1, 1], "a line is gone after a change");
+    await (await gear(browser)).click();
     await assertFitted("after changing back");
     assert.ok((await onScreen(browser, J214534)).left > (await onScreen(browser, JITA)).right);
   });
