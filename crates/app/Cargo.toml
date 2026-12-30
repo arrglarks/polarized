@@ -20,8 +20,9 @@ path = "src/main.rs"
 # compile into a release build, which has no network but Tor.
 e2e = ["polarized-esi/fake", "tokio/net", "tokio/macros"]
 # For tests only (#115): shell helpers that skip the document's rules, to set
-# up state only a merge of members' edits could reach. Only ever enabled as
-# a dev-dependency feature, so no build of the app has it.
+# up state only a merge of members' edits could reach, and files written
+# without fsync (#707). Only ever enabled as a dev-dependency feature, so no
+# build of the app has it but those of `cargo test`.
 fixtures = ["polarized-runtime/fixtures"]
 
 [build-dependencies]
