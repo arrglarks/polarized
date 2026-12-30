@@ -14,7 +14,7 @@
   import KillStrip from "./KillStrip.svelte";
   import { SHOW_EVE_SCOUT_LOGO } from "./eveScout";
 
-  let { data, selected, sourcePosition, targetPosition }: NodeProps<SystemNode> = $props();
+  let { data, selected }: NodeProps<SystemNode> = $props();
   const card = $derived(data.card);
   const characters = $derived(data.characters ?? []);
   const now = $derived(clock.now);
@@ -31,7 +31,7 @@
   );
 </script>
 
-<Handle type="target" position={targetPosition ?? Position.Left} />
+<Handle type="target" position={Position.Left} />
 <!-- The class's colour (#351) fills the badge and draws the home outline. -->
 <div
   class="card"
@@ -81,9 +81,11 @@
   {/if}
 {/if}
 <ExitTags exits={data.exits} />
-<Handle type="source" position={sourcePosition ?? Position.Right} />
+<Handle type="source" position={Position.Right} />
 
 <style>
+  /* Nobody sees them. Svelte Flow draws a line only between cards that have
+     handles; where they are doesn't matter, as the layout routes the lines. */
   :global(.svelte-flow__handle) {
     opacity: 0;
     pointer-events: none;

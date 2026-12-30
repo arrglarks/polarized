@@ -8,7 +8,7 @@
 import { untrack } from "svelte";
 import type { ConnectionLine, MapId, MapView, SystemCard, UnknownSystem } from "./bindings";
 import { ConnectionClaims } from "./connectionClaims.svelte";
-import { unknownKey } from "./layout";
+import { unknownKey } from "./picture";
 import { Selection } from "./selection.svelte";
 
 /** What the open panel's state reads of the map's view. */

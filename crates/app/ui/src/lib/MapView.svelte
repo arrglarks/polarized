@@ -31,8 +31,8 @@
   import DestinationsBox from "./DestinationsBox.svelte";
   import { destinationsState } from "./destinationsState.svelte";
   import {
+    drawnMap,
     flowGraph,
-    groupNodeId,
     keepMeasured,
     withCharacters,
     withImports,
@@ -45,7 +45,6 @@
     type GroupNode,
     type Outline,
     type UnknownNode,
-    unknownNodeId,
   } from "./flow";
   import { cardOf, folded, unfoldedHubs } from "./folding";
   import { centreTarget } from "./follow";
@@ -53,12 +52,12 @@
   import GroupPathLine from "./GroupPath.svelte";
   import { killsBySystem, warningsOf } from "./kills";
   import KillWarnings from "./KillWarnings.svelte";
-  import { unknownKey } from "./layout";
   import MapCorners from "./MapCorners.svelte";
   import { setOpenConnection } from "./openConnection";
   import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
   import { markHandled, shortcutFires } from "./shortcuts";
   import { PickedRoute } from "./pickedRoute.svelte";
+  import { groupCardId, unknownCardId, unknownKey } from "./picture";
   import { routeMarks } from "./routeMarks";
   import { placePresence } from "./presence";
   import type { Committable } from "./sidePanel";
@@ -71,6 +70,7 @@
   import { CANVAS_ID, canvas, FocusFallback, focusOnceShown } from "./focusFallback";
   import { keepFocusWhenHidden } from "./leavingControl.svelte";
   import { subscribe } from "./topic";
+  import { treePicture } from "./tree";
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
   import SystemSearch from "./SystemSearch.svelte";
@@ -124,7 +124,7 @@
   // Unfolding and folding swap a group card for its Fold button and back.
   // Focus on the one that goes moves to the one that comes (rule 21).
   function unfold(hub: number) {
-    const hadFocus = holdsFocus(cardElement(groupNodeId(hub)));
+    const hadFocus = holdsFocus(cardElement(groupCardId(hub)));
     unfoldedHubs.unfold(view.map_id, hub);
     foldChanges++;
     if (hadFocus) focusOnceShown(() => foldButtons[hub]);
@@ -134,7 +134,7 @@
     const hadFocus = holdsFocus(button);
     unfoldedHubs.fold(view.map_id, hub);
     foldChanges++;
-    if (hadFocus) focusOnceShown(() => cardElement(groupNodeId(hub)));
+    if (hadFocus) focusOnceShown(() => cardElement(groupCardId(hub)));
   }
 
   /** Each unfolded hub's Fold button. */
@@ -144,7 +144,7 @@
     return !!element && element.contains(document.activeElement);
   }
 
-  /** A card on the canvas, by its Svelte Flow node ID. */
+  /** A card on the canvas, by its ID. */
   function cardElement(id: string): HTMLElement | null {
     return document.querySelector<HTMLElement>(
       `#${CANVAS_ID} .svelte-flow__node[data-id="${CSS.escape(id)}"]`,
@@ -200,7 +200,7 @@
 
   function focusTarget(to: FocusTarget): HTMLElement | null {
     if (to.kind === "heading") return panelBox?.querySelector<HTMLElement>("aside h2") ?? canvas();
-    if (to.kind === "unknown") return cardElement(unknownNodeId(to.unknown));
+    if (to.kind === "unknown") return cardElement(unknownCardId(to.unknown));
     return cardElement(String(to.id)) ?? (to.orCanvas ? canvas() : null);
   }
 
@@ -300,23 +300,32 @@
     showing?.kind === "unknown" ? unknownKey(showing.unknown) : null,
   );
 
+  // What the map draws, and the layout's picture of it. Worked out again on
+  // every push, when a hub is folded or unfolded and when an unknown system
+  // expires, and the picture when the tree direction changes too. The clock
+  // is untracked: `expired` says when it matters.
+  const drawn = $derived.by(() => {
+    void expired;
+    return drawnMap(
+      fold,
+      untrack(() => clock.now),
+    );
+  });
+  const picture = $derived(treePicture(drawn, treeDirection.value));
+
   // The tree direction `nodes` are laid out in. The canvas is rebuilt when
-  // it changes, as the cards' handles move to other sides, and fits the map:
-  // its viewport has been forgotten.
+  // it changes and fits the map: its viewport has been forgotten.
   let laidDirection = $state(treeDirection.value);
 
-  // Lay the whole map out again on every push, when an unknown system
-  // expires, and when the tree direction changes. Reads `view`, `selected`,
-  // `openGhost`, `expired` and the direction, writes `nodes` and `edges`, so
-  // the writes and the clock are untracked.
+  // Draw the whole map again when it, its picture or the selection changes.
+  // Writes `nodes` and `edges`, which the marks below then update alone, so
+  // the marks are untracked here.
   $effect(() => {
-    void expired;
-    const now = untrack(() => clock.now);
     const direction = treeDirection.value;
-    const laid = flowGraph(fold.view, selected, openGhost, now, fold.groups, direction);
-    const graph = withImports(laid.nodes, laid.edges, selected);
+    const graph = flowGraph(drawn, picture, selected, openGhost);
+    const near = withImports(graph.nodes, graph.edges, selected);
     untrack(() => {
-      const outlined = withOutline(graph.nodes, graph.edges, outline);
+      const outlined = withOutline(near.nodes, near.edges, outline);
       const removed = withRemoval(outlined.nodes, outlined.edges, view.removal);
       const routed = withRoute(removed.nodes, removed.edges, marks);
       const placedNodes = withCharacters(routed.nodes, placed.onCards);

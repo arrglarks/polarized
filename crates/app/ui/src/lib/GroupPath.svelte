@@ -1,22 +1,11 @@
 <script lang="ts">
   // The line from an EVE-Scout hub to its folded dead ends' card: drawn
   // thick in EVE-Scout's blue, with no countdown, and not clickable.
-  import { BaseEdge, getBezierPath, type EdgeProps } from "@xyflow/svelte";
+  import { BaseEdge, type EdgeProps } from "@xyflow/svelte";
   import type { GroupPath } from "./flow";
+  import { svgPath } from "./picture";
 
-  let {
-    id,
-    sourceX,
-    sourceY,
-    targetX,
-    targetY,
-    sourcePosition,
-    targetPosition,
-  }: EdgeProps<GroupPath> = $props();
-
-  const geometry = $derived(
-    getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition }),
-  );
+  let { id, data }: EdgeProps<GroupPath> = $props();
 </script>
 
-<BaseEdge {id} path={geometry[0]} class="group-line" />
+<BaseEdge {id} path={svgPath(data!.route)} class="group-line" />

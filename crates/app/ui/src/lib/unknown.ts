@@ -5,7 +5,7 @@
  */
 import type { SignatureLine, UnknownSystem } from "./bindings";
 import { classColour, inferredClassColour } from "./classColour";
-import { unknownKey } from "./layout";
+import { unknownKey } from "./picture";
 
 /**
  * A value the map shows, and whether it is inferred (#258): an inferred

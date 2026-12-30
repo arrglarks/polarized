@@ -2,49 +2,19 @@
   // A connection drawn with its countdown and mass on the line. Its life
   // state (fresh, EOL, likely expired) is worked out against the local
   // tick, so it changes without a push from Rust.
-  import {
-    BaseEdge,
-    EdgeLabel,
-    getBezierPath,
-    type EdgeProps,
-  } from "@xyflow/svelte";
+  import { BaseEdge, EdgeLabel, type EdgeProps } from "@xyflow/svelte";
   import { clock } from "./clock.svelte";
   import { isConflicted } from "./conflict";
   import type { ConnectionPath } from "./flow";
-  import { labelSpot } from "./labelSpot";
   import { getOpenConnection } from "./openConnection";
   import LineLabelText from "./LineLabelText.svelte";
+  import { svgPath } from "./picture";
   import { lifeState, lineLabel } from "./wormhole";
 
-  let {
-    id,
-    data,
-    sourceX,
-    sourceY,
-    targetX,
-    targetY,
-    sourcePosition,
-    targetPosition,
-  }: EdgeProps<ConnectionPath> = $props();
+  let { id, data }: EdgeProps<ConnectionPath> = $props();
 
-  const geometry = $derived(
-    getBezierPath({
-      sourceX,
-      sourceY,
-      targetX,
-      targetY,
-      sourcePosition,
-      targetPosition,
-    }),
-  );
-  // Next to the card at one end, in the middle, or where `flowGraph` found
-  // it a clear spot (#255, #447).
-  const spot = $derived(
-    labelSpot(
-      { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition },
-      data!.labelPlace,
-    ),
-  );
+  // Where the layout puts the label (#688 §10).
+  const spot = $derived(data!.label);
   const line = $derived(data!.line);
   const life = $derived(lifeState(line, clock.now));
   const mass = $derived(line.reported.mass?.mass ?? null);
@@ -66,7 +36,7 @@
 
 <BaseEdge
   {id}
-  path={geometry[0]}
+  path={svgPath(data!.route)}
   class={[
     "life-" + life,
     mass && "mass-" + mass.toLowerCase(),
@@ -76,7 +46,7 @@
   onpointerenter={() => (hovered = true)}
   onpointerleave={() => (hovered = false)}
 />
-{#if label !== null}
+{#if label !== null && spot !== null}
   <EdgeLabel
     x={spot.x}
     y={spot.y}

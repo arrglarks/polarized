@@ -1,5 +1,5 @@
 /**
- * The map's layout: where each system card sits (GLOSSARY "Layout", #17).
+ * Where the tree puts each card (GLOSSARY "Tree", #17).
  *
  * Worked out from the map and the tree direction alone and never stored, so
  * every member with the same tree direction sees the same picture. Left to
@@ -24,17 +24,7 @@
  * single systems in columns.
  */
 import dagre from "@dagrejs/dagre";
-
-/** An unknown system, identified by its signature's system and sig ID. */
-export interface UnknownRef {
-  system: number;
-  sig_id: string;
-}
-
-/** The key of unknown system `u` in [`Layout.unknowns`]: `system/sig ID`. */
-export function unknownKey(u: UnknownRef): string {
-  return `${u.system}/${u.sig_id}`;
-}
+import { CARD, unknownKey, type Point, type UnknownRef } from "./picture";
 
 /** The way chains grow from their home (GLOSSARY "Tree direction"). */
 export type TreeDirection = "left-to-right" | "top-to-bottom";
@@ -46,11 +36,6 @@ export interface LayoutInput {
   connections: { id: string; a: number; b: number; collapsed: boolean }[];
   /** Unknown systems; those of a system not in `systems` are left out. */
   unknowns: UnknownRef[];
-}
-
-export interface Position {
-  x: number;
-  y: number;
 }
 
 export interface LaidEdge {
@@ -66,21 +51,19 @@ export interface LaidEdge {
 
 export interface Layout {
   /** Top-left corner of each system's card. */
-  positions: Record<number, Position>;
+  positions: Record<number, Point>;
   /** Top-left corner of each unknown system's card, by [`unknownKey`]. */
-  unknowns: Record<string, Position>;
+  unknowns: Record<string, Point>;
   /** Every connection between two shown systems, ordered by ID. */
   edges: LaidEdge[];
 }
 
-/** Size of a system card, in pixels. */
-export const CARD = { width: 168, height: 64 } as const;
 /** Between single systems, and between siblings left to right. */
 const NODE_SEP = 14;
 /**
  * dagre's settings for each direction. The gap between ranks (columns, or
  * rows top to bottom) is wide enough for a connection's label. Top to
- * bottom, a label is above its lower card (`flow.ts`) and may be wider than
+ * bottom, a label is above its lower card (`tree.ts`) and may be wider than
  * it (`LABEL_BOX`), so siblings are far enough apart for two side by side.
  */
 const DAGRE = {
@@ -154,17 +137,17 @@ export function layout(
   }
   const isSingle = (t: Tree) => t.members.length === 1 && t.leaves.length === 0;
 
-  const positions: Record<number, Position> = {};
-  const unknownPositions: Record<string, Position> = {};
+  const positions: Record<number, Point> = {};
+  const unknownPositions: Record<string, Point> = {};
   // Trees go one after another across the direction they grow in: `offset`
   // is where the next one starts, down the map or, top to bottom, along it.
   let offset = 0;
-  const past = (by: number, p: Position): Position =>
+  const past = (by: number, p: Point): Point =>
     down ? { x: p.x + by, y: p.y } : { x: p.x, y: p.y + by };
   const place = (tree: Tree) => {
     const placed = layoutTree(tree, direction);
     let size = 0;
-    const put = (p: Position): Position => {
+    const put = (p: Point): Point => {
       size = Math.max(size, down ? p.x + CARD.width : p.y + CARD.height);
       return past(offset, p);
     };
@@ -209,8 +192,8 @@ export function layout(
  * systems by ID, and its unknown systems by key.
  */
 function layoutTree(tree: Tree, direction: TreeDirection): {
-  systems: Map<number, Position>;
-  unknowns: Map<string, Position>;
+  systems: Map<number, Point>;
+  unknowns: Map<string, Point>;
 } {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ ...DAGRE[direction] });
@@ -226,7 +209,7 @@ function layoutTree(tree: Tree, direction: TreeDirection): {
   for (const u of tree.leaves) g.setEdge(String(u.system), leafNode(u));
   dagre.layout(g);
 
-  const corner = (name: string): Position => {
+  const corner = (name: string): Point => {
     const n = g.node(name);
     return { x: n.x - CARD.width / 2, y: n.y - CARD.height / 2 };
   };
@@ -235,7 +218,7 @@ function layoutTree(tree: Tree, direction: TreeDirection): {
   const all = [...systems, ...leaves].map(([, p]) => p);
   const minX = Math.min(...all.map((p) => p.x));
   const minY = Math.min(...all.map((p) => p.y));
-  const shift = (p: Position) => ({ x: p.x - minX, y: p.y - minY });
+  const shift = (p: Point) => ({ x: p.x - minX, y: p.y - minY });
   return {
     systems: new Map(systems.map(([id, p]) => [id, shift(p)])),
     unknowns: new Map(leaves.map(([key, p]) => [key, shift(p)])),
