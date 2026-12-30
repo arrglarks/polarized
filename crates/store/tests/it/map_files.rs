@@ -322,3 +322,48 @@ fn an_ungated_map_json_has_no_policy_and_older_ones_load_as_ungated() {
     assert_eq!(map.record().policy, None);
     assert_eq!(map.record().roles, None);
 }
+
+#[test]
+fn the_webs_picture_is_kept_as_it_came_and_replaced_by_the_next() {
+    let tmp = tempfile::tempdir().unwrap();
+    {
+        let dir = DataDir::open(tmp.path()).unwrap();
+        let mut map = dir.create_map(&record(1), b"snap").unwrap();
+        assert_eq!(map.read_web_picture(), None);
+        map.write_web_picture("the first").unwrap();
+        map.write_web_picture("not even JSON: ä").unwrap();
+    }
+
+    let (_dir, map) = reopen_only_map(tmp.path());
+    assert_eq!(map.read_web_picture().as_deref(), Some("not even JSON: ä"));
+}
+
+#[test]
+fn a_picture_of_the_web_that_cant_be_read_counts_as_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::open(tmp.path()).unwrap();
+    let mut map = dir.create_map(&record(1), b"snap").unwrap();
+    let path = map.dir().join("web.json");
+
+    fs::write(&path, b"cut short \xff").unwrap();
+    assert_eq!(map.read_web_picture(), None);
+    map.write_web_picture("the next").unwrap();
+    assert_eq!(map.read_web_picture().as_deref(), Some("the next"));
+
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    assert_eq!(map.read_web_picture(), None);
+}
+
+#[test]
+fn the_webs_picture_is_deleted_with_its_map() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = DataDir::open(tmp.path()).unwrap();
+    let mut map = dir.create_map(&record(1), b"snap").unwrap();
+    map.write_web_picture("a picture").unwrap();
+
+    map.remove().unwrap();
+    assert_eq!(fs::read_dir(tmp.path().join("maps")).unwrap().count(), 0);
+    let map = dir.create_map(&record(1), b"snap").unwrap();
+    assert_eq!(map.read_web_picture(), None);
+}

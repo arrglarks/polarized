@@ -2,8 +2,9 @@ import { expect, test, vi } from "vitest";
 import type { MapView } from "./bindings";
 import { mapOf } from "./web/bench/handMade";
 import { web, type WebMap } from "./web/web";
-import { WebDrawing, WebPictures, type Answer, type Order } from "./webDrawing.svelte";
+import { WebDrawing, type Answer, type Order } from "./webDrawing.svelte";
 import type { MapAndFolds } from "./webMap";
+import { WebPictures, type PictureFiles } from "./webPictures";
 
 /** Workers that answer only when the test says so, by the web's own function. */
 function workers() {
@@ -21,8 +22,8 @@ function workers() {
       orders,
       stopped: false,
       answer: () => {
-        const { previous, map, labelWidths } = orders.at(-1)!;
-        say({ picture: web(previous, map, { labelWidths }) });
+        const { previous, map, labelWidths, away } = orders.at(-1)!;
+        say({ picture: web(previous, map, { labelWidths, away }) });
       },
       fail: (error: string) => say({ error }),
       // As browsers tell of a script that didn't load: with no message.
@@ -38,16 +39,31 @@ const ONE: WebMap = mapOf([1, 2], [[1, 2]], { homes: [1] });
 const TWO: WebMap = mapOf([1, 2, 3], [[1, 2], [2, 3]], { homes: [1] });
 const THREE: WebMap = mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [3, 4]], { homes: [1] });
 
-function drawing(pictures = new WebPictures(), mapId = "a") {
+/** Pictures in files that are there as long as the test is. */
+function files(): PictureFiles {
+  const texts = new Map<string, string>();
+  return { get: async (id) => texts.get(id) ?? null, save: async (id, text) => void texts.set(id, text) };
+}
+
+/** Lets everything run that waits for nothing but its turn. */
+async function settled() {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+}
+
+function drawing(pictures = new WebPictures(files()), mapId = "a") {
   const { started, start } = workers();
   const errors: string[] = [];
   const web = new WebDrawing(mapId, { pictures, start, onError: (e) => errors.push((e as Error).message) });
   const drawn = {
     /** The map view's contents only go along, so any will do. */
-    draw: (map: WebMap, labelWidths: Order["labelWidths"], of = contents()) => web.draw(map, labelWidths, of),
+    draw: async (map: WebMap, labelWidths: Order["labelWidths"], of = contents()) => {
+      web.draw(map, labelWidths, of);
+      await settled();
+    },
     stop: () => web.stop(),
     get picture() { return web.picture; },
     get map() { return web.map; },
+    get drawnAnew() { return web.drawnAnew; },
     get failed() { return web.failed; },
     get message() { return web.message; },
   };
@@ -56,18 +72,18 @@ function drawing(pictures = new WebPictures(), mapId = "a") {
 
 const contents = (): MapAndFolds => ({ view: {} as MapView, unfolded: new Set() });
 
-test("a map is worked out in the worker, each update going on from the picture before", () => {
+test("a map is worked out in the worker, each update going on from the picture before", async () => {
   const { drawn, started, cards } = drawing();
   expect(drawn.picture).toBeNull();
-  drawn.draw(ONE, { c1: 20 });
+  await drawn.draw(ONE, { c1: 20 });
   expect(started).toHaveLength(1);
-  expect(started[0].orders).toEqual([{ previous: null, map: ONE, labelWidths: { c1: 20 } }]);
+  expect(started[0].orders).toEqual([{ previous: null, map: ONE, labelWidths: { c1: 20 }, away: true }]);
   expect(drawn.picture).toBeNull();
   started[0].answer();
   expect(cards()).toEqual(["1", "2"]);
 
   const first = drawn.picture;
-  drawn.draw(TWO, {});
+  await drawn.draw(TWO, {});
   expect(drawn.picture).toBe(first);
   expect(started[0].orders[1].previous).toEqual(first);
   started[0].answer();
@@ -75,45 +91,45 @@ test("a map is worked out in the worker, each update going on from the picture b
   expect(started).toHaveLength(1);
 });
 
-test("a map whose systems and connections haven't changed keeps its picture, whatever its labels say", () => {
+test("a map whose systems and connections haven't changed keeps its picture, whatever its labels say", async () => {
   const { drawn, started } = drawing();
-  drawn.draw(ONE, {});
+  await drawn.draw(ONE, {});
   started[0].answer();
-  drawn.draw(structuredClone(ONE), { c1: 80 });
+  await drawn.draw(structuredClone(ONE), { c1: 80 });
   expect(started[0].orders).toHaveLength(1);
 });
 
-test("changes during a calculation are worked out once it is done, as one update", () => {
+test("changes during a calculation are worked out once it is done, as one update", async () => {
   const { drawn, started, cards } = drawing();
-  drawn.draw(ONE, {});
-  drawn.draw(TWO, {});
-  drawn.draw(THREE, { c3: 30 });
+  await drawn.draw(ONE, {});
+  await drawn.draw(TWO, {});
+  await drawn.draw(THREE, { c3: 30 });
   expect(started[0].orders).toHaveLength(1);
   started[0].answer();
   expect(cards()).toEqual(["1", "2"]);
-  expect(started[0].orders.slice(1)).toEqual([{ previous: drawn.picture, map: THREE, labelWidths: { c3: 30 } }]);
+  expect(started[0].orders.slice(1)).toEqual([{ previous: drawn.picture, map: THREE, labelWidths: { c3: 30 }, away: false }]);
   started[0].answer();
   expect(cards()).toEqual(["1", "2", "3", "4"]);
   expect(started[0].orders).toHaveLength(2);
 });
 
-test("an error is told, and the next change of the map tries again", () => {
+test("an error is told, and the next change of the map tries again", async () => {
   const { drawn, started, errors, cards } = drawing();
-  drawn.draw(ONE, {});
+  await drawn.draw(ONE, {});
   started[0].answer();
-  drawn.draw(TWO, {});
+  await drawn.draw(TWO, {});
   started[0].fail("no room");
   expect(errors).toEqual(["The web can't be drawn, so the map shows as a tree: no room"]);
   expect(drawn.failed).toBe(true);
   // A push that changes nothing would only fail again.
-  drawn.draw(structuredClone(TWO), {});
+  await drawn.draw(structuredClone(TWO), {});
   expect(started[0].orders).toHaveLength(2);
 
   // Told once, until it works again.
-  drawn.draw(THREE, {});
+  await drawn.draw(THREE, {});
   started[0].fail("no room");
   expect(errors).toHaveLength(1);
-  drawn.draw(mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [1, 4]], { homes: [1] }), {});
+  await drawn.draw(mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [1, 4]], { homes: [1] }), {});
   expect(drawn.failed).toBe(true);
   started[0].answer();
   expect(drawn.failed).toBe(false);
@@ -121,27 +137,27 @@ test("an error is told, and the next change of the map tries again", () => {
   expect(errors).toHaveLength(1);
 });
 
-test("a worker that breaks down is told of too, and replaced", () => {
+test("a worker that breaks down is told of too, and replaced", async () => {
   const { drawn, started, errors, cards } = drawing();
-  drawn.draw(ONE, {});
+  await drawn.draw(ONE, {});
   started[0].breakDown();
   expect(errors).toEqual(["The web can't be drawn, so the map shows as a tree: its worker didn't start"]);
   expect(started[0].stopped).toBe(true);
-  drawn.draw(TWO, {});
+  await drawn.draw(TWO, {});
   started[1].answer();
   expect(cards()).toEqual(["1", "2", "3"]);
   expect(drawn.failed).toBe(false);
 });
 
-test("a picture comes with the map it is of, also when that has changed since (#688 D28)", () => {
+test("a picture comes with the map it is of, also when that has changed since (#688 D28)", async () => {
   const { drawn, started } = drawing();
   const [one, two, three] = [contents(), contents(), contents()];
-  drawn.draw(ONE, {}, one);
+  await drawn.draw(ONE, {}, one);
   expect(drawn.map).toBeNull();
   started[0].answer();
   expect(drawn.map).toBe(one);
-  drawn.draw(TWO, {}, two);
-  drawn.draw(THREE, {}, three);
+  await drawn.draw(TWO, {}, two);
+  await drawn.draw(THREE, {}, three);
   expect(drawn.map).toBe(one);
   started[0].answer();
   expect(drawn.map).toBe(two);
@@ -149,23 +165,23 @@ test("a picture comes with the map it is of, also when that has changed since (#
   expect(drawn.map).toBe(three);
 });
 
-test("a change taken back during a calculation leaves nothing to work out after it", () => {
+test("a change taken back during a calculation leaves nothing to work out after it", async () => {
   const { drawn, started } = drawing();
-  drawn.draw(ONE, {});
-  drawn.draw(TWO, {});
-  drawn.draw(ONE, {});
+  await drawn.draw(ONE, {});
+  await drawn.draw(TWO, {});
+  await drawn.draw(ONE, {});
   started[0].answer();
   expect(started[0].orders).toHaveLength(1);
 });
 
-test("a map left meanwhile drops its calculation, and shows once its picture is up to date (#688 D33)", () => {
-  const pictures = new WebPictures();
+test("a map left meanwhile drops its calculation, and shows once its picture is up to date (#688 D33)", async () => {
+  const pictures = new WebPictures(files());
   const before = drawing(pictures);
-  before.drawn.draw(ONE, {});
+  await before.drawn.draw(ONE, {});
   before.started[0].answer();
   const picture = before.drawn.picture;
-  before.drawn.draw(TWO, {});
-  before.drawn.draw(THREE, {});
+  await before.drawn.draw(TWO, {});
+  await before.drawn.draw(THREE, {});
   before.drawn.stop();
   expect(before.started[0].stopped).toBe(true);
 
@@ -174,41 +190,41 @@ test("a map left meanwhile drops its calculation, and shows once its picture is 
   expect(before.started[0].orders).toHaveLength(2);
   expect(before.cards()).toBeNull();
   const other = drawing(pictures, "b");
-  other.drawn.draw(TWO, {});
+  await other.drawn.draw(TWO, {});
   expect(other.cards()).toBeNull();
   expect(other.started[0].orders[0].previous).toBeNull();
 
   // What was missed is one update of the picture it had.
   const after = drawing(pictures);
-  after.drawn.draw(THREE, {});
+  await after.drawn.draw(THREE, {});
   expect(after.cards()).toBeNull();
-  expect(after.started[0].orders).toEqual([{ previous: picture, map: THREE, labelWidths: {} }]);
+  expect(after.started[0].orders).toEqual([{ previous: picture, map: THREE, labelWidths: {}, away: true }]);
   after.started[0].answer();
   expect(after.cards()).toEqual(["1", "2", "3", "4"]);
 
   // With nothing missed there is nothing to work out.
   const again = drawing(pictures);
-  again.drawn.draw(THREE, {});
+  await again.drawn.draw(THREE, {});
   expect(again.drawn.picture).toEqual(after.drawn.picture);
   expect(again.started).toHaveLength(0);
 });
 
-test("one that has stopped goes on with the next map it is given", () => {
+test("one that has stopped goes on with the next map it is given", async () => {
   const { drawn, started, cards } = drawing();
-  drawn.draw(ONE, {});
+  await drawn.draw(ONE, {});
   started[0].answer();
   drawn.stop();
   expect(cards()).toBeNull();
-  drawn.draw(TWO, {});
+  await drawn.draw(TWO, {});
   started[1].answer();
   expect(cards()).toEqual(["1", "2", "3"]);
 });
 
-test("a message shows once a calculation has taken 0.4 s, and goes when the picture is ready (#688 D29)", () => {
+test("a message shows once a calculation has taken 0.4 s, and goes when the picture is ready (#688 D29)", async () => {
   vi.useFakeTimers();
   try {
     const { drawn, started } = drawing();
-    drawn.draw(ONE, {});
+    await drawn.draw(ONE, {});
     vi.advanceTimersByTime(399);
     expect(drawn.message).toBeNull();
     vi.advanceTimersByTime(1);
@@ -216,10 +232,10 @@ test("a message shows once a calculation has taken 0.4 s, and goes when the pict
     started[0].answer();
     expect(drawn.message).toBeNull();
 
-    drawn.draw(TWO, {});
+    await drawn.draw(TWO, {});
     vi.advanceTimersByTime(300);
     // It waits, and the time counts from when it is worked on.
-    drawn.draw(THREE, {});
+    await drawn.draw(THREE, {});
     started[0].answer();
     vi.advanceTimersByTime(300);
     expect(drawn.message).toBeNull();
@@ -234,22 +250,115 @@ test("a message shows once a calculation has taken 0.4 s, and goes when the pict
   }
 });
 
-test("a map with nothing on it yet, or shown as a tree, is drawn, not arranged", () => {
+test("a map with nothing on it yet, or shown as a tree, is drawn, not arranged", async () => {
   vi.useFakeTimers();
   try {
     const { drawn, started } = drawing();
-    drawn.draw(mapOf([], [], { homes: [] }), {});
+    await drawn.draw(mapOf([], [], { homes: [] }), {});
     started[0].answer();
-    drawn.draw(ONE, {});
+    await drawn.draw(ONE, {});
     vi.advanceTimersByTime(400);
     expect(drawn.message).toBe("Drawing the map…");
     started[0].fail("no room");
     expect(drawn.message).toBeNull();
     expect(drawn.picture).toBeNull();
-    drawn.draw(TWO, {});
+    await drawn.draw(TWO, {});
     vi.advanceTimersByTime(400);
     expect(drawn.message).toBe("Drawing the map…");
   } finally {
     vi.useRealTimers();
   }
+});
+
+/** `n` systems in a row, connected to a home. */
+const rowOf = (n: number): WebMap =>
+  mapOf(Array.from({ length: n }, (_, i) => i + 1), Array.from({ length: n - 1 }, (_, i) => [i + 1, i + 2]), { homes: [1] });
+
+test("after a restart a map shows the places it had, once they are up to date (#688 D30, D33)", async () => {
+  const disk = files();
+  const before = drawing(new WebPictures(disk));
+  await before.drawn.draw(rowOf(6), {});
+  before.started[0].answer();
+  const { cards } = before.drawn.picture!;
+  await settled();
+
+  const after = drawing(new WebPictures(disk));
+  // What comes while the file is read is one update with what was missed.
+  void after.drawn.draw(rowOf(6), {});
+  expect(after.started).toHaveLength(0);
+  void after.drawn.draw(rowOf(7), {});
+  await settled();
+  expect(after.drawn.picture).toBeNull();
+  expect(after.started[0].orders).toHaveLength(1);
+  expect(after.started[0].orders[0]).toMatchObject({ previous: { cards }, map: rowOf(7), away: true });
+  after.started[0].answer();
+  expect(after.drawn.picture!.cards).toMatchObject(cards);
+  expect(Object.keys(after.drawn.picture!.cards)).toHaveLength(7);
+  expect(after.drawn.drawnAnew).toBe(false);
+});
+
+test("nothing is worked out for a map that is left while its file is read", async () => {
+  const { drawn, started } = drawing();
+  void drawn.draw(ONE, {});
+  drawn.stop();
+  await settled();
+  expect(started).toHaveLength(0);
+  // Unless it shows again.
+  await drawn.draw(TWO, {});
+  expect(started[0].orders.map((o) => o.map)).toEqual([TWO]);
+});
+
+test("a map that is drawn from scratch as it opens says so, until its next picture (#688 D32, D33)", async () => {
+  const pictures = new WebPictures(files());
+  const first = drawing(pictures);
+  await first.drawn.draw(rowOf(4), {});
+  first.started[0].answer();
+  expect(first.drawn.drawnAnew).toBe(true);
+  await first.drawn.draw(rowOf(5), {});
+  first.started[0].answer();
+  expect(first.drawn.drawnAnew).toBe(false);
+  first.drawn.stop();
+
+  // Half of the systems were in the last picture: an update.
+  const second = drawing(pictures);
+  await second.drawn.draw(rowOf(10), {});
+  second.started[0].answer();
+  expect(second.drawn.drawnAnew).toBe(false);
+  second.drawn.stop();
+
+  // Fewer: from scratch.
+  const third = drawing(pictures);
+  await third.drawn.draw(rowOf(21), {});
+  third.started[0].answer();
+  expect(third.drawn.drawnAnew).toBe(true);
+  expect(third.drawn.picture!.cards).toEqual(web(null, rowOf(21)).cards);
+  third.drawn.stop();
+
+  // It shows the same picture again, which is as it was left.
+  const fourth = drawing(pictures);
+  await fourth.drawn.draw(rowOf(21), {});
+  expect(fourth.drawn.picture).not.toBeNull();
+  expect(fourth.drawn.drawnAnew).toBe(false);
+});
+
+test("much that arrives while the map shows is an update all the same (#688 D32)", async () => {
+  const { drawn, started } = drawing();
+  await drawn.draw(rowOf(4), {});
+  started[0].answer();
+  const { cards } = drawn.picture!;
+  await drawn.draw(rowOf(21), {});
+  expect(started[0].orders[1].away).toBe(false);
+  started[0].answer();
+  expect(drawn.picture!.cards[1]).toEqual(cards[1]);
+  expect(drawn.drawnAnew).toBe(false);
+});
+
+test("while a map couldn't be drawn the tree showed, so what comes after that counts as missed (#688 D32)", async () => {
+  const { drawn, started } = drawing();
+  await drawn.draw(ONE, {});
+  started[0].answer();
+  await drawn.draw(TWO, {});
+  started[0].fail("no room");
+  await drawn.draw(THREE, {});
+  expect(started[0].orders.map((o) => o.away)).toEqual([true, false, true]);
 });

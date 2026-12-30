@@ -5,6 +5,7 @@ import type { MapId } from "./bindings";
 import { errorMessage } from "./errors";
 import type { Picture, WebMap } from "./web/web";
 import type { MapAndFolds } from "./webMap";
+import { webPictures, type LastPicture, type WebPictures } from "./webPictures";
 import type { Answer, Order } from "./webWorker";
 
 export type { Answer, Order } from "./webWorker";
@@ -20,31 +21,8 @@ type Drawer = Pick<Worker, "terminate"> & {
 // which the content security policy lets load, as it comes with the app.
 const startWorker = (): Drawer => new Worker(new URL("./webWorker.ts", import.meta.url), { type: "module" });
 
-/** A picture, and the map it is of. */
-interface Drawn {
-  picture: Picture;
-  /** `keyOf` the map. */
-  key: string;
-}
-
-/** Each map's last picture. */
-export class WebPictures {
-  #byMap = new Map<MapId, Drawn>();
-
-  get(mapId: MapId): Drawn | null {
-    return this.#byMap.get(mapId) ?? null;
-  }
-
-  keep(mapId: MapId, drawn: Drawn): void {
-    this.#byMap.set(mapId, drawn);
-  }
-}
-
-/** The app's one store, kept for as long as the window is open. */
-const webPictures = new WebPictures();
-
 /** A map to work out. */
-interface Wanted extends Omit<Order, "previous"> {
+interface Wanted extends Omit<Order, "previous" | "away"> {
   key: string;
   /** What `map` was made of. */
   of: MapAndFolds;
@@ -65,8 +43,10 @@ export class WebDrawing {
   readonly #onError: (e: unknown) => void;
   /** The last picture worked out, which the next goes on from. It isn't
    * shown before it is up to date (D33). */
-  #last: Drawn | null;
-  #shown: { picture: Picture; of: MapAndFolds } | null = $state.raw(null);
+  #last: LastPicture | null;
+  /** Whether `#last` is known: the file is read when the map first shows. */
+  #loading: "not yet" | "now" | "done";
+  #shown: { picture: Picture; of: MapAndFolds; anew: boolean } | null = $state.raw(null);
   #failed = $state(false);
   #worker: Drawer | null = null;
   /** What the worker is on, and what it is to do after that. */
@@ -90,6 +70,7 @@ export class WebDrawing {
     this.#pictures = pictures;
     this.#start = start;
     this.#last = pictures.get(mapId);
+    this.#loading = this.#last === null ? "not yet" : "done";
   }
 
   /** The picture to show. While the next one is worked out it stays (D28).
@@ -101,6 +82,12 @@ export class WebDrawing {
   /** The map that `picture` is of, as it was given to `draw`. */
   get map(): MapAndFolds | null {
     return this.#shown?.of ?? null;
+  }
+
+  /** Whether `picture` is the first since the map was opened, and drawn from
+   * scratch: the pan and zoom the map had mean nothing then (D33). */
+  get drawnAnew(): boolean {
+    return this.#shown?.anew ?? false;
   }
 
   /** Whether the map couldn't be drawn as it is now. */
@@ -121,11 +108,14 @@ export class WebDrawing {
    */
   draw(map: WebMap, labelWidths: Order["labelWidths"], of: MapAndFolds): void {
     const wanted = { map, labelWidths, of, key: JSON.stringify(map) };
-    if (this.#current !== null) {
+    if (this.#loading !== "done") {
       this.#next = wanted;
-    } else if (this.#last !== null && wanted.key === this.#last.key) {
+      if (this.#loading === "not yet") void this.#load();
+    } else if (this.#current !== null) {
+      this.#next = wanted;
+    } else if (this.#last !== null && this.#last.key === wanted.key) {
       this.#failed = false;
-      this.#shown ??= { picture: this.#last.picture, of };
+      this.#shown ??= { picture: this.#last.picture, of, anew: false };
     } else if (wanted.key !== this.#failedKey) {
       this.#ask(wanted);
     }
@@ -139,6 +129,20 @@ export class WebDrawing {
     this.#finish();
   }
 
+  async #load(): Promise<void> {
+    this.#loading = "now";
+    this.#last = await this.#pictures.load(this.#mapId);
+    this.#loading = "done";
+    this.#drawNext();
+  }
+
+  /** Draws the map as it has become meanwhile. */
+  #drawNext(): void {
+    const next = this.#next;
+    this.#next = null;
+    if (next !== null) this.draw(next.map, next.labelWidths, next.of);
+  }
+
   #ask(wanted: Wanted): void {
     const { map, labelWidths } = wanted;
     this.#current = wanted;
@@ -146,7 +150,9 @@ export class WebDrawing {
     this.#quiet = setTimeout(() => (this.#message = first ? "Drawing the map…" : "Arranging the map…"), QUIET);
     try {
       this.#worker ??= this.#started();
-      this.#worker.postMessage({ previous: this.#last?.picture ?? null, map, labelWidths });
+      // With none of its pictures showing, the map wasn't open, or showed as a tree.
+      const away = this.#shown === null;
+      this.#worker.postMessage({ previous: this.#last?.picture ?? null, map, labelWidths, away });
     } catch (e) {
       this.#breakDown(errorMessage(e));
     }
@@ -187,8 +193,8 @@ export class WebDrawing {
     if ("picture" in answer) {
       const { picture } = answer;
       this.#last = { picture, key };
-      this.#pictures.keep(this.#mapId, this.#last);
-      this.#shown = { picture, of };
+      this.#pictures.keep(this.#mapId, this.#last, this.#onError);
+      this.#shown = { picture, of, anew: this.#shown === null && picture.fromScratch };
       [this.#failed, this.#failedKey] = [false, null];
     } else {
       const told = this.#failed;
@@ -196,8 +202,6 @@ export class WebDrawing {
       [this.#failed, this.#failedKey] = [true, key];
       if (!told) this.#onError(new Error(`The web can't be drawn, so the map shows as a tree: ${answer.error}`));
     }
-    const next = this.#next;
-    this.#next = null;
-    if (next !== null) this.draw(next.map, next.labelWidths, next.of);
+    this.#drawNext();
   }
 }
