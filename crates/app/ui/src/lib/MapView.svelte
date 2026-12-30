@@ -329,7 +329,10 @@
       const removed = withRemoval(outlined.nodes, outlined.edges, view.removal);
       const routed = withRoute(removed.nodes, removed.edges, marks);
       const placedNodes = withCharacters(routed.nodes, placed.onCards);
-      nodes = keepMeasured(withKills(placedNodes, systemKills), nodes);
+      const next = withKills(placedNodes, systemKills);
+      // A rebuilt canvas measures its cards itself. Given their old sizes it
+      // would find nothing changed, and never draw their lines.
+      nodes = direction === laidDirection ? keepMeasured(next, nodes) : next;
       edges = routed.edges;
       laidDirection = direction;
     });
