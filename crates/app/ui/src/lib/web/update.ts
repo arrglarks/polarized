@@ -31,14 +31,17 @@ export function update(previous: Remembered, map: WebMap, chains: readonly Chain
   }
   const places = () => Object.fromEntries(ids.map((id, i) => [id, corner({ x: s.x[i], y: s.y[i] })]));
 
-  let tries = placeNew(s, ids, chains, map, previous, MOST_TRIES);
+  const { tries: placing, fixed } = placeNew(s, ids, chains, map, previous, MOST_TRIES);
+  let tries = placing;
   const placed = Object.fromEntries(Object.entries(places()).filter(([id]) => !Object.hasOwn(previous.cards, id)));
 
   if (hasNewLine(previous, map, ids)) {
     const homes = new Set(map.homes.map(String));
     // Single systems keep to their rows, and what a split has left nearer
     // to another chain than it may be placed stays where it is.
-    const loose = ids.flatMap((id, i) => (homes.has(id) || s.near[i].length === 0 || s.overlaps(i) ? [] : [i]));
+    const stays = (id: string, i: number) =>
+      homes.has(id) || fixed.has(i) || s.near[i].length === 0 || s.overlaps(i);
+    const loose = ids.flatMap((id, i) => (stays(id, i) ? [] : [i]));
     tries += settle(s, loose, was);
   }
   return { cards: places(), placed, tries };

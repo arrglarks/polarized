@@ -85,6 +85,18 @@ describe("an undone removal (D6)", () => {
     expectStill(before, back);
   });
 
+  test("does so even if a new line that comes with it crosses its own", () => {
+    // 3 hangs on 2, below the line between 1 and 4.
+    const places = { 1: { x: 0, y: 0 }, 2: { x: 300, y: -200 }, 3: { x: 300, y: 200 }, 4: { x: 600, y: 0 } };
+    const hung: [number, number][] = [[1, 2], [2, 3]];
+    const before: Picture = { ...web(null, mapOf([1, 2, 3, 4], hung, { homes: [1, 4] })), cards: places };
+    const without = web(before, mapOf([1, 2, 4], [[1, 2]], { homes: [1, 4] }));
+    const map = mapOf([1, 2, 3, 4], [...hung, [1, 4]], { homes: [1, 4] });
+    const back = web(without, map);
+    expect(back.cards[3]).toEqual(places[3]);
+    expect(faults(map, back)).toBe(0);
+  });
+
   test("places a system like a new card if its place has been taken", () => {
     const [before, without] = played(whole, cut);
     // System 5 sits where 3 was by now.
@@ -142,6 +154,15 @@ describe("an unknown system that becomes known (D4)", () => {
     expect(after.cards[7]).toEqual(before.cards["unknown:2/DEF-456"]);
     expect(after.cards[8]).toEqual(before.cards["unknown:2/ABC-123"]);
     expectStill(before, after);
+  });
+
+  test("does so even if its line is crossed, which other cards then make way for", () => {
+    const map = mapOf([1, 2, 4], [[1, 2], [1, 4]], { homes: [1, 4], unknowns: [{ system: 2, sig_id: "ABC-123" }] });
+    const cards = { 1: { x: 0, y: 0 }, 2: { x: 300, y: -200 }, 4: { x: 600, y: 0 }, "unknown:2/ABC-123": { x: 300, y: 200 } };
+    const known = { ...mapOf([1, 2, 3, 4], [], { homes: [1, 4] }), connections: [link(1, 2), link(1, 4), link(2, 3, "ABC-123")] };
+    const after = web({ ...web(null, map), cards }, known);
+    expect(after.cards[3]).toEqual(cards["unknown:2/ABC-123"]);
+    expect(faults(known, after)).toBe(0);
   });
 
   test("moves nothing if that system is on the map already", () => {

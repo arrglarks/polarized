@@ -17,11 +17,12 @@ export const corner = (p: Point): Point => ({ x: p.x - CARD.width / 2, y: p.y - 
 /**
  * Puts the cards of `map` that aren't on sheet `s` yet on it. `chains` are the
  * whole map's, and `ids` the cards' IDs as the sheet numbers them. Takes at
- * most `most` tries, and says how many it took.
+ * most `most` tries, and says how many it took, and which cards were given a
+ * place that was theirs already: those have to stay there.
  */
 export function placeNew(
   s: Sheet, ids: readonly string[], chains: readonly Chain[], map: WebMap, previous: Remembered, most: number,
-): number {
+): { tries: number; fixed: ReadonlySet<number> } {
   const index = new Map(ids.map((id, i) => [id, i]));
   const put = (id: string, at: Point) => {
     const i = index.get(id)!;
@@ -33,9 +34,11 @@ export function placeNew(
 
   // Back to where it was, or to where the unknown system was that it turned
   // out to be: unless something else is there by now.
+  const fixed = new Set<number>();
   const putIfFree = (id: string, at: Point) => {
     const i = put(id, middle(at));
     if (s.overlaps(i)) s.on[i] = 0;
+    else fixed.add(i);
   };
   for (const id of ids) {
     const at = hadCard(id) ? null : placeBefore(previous, map, id);
@@ -68,7 +71,7 @@ export function placeNew(
   const singles = chains.filter(isSingle).map((c) => c.cards[0]);
   addToRows(singles.filter((id) => !hadCard(id)), singles.filter(hadCard), places);
   for (const c of alone) for (const id of c.cards) put(id, middle(places[id]));
-  return tries;
+  return { tries, fixed };
 }
 
 /** Puts `cards` on whole pixels, and finds new room for one that then is too near another. */
