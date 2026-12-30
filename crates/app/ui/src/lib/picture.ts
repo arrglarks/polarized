@@ -89,7 +89,7 @@ export interface PictureLine {
 
 export interface Picture {
   /** The top-left corner of each card, by its ID. */
-  cards: ReadonlyMap<string, Point>;
+  cards: Readonly<Record<string, Point>>;
   /** Every line, in the order they are drawn: later ones go over earlier ones. */
   lines: readonly PictureLine[];
 }

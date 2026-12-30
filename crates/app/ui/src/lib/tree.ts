@@ -32,7 +32,7 @@ import {
 /** A line before it has a route and a label spot. */
 type Bare = Pick<PictureLine, "id" | "source" | "target" | "dashed"> & { labelled: boolean };
 
-type Cards = ReadonlyMap<string, Point>;
+type Cards = Picture["cards"];
 
 /** `map` drawn as a tree growing in `direction`. A folded group is laid out
  * like a dead end of its hub. */
@@ -54,7 +54,7 @@ export function treePicture(map: ShownMap, direction: TreeDirection): Picture {
     direction,
   );
   const unknowns = map.unknowns.filter((u) => laid.unknowns[unknownKey(u)]);
-  const cards = new Map([
+  const cards = Object.fromEntries([
     ...map.systems.map((s) => [systemCardId(s.id), laid.positions[s.id]] as const),
     ...groups.map((g) => [groupCardId(g.hub), laid.positions[-g.hub]] as const),
     ...unknowns.map((u) => [unknownCardId(u), laid.unknowns[unknownKey(u)]] as const),
@@ -107,7 +107,7 @@ function endsOf(
   direction: TreeDirection,
   off: number,
 ): Ends {
-  const [from, to] = [cards.get(line.source)!, cards.get(line.target)!];
+  const [from, to] = [cards[line.source], cards[line.target]];
   if (direction === "top-to-bottom") {
     const across = CARD.width / 2;
     return {
@@ -138,7 +138,7 @@ function endsOf(
 function labelsAbove(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
   // Each card, with the label above it, which sticks out on both sides.
   const out = (LABEL_BOX.width - CARD.width) / 2;
-  const taken = [...cards.values()].map(({ x, y }): Box => [
+  const taken = Object.values(cards).map(({ x, y }): Box => [
     x - out,
     y - LABEL_GAP - LABEL_BOX.height,
     x + CARD.width + out,
@@ -149,7 +149,7 @@ function labelsAbove(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
     if (!line.labelled) return null;
     if (!line.dashed && !above.has(line.target)) {
       above.add(line.target);
-      const to = cards.get(line.target)!;
+      const to = cards[line.target];
       return centred({
         x: to.x + CARD.width / 2,
         y: to.y - LABEL_GAP - LABEL_BOX.height / 2,

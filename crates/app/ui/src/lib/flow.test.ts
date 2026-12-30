@@ -162,7 +162,7 @@ describe("flowGraph", () => {
       dashed: true,
     };
     const { nodes, edges } = flowGraph(map, {
-      cards: new Map([[String(HOME), { x: 10, y: 20 }], [String(NEXT), { x: 30, y: 40 }]]),
+      cards: { [HOME]: { x: 10, y: 20 }, [NEXT]: { x: 30, y: 40 } },
       lines: [line],
     });
 

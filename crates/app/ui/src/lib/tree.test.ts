@@ -50,14 +50,14 @@ describe("the tree's picture", () => {
       "left-to-right",
     );
 
-    expect([...cards.keys()].sort()).toEqual(["7", "709", "group:7", "unknown:709/ABC-123"]);
-    expect(cards.get("group:7")!.x).toBeGreaterThan(cards.get("7")!.x + CARD.width);
+    expect(Object.keys(cards).sort()).toEqual(["7", "709", "group:7", "unknown:709/ABC-123"]);
+    expect(cards["group:7"].x).toBeGreaterThan(cards["7"].x + CARD.width);
   });
 
   test("a group whose hub isn't shown has neither card nor line", () => {
     const { cards, lines } = treePicture(map([HOME], [HOME], [], { groups: [{ hub: NEXT }] }), "left-to-right");
 
-    expect([...cards.keys()]).toEqual(["709"]);
+    expect(Object.keys(cards)).toEqual(["709"]);
     expect(lines).toEqual([]);
   });
 
@@ -85,7 +85,7 @@ describe("the tree's picture", () => {
     ["top-to-bottom", { x: CARD.width / 2, y: CARD.height + 1 }, { x: CARD.width / 2, y: -1 }],
   ] as const)("%s, a line leaves by the far side of a card and arrives at the near side", (direction, out, into) => {
     const { cards, lines } = treePicture(map([HOME], [HOME, NEXT], [[HOME, NEXT]]), direction);
-    const off = (p: Point, card: string) => ({ x: p.x - cards.get(card)!.x, y: p.y - cards.get(card)!.y });
+    const off = (p: Point, card: string) => ({ x: p.x - cards[card].x, y: p.y - cards[card].y });
     const [{ route, source, target }] = lines;
 
     expect([source, target]).toEqual([String(HOME), String(NEXT)]);
@@ -163,7 +163,7 @@ describe("labels top to bottom", () => {
         bottom: y + LABEL_BOX.height / 2,
       };
     });
-    const boxes = [...cards].map(
+    const boxes = Object.entries(cards).map(
       ([what, { x, y }]): Box => ({ what, left: x, right: x + CARD.width, top: y, bottom: y + CARD.height }),
     );
     const found: string[] = [];

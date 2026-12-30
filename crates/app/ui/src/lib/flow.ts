@@ -25,6 +25,7 @@ import {
   type LabelSpot,
   type LineRoute,
   type Picture,
+  type Point,
   type ShownMap,
 } from "./picture";
 import type { RouteMarks } from "./routeMarks";
@@ -104,7 +105,7 @@ export function flowGraph(
 ): { nodes: MapNode[]; edges: MapEdge[] } {
   /** What every node has; none for a card that isn't in the picture. */
   const placed = (id: string) => {
-    const position = picture.cards.get(id);
+    const position: Point | undefined = picture.cards[id];
     return position ? [{ id, position, draggable: false, connectable: false, deletable: false }] : [];
   };
   const nodes: MapNode[] = [
