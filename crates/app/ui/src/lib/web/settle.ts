@@ -18,10 +18,10 @@ const FEW = 6;
 
 /**
  * Undoes faults on `s` by moving `loose` cards, within R2 to R4. `was` are the
- * cards that were there before the update, which stand where they stood. Says
- * how many tries it took.
+ * cards that were there before the update, which stand where they stood. Takes
+ * at most `most` tries, and says how many it took.
  */
-export function settle(s: Sheet, loose: readonly number[], was: readonly number[]): number {
+export function settle(s: Sheet, loose: readonly number[], was: readonly number[], most: number): number {
   const first = s.faults();
   if (first === 0) return 0;
   const start = s.copy();
@@ -42,6 +42,8 @@ export function settle(s: Sheet, loose: readonly number[], was: readonly number[
     putBack(s, cards, held);
   };
   for (let n = 0; n < ROUNDS && !(best.faults === 0 && best.moved < FEW); n++) {
+    // Putting cards back takes a try each, up to twice a round.
+    if (tries + TRIES + 2 * was.length > most) break;
     // By turns: from where the cards were; from there but with fewer
     // crossings, moving whatever that takes; and the same from the best so far.
     s.restore(n % 3 === 2 ? best.at : start);

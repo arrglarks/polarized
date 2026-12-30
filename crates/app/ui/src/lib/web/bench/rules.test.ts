@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { web, type Picture, type WebMap } from "../web";
 import { mapOf } from "./handMade";
 import { RANDOM_MAPS, SLOW, TEST_MAPS } from "./maps";
-import { play } from "./model";
+import { beginningOf, play } from "./model";
 import { broken, brokenBy, drawingOf, inAnotherOrder, webMapOf } from "./rules";
 import type { Card, Line } from "./score";
 
@@ -110,6 +110,15 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
     expect(pictures[0].tries).toBeGreaterThan(0);
     expect(pictures[0].tries).toBeLessThanOrEqual(250_000);
     for (const p of pictures.slice(1)) expect(p.tries).toBeLessThanOrEqual(150_000);
+  });
+
+  test("the whole map arriving at once on its first few systems keeps the rules while it is shown", () => {
+    const was = webMapOf(beginningOf(testMap.start, 4));
+    const previous = web(null, was);
+    const picture = web(previous, maps[0]);
+    expect(brokenBy({ was, previous, map: maps[0], picture, earlier: new Set() })).toEqual([]);
+    expect(web(previous, inAnotherOrder(maps[0]))).toEqual(picture);
+    expect(picture.tries).toBeLessThanOrEqual(150_000);
   });
 
   test("an undone removal puts every system back exactly where it was (D6)", () => {

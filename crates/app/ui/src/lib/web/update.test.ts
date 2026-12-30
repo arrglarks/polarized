@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { CARD, type Point } from "../picture";
 import { link, mapOf } from "./bench/handMade";
-import { broken, drawingOf } from "./bench/rules";
+import { broken, brokenBy, drawingOf } from "./bench/rules";
 import { score } from "./bench/score";
 import { web, type Picture, type WebMap } from "./web";
 
@@ -244,40 +244,64 @@ describe("after being away (D32)", () => {
   const ids = (n: number, from = 1) => Array.from({ length: n }, (_, i) => from + i);
   const before = web(null, mapOf(ids(5), chain(5), { homes: [3] }));
 
+  const away = { away: true };
+
   test("with half of the systems known, it is an update like any other", () => {
     const map = mapOf(ids(10), chain(10), { homes: [3] });
-    const after = web(before, map);
-    expectStill(before, after);
+    expectStill(before, web(before, map, away));
   });
 
   test("with fewer, the map is drawn from scratch", () => {
     const map = mapOf(ids(11), chain(11), { homes: [3] });
-    const after = web(before, map);
+    const after = web(before, map, away);
     expect(after.cards).toEqual(web(null, map).cards);
+  });
+
+  test("a large update to a tiny map is drawn from scratch then, but not while the map is shown", () => {
+    // Two homes, and all at once 30 systems past them with loops among them.
+    const tiny = mapOf([1, 2, 3], [[1, 2], [2, 3]], { homes: [1, 3] });
+    const links: [number, number][] = [[1, 2], [2, 3], [3, 4], ...chain(30, 4), [10, 25], [6, 15], [20, 32], [1, 33]];
+    const map = mapOf(ids(33), links, { homes: [1, 3] });
+    const drawn = web(null, tiny);
+    const gone = web(drawn, map, away);
+    expect(gone.cards).toEqual(web(null, map).cards);
+
+    const shown = web(drawn, map);
+    const update = { was: tiny, previous: drawn, map, picture: shown, earlier: new Set<string>() };
+    expect(brokenBy(update)).toEqual([]);
+    expect(shown.cards[1]).toEqual(drawn.cards[1]);
+    expect(shown.cards[3]).toEqual(drawn.cards[3]);
+    expect(faults(map, shown)).toBe(0);
+  });
+
+  test("with nothing left of the last picture, it is a first drawing even while shown", () => {
+    const map = mapOf(ids(20), chain(20), { homes: [3] });
+    expect(web(web(null, mapOf([])), map).cards).toEqual(web(null, map).cards);
   });
 
   test("what had gone before then isn't put back, but its connections aren't new", () => {
     const cut = web(before, mapOf(ids(4), chain(4), { homes: [3] }));
     expect(Object.keys(cut.removed.cards)).toEqual(["5"]);
-    const after = web(cut, mapOf([...ids(4), ...ids(6, 11)], [...chain(4), ...chain(6, 11)], { homes: [3] }));
+    const after = web(cut, mapOf([...ids(4), ...ids(6, 11)], [...chain(4), ...chain(6, 11)], { homes: [3] }), away);
     expect(after.removed).toEqual({ connections: ["4-5"], cards: {} });
   });
 
   test("unknown systems don't count", () => {
     const unknowns = ids(12).map((i) => ({ system: 5, sig_id: `AAA-${100 + i}` }));
-    expectStill(before, web(before, mapOf(ids(5), chain(5), { homes: [3], unknowns })));
+    expectStill(before, web(before, mapOf(ids(5), chain(5), { homes: [3], unknowns }), away));
   });
 
   test("systems that are back or come out from under a hub's card were known", () => {
     const large = mapOf(ids(9), chain(9), { homes: [1] });
-    const [full, , back] = played(large, mapOf([1, 2], chain(2), { homes: [1] }), large);
-    expect(back.cards).toEqual(full.cards);
+    const [full, cut] = played(large, mapOf([1, 2], chain(2), { homes: [1] }));
+    expect(web(cut, large, away).cards).toEqual(full.cards);
 
     const ends = ids(8, 11);
     const hub = mapOf([1, 2, ...ends], [[1, 2], ...ends.map((e): [number, number] => [2, e])], {
       homes: [1], dead_ends: [{ hub: 2, systems: ends }],
     });
-    const [folded, unfolded] = played(hub, { ...hub, unfolded: [2] });
+    const folded = web(null, hub);
+    const unfolded = web(folded, { ...hub, unfolded: [2] }, away);
     expect(unfolded.cards[1]).toEqual(folded.cards[1]);
     expect(Object.keys(unfolded.cards)).toHaveLength(10);
   });

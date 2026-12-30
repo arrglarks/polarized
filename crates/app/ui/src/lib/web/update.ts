@@ -7,8 +7,9 @@ import { settle } from "./settle";
 import { Sheet } from "./sheet";
 import type { Places } from "./stack";
 
-/** Most tries to find places for what is new. `settle` takes a bit over 120,000, and D3 allows 150,000. */
-const MOST_TRIES = 28_000;
+/** Most tries for an update (D3), and what of that finding places for what is new may take. */
+const MOST_TRIES = 150_000;
+const TO_PLACE = 28_000;
 /** More than undoing any number of faults is worth: no card ever moves onto another (R7, D8). */
 const NEVER = 1e6;
 
@@ -31,7 +32,7 @@ export function update(previous: Remembered, map: WebMap, chains: readonly Chain
   }
   const places = () => Object.fromEntries(ids.map((id, i) => [id, corner({ x: s.x[i], y: s.y[i] })]));
 
-  const { tries: placing, fixed } = placeNew(s, ids, chains, map, previous, MOST_TRIES);
+  const { tries: placing, fixed } = placeNew(s, ids, chains, map, previous, TO_PLACE);
   let tries = placing;
   const placed = Object.fromEntries(Object.entries(places()).filter(([id]) => !Object.hasOwn(previous.cards, id)));
 
@@ -42,22 +43,23 @@ export function update(previous: Remembered, map: WebMap, chains: readonly Chain
     const stays = (id: string, i: number) =>
       homes.has(id) || fixed.has(i) || s.near[i].length === 0 || s.overlaps(i);
     const loose = ids.flatMap((id, i) => (stays(id, i) ? [] : [i]));
-    tries += settle(s, loose, was);
+    tries += settle(s, loose, was, MOST_TRIES - tries);
   }
   return { cards: places(), placed, tries };
 }
 
 /**
- * Whether so much has changed that the map is drawn from scratch: fewer than
- * half of the systems shown were in `previous` (D32). A system that goes back
+ * Whether so much has changed that the map is drawn from scratch: after being
+ * `away`, if fewer than half of the systems shown were in `previous` (D32),
+ * and otherwise only if none was, as there is nothing to go on from. A system that goes back
  * to a remembered place, comes out from under a folded card or was an unknown
  * system there, was: the update knows where to put it.
  */
-export function isAnother(previous: Remembered, map: WebMap, chains: readonly Chain[]): boolean {
+export function isAnother(previous: Remembered, map: WebMap, chains: readonly Chain[], away: boolean): boolean {
   const unfolded = map.dead_ends.flatMap((d) => (wasFolded(previous, d.hub) ? d.systems.map(systemCardId) : []));
   const there = new Set([...unfolded, ...foundOut(map, previous).map(([, system]) => system)]);
   const systems = chains.flatMap((c) => c.cards).filter((id) => systemOf(id) !== null);
   const known = systems.filter((id) =>
     Object.hasOwn(previous.cards, id) || there.has(id) || placeBefore(previous, map, id) !== null);
-  return known.length < systems.length / 2;
+  return known.length === 0 || (away && known.length < systems.length / 2);
 }

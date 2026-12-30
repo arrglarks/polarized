@@ -36,10 +36,20 @@ export interface Picture extends Memory {
 /** Most tries for a first drawing (D3). */
 const MOST_TRIES = 250_000;
 
+/** What the map itself doesn't say about an update. */
+export interface Occasion {
+  /**
+   * The map wasn't shown as a web since `previous`: the app was closed, or
+   * showed another map or the tree. Only then may an update that brings much
+   * draw the map from scratch, homes included (D32).
+   */
+  away?: boolean;
+}
+
 /** The picture of `map` that follows `previous`, or a first drawing if there is none. */
-export function web(previous: Picture | null, map: WebMap): Picture {
+export function web(previous: Picture | null, map: WebMap, { away = false }: Occasion = {}): Picture {
   const chains = chainsOf(map);
-  if (previous !== null && !isAnother(previous, map, chains)) {
+  if (previous !== null && !isAnother(previous, map, chains, away)) {
     const next = update(previous, map, chains);
     return { ...next, ...remember(previous, map, Object.keys(next.cards)) };
   }

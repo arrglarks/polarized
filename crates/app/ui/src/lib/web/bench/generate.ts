@@ -23,6 +23,8 @@ export interface Recipe {
   unknowns?: number;
   /** Pinned systems with no connection. */
   pins?: number;
+  /** Ends with a sync that brings more systems than the map has. */
+  largeSync?: boolean;
 }
 
 type Random = () => number;
@@ -129,7 +131,7 @@ export function generate(recipe: Recipe): TestMap {
     s.pins.push(pin);
   }
   s.systems.sort((p, q) => p - q);
-  return { name: recipe.name, about: recipe.about, start: s, steps: steps(r, names, s) };
+  return { name: recipe.name, about: recipe.about, start: s, steps: steps(r, names, s, recipe.largeSync ?? false) };
 }
 
 /** Two systems not connected yet, `least` to `most` hops apart, or else as near to `least` as there are. */
@@ -143,7 +145,7 @@ function loopEnds(r: Random, s: Shape, not: ReadonlySet<number>, least: number, 
 }
 
 /** The changes each map goes through, one step after another. */
-function steps(r: Random, names: Names, start: Shape): Step[] {
+function steps(r: Random, names: Names, start: Shape, largeSync: boolean): Step[] {
   const out: Step[] = [];
   let s = structuredClone(start);
   let taken: Parameters<typeof applied>[2] = null;
@@ -238,6 +240,26 @@ function steps(r: Random, names: Names, start: Shape): Step[] {
     const hub = groups[0][0];
     step("A hub's dead ends are unfolded", hub, [{ do: "unfold", hub }]);
     step("They are folded again", hub, [{ do: "fold", hub }], 2);
+  }
+  if (largeSync) {
+    const known = open();
+    const all = [...known];
+    const changes: Change[] = [];
+    // Most of it hangs on a few systems, as when a member has scanned on.
+    const roots = Array.from({ length: 4 }, () => pick(r, known));
+    const found = [...roots];
+    while (changes.length < s.systems.length + 5) {
+      const change = add(pick(r, found)) as Extract<Change, { do: "add" }>;
+      changes.push(change);
+      found.push(change.system);
+      all.push(change.system);
+    }
+    for (let i = 0; i < 3; i++) {
+      const a = pick(r, found.slice(roots.length));
+      const b = pick(r, all.filter((id) => id !== a));
+      changes.push({ do: "connect", a, b, connection: names.connection() });
+    }
+    step("A large sync brings more than there was", roots[0], changes);
   }
   return out;
 }

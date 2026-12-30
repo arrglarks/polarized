@@ -35,6 +35,8 @@ export function bulk(perKind: number): Recipe[] {
         // A second chain or home in every other map, a hub in every third.
         chains: [[1], [2], [1, 1], [1]][i % 4],
         ...(i % 3 === 0 && { hub: Math.max(5, Math.round(systems * 0.15)) }),
+        // Maps of more than 100 systems aren't what the web is measured on.
+        largeSync: systems < 100,
         unknowns: Math.round(systems / 10), parallels: i % 2, collapsed: Math.round(systems / 20),
       }))));
 }

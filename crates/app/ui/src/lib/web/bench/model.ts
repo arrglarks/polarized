@@ -55,6 +55,20 @@ export interface TestMap {
   steps: Step[];
 }
 
+/** The first home of `s` with up to `most` systems nearest to it: what was known before the rest arrives at once. */
+export function beginningOf(s: Shape, most: number): Shape {
+  const hidden = new Set([...deadEnds(s).values()].flat());
+  const near = [...hops(s, [s.homes[0]]).keys()].filter((id) => !hidden.has(id)).slice(0, most + 1);
+  const known = new Set(near);
+  return {
+    ...s,
+    homes: s.homes.filter((id) => known.has(id)), pins: [],
+    systems: s.systems.filter((id) => known.has(id)),
+    connections: s.connections.filter((c) => known.has(c.a) && known.has(c.b)),
+    unknowns: [],
+  };
+}
+
 /** Each system's neighbours, without connection `without`. */
 export function neighbours(s: Shape, without?: string): Map<number, number[]> {
   const at = new Map<number, number[]>(s.systems.map((id) => [id, []]));
