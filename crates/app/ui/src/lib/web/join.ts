@@ -91,7 +91,10 @@ export function join(
     NEAREST.map((far) => links.flatMap(({ mine, other }) => RING.map(([dx, dy]) =>
       ({ card: mine, at: rounded(x[other] + dx * far * SPAN, y[other] + (dy * far * SPAN) / FLAT) }))));
 
-  /** Cards that hung together before, and how many an unknown system found out about now made it. */
+  /**
+   * The cards that hung together with card `first` before. `size` counts them,
+   * and an unknown system that turned out to be one of another chain, too.
+   */
   const pieceFrom = (first: number): Piece & { size: number } => {
     const has = new Uint8Array(s.size);
     const cards = [first];
@@ -107,7 +110,7 @@ export function join(
       for (const l of linesOf[i]) if (wasThere[l] === 1) add(from[l] === i ? to[l] : from[l]);
       for (const f of found) {
         const [system, owner] = [index.get(f.system)!, index.get(f.owner)!];
-        // It is where the unknown system was, or else that is still to be taken.
+        // One in `given` has taken the unknown system's place and belongs to its owner.
         if (given.has(system)) {
           if (i === owner) add(system);
           if (i === system) add(owner);
@@ -126,9 +129,10 @@ export function join(
     }
     start = end;
     if (pieces.length < 2) continue;
-    // One that is back, but not in its place, or comes out from under a card.
+    // What is back, but not in its place, or comes out from under a card moves along with the rest.
     for (const { cards } of pieces) {
-      for (let i; (i = cards.find((i) => on[i] === 0 && near[i].some((j) => on[j] === 1))) !== undefined;) tries += findRoom(s, i);
+      const isNext = (i: number) => on[i] === 0 && near[i].some((j) => on[j] === 1);
+      for (let i = cards.find(isNext); i !== undefined; i = cards.find(isNext)) tries += findRoom(s, i);
     }
     const isAtHome = (p: Piece) => p.cards.some((i) => homes.has(ids[i]));
     // Those with a home stay, or else the one with the most cards, and on a
@@ -149,6 +153,7 @@ export function join(
       const [p] = waiting.splice(next, 1);
       const links = linksOf(p);
       for (const i of p.cards) on[i] = 1;
+      // It stays if it can.
       const isFine = ({ line }: Link) => {
         const dx = x[from[line]] - x[to[line]], dy = y[from[line]] - y[to[line]];
         return dx * dx + dy * dy <= NEAR_ENOUGH * NEAR_ENOUGH && s.faultsOf(line) === 0;

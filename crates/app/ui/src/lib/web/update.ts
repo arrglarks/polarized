@@ -37,13 +37,14 @@ export function update(previous: Remembered, map: WebMap, chains: readonly Chain
   const given = placeAsBefore(s, ids, map, previous);
   const joined = join(s, ids, chains, map, previous, given, TO_JOIN);
   let tries = joined.tries + placeNew(s, ids, chains, TO_PLACE);
-  const isNew = (id: string, i: number) => !Object.hasOwn(previous.cards, id) || joined.moved.has(i);
+  const wasPut = (id: string, i: number) => !Object.hasOwn(previous.cards, id) || joined.moved.has(i);
   const all = places();
-  const placed = Object.fromEntries(ids.flatMap((id, i) => (isNew(id, i) ? [[id, all[id]]] : [])));
+  const placed = Object.fromEntries(ids.flatMap((id, i) => (wasPut(id, i) ? [[id, all[id]]] : [])));
 
   if (hasNewLine(previous, map, ids)) {
     const homes = new Set(map.homes.map(String));
-    // Each stays in its place, unless its chain had to be rearranged and still is in a fault.
+    // A chain that moved counts as there like any other, in its new place. If
+    // it is still in a fault it may be rearranged on, as if it were new.
     const fixed = new Set([...given, ...joined.fixed].filter((i) => !joined.inFault.has(i)));
     // Single systems keep to their rows, and what a split has left nearer
     // to another chain than it may be placed stays where it is.

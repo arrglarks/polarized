@@ -58,7 +58,7 @@ export function carry(
       y[i] = at.y + flipY * (old.y[i] - old.y[card]);
     }
   };
-  const others = p.has.reduce<number[]>((all, own, i) => (own === 0 && on[i] === 1 ? [...all, i] : all), []);
+  const others = s.near.flatMap((_, i) => (p.has[i] === 0 && on[i] === 1 ? [i] : []));
   const hasRoom = () => cards.every((i) =>
     others.every((j) => {
       const dx = x[i] - x[j], dy = y[i] - y[j];
