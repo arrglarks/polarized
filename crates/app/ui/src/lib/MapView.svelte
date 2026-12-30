@@ -11,7 +11,7 @@
     type Viewport,
   } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
-  import { onMount, untrack } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { notificationCorner, panelSide, treeDirection } from "./arrangement";
   import {
     commands,
@@ -37,6 +37,8 @@
     withCharacters,
     withImports,
     withKills,
+    withLeaving,
+    withMarks,
     withOutline,
     withRemoval,
     withRoute,
@@ -59,6 +61,7 @@
   import { PickedRoute } from "./pickedRoute.svelte";
   import { groupCardId, unknownCardId, unknownKey } from "./picture";
   import { routeMarks } from "./routeMarks";
+  import { placeCards, Playback, setPlayback } from "./playback.svelte";
   import { placePresence } from "./presence";
   import type { Committable } from "./sidePanel";
   import PresenceCounts from "./PresenceCounts.svelte";
@@ -144,10 +147,10 @@
     return !!element && element.contains(document.activeElement);
   }
 
-  /** A card on the canvas, by its ID. */
+  /** A card on the canvas, by its ID: none for one that is only fading. */
   function cardElement(id: string): HTMLElement | null {
     return document.querySelector<HTMLElement>(
-      `#${CANVAS_ID} .svelte-flow__node[data-id="${CSS.escape(id)}"]`,
+      `#${CANVAS_ID} .svelte-flow__node[data-id="${CSS.escape(id)}"]:not(.leaving)`,
     );
   }
 
@@ -317,6 +320,12 @@
   // it changes and fits the map: its viewport has been forgotten.
   let laidDirection = $state(treeDirection.value);
 
+  // Plays each update as one movement (#688 section 7). The first drawing
+  // and a change of tree direction play nothing (D26, D33).
+  const playback = new Playback();
+  setPlayback(playback);
+  onDestroy(() => playback.stop());
+
   // Draw the whole map again when it, its picture or the selection changes.
   // Writes `nodes` and `edges`, which the marks below then update alone, so
   // the marks are untracked here.
@@ -324,7 +333,10 @@
     const direction = treeDirection.value;
     const graph = flowGraph(drawn, picture, selected, openGhost);
     const near = withImports(graph.nodes, graph.edges, selected);
+    const scene = { map: view, picture };
     untrack(() => {
+      if (direction === laidDirection) playback.update(scene);
+      else playback.show(scene);
       const outlined = withOutline(near.nodes, near.edges, outline);
       const removed = withRemoval(outlined.nodes, outlined.edges, view.removal);
       const routed = withRoute(removed.nodes, removed.edges, marks);
@@ -332,8 +344,9 @@
       const next = withKills(placedNodes, systemKills);
       // A rebuilt canvas measures its cards itself. Given their old sizes it
       // would find nothing changed, and never draw their lines.
-      nodes = direction === laidDirection ? keepMeasured(next, nodes) : next;
-      edges = routed.edges;
+      const sized = direction === laidDirection ? keepMeasured(next, nodes) : next;
+      const marked = withMarks(sized, routed.edges, playback.marked);
+      ({ nodes, edges } = withLeaving(marked.nodes, marked.edges, { nodes, edges }, playback.moving));
       laidDirection = direction;
     });
   });
@@ -355,6 +368,31 @@
       const routed = withRoute(nodes, edges, m);
       nodes = routed.nodes;
       edges = routed.edges;
+    });
+  });
+
+  // Once an update has played, what has faded leaves the page.
+  const plays = $derived(playback.moving !== null);
+  $effect(() => {
+    if (plays) return;
+    untrack(() => {
+      const leaving = (n: MapNode | MapEdge) => !(n.id in picture.cards) && !picture.lines.some((l) => l.id === n.id);
+      if (nodes.some(leaving)) nodes = nodes.filter((n) => !leaving(n));
+      if (edges.some(leaving)) edges = edges.filter((e) => !leaving(e));
+    });
+  });
+
+  // Each card where the playing update has it.
+  let canvasElement = $state<HTMLElement>();
+  $effect(() => {
+    if (canvasElement) placeCards(canvasElement, nodes, playback.moving?.cards ?? null);
+  });
+
+  // What an update brought is marked for a while.
+  $effect(() => {
+    const marked = playback.marked;
+    untrack(() => {
+      ({ nodes, edges } = withMarks(nodes, edges, marked));
     });
   });
 
@@ -608,6 +646,7 @@
     tabindex="-1"
     role="region"
     aria-label="Map"
+    bind:this={canvasElement}
     bind:clientHeight={canvasHeight}
     style:--destinations-height="{destinationsHeight}px"
     onkeydowncapture={cardKeydown}
@@ -971,6 +1010,26 @@
     cursor: pointer;
   }
 
+  /* While an update plays (#688 section 7), `--opacity` fades cards, lines
+     and labels on top of whatever else dims them. */
+  .canvas :global(.svelte-flow__node),
+  .canvas :global(.svelte-flow__edge-label) {
+    opacity: var(--opacity, 1);
+  }
+
+  .canvas :global(.svelte-flow__edge-path) {
+    stroke-opacity: var(--opacity, 1);
+  }
+
+  /* One that comes out from under another, or goes back there. */
+  .canvas :global(.svelte-flow__node[data-under]) {
+    z-index: -1 !important;
+  }
+
+  .canvas :global(.svelte-flow__edge.leaving) {
+    pointer-events: none;
+  }
+
   /* EVE-Scout's imports (spec #131 §12.2): drawn in its blue, unless their
      life state has a colour, and dimmed with the systems on the map only
      through them. Each lights up on hover, next to the selected system or on
@@ -979,13 +1038,16 @@
     --xy-edge-stroke: var(--life-colour, var(--es));
   }
 
-  .canvas :global(.svelte-flow__edge.imported:not(.near-selected, .on-route)),
-  .canvas :global(.connection-label.imported:not(.near-selected)) {
+  .canvas :global(.svelte-flow__edge.imported:not(.near-selected, .on-route, .marked)) {
     opacity: 0.3;
   }
 
+  .canvas :global(.connection-label.imported:not(.near-selected)) {
+    opacity: calc(0.3 * var(--opacity, 1));
+  }
+
   .canvas :global(.svelte-flow__node.import-only:not(.selected, .near-selected, .on-route)) {
-    opacity: 0.45;
+    opacity: calc(0.45 * var(--opacity, 1));
   }
 
   /* Its card dims itself, all but its kills (spec #382 §7.2). */
@@ -993,7 +1055,7 @@
     --dim: 0.45;
   }
 
-  .canvas :global(.svelte-flow__edge-deadEnds:not(.near-selected, .on-route)) {
+  .canvas :global(.svelte-flow__edge-deadEnds:not(.near-selected, .on-route, .marked)) {
     opacity: 0.3;
   }
 
@@ -1001,7 +1063,7 @@
   .canvas :global(.svelte-flow__edge.imported:has(.lit)),
   .canvas :global(.connection-label.imported:hover),
   .canvas :global(.svelte-flow__node.import-only:hover) {
-    opacity: 1;
+    opacity: var(--opacity, 1);
   }
 
   /* The line to a hub's folded dead ends: thick, in EVE-Scout's blue, and
@@ -1075,7 +1137,7 @@
   /* A previewed cascade removal: what it takes is struck out in red, and
      a pin it leaves alone gets a dotted outline (#84 §6). */
   .canvas :global(.svelte-flow__node.removing) {
-    opacity: 0.55;
+    opacity: calc(0.55 * var(--opacity, 1));
     outline: 2px dashed var(--danger);
     outline-offset: 3px;
     border-radius: 8px;
@@ -1112,6 +1174,48 @@
     stroke-dasharray: 8 4;
   }
 
+  /* What an update has just brought, in green for 3 s (#688 D39): a frame
+     around a card, a band under a line. */
+  .canvas :global(.svelte-flow__node.marked)::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    border: 3px solid var(--new);
+    border-radius: 11px;
+    pointer-events: none;
+    animation: mark-fades 3s both;
+  }
+
+  .canvas :global(.svelte-flow__edge path.mark) {
+    fill: none;
+    stroke: var(--new);
+    stroke-width: 9;
+    stroke-dasharray: none;
+    stroke-opacity: var(--opacity, 1);
+    opacity: 0.45;
+    animation: line-mark-fades 3s both;
+  }
+
+  @keyframes -global-mark-fades {
+    0%,
+    60% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+
+  @keyframes -global-line-mark-fades {
+    0%,
+    60% {
+      opacity: 0.45;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+
   .canvas :global(.svelte-flow__edge-label) {
     font-size: 10px;
     color: var(--muted);
@@ -1136,7 +1240,7 @@
   }
 
   .canvas :global(.connection-label.life-collapsed) {
-    opacity: 0.5;
+    opacity: calc(0.5 * var(--opacity, 1));
   }
 
   /* One of the line's sigs is claimed for another connection too (spec

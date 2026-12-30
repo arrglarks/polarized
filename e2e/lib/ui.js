@@ -255,14 +255,24 @@ export function card(browser, systemId) {
   return browser.$(`.svelte-flow__node[data-id="${systemId}"]`);
 }
 
-/** Waits for a card to show, and returns it. The map shows a system once the
- * edit that adds it is on disk. */
+/** Waits until no card or line is on its way (#688 section 7): an update
+ * plays for ½ s, and a card can't be clicked or measured while it moves. */
+export async function waitForRest(browser) {
+  const moving = ["[style*='translate:']", "[style*='--opacity']", "[data-under]", ".leaving"];
+  await waitForGone(browser, `.svelte-flow__node:is(${moving}), .svelte-flow__edge.leaving`, {
+    timeoutMsg: "the map never came to rest",
+  });
+}
+
+/** Waits for a card to show and the map to come to rest, and returns the
+ * card. The map shows a system once the edit that adds it is on disk. */
 export async function waitForCard(browser, systemId) {
   const found = await card(browser, systemId);
   await found.waitForDisplayed({
     timeout: WRITE_TIMEOUT,
     timeoutMsg: `system ${systemId} never showed on the map`,
   });
+  await waitForRest(browser);
   return found;
 }
 
@@ -389,7 +399,8 @@ export function ghosts(browser) {
   );
 }
 
-/** Waits until the map's ghost cards are exactly `ids` (`<system>/<sig>`). */
+/** Waits until the map's ghost cards are exactly `ids` (`<system>/<sig>`),
+ * and the map has come to rest. */
 export async function waitForGhosts(browser, ids, timeout = WRITE_TIMEOUT) {
   const want = ids.map((id) => `unknown:${id}`).sort();
   let last = [];
@@ -402,6 +413,7 @@ export async function waitForGhosts(browser, ids, timeout = WRITE_TIMEOUT) {
     () => `ghosts never were ${want}; last: ${last}`,
     { timeout },
   );
+  await waitForRest(browser);
 }
 
 /** Whether `element`'s class list has `name`. */

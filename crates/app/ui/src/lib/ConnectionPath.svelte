@@ -2,19 +2,20 @@
   // A connection drawn with its countdown and mass on the line. Its life
   // state (fresh, EOL, likely expired) is worked out against the local
   // tick, so it changes without a push from Rust.
-  import { BaseEdge, EdgeLabel, type EdgeProps } from "@xyflow/svelte";
+  import type { EdgeProps } from "@xyflow/svelte";
   import { clock } from "./clock.svelte";
   import { isConflicted } from "./conflict";
   import type { ConnectionPath } from "./flow";
   import { getOpenConnection } from "./openConnection";
-  import LineLabelText from "./LineLabelText.svelte";
-  import { svgPath } from "./picture";
+  import LineLabel from "./LineLabel.svelte";
+  import MapLine from "./MapLine.svelte";
+  import { getPlayback } from "./playback.svelte";
   import { lifeState, lineLabel } from "./wormhole";
 
   let { id, data }: EdgeProps<ConnectionPath> = $props();
 
-  // Where the layout puts the label (#688 §10).
-  const spot = $derived(data!.label);
+  const playback = getPlayback();
+  const drawn = $derived(playback.line(id, data!));
   const line = $derived(data!.line);
   const life = $derived(lifeState(line, clock.now));
   const mass = $derived(line.reported.mass?.mass ?? null);
@@ -34,9 +35,9 @@
   const lit = $derived(hovered || data!.nearSelected === true || data!.onRoute === true);
 </script>
 
-<BaseEdge
+<MapLine
   {id}
-  path={svgPath(data!.route)}
+  line={drawn}
   class={[
     "life-" + life,
     mass && "mass-" + mass.toLowerCase(),
@@ -46,23 +47,18 @@
   onpointerenter={() => (hovered = true)}
   onpointerleave={() => (hovered = false)}
 />
-{#if label !== null && spot !== null}
-  <EdgeLabel
-    x={spot.x}
-    y={spot.y}
-    style="translate: {spot.shift[0]}% {spot.shift[1]}%"
-    onclick={() => open(id)}
-    onpointerenter={() => (hovered = true)}
-    onpointerleave={() => (hovered = false)}
-    class={[
-      "connection-label",
-      "opens",
-      "life-" + life,
-      conflict && "conflict",
-      imported && "imported",
-      lit && "near-selected",
-    ]}
-  >
-    <LineLabelText {label} />
-  </EdgeLabel>
-{/if}
+<LineLabel
+  line={drawn}
+  {label}
+  onclick={() => open(id)}
+  onpointerenter={() => (hovered = true)}
+  onpointerleave={() => (hovered = false)}
+  class={[
+    "connection-label",
+    "opens",
+    "life-" + life,
+    conflict && "conflict",
+    imported && "imported",
+    lit && "near-selected",
+  ]}
+/>
