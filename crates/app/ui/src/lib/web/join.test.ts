@@ -314,3 +314,35 @@ describe("an undone removal that connects chains (D6, D11)", () => {
     expect(distance(after.cards[2], after.cards[4])).toBeLessThanOrEqual(331);
   });
 });
+
+describe("a connection added again after it was removed (D6, D11)", () => {
+  /** The same pair of systems has the same connection ID, but a new hole is first seen at another time (ADR 0010, 0011). */
+  const joinedAt = (first_seen: number) =>
+    mapOf(ids, [], { homes: [1], connections: [...HOME, ...LOOSE].map(([a, b]) => link(a, b)).concat({ ...link(2, 11), first_seen }) });
+  const cut = mapOf(ids, [...HOME, ...LOOSE], { homes: [1] });
+  const before = pictureOf(joinedAt(1000), SPOTS);
+  const apart = web(before, cut);
+
+  test("is a new line, which its chain moves to", () => {
+    const after = web(apart, joinedAt(2000));
+    expectStill(before, after, [1, 2]);
+    expectShape(before, after, [11, 12, 13, 14]);
+    expect(distance(after.cards[2], after.cards[11])).toBeLessThanOrEqual(331);
+  });
+
+  test("isn't one if an undo brings it back, also after a restart that forgot when it was first seen", () => {
+    expect(web(apart, joinedAt(1000)).cards).toEqual(before.cards);
+    const saved: Picture = { ...before, connections: before.connections.map(({ id, a, b }) => ({ id, a, b })) };
+    expect(web(web(saved, cut), joinedAt(1000)).cards).toEqual(before.cards);
+  });
+
+  test("doesn't bring a system that went with it back to its old place", () => {
+    const mapAt = (first_seen: number) =>
+      mapOf([1, 2, 3], [], { homes: [1], connections: [link(1, 2), { ...link(2, 3), first_seen }] });
+    const drawn = pictureOf(mapAt(1000), { 1: [0, 0], 2: [300, 0], 3: [300, 2000] });
+    const without = web(drawn, mapOf([1, 2], [[1, 2]], { homes: [1] }));
+    expect(web(without, mapAt(1000)).cards).toEqual(drawn.cards);
+    const again = web(without, mapAt(2000));
+    expect(distance(again.cards[2], again.cards[3])).toBeLessThan(500);
+  });
+});

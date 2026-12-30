@@ -18,6 +18,12 @@ export interface Connection {
   id: string;
   a: number;
   b: number;
+  /**
+   * In ms. Added again after it was removed, a connection has its old ID but is
+   * a new hole, first seen at another time (ADR 0011). Hand-made maps leave it
+   * out: there the same ID is the same hole.
+   */
+  first_seen?: number;
   a_wormhole: { sig_id: string | null };
   b_wormhole: { sig_id: string | null };
 }

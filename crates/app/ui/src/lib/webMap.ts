@@ -18,10 +18,11 @@ export function webMapOf({ view, unfolded }: MapAndFolds): WebMap {
   return {
     homes: view.homes,
     systems: view.systems.map(({ id }) => ({ id })),
-    connections: view.connections.map(({ id, a, b, a_wormhole, b_wormhole }) => ({
+    connections: view.connections.map(({ id, a, b, first_seen, a_wormhole, b_wormhole }) => ({
       id,
       a,
       b,
+      first_seen,
       a_wormhole: { sig_id: a_wormhole.sig_id },
       b_wormhole: { sig_id: b_wormhole.sig_id },
     })),

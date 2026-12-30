@@ -7,7 +7,7 @@ import type { Point } from "../picture";
 import { systemOf, type Chain, type WebMap } from "./cards";
 import { carry, type Flip, type Piece, type Spot } from "./carry";
 import { findRoom, NEAREST, RING } from "./chain";
-import { pairOf, type Remembered } from "./memory";
+import { broughtBack, pairOf, type Remembered } from "./memory";
 import { foundOut } from "./place";
 import { FLAT, overlap, SPAN, type Sheet } from "./sheet";
 
@@ -177,9 +177,7 @@ export function join(
 
 /** For each line on `s`, 1 if it isn't new: its systems were connected before, or an undo has brought it back. */
 function linesBefore(s: Sheet, ids: readonly string[], map: WebMap, previous: Remembered): Uint8Array {
-  const back = new Set(previous.removed.connections);
-  const pairs = new Set(previous.connections.map(pairOf));
-  for (const c of map.connections) if (back.has(c.id)) pairs.add(pairOf(c));
+  const pairs = new Set([...previous.connections, ...broughtBack(previous, map)].map(pairOf));
   return Uint8Array.from(s.from, (a, l) => {
     const [p, q] = [systemOf(ids[a]), systemOf(ids[s.to[l]])];
     // Unknown systems and folded cards come and go with what they hang on.

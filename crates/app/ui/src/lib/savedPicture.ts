@@ -14,11 +14,13 @@ const VERSION = 1;
 
 /**
  * What the next picture goes on from after a restart. What has been removed is
- * remembered only while the app runs (D6), and lines and labels follow from
+ * remembered only while the app runs (D6), and so is when a connection was first
+ * seen, which tells whether a removed one is back. Lines and labels follow from
  * the rest.
  */
 export function textToSave({ cards, connections, unfolded }: Remembered): string {
-  return JSON.stringify({ version: VERSION, cards, connections, unfolded });
+  const pairs = connections.map(({ id, a, b }) => ({ id, a, b }));
+  return JSON.stringify({ version: VERSION, cards, connections: pairs, unfolded });
 }
 
 /** The picture in a file's `text`. `null` if there is none, or none that can be used: the map is drawn from scratch then. */

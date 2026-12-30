@@ -5,7 +5,7 @@ import { labelWidthsOf, stillShown, webMapOf } from "./webMap";
 const H = 60 * 60 * 1000;
 const connection = (id: string, a: number, b: number, more: Partial<ConnectionLine> = {}) =>
   ({
-    id, a, b, collapsed: false, estimate: null, size: null, size_inferred: false, warning: false,
+    id, a, b, first_seen: H, collapsed: false, estimate: null, size: null, size_inferred: false, warning: false,
     reported: { eol: null, mass: null, collapsed: null },
     a_wormhole: { sig_id: "ABC-123", conflict: false }, b_wormhole: { sig_id: null, conflict: false },
     ...more,
@@ -28,8 +28,8 @@ test("the web gets the whole map, dead ends unfolded, and nothing it doesn't use
     homes: [2, 1],
     systems: [{ id: 1 }, { id: 2 }, { id: 3 }],
     connections: [
-      { id: "1:2", a: 1, b: 2, a_wormhole: { sig_id: "ABC-123" }, b_wormhole: { sig_id: null } },
-      { id: "2:3", a: 2, b: 3, a_wormhole: { sig_id: "ABC-123" }, b_wormhole: { sig_id: null } },
+      { id: "1:2", a: 1, b: 2, first_seen: H, a_wormhole: { sig_id: "ABC-123" }, b_wormhole: { sig_id: null } },
+      { id: "2:3", a: 2, b: 3, first_seen: H, a_wormhole: { sig_id: "ABC-123" }, b_wormhole: { sig_id: null } },
     ],
     unknowns: [{ system: 1, sig_id: "AAA-111" }, { system: 3, sig_id: "BBB-222" }],
     dead_ends: [{ hub: 2, systems: [3] }],

@@ -7,11 +7,11 @@ import { compare, systemOf, type WebMap } from "./cards";
 import type { UnfoldedHub } from "./hubs";
 
 export interface Memory {
-  /** The map's connections, folded away ones included, by ID: what tells a new line. */
-  connections: { id: string; a: number; b: number }[];
+  /** The map's connections, folded away ones included, by ID: what tells a new line. `first_seen` isn't saved. */
+  connections: { id: string; a: number; b: number; first_seen?: number }[];
   /** What has gone from the map. It lasts while the app runs, so it isn't saved (D6). */
   removed: {
-    /** The IDs of the connections, sorted. One of these that comes back is no new line. */
+    /** The connections, as `holeOf` names them, sorted. One of these that comes back is no new line. */
     connections: string[];
     /**
      * Where each card was, and the connections a system left with. One of
@@ -30,16 +30,34 @@ export type Remembered = Memory & {
   lines?: readonly PictureLine[];
 };
 
+/**
+ * What tells connection `c` from any other there ever was: its ID, and when it
+ * was first seen, if that is known. An undo brings back both.
+ */
+function holeOf({ id, first_seen }: { id: string; first_seen?: number }): string {
+  return first_seen === undefined ? id : `${id} ${first_seen}`;
+}
+
+/** Whether `c` is one of `gone`: those removed, by `holeOf`. After a restart only the ID may be known. */
+function isAmong(gone: ReadonlySet<string>, c: { id: string; first_seen?: number }): boolean {
+  return gone.has(c.id) || gone.has(holeOf(c));
+}
+
+/** The connections of `map` that were removed before `previous` and are back, by an undo here or at a peer (D6). */
+export function broughtBack(previous: Remembered, map: WebMap): WebMap["connections"] {
+  const gone = new Set(previous.removed.connections);
+  return map.connections.filter((c) => isAmong(gone, c));
+}
+
 /** The memory of the picture of `map` that shows `cards` and follows `previous`. */
 export function remember(previous: Remembered | null, map: WebMap, cards: readonly string[]): Omit<Memory, "unfolded"> {
-  const connections = map.connections.map(({ id, a, b }) => ({ id, a: Math.min(a, b), b: Math.max(a, b) }))
+  const connections = map.connections.map(({ id, a, b, first_seen }) =>
+    ({ id, a: Math.min(a, b), b: Math.max(a, b), ...(first_seen !== undefined && { first_seen }) }))
     .sort((p, q) => compare(p.id, q.id));
   const removed: Memory["removed"] = { connections: [], cards: {} };
   if (previous === null) return { connections, removed };
 
-  const there = new Set(connections.map((c) => c.id));
-  const ids = [...previous.removed.connections, ...previous.connections.map((c) => c.id)];
-  removed.connections = [...new Set(ids)].filter((id) => !there.has(id)).sort(compare);
+  removed.connections = goneFrom(map, [...previous.removed.connections, ...previous.connections.map(holeOf)]);
 
   const shown = new Set(cards);
   // Folded away isn't gone, nor is the folded card of a hub that is unfolded.
@@ -52,7 +70,7 @@ export function remember(previous: Remembered | null, map: WebMap, cards: readon
   for (const [id, { x, y }] of Object.entries(previous.cards)) {
     if (!isGone(id)) continue;
     const system = systemOf(id);
-    const left = previous.connections.filter((c) => c.a === system || c.b === system).map((c) => c.id);
+    const left = previous.connections.filter((c) => c.a === system || c.b === system).map(holeOf);
     // Other cards have a line of their own, which comes and goes with them.
     if (system === null || left.length > 0) removed.cards[id] = { x, y, connections: left };
   }
@@ -65,9 +83,14 @@ export function remember(previous: Remembered | null, map: WebMap, cards: readon
  * Its places mean nothing in another picture.
  */
 export function withGone(removed: Memory["removed"], other: Memory, map: WebMap): Memory["removed"] {
-  const there = new Set(map.connections.map((c) => c.id));
-  const known = [...removed.connections, ...other.removed.connections, ...other.connections.map((c) => c.id)];
-  return { ...removed, connections: [...new Set(known)].filter((id) => !there.has(id)).sort(compare) };
+  const known = [...removed.connections, ...other.removed.connections, ...other.connections.map(holeOf)];
+  return { ...removed, connections: goneFrom(map, known) };
+}
+
+/** Those of the connections `known`, by `holeOf`, that aren't in `map`, each once and sorted. */
+function goneFrom(map: WebMap, known: readonly string[]): string[] {
+  const there = new Set(map.connections.flatMap((c) => [c.id, holeOf(c)]));
+  return [...new Set(known)].filter((hole) => !there.has(hole)).sort(compare);
 }
 
 /** `previous` without any place: what a picture drawn from scratch still has to know. */
@@ -79,7 +102,8 @@ export function forgetPlaces(previous: Remembered): Remembered {
 export function placeBefore(previous: Remembered, map: WebMap, card: string): Point | null {
   if (!Object.hasOwn(previous.removed.cards, card)) return null;
   const { x, y, connections } = previous.removed.cards[card];
-  if (systemOf(card) !== null && !map.connections.some((c) => connections.includes(c.id))) return null;
+  const left = new Set(connections);
+  if (systemOf(card) !== null && !map.connections.some((c) => isAmong(left, c))) return null;
   return { x, y };
 }
 
@@ -96,9 +120,9 @@ export function pairOf(c: { a: number; b: number }): string {
 export function hasNewLine(previous: Remembered, map: WebMap, cards: readonly string[]): boolean {
   const shown = new Set(cards);
   const connected = new Set(previous.connections.map(pairOf));
-  const back = new Set(previous.removed.connections);
+  const back = new Set(broughtBack(previous, map));
   return map.connections.some((c) =>
-    c.a !== c.b && shown.has(String(c.a)) && shown.has(String(c.b)) && !connected.has(pairOf(c)) && !back.has(c.id)) ||
+    c.a !== c.b && shown.has(String(c.a)) && shown.has(String(c.b)) && !connected.has(pairOf(c)) && !back.has(c)) ||
     map.dead_ends.some((d) => map.unfolded.includes(d.hub) && wasFolded(previous, d.hub));
 }
 
