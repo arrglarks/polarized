@@ -4,15 +4,19 @@
  * and `webDrawing.svelte.ts` decides on the page what to ask it for.
  */
 import type { LabelWidths } from "./web/labels";
+import type { Remembered } from "./web/memory";
 import { web, type Occasion, type Picture, type WebMap } from "./web/web";
 
 /** One picture to work out, on some `Occasion`. The worker answers each
  * order, in turn. */
 export interface Order extends Occasion {
-  /** The whole picture before, lines included, so that labels stay (D23). */
-  previous: Picture | null;
+  /** The whole picture before, lines included, so that labels stay (D23). One
+   * from a file has none. */
+  previous: Remembered | null;
   map: WebMap;
   labelWidths: LabelWidths;
+  /** Whether the map hasn't shown as a web since `previous` (D32). */
+  away: boolean;
 }
 
 export type Answer = { picture: Picture } | { error: string };

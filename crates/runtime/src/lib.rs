@@ -313,6 +313,7 @@ mod roles;
 mod roster;
 mod switching;
 mod unix_millis;
+mod web_picture;
 
 #[cfg(feature = "fixtures")]
 pub use affiliation::AffiliationCache;

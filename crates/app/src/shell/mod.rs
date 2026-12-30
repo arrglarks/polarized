@@ -14,7 +14,8 @@
 //! (`kills`), the alerts for kill warnings (`alerts`), the Destinations list
 //! and its routes (`destinations`), signature prompts (`prompts`), sharing
 //! maps: Tor status, invites, joining, leaving and peers (`sharing`), and the
-//! check for new versions (`updates`).
+//! check for new versions (`updates`), and the pictures of the web layout that
+//! it keeps for the UI (`web_picture`).
 
 mod acl;
 mod alerts;
@@ -39,6 +40,7 @@ mod sharing;
 mod undo;
 mod updates;
 mod waiting_scans;
+mod web_picture;
 
 pub use alerts::ALERT_WINDOW;
 pub use log_notices::LOG_NOTICE_AFTER;

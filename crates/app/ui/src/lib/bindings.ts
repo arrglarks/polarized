@@ -207,6 +207,16 @@ export const commands = {
 	openSystemKills: (system: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_system_kills", { system }, options),
 	/**  The `active_map_view` topic's current value. */
 	getActiveMapView: (options?: InvokeOptions) => __TAURI_INVOKE<ActiveMapView>("get_active_map_view", undefined, options),
+	/**
+	 *  The web layout's last picture of `map_id`, as `save_web_picture` was given
+	 *  it. `None` if there is none that can be read (#688 D31).
+	 */
+	getWebPicture: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_web_picture", { mapId }, options),
+	/**
+	 *  Keeps `picture` on this computer as `map_id`'s until the map is left. Only
+	 *  the UI knows what is in it.
+	 */
+	saveWebPicture: (mapId: MapId, picture: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_web_picture", { mapId, picture }, options),
 	/**  Adds `system_id` to the end of the map's home list. */
 	addHome: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_home", { mapId, systemId }, options),
 	/**  Takes `system_id` off the map's home list (not the only home). */

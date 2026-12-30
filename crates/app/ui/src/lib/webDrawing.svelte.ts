@@ -5,6 +5,7 @@ import type { MapId } from "./bindings";
 import { errorMessage } from "./errors";
 import type { Picture, WebMap } from "./web/web";
 import type { MapAndFolds } from "./webMap";
+import { webPictures, type LastPicture, type WebPictures } from "./webPictures";
 import type { Answer, Order } from "./webWorker";
 
 export type { Answer, Order } from "./webWorker";
@@ -19,29 +20,6 @@ type Drawer = Pick<Worker, "terminate"> & {
 // `new URL` is how Vite finds the worker's script and builds a file of it,
 // which the content security policy lets load, as it comes with the app.
 const startWorker = (): Drawer => new Worker(new URL("./webWorker.ts", import.meta.url), { type: "module" });
-
-/** A picture, and the map it is of. */
-interface Drawn {
-  picture: Picture;
-  /** `keyOf` the map. */
-  key: string;
-}
-
-/** Each map's last picture. */
-export class WebPictures {
-  #byMap = new Map<MapId, Drawn>();
-
-  get(mapId: MapId): Drawn | null {
-    return this.#byMap.get(mapId) ?? null;
-  }
-
-  keep(mapId: MapId, drawn: Drawn): void {
-    this.#byMap.set(mapId, drawn);
-  }
-}
-
-/** The app's one store, kept for as long as the window is open. */
-const webPictures = new WebPictures();
 
 /** A map to work out. */
 interface Wanted extends Pick<Order, "map" | "labelWidths"> {
@@ -73,8 +51,10 @@ export class WebDrawing {
   readonly #onTidyUp: (before: Picture | null) => void;
   /** The last picture worked out, which the next goes on from. It isn't
    * shown before it is up to date (D33). */
-  #last: Drawn | null;
-  #shown: { picture: Picture; of: MapAndFolds } | null = $state.raw(null);
+  #last: LastPicture | null;
+  /** Whether `#last` is known: the file is read when the map first shows. */
+  #loading: "not yet" | "now" | "done";
+  #shown: { picture: Picture; of: MapAndFolds; anew: boolean } | null = $state.raw(null);
   #failed = $state(false);
   #worker: Drawer | null = null;
   /** What the worker is on, and what it is to do after that. */
@@ -110,6 +90,7 @@ export class WebDrawing {
     this.#pictures = pictures;
     this.#start = start;
     this.#last = pictures.get(mapId);
+    this.#loading = this.#last === null ? "not yet" : "done";
   }
 
   /** The picture to show. While the next one is worked out it stays (D28).
@@ -121,6 +102,12 @@ export class WebDrawing {
   /** The map that `picture` is of, as it was given to `draw`. */
   get map(): MapAndFolds | null {
     return this.#shown?.of ?? null;
+  }
+
+  /** Whether `picture` is the first since the map was opened, and drawn from
+   * scratch: the pan and zoom the map had mean nothing then (D33). */
+  get drawnAnew(): boolean {
+    return this.#shown?.anew ?? false;
   }
 
   /** Whether the map couldn't be drawn as it is now. */
@@ -152,14 +139,17 @@ export class WebDrawing {
     const wanted = { map, labelWidths, of, key: JSON.stringify(map) };
     this.#newest = wanted;
     const { tidyUp, again, key } = this.#current ?? {};
-    if (tidyUp && !again && wanted.key !== key) {
+    if (this.#loading !== "done") {
+      this.#next = wanted;
+      if (this.#loading === "not yet") void this.#load();
+    } else if (tidyUp && !again && wanted.key !== key) {
       this.#stopWorker();
       this.#ask({ ...wanted, tidyUp, again: true });
     } else if (this.#current !== null) {
       this.#next = { ...wanted, tidyUp: this.#next?.tidyUp };
-    } else if (this.#last !== null && wanted.key === this.#last.key) {
+    } else if (this.#last !== null && this.#last.key === wanted.key) {
       this.#failed = false;
-      this.#shown ??= { picture: this.#last.picture, of };
+      this.#shown ??= { picture: this.#last.picture, of, anew: false };
     } else if (wanted.key !== this.#failedKey) {
       this.#beQuiet();
       this.#ask(wanted);
@@ -195,10 +185,24 @@ export class WebDrawing {
   stop(): void {
     this.#stopWorker();
     const undone = this.#current?.undoTidyUp;
-    // No map's key, so that `draw` applies what has changed since.
-    if (undone) this.#keep({ picture: undone, key: "" });
+    // Without a key, `draw` applies what has changed since.
+    if (undone) this.#keep({ picture: undone, key: null });
     this.#current = this.#next = this.#shown = null;
     this.#noLongerSlow();
+  }
+
+  async #load(): Promise<void> {
+    this.#loading = "now";
+    this.#last = await this.#pictures.load(this.#mapId);
+    this.#loading = "done";
+    const next = this.#next;
+    this.#next = null;
+    this.#drawNext(next);
+  }
+
+  /** Draws the map as it has become meanwhile. */
+  #drawNext(next: Wanted | null): void {
+    if (next !== null) this.draw(next.map, next.labelWidths, next.of);
   }
 
   #ask(wanted: Wanted): void {
@@ -206,7 +210,10 @@ export class WebDrawing {
     this.#current = wanted;
     try {
       this.#worker ??= this.#started();
-      this.#worker.postMessage({ previous: this.#last?.picture ?? null, map, labelWidths, tidyUp, undoTidyUp });
+      // With none of its pictures showing, the map wasn't open, or showed as a tree.
+      const away = this.#shown === null;
+      const previous = this.#last?.picture ?? null;
+      this.#worker.postMessage({ previous, map, labelWidths, away, tidyUp, undoTidyUp });
     } catch (e) {
       this.#breakDown(errorMessage(e));
     }
@@ -234,9 +241,9 @@ export class WebDrawing {
     this.#answered({ error });
   }
 
-  #keep(drawn: Drawn): void {
-    this.#last = drawn;
-    this.#pictures.keep(this.#mapId, drawn);
+  #keep(last: LastPicture): void {
+    this.#last = last;
+    this.#pictures.keep(this.#mapId, last, this.#onError);
   }
 
   /** Says nothing for as long as `QUIET`. */
@@ -259,11 +266,11 @@ export class WebDrawing {
     if (!next?.tidyUp || "error" in answer) this.#noLongerSlow();
     if ("picture" in answer) {
       const { picture } = answer;
-      const before = this.#last;
+      const before = this.#shown?.picture ?? null;
       this.#keep({ picture, key });
-      this.#shown = { picture, of };
+      this.#shown = { picture, of, anew: before === null && picture.fromScratch };
       [this.#failed, this.#failedKey] = [false, null];
-      if (tidyUp) this.#onTidyUp(picture.tidiedUp ? before!.picture : null);
+      if (tidyUp) this.#onTidyUp(picture.tidiedUp ? before : null);
     } else if (tidyUp || undoTidyUp) {
       // The picture there is stays, and still has to follow the map.
       const failed = tidyUp ? "The map can't be tidied up" : "The tidy up can't be undone";
@@ -277,6 +284,6 @@ export class WebDrawing {
     }
     // After a failure, one that waits is dropped too.
     if (next?.tidyUp && "picture" in answer) this.#ask(next);
-    else if (next !== null) this.draw(next.map, next.labelWidths, next.of);
+    else this.#drawNext(next);
   }
 }

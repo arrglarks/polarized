@@ -61,7 +61,7 @@ describe("a tidy up (D46)", () => {
 describe("a tidy up that finds nothing better (D47)", () => {
   test("keeps the current picture and says so if the new one is the same", () => {
     const same = tidyUp(drawn, map);
-    expect(same).toEqual({ ...drawn, placed: {}, tries: same.tries });
+    expect(same).toEqual({ ...drawn, placed: {}, tries: same.tries, fromScratch: false });
     expect(same.tidiedUp).toBe(false);
   });
 
