@@ -10,6 +10,8 @@ import {
   assert,
   createMap,
   fitView,
+  gear,
+  openSettings,
   restoringSettings,
   switchTo,
   viewport,
@@ -20,8 +22,9 @@ import {
   waitForSwitchSaved,
   waitUntil,
 } from "../lib/ui.js";
+import { waitForWritten } from "../lib/storage.js";
 import { WRITE_TIMEOUT } from "../lib/waitUntil.js";
-import { createParts, partsOf, places, showMap, showWeb, standIn } from "../lib/web.js";
+import { createParts, partsOf, places, showMap, showWeb, standIn, waitForLayout } from "../lib/web.js";
 
 const JITA = 30000142;
 const AMARR = 30002187;
@@ -30,11 +33,28 @@ const J214534 = 31000100;
 /** Where a saved picture has its cards, as `places` says it. */
 const placesIn = ({ cards }) => Object.fromEntries(Object.entries(cards).map(([id, { x, y }]) => [id, `${x},${y}`]));
 
-appTest("the web shows the same places after a restart", "web-restart", async (app, browser) => {
+appTest("choosing Web hides Tree direction, and a restart brings the same picture back", "web-restart", async (app, browser) => {
   await restoringSettings(app, async () => {
     await createParts(browser, "Kept");
-    browser = await showWeb(app);
-    await waitForConnection(browser, JITA, J214534);
+    /** The settings on offer from the layout on, and what is said under its chips. */
+    const offered = () =>
+      browser.execute(() => {
+        const labels = [...document.querySelectorAll(".settings-panel [role=radiogroup]")].map((g) => g.getAttribute("aria-label"));
+        const layout = document.querySelector(".settings-panel [role=radiogroup][aria-label=Layout]");
+        const note = document.getElementById(layout.getAttribute("aria-describedby"))?.textContent ?? null;
+        return [...labels.slice(labels.indexOf("Layout")).slice(0, 2), note];
+      });
+    const settings = await openSettings(browser);
+    assert.deepEqual(await offered(), ["Layout", "Tree direction", null]);
+    await (await settings.$("[role=radiogroup][aria-label=Layout]").$("button=Web")).click();
+    const [layout, next, note] = await offered();
+    assert.equal(layout, "Layout");
+    assert.notEqual(next, "Tree direction");
+    assert.equal(note, "Fewer crossing lines. Other members may see the map arranged differently.");
+    await app.shot("settings");
+    await (await gear(browser)).click();
+    await waitForLayout(browser, "Web");
+    await waitForWritten(browser, { layout: "web" });
     const before = await places(browser);
     assert.equal(Object.keys(before).length, 3);
 
@@ -62,7 +82,7 @@ appTest("the web shows the same places after a restart", "web-restart", async (a
     for (const at of Object.values(saved.cards)) [at.x, at.y] = [at.x + 1234, at.y - 567];
     writeFileSync(file, JSON.stringify(saved));
     browser = await app.open();
-    await waitForConnection(browser, JITA, J214534);
+    await waitForLayout(browser, "Web");
     assert.deepEqual(await places(browser), placesIn(saved));
     await app.shot("after-restart");
   });

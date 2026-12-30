@@ -7,22 +7,64 @@ import {
   addHome,
   card,
   createMap,
+  fitView,
   panel,
+  pickSetting,
   searchAndPick,
   waitForCard,
+  waitForConnection,
   waitForGhosts,
+  waitForGone,
+  waitForRest,
   waitUntil,
 } from "./ui.js";
 
 const JITA = 30000142;
 const J214534 = 31000100;
 
-/** Has the app show the web from now on, and restarts it. Members can't choose
- * it yet, so this sets what is saved. Use it within `restoringSettings`. */
+/** Has the app show the web from now on, and restarts it, so that the map
+ * opens as a web. This sets what picking Web in Settings saves. Use it within
+ * `restoringSettings`. */
 export async function showWeb(app) {
   await app.browser.execute(() => localStorage.setItem("polarized.layout", "web"));
   await waitForWritten(app.browser, { layout: "web" });
   return app.restart();
+}
+
+/** Picks the layout, "Tree" or "Web", in Settings, and waits until the map
+ * shows in it. */
+export async function pickLayout(browser, layout) {
+  await pickSetting(browser, "Layout", layout);
+  await waitForLayout(browser, layout);
+}
+
+/**
+ * Waits until the map shows as a "Tree" or a "Web". A canvas that has just been
+ * rebuilt hides its cards until it has measured them, and only then, as they
+ * show, is the map fitted: before that it has the view of the other layout.
+ */
+export async function waitForLayout(browser, layout) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute(() => {
+        const cards = [...document.querySelectorAll(".svelte-flow__node")];
+        return {
+          layout: document.querySelector(".canvas.web") ? "Web" : "Tree",
+          cards: cards.length,
+          hidden: cards.filter((card) => getComputedStyle(card).visibility === "hidden").length,
+        };
+      });
+      return last.layout === layout && last.cards > 0 && last.hidden === 0;
+    },
+    () => `the map never showed as a ${layout}; last: ${JSON.stringify(last)}`,
+  );
+}
+
+/** Whether the map shows as a web. */
+export function showsWeb(browser) {
+  return browser.execute(() => document.querySelector(".canvas.web") !== null);
 }
 
 /** Creates a map with a system, a connection and an unknown system: what
@@ -86,6 +128,29 @@ export async function showMap(browser, map, cards) {
     () => `the cards never were ${want}; last: ${last}`,
     { timeout: 30_000 },
   );
+}
+
+/** Shows the web of a map whose home, system 1, is one of a square. The
+ * corners come one by one, so that drawn from scratch it looks different.
+ * `withTail` has one more system. */
+export async function showSquare(app, name) {
+  await createParts(app.browser, name);
+  const browser = await showWeb(app);
+  await waitForConnection(browser, JITA, J214534);
+  const parts = await partsOf(browser);
+  const mapOf = (systems, lines) =>
+    standIn(parts, { systems, connections: lines.map(([a, b]) => ({ id: `${a}:${b}`, a, b })) });
+  await showMap(browser, mapOf([1, 2], [[1, 2]]), [1, 2]);
+  await showMap(browser, mapOf([1, 2, 3], [[1, 2], [2, 3]]), [1, 2, 3]);
+  await showMap(browser, mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [3, 4]]), [1, 2, 3, 4]);
+  // This changes no card, so it is there once its line is.
+  const square = [[1, 2], [2, 3], [3, 4], [1, 4]];
+  await push(browser, "active-map-view", { map: mapOf([1, 2, 3, 4], square) });
+  await waitForConnection(browser, 1, 4);
+  await waitForRest(browser);
+  await fitView(browser);
+  await waitForGone(browser, ".svelte-flow .marked", { timeoutMsg: "the new line stayed marked" });
+  return { browser, withTail: mapOf([1, 2, 3, 4, 5], [...square, [4, 5]]) };
 }
 
 /**
