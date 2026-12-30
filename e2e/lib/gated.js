@@ -188,7 +188,10 @@ export function rowQuestion(row, verb) {
  */
 export async function clickSwitch(browser, panel, character, map, isSettled) {
   const row = await characterRow(panel, character.name);
-  await (await mapSwitch(row, map)).click();
+  // The label, not the checkbox in it: a feed that isn't reached puts a "!" on
+  // the Network button, which moves this menu by a checkbox's width. If that
+  // comes during the click, the checkbox is missed (#711).
+  await (await (await mapSwitch(row, map)).$("..")).click();
   const question = await rowQuestion(row, "Switch on");
   await browser.waitUntil(async () => (await question.isDisplayed()) || (await isSettled()), {
     timeout: WRITE_TIMEOUT,
