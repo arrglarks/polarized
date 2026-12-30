@@ -78,7 +78,7 @@ export class Sheet {
     this.linesOf = chain.cards.map(() => []);
     this.from = Int32Array.from(chain.lines, (l) => index.get(l.a)!);
     this.to = Int32Array.from(chain.lines, (l) => index.get(l.b)!);
-    this.count = Int32Array.from(chain.lines, (l) => l.count);
+    this.count = Int32Array.from(chain.lines, (l) => l.ids.length);
     for (let l = 0; l < chain.lines.length; l++) {
       const [a, b] = [this.from[l], this.to[l]];
       this.near[a].push(b);
