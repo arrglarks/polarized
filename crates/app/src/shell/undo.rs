@@ -39,12 +39,15 @@ pub(super) enum Undoable {
     PrivateDestination(SystemId),
     /// A map-wide destination taken off the list (#622).
     MapDestination(RemovedMapDestination),
+    /// A tidy up of the web (#688 D51). Rust doesn't know the picture from
+    /// before it: the UI keeps that, and puts it back once its undo succeeds.
+    TidyUp,
 }
 
 impl Undoable {
     /// Puts back what the action wrote and is still as it left it (rule 13):
     /// in the map in one commit that syncs like any edit, or in the
-    /// installation's settings.
+    /// installation's settings. For a tidy up that is left to the UI.
     async fn undo<S: Sink>(self, shared: &Shared<S>, member: &Member) -> Result<(), CommandError> {
         let undone = match self {
             Self::Removal(removed) => member.undo_removal(removed).await,
@@ -54,6 +57,7 @@ impl Undoable {
             Self::PrivateDestination(system) => {
                 return shared.put_back_private_destination(system).await;
             }
+            Self::TidyUp => return Ok(()),
         };
         match undone {
             Err(MemberError::Edit(EditError::OtherEpoch)) => Err(CommandError::new(
@@ -123,6 +127,17 @@ impl Model {
 }
 
 impl<S: Sink> Shell<S> {
+    /// The UI has tidied up the web of map `map_id`: the tidy up gets the undo
+    /// toast (#688 D51), unless another map is active by now.
+    pub fn tidied_up(&self, map_id: UiMapId) -> Result<(), CommandError> {
+        let map = self.member(&map_id)?.map_id();
+        let mut model = self.model();
+        if model.active == Some(map) {
+            model.keep_for_undo(self.sink(), map, UndoAction::TidiedUp, Undoable::TidyUp);
+        }
+        Ok(())
+    }
+
     /// Undoes the action in map `map_id` whose undoable notice carried
     /// `token`: in the map, in one commit that syncs like any edit. Whatever was
     /// written over since is left as it is, without a notice (rule 13). A

@@ -49,6 +49,7 @@ mod signature_prompts;
 mod signature_removal;
 mod signatures;
 mod switching_maps;
+mod tidy_up;
 mod undo_removal;
 mod unpin_undo;
 mod updates;

@@ -1110,6 +1110,15 @@ pub async fn confirm_removal(
     shell.confirm_removal(map_id, choice).await
 }
 
+/// Says that this installation has tidied up the web of `map_id`, which gets
+/// the undo toast. The UI keeps the picture from before it, and shows that
+/// again once `undo` succeeds.
+#[tauri::command]
+#[specta::specta]
+pub fn tidied_up(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
+    shell.tidied_up(map_id)
+}
+
 /// Undoes the action whose `Undoable` notice carried `map_id` and `token`,
 /// in one commit. Refused once the token has stopped working: after its
 /// toast closed, a newer undoable action, a switch of the active map, or a
