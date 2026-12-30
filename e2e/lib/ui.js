@@ -193,6 +193,36 @@ export async function viewport(browser) {
   return { x: Number(x), y: Number(y), zoom: Number(zoom) };
 }
 
+/** Presses the map's zoom out button `times` times, further out than a small
+ * map is when fitted, and returns the view once it has come to rest. */
+export async function zoomOut(browser, times = 3) {
+  let last = await viewport(browser);
+  for (let i = 0; i < times; i++) {
+    const { zoom } = last;
+    await (await browser.$(".svelte-flow__controls-zoomout")).click();
+    await waitUntil(
+      browser,
+      async () => {
+        const before = last;
+        last = await viewport(browser);
+        return last.zoom < zoom && ["x", "y", "zoom"].every((of) => last[of] === before[of]);
+      },
+      () => `the map never came to rest further out than ${zoom}; last: ${JSON.stringify(last)}`,
+    );
+  }
+  return last;
+}
+
+/** Asserts that the map is fitted to the window: fitting it changes nothing. */
+export async function assertFitted(browser, when) {
+  const shown = await viewport(browser);
+  await fitView(browser);
+  const fitted = await viewport(browser);
+  for (const [of, most] of [["x", 1], ["y", 1], ["zoom", 0.01]]) {
+    assert.ok(Math.abs(shown[of] - fitted[of]) < most, `${when}: ${of} is ${shown[of]}, and ${fitted[of]} once fitted`);
+  }
+}
+
 /** How far, in px, the centre of node `id`'s card is from the canvas's. */
 export function offCentre(browser, id) {
   return browser.execute((id) => {

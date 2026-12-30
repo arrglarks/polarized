@@ -8,8 +8,8 @@ import { appTest } from "../lib/harness.js";
 import {
   addHome,
   assert,
+  assertFitted,
   createMap,
-  fitView,
   gear,
   openSettings,
   restoringSettings,
@@ -21,6 +21,7 @@ import {
   waitForSwitcher,
   waitForSwitchSaved,
   waitUntil,
+  zoomOut,
 } from "../lib/ui.js";
 import { waitForWritten } from "../lib/storage.js";
 import { WRITE_TIMEOUT } from "../lib/waitUntil.js";
@@ -107,9 +108,7 @@ appTest("a map that is another one when it shows again is fitted to the window",
     };
 
     // Further out than so small a map is when fitted.
-    for (let i = 0; i < 3; i++) await (await browser.$(".svelte-flow__controls-zoomout")).click();
-    await browser.pause(500);
-    const own = await viewport(browser);
+    const own = await zoomOut(browser);
     await leaveAndComeBack();
     assert.deepEqual(await viewport(browser), own, "the pan and zoom are kept");
 
@@ -119,13 +118,8 @@ appTest("a map that is another one when it shows again is fitted to the window",
       connections: [{ id: "1:2", a: 1, b: 2 }, { id: "2:3", a: 2, b: 3 }],
     }), [1, 2, 3]);
     await leaveAndComeBack();
-    const shown = await viewport(browser);
-    assert.notEqual(shown.zoom, own.zoom);
-    await fitView(browser);
-    const fitted = await viewport(browser);
-    for (const of of ["x", "y", "zoom"]) {
-      assert.ok(Math.abs(shown[of] - fitted[of]) < 1, `${of} is ${shown[of]}, and ${fitted[of]} once fitted`);
-    }
+    assert.notEqual((await viewport(browser)).zoom, own.zoom);
+    await assertFitted(browser, "drawn from scratch");
     await app.shot("fitted");
   });
 });

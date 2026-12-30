@@ -36,6 +36,7 @@ import {
   waitForNotice,
   waitForPanel,
   waitForSwitcher,
+  zoomOut,
 } from "../lib/ui.js";
 import { pickLayout } from "../lib/web.js";
 
@@ -405,10 +406,6 @@ appTest("with no map, notices are in the chosen corner of the window", "corners-
 
 appTest("changing the tree direction fits each map once", "tree-direction", async (app, browser) => {
   await restoringSettings(app, async () => {
-    const zoomOut = async () => {
-      await (await browser.$(".svelte-flow__controls-zoomout")).click();
-      await browser.pause(300);
-    };
     /** Whether the whole map is fitted: fitting it changes nothing. */
     const assertFitted = async (when) => {
       await browser.pause(300);
@@ -421,21 +418,20 @@ appTest("changing the tree direction fits each map once", "tree-direction", asyn
     await (await card(browser, JITA)).click();
     await searchAndPick(browser, "Connect to a system", "J214534", await panel(browser));
     await waitForCard(browser, J214534);
-    await zoomOut();
+    await zoomOut(browser, 1);
     await createMap(browser, "Second");
     await waitForSwitcher(browser, ["First", "Second"], "Second");
     await addHome(browser, "Amarr", AMARR);
     await searchAndPick(browser, "Pin a system", "Jita");
     await waitForCard(browser, JITA);
-    await zoomOut();
+    await zoomOut(browser, 1);
 
     await pickSetting(browser, "Tree direction", "Top to bottom");
     await assertFitted("after the change");
     const [amarr, pinned] = [await onScreen(browser, AMARR), await onScreen(browser, JITA)];
     assert.ok(pinned.left > amarr.right, "the pinned system is right of the chain");
     await app.shot("second");
-    await zoomOut();
-    const mine = await viewport(browser);
+    const mine = await zoomOut(browser, 1);
     await pickSetting(browser, "Side panel", "Left");
     await pickSetting(browser, "Notifications", "Top left");
     assert.deepEqual(await viewport(browser), mine, "the other settings don't refit");
@@ -448,8 +444,7 @@ appTest("changing the tree direction fits each map once", "tree-direction", asyn
     const [line] = await boxes(browser, ".svelte-flow__edge-path");
     assert.ok(line.top >= home.bottom - 2 && line.bottom <= next.top + 2, "the line joins bottom and top");
     await app.shot("first");
-    await zoomOut();
-    const kept = await viewport(browser);
+    const kept = await zoomOut(browser, 1);
 
     // Once: after that each map keeps the user's view.
     await switchTo(browser, "Second");

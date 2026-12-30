@@ -159,12 +159,27 @@ export async function showSquare(app, name) {
  */
 export function holdWeb(browser) {
   return browser.execute(() => {
-    const post = Worker.prototype.postMessage;
+    const { postMessage, terminate } = Worker.prototype;
     window.__orders = [];
+    /** The workers that have an order and haven't answered. */
+    window.__atWork = new Set();
+    const stopped = new WeakSet();
     Worker.prototype.postMessage = function (...order) {
-      window.__orders.push(() => post.apply(this, order));
+      window.__orders.push(() => {
+        if (!stopped.has(this)) {
+          window.__atWork.add(this);
+          // The app listens too, and the page has changed before the next task.
+          this.addEventListener("message", () => setTimeout(() => window.__atWork.delete(this)), { once: true });
+        }
+        postMessage.apply(this, order);
+      });
     };
-    window.__holdNoMore = () => (Worker.prototype.postMessage = post);
+    Worker.prototype.terminate = function () {
+      stopped.add(this);
+      window.__atWork.delete(this);
+      terminate.call(this);
+    };
+    window.__holdNoMore = () => (Worker.prototype.postMessage = postMessage);
   });
 }
 
@@ -175,6 +190,16 @@ export function letGo(browser, { last = false } = {}) {
     if (last) window.__holdNoMore();
     for (const order of window.__orders.splice(0)) order();
   }, last);
+}
+
+/** Waits until every order that `letGo` has let the worker have is answered,
+ * and the answer shows, or can't be any more as the worker was stopped. */
+export async function waitForWorkers(browser) {
+  await waitUntil(
+    browser,
+    () => browser.execute(() => window.__atWork.size === 0),
+    () => "the web's worker never answered",
+  );
 }
 
 /** Waits until the message over the map says `text`; "" is no message. */
