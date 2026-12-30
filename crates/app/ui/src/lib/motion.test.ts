@@ -735,7 +735,8 @@ test("with reduced motion the held card is in its place on screen at once", () =
 
 // On the tree, whose lines may also be drawn from their other end afterwards.
 
-test("on the test maps no line leaves its cards, and an update during another makes nothing jump", () => {
+// A test per map: working out their trees takes most of the time.
+test.each(TEST_MAPS)("on test map $name no line leaves its cards, and an update during another makes nothing jump", (map) => {
   /** Where each card and each line's end at each card is. */
   const ends = ({ cards, lines }: Moment) =>
     new Map<string, Point>([
@@ -745,26 +746,24 @@ test("on the test maps no line leaves its cards, and an update during another ma
         [`${id} ${target}`, endOf(whole)],
       ]),
     ]);
-  for (const map of TEST_MAPS) {
-    const scenes = play(map).map((s): Scene => {
-      const connections = s.connections.map((c) => [c.id, c.a, c.b] as [string, number, number]);
-      const unknowns = s.unknowns.map((u) => [u.system, u.sig_id] as [number, string]);
-      const shown = { homes: s.homes, systems: s.systems.map((id) => ({ id })), connections: s.connections, unknowns: s.unknowns, groups: [] };
-      return scene({ systems: s.systems, connections, unknowns }, treePicture(shown, "left-to-right"));
-    });
-    for (let i = 2; i < scenes.length; i++) {
-      const first = Motion.still(scenes[i - 2]).update(scenes[i - 1], T0);
-      const second = first.update(scenes[i], T0 + 180);
-      const [before, after] = [ends(first.at(T0 + 180)), ends(second.at(T0 + 180))];
-      const jumped = [...after].filter(([key, p]) => before.has(key) && off(p, [before.get(key)!]) > 1e-6);
-      expect(jumped, `${map.name}, step ${i}`).toEqual([]);
-      for (const t of [180, 300, 430, 600]) {
-        const { cards, lines } = second.at(T0 + t);
-        // One that fades stays in place, wherever its cards go. One that
-        // grows is on both cards as far as its whole route goes.
-        const solid = lines.filter((l) => l.opacity === 1).map((l) => ({ ...l, route: l.whole }));
-        expect(onItsCards({ ...second.at(T0 + t), cards, lines: solid }), `${map.name}, step ${i}`).toBe(true);
-      }
+  const scenes = play(map).map((s): Scene => {
+    const connections = s.connections.map((c) => [c.id, c.a, c.b] as [string, number, number]);
+    const unknowns = s.unknowns.map((u) => [u.system, u.sig_id] as [number, string]);
+    const shown = { homes: s.homes, systems: s.systems.map((id) => ({ id })), connections: s.connections, unknowns: s.unknowns, groups: [] };
+    return scene({ systems: s.systems, connections, unknowns }, treePicture(shown, "left-to-right"));
+  });
+  for (let i = 2; i < scenes.length; i++) {
+    const first = Motion.still(scenes[i - 2]).update(scenes[i - 1], T0);
+    const second = first.update(scenes[i], T0 + 180);
+    const [before, after] = [ends(first.at(T0 + 180)), ends(second.at(T0 + 180))];
+    const jumped = [...after].filter(([key, p]) => before.has(key) && off(p, [before.get(key)!]) > 1e-6);
+    expect(jumped, `step ${i}`).toEqual([]);
+    for (const t of [180, 300, 430, 600]) {
+      const { cards, lines } = second.at(T0 + t);
+      // One that fades stays in place, wherever its cards go. One that
+      // grows is on both cards as far as its whole route goes.
+      const solid = lines.filter((l) => l.opacity === 1).map((l) => ({ ...l, route: l.whole }));
+      expect(onItsCards({ ...second.at(T0 + t), cards, lines: solid }), `step ${i}`).toBe(true);
     }
   }
 });
