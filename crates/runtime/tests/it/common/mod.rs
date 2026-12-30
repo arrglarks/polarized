@@ -141,7 +141,8 @@ where
 
 /// [`eventually`], for something that can take up to `limit` of simulated
 /// time, such as a redial after a failed one. (How far simulated time gets in
-/// [`PATIENCE`] of real time depends on the machine.)
+/// [`PATIENCE`] of real time depends on the machine.) The longer it can take,
+/// the less often it looks: each look costs real time, and other tests' CPU.
 pub async fn eventually_within<F, Fut>(limit: Duration, what: &str, mut check: F)
 where
     F: FnMut() -> Fut,
@@ -158,7 +159,7 @@ where
             real < PATIENCE || simulated < limit,
             "timed out waiting for {what}, after {real:?} ({simulated:?} simulated)"
         );
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::sleep(limit / 4000).await;
     }
 }
 

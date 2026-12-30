@@ -1,7 +1,7 @@
 //! The online list (ADR 0022): members pass on who is online, and with it
 //! find each other, however few addresses their invites had.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 use crate::common::*;
@@ -125,6 +125,13 @@ fn edit_record(dir: &Path, edit: impl FnOnce(&mut MapRecord)) {
     let dir = DataDir::open(dir).unwrap();
     let mut map = dir.maps().unwrap().pop().unwrap();
     map.update_record(edit).unwrap();
+}
+
+/// The `map.json` of the only map in the installation at `dir`.
+fn record_file(dir: &Path) -> PathBuf {
+    let maps = std::fs::read_dir(dir.join("maps")).unwrap();
+    let mut maps = maps.map(|map| map.unwrap().path().join("map.json"));
+    maps.find(|file| file.exists()).unwrap()
 }
 
 #[tokio::test(start_paused = true)]
@@ -500,6 +507,16 @@ async fn after_a_restart_a_member_connects_through_an_address_it_only_heard_of()
         !map_b.peers().contains_key(&addresses[2]),
         "not shown before it connects"
     );
+    eventually_within(
+        Duration::from_secs(120),
+        "the third to be saved",
+        || async {
+            let record = std::fs::read_to_string(record_file(&dirs.path("m1"))).unwrap();
+            let heard_of = record.split("\"heard_of\"").nth(1);
+            heard_of.is_some_and(|text| text.contains(addresses[2].as_str()))
+        },
+    )
+    .await;
     drop(peer);
     b.installation.shutdown().await.unwrap();
 

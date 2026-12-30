@@ -335,9 +335,9 @@ impl Network {
                 () = until_closing(&mut closing) => {
                     drop(listener);
                     say_goodbye(&mut links.peers, &mut tasks).await;
-                    if links.heard_of.save_at().is_some() {
-                        self.member.save_heard_of(links.heard_of.save()).await;
-                    }
+                    // What was heard of since the last save isn't worth a
+                    // write now: stopping has little time, and peers say it
+                    // again.
                     return;
                 }
                 Some(news) = news_rx.recv() => self.take_news(&mut links, news),
