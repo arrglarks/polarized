@@ -21,5 +21,7 @@ export default defineConfig({
     include: ["src/**/*.test.ts"],
     // Vitest blanks CSS by default; `styles.test.ts` reads app.css as text.
     css: { include: [/app\.css/] },
+    // Vitest would leave a core free, but CI needs them all for the web's random maps (#717).
+    maxWorkers: "100%",
   },
 });
