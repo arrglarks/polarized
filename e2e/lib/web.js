@@ -87,3 +87,37 @@ export async function showMap(browser, map, cards) {
     { timeout: 30_000 },
   );
 }
+
+/**
+ * Has the web's worker get no order from now on, as if it took that long to
+ * work one out. `letGo` lets it have them.
+ */
+export function holdWeb(browser) {
+  return browser.execute(() => {
+    const post = Worker.prototype.postMessage;
+    window.__orders = [];
+    Worker.prototype.postMessage = function (...order) {
+      window.__orders.push(() => post.apply(this, order));
+    };
+    window.__holdNoMore = () => (Worker.prototype.postMessage = post);
+  });
+}
+
+/** Lets the worker have the order it waits for. The next one waits again,
+ * unless this is the `last` to be held. */
+export function letGo(browser, { last = false } = {}) {
+  return browser.execute((last) => {
+    if (last) window.__holdNoMore();
+    for (const order of window.__orders.splice(0)) order();
+  }, last);
+}
+
+/** Waits until the message over the map says `text`; "" is no message. */
+export async function waitForMessage(browser, text) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => (last = await browser.execute(() => document.querySelector("p.message")?.textContent)) === text,
+    () => `the map's message never was "${text}"; last: "${last}"`,
+  );
+}

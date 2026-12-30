@@ -5,25 +5,40 @@
 import { createContext } from "svelte";
 import type { ConnectionPath, MapEdge } from "./flow";
 import { gapsIn, type LineLook } from "./gaps";
-import { svgPath, type LineRoute } from "./picture";
+import { svgPath, type LineRoute, type PictureLine } from "./picture";
 import { lineLabel, shortLabel } from "./wormhole";
+
+/** A line, and the way it is drawn. */
+type DrawnWay = Pick<PictureLine, "id" | "source" | "target" | "route">;
 
 export class WebLines {
   readonly #shown: () => boolean;
   readonly #edges: () => readonly MapEdge[];
+  readonly #moving: () => readonly DrawnWay[] | null;
   /** The path of each line that has a gap, by its ID. */
   readonly #broken: ReadonlyMap<string, string> = $derived.by(() => {
     if (!this.#shown()) return new Map();
     const edges = new Map(this.#edges().map((e) => [e.id, e]));
-    const lines = [...edges.values()].map(({ id, source, target, data }) => ({ id, source, target, route: data!.route }));
+    const atRest = () => [...edges.values()].map(({ id, source, target, data }) => ({ id, source, target, route: data!.route }));
+    const lines = this.#moving()?.filter((l) => edges.has(l.id)) ?? atRest();
     const parts = gapsIn(lines, (id) => lookOf(edges.get(id)!));
     return new Map([...parts].map(([id, routes]) => [id, routes.map(svgPath).join(" ")]));
   });
 
-  /** `shown` says whether the map is drawn as the web, and `edges` with what lines. */
-  constructor({ shown, edges }: { shown: () => boolean; edges: () => readonly MapEdge[] }) {
+  /** `shown` says whether the map is drawn as the web, `edges` with what
+   * lines, and `moving` where they are while an update plays (#688 D38). */
+  constructor({
+    shown,
+    edges,
+    moving = () => null,
+  }: {
+    shown: () => boolean;
+    edges: () => readonly MapEdge[];
+    moving?: () => readonly DrawnWay[] | null;
+  }) {
     this.#shown = shown;
     this.#edges = edges;
+    this.#moving = moving;
   }
 
   /** Whether the line pointed at glows (#688 D21). */
@@ -36,7 +51,7 @@ export class WebLines {
     return this.#shown() ? shortLabel : lineLabel;
   }
 
-  /** The path to draw of line `id`, whose whole way is `route`: without its
+  /** The path to draw of line `id`, whose whole way now is `route`: without its
    * gaps, which follow the picked route and what is outlined (#688 D20). */
   path(id: string, route: LineRoute): string {
     return this.#broken.get(id) ?? svgPath(route);

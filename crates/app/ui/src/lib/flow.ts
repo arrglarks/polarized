@@ -30,7 +30,6 @@ import {
   type ShownMap,
 } from "./picture";
 import type { RouteMarks } from "./routeMarks";
-import { isExpired } from "./unknown";
 
 /** The tags where the picked route leaves this card by gate (`withRoute`). */
 type RouteExits = { exits?: readonly string[] };
@@ -77,16 +76,13 @@ export interface DrawnMap extends ShownMap {
   groups: DeadEnds[];
 }
 
-/**
- * What the map draws at `now`: `fold`'s view and folded groups, without the
- * unknown systems expired by then, which take no room in a layout either.
- */
-export function drawnMap({ view, groups }: Pick<Folded, "view" | "groups">, now: number): DrawnMap {
+/** What the map draws of a folded view: its cards and lines, and the folded groups. */
+export function drawnMap({ view, groups }: Pick<Folded, "view" | "groups">): DrawnMap {
   return {
     homes: view.homes,
     systems: view.systems,
     connections: view.connections,
-    unknowns: view.unknowns.filter((u) => !isExpired(u, now)),
+    unknowns: view.unknowns,
     groups,
   };
 }

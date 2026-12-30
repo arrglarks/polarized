@@ -42,6 +42,23 @@ test("the gap follows the picked route and the outlined row, with the picture as
   expect(gapOf(edges({ mass: "Critical" }))).toEqual([["1:2", 14]]);
 });
 
+test("while an update plays, lines have their gaps where they cross at that moment (#688 D38)", () => {
+  const [one, two] = edges();
+  // The second line is still on its way, and crosses the first one 50 px further left.
+  const onItsWay = straight({ x: 50, y: 0 }, { x: 50, y: 200 });
+  const shown = ({ id, source, target }: MapEdge, route: LineRoute) => ({ id, source, target, route });
+  // One that has left the page while the last frame is drawn has no part in it.
+  const gone = { id: "5:6", source: "5", target: "6", route: straight({ x: 0, y: 0 }, { x: 200, y: 200 }) };
+  const lines = new WebLines({
+    shown: () => true,
+    edges: () => [one, two],
+    moving: () => [shown(one, across), shown(two, onItsWay), gone],
+  });
+  const middles = lines.path("1:2", across).match(/ (\S+),\S+ M(\S+),/)!.slice(1).map(Number);
+  expect((middles[0] + middles[1]) / 2).toBeCloseTo(50, 0);
+  expect(lines.path("3:4", onItsWay)).toBe(svgPath(onItsWay));
+});
+
 test("the tree's lines have no gaps", () => {
   const lines = new WebLines({ shown: () => false, edges });
   expect(lines.path("1:2", across)).toBe(svgPath(across));

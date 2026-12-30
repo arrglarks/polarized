@@ -27,6 +27,7 @@ import {
 } from "./flow";
 import { Motion } from "./motion";
 import { treePicture } from "./tree";
+import { withoutExpired } from "./unknown";
 
 const HOME = 31000709;
 const NEXT = 31000007;
@@ -116,7 +117,7 @@ function drawn(
   now = 0,
   groups: DeadEnds[] = [],
 ) {
-  const map = drawnMap({ view: v, groups }, now);
+  const map = drawnMap({ view: withoutExpired(v, now), groups });
   return flowGraph(map, treePicture(map, "left-to-right"), selected, openUnknown);
 }
 
@@ -156,7 +157,7 @@ describe("flowGraph", () => {
   });
 
   test("cards and lines are drawn as the picture has them", () => {
-    const map = drawnMap({ view, groups: [] }, 0);
+    const map = drawnMap({ view, groups: [] });
     const line = {
       id: `${NEXT}:${HOME}`,
       source: String(NEXT),
@@ -181,7 +182,7 @@ describe("flowGraph", () => {
   });
 
   test("a card or line of the picture that the map no longer has isn't drawn", () => {
-    const before = drawnMap({ view, groups: [] }, 0);
+    const before = drawnMap({ view, groups: [] });
     const now = { ...before, systems: [card(HOME, { home: true }), card(NEXT)], connections: [link(NEXT, HOME, false)] };
     const { nodes, edges } = flowGraph(now, treePicture(before, "left-to-right"));
 
@@ -683,7 +684,7 @@ describe("keepMeasured", () => {
 
 describe("withLeaving", () => {
   const without = { ...view, systems: [card(NEXT), card(HOME, { home: true })], connections: [link(NEXT, HOME, false)] };
-  const scene = (v: MapView) => ({ map: v, picture: treePicture(drawnMap({ view: v, groups: [] }, 0), "left-to-right") });
+  const scene = (v: MapView) => ({ map: v, picture: treePicture(drawnMap({ view: v, groups: [] }), "left-to-right") });
   const motion = Motion.still(scene(view)).update(scene(without), 0);
   const [before, after] = [drawn(view, JITA), drawn(without)];
   const ids = (of: { id: string }[]) => of.map((n) => n.id).sort();

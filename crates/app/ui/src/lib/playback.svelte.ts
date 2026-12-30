@@ -89,6 +89,15 @@ export class Playback {
     this.#draw();
   }
 
+  /** Nothing shows, so the next scene is there at once, with nothing playing
+   * or marked. */
+  clear(): void {
+    this.stop();
+    this.#motion = null;
+    this.#moving = null;
+    if (this.#marked.size > 0) this.#marked = new Set();
+  }
+
   /** The map has become `scene`: plays the way there. */
   update(scene: Scene): void {
     if (this.#motion === null) return this.show(scene);

@@ -56,6 +56,7 @@
   import { killsBySystem, warningsOf } from "./kills";
   import KillWarnings from "./KillWarnings.svelte";
   import MapCorners from "./MapCorners.svelte";
+  import MapMessage from "./MapMessage.svelte";
   import { setOpenConnection } from "./openConnection";
   import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
   import { markHandled, shortcutFires } from "./shortcuts";
@@ -81,11 +82,11 @@
   import UnknownCard from "./UnknownCard.svelte";
   import UnknownPanel from "./UnknownPanel.svelte";
   import UnknownPathLine from "./UnknownPath.svelte";
-  import { expiredKeys, sameKeys } from "./unknown";
+  import { expiredKeys, sameKeys, withoutExpired } from "./unknown";
   import { FIT_VIEW, inHand, keepGrab, PannedView, viewports, type PanSurface } from "./viewports";
   import { WebDrawing } from "./webDrawing.svelte";
   import { WebLines, setWebLines } from "./webLines.svelte";
-  import { labelTextWidth, labelWidthsOf, webMapOf } from "./webMap";
+  import { labelTextWidth, labelWidthsOf, stillShown, webMapOf, type MapAndFolds } from "./webMap";
   import {
     clampWidth,
     DEFAULT_WIDTH,
@@ -118,34 +119,82 @@
     deadEnds: GroupPathLine,
   };
 
+  // The keys of the unknown systems expired by now (spec #100 §2), sorted.
+  // Replaced only when the set changes, so the map is laid out again only
+  // when one expires, not on every tick.
+  let expired = $state.raw<string[]>([]);
+  $effect(() => {
+    const next = expiredKeys(view.unknowns, clock.now);
+    if (!sameKeys(untrack(() => expired), next)) expired = next;
+  });
+
   // Each EVE-Scout hub's dead ends are folded into one card, the same for
   // every member (spec #131 §12.3). The hubs unfolded are this screen's
   // own, like pan and zoom, kept per map while the window is open.
   let foldChanges = $state(0);
-  const unfolded = $derived.by(() => {
-    void foldChanges;
-    return unfoldedHubs.of(view.map_id);
-  });
-  const fold = $derived(folded(view, unfolded));
 
-  // Unfolding and folding swap a group card for its Fold button and back.
-  // Focus on the one that goes moves to the one that comes (rule 21).
+  /** The map as it is now. The clock is untracked: `expired` says when it matters. */
+  const newest: MapAndFolds = $derived.by(() => {
+    void expired;
+    void foldChanges;
+    return {
+      view: withoutExpired(view, untrack(() => clock.now)),
+      unfolded: unfoldedHubs.of(view.map_id),
+    };
+  });
+
+  // The web is worked out in a worker, each update from the picture before.
+  // Until that is ready the old picture stays (#688 D28). A map it can't draw
+  // shows as a tree, which has everything on it.
+  const web = new WebDrawing(untrack(() => view.map_id), { onError: (e) => onError(e) });
+  onDestroy(() => web.stop());
+  const showsWeb = $derived(mapLayout.value === "web" && !web.failed);
+  $effect(() => {
+    if (mapLayout.value !== "web") return;
+    const map = newest;
+    untrack(() => {
+      const drawn = drawnMap(folded(map.view, map.unfolded));
+      web.draw(webMapOf(map), labelWidthsOf(drawn, clock.now, labelTextWidth), map);
+    });
+  });
+
+  /** The map as it shows: with the web, what comes and goes waits for the picture. */
+  const shown = $derived(showsWeb ? stillShown(web.map, newest) : newest);
+  const fold = $derived(folded(shown.view, shown.unfolded));
+
   function unfold(hub: number) {
-    const hadFocus = holdsFocus(cardElement(groupCardId(hub)));
     unfoldedHubs.unfold(view.map_id, hub);
     foldChanges++;
-    if (hadFocus) focusOnceShown(() => foldButtons[hub]);
   }
 
-  function foldAgain(hub: number, button: HTMLElement) {
-    const hadFocus = holdsFocus(button);
+  function foldAgain(hub: number) {
     unfoldedHubs.fold(view.map_id, hub);
     foldChanges++;
-    if (hadFocus) focusOnceShown(() => cardElement(groupCardId(hub)));
   }
 
   /** Each unfolded hub's Fold button. */
   const foldButtons: Record<number, HTMLElement> = $state({});
+
+  // Unfolding and folding swap a group card for its Fold button and back.
+  // Focus on the one that goes moves to the one that comes (rule 21): before
+  // the DOM update, while the one that goes can still hold it.
+  let foldedBefore = untrack(() => fold.groups);
+  $effect.pre(() => {
+    const [was, now] = [foldedBefore, fold.groups];
+    foldedBefore = now;
+    untrack(() => {
+      for (const { hub } of was) {
+        if (!now.some((g) => g.hub === hub) && holdsFocus(cardElement(groupCardId(hub)))) {
+          focusOnceShown(() => foldButtons[hub]);
+        }
+      }
+      for (const { hub } of now) {
+        if (!was.some((g) => g.hub === hub) && holdsFocus(foldButtons[hub])) {
+          focusOnceShown(() => cardElement(groupCardId(hub)));
+        }
+      }
+    });
+  });
 
   function holdsFocus(element: Element | null | undefined): boolean {
     return !!element && element.contains(document.activeElement);
@@ -208,17 +257,11 @@
   function focusTarget(to: FocusTarget): HTMLElement | null {
     if (to.kind === "heading") return panelBox?.querySelector<HTMLElement>("aside h2") ?? canvas();
     if (to.kind === "unknown") return cardElement(unknownCardId(to.unknown));
-    return cardElement(String(to.id)) ?? (to.orCanvas ? canvas() : null);
+    // The card can still be waiting for the web's next picture.
+    const waits = showsWeb && !(to.id in picture.cards);
+    return cardElement(String(to.id)) ?? (to.orCanvas || waits ? canvas() : null);
   }
 
-  // The keys of the unknown systems expired by now (spec #100 §2), sorted.
-  // Replaced only when the set changes, so the map is laid out again only
-  // when one expires, not on every tick.
-  let expired = $state.raw<string[]>([]);
-  $effect(() => {
-    const next = expiredKeys(view.unknowns, clock.now);
-    if (!sameKeys(untrack(() => expired), next)) expired = next;
-  });
   // Before the DOM update, while a panel about to go still shows whether it
   // holds focus.
   $effect.pre(() => openPanel.viewChanged(expired));
@@ -282,12 +325,14 @@
     outline = null;
   });
 
-  /** A click on a line or its label. One to an unknown system or a hub's
+  /** A click on a line or its label. One that has left the map, and waits for
+   * the web's next picture to go, opens nothing. One to an unknown system or a hub's
    * folded dead ends opens nothing: it counts as a click beside it. The
    * tree's let clicks through. */
   function clickLine(id: string) {
-    if (edges.find((e) => e.id === id)?.type === "connection") openPanel.openConnection(id);
-    else openPanel.select(null);
+    const edge = edges.find((e) => e.id === id);
+    if (edge?.type !== "connection") openPanel.select(null);
+    else if (view.connections.some((c) => c.id === id)) openPanel.openConnection(id);
   }
 
   // A connection's label opens it too, wherever on its line it sits.
@@ -317,31 +362,9 @@
 
   // What the map draws, and the layout's picture of it. Worked out again on
   // every push, when a hub is folded or unfolded and when an unknown system
-  // expires, and the picture when the tree direction changes too. The clock
-  // is untracked: `expired` says when it matters.
-  const drawn = $derived.by(() => {
-    void expired;
-    return drawnMap(
-      fold,
-      untrack(() => clock.now),
-    );
-  });
-
-  // The web is worked out in a worker, each update from the picture before.
-  // A map it can't draw shows as a tree, which has everything on it.
+  // expires, and the picture when the tree direction changes too.
+  const drawn = $derived(drawnMap(fold));
   const NOTHING: Picture = { cards: {}, lines: [] };
-  const web = new WebDrawing(untrack(() => view.map_id), { onError: (e) => onError(e) });
-  onDestroy(() => web.stop());
-  const showsWeb = $derived(mapLayout.value === "web" && !web.failed);
-  $effect(() => {
-    if (mapLayout.value !== "web") return;
-    const now = untrack(() => clock.now);
-    const map = webMapOf(view, unfolded, now);
-    const widths = labelWidthsOf(drawn, now, labelTextWidth);
-    untrack(() => web.draw(map, widths));
-  });
-  setWebLines(new WebLines({ shown: () => showsWeb, edges: () => edges }));
-
   const picture: Picture = $derived(
     showsWeb ? (web.picture ?? NOTHING) : treePicture(drawn, treeDirection.value),
   );
@@ -352,7 +375,7 @@
   let laidOut = $state(untrack(() => arrangement));
 
   // Plays each update as one movement (#688 section 7). The first drawing
-  // and a change of tree direction play nothing (D26, D33). The view moves
+  // and a change of layout play nothing (D26, D33). The view moves
   // along with one card (D42), and that never counts as a move of the user's.
   const playback = new Playback({
     looking: () => ({
@@ -366,6 +389,9 @@
     },
   });
   setPlayback(playback);
+  setWebLines(
+    new WebLines({ shown: () => showsWeb, edges: () => edges, moving: () => playback.moving?.lines ?? null }),
+  );
   onDestroy(() => playback.stop());
 
   // Draw the whole map again when it, its picture or the selection changes.
@@ -375,11 +401,12 @@
     const arranged = arrangement;
     const graph = flowGraph(drawn, picture, selected, openGhost);
     const near = withImports(graph.nodes, graph.edges, selected);
-    const scene = { map: view, picture };
+    const scene = { map: shown.view, picture };
     untrack(() => {
       const rebuilds = arranged !== laidOut;
       if (rebuilds) viewports.forget(view.map_id);
-      if (rebuilds || arranged === "web") playback.show(scene);
+      if (picture === NOTHING) playback.clear();
+      else if (rebuilds) playback.show(scene);
       else playback.update(scene);
       const outlined = withOutline(near.nodes, near.edges, outline);
       const removed = withRemoval(outlined.nodes, outlined.edges, view.removal);
@@ -584,14 +611,21 @@
   });
 
   function nameOf(systemId: number): string {
-    return view.systems.find((s) => s.id === systemId)?.name ?? String(systemId);
+    const named = (map: MapView) => map.systems.find((s) => s.id === systemId)?.name;
+    return named(view) ?? named(shown.view) ?? String(systemId);
   }
 
-  /** What a click on a card, or Enter or Space on it, does. */
+  /** What a click on a card, or Enter or Space on it, does: nothing if it has
+   * left the map, and waits for the web's next picture to go. */
   function openCard(node: MapNode) {
-    if (node.type === "deadEnds") unfold((node as GroupNode).data.group.hub);
-    else if (node.type === "unknown") openPanel.openUnknown((node as UnknownNode).data.unknown);
-    else openPanel.select(Number(node.id));
+    if (node.type === "deadEnds") {
+      unfold((node as GroupNode).data.group.hub);
+    } else if (node.type === "unknown") {
+      const { unknown } = (node as UnknownNode).data;
+      if (newest.view.unknowns.some((u) => unknownKey(u) === unknownKey(unknown))) openPanel.openUnknown(unknown);
+    } else if (view.systems.some((s) => s.id === Number(node.id))) {
+      openPanel.select(Number(node.id));
+    }
   }
 
   /** Closes `node`'s own panel, if it is showing. Whether it was. */
@@ -717,10 +751,12 @@
           />
         {/if}
       {/snippet}
-      <!-- The signature prompts, the offers to remove signatures a scan didn't
+      <!-- What the map is busy with, which comes and goes without moving the
+           rest, the signature prompts, the offers to remove signatures a scan didn't
            contain (#576), the kill warnings, the notices, then the undo toast
            nearest the corner (spec #316 §1.8, §14.4). -->
       {#snippet notifications()}
+        <MapMessage text={web.message} />
         <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
         <RemovalOffers mapId={view.map_id} systems={view.systems} {onError} />
         <KillWarnings warnings={killWarnings} onCentre={centreOnSystem} {onError} />
@@ -731,14 +767,14 @@
         {#each fold.unfolded as g (g.hub)}
           <button
             bind:this={foldButtons[g.hub]}
-            onclick={(e) => foldAgain(g.hub, e.currentTarget)}
+            onclick={() => foldAgain(g.hub)}
           >
             Fold {nameOf(g.hub)}'s {g.systems.length} dead ends
           </button>
         {/each}
       {/snippet}
     </MapCorners>
-    {#if view.systems.length === 0}
+    {#if view.systems.length === 0 && shown.view.systems.length === 0}
       <p class="hint">
         {#if view.may_edit_homes}
           Add a home to start the map, then select a system to connect it to
