@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { CARD, type Position } from "../layout";
+import { CARD, type Point } from "../picture";
 import { web, type WebMap } from "./web";
 
 /** A map of `systems` with `links` between them; anything else as given. */
@@ -16,7 +16,7 @@ function map(systems: number[], links: [number, number][] = [], more: Partial<We
 }
 
 /** The box around `ids`: left, top, right, bottom. */
-function around(cards: Record<string, Position>, ids: (string | number)[]): [number, number, number, number] {
+function around(cards: Record<string, Point>, ids: (string | number)[]): [number, number, number, number] {
   const at = ids.map((id) => cards[id]);
   return [
     Math.min(...at.map((p) => p.x)),
@@ -27,7 +27,7 @@ function around(cards: Record<string, Position>, ids: (string | number)[]): [num
 }
 
 /** Checks that the groups of cards lie top to bottom in this order, 90 px or more apart. */
-function expectStacked(cards: Record<string, Position>, groups: (string | number)[][]): void {
+function expectStacked(cards: Record<string, Point>, groups: (string | number)[][]): void {
   expect(Object.keys(cards).sort()).toEqual(groups.flat().map(String).sort());
   const boxes = groups.map((ids) => around(cards, ids));
   boxes.slice(1).forEach((box, i) => {
@@ -128,7 +128,7 @@ describe("the code that places cards", () => {
   test("loads neither Svelte Flow nor anything else that wants a window (D27)", () => {
     for (const [file, text] of code) {
       for (const [, from] of text.matchAll(/\bfrom\s+"([^"]+)"/g)) {
-        expect(from, file).toMatch(/^\.\/|^\.\.\/layout$/);
+        expect(from, file).toMatch(/^\.\/|^\.\.\/picture$/);
       }
     }
   });

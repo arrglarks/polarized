@@ -4,9 +4,8 @@
  * What compares two pictures (R1 to R4) comes with the updates in #694.
  */
 import type { MapView } from "../../bindings";
-import { groupNodeId, unknownNodeId } from "../../flow";
 import { folded } from "../../folding";
-import { CARD } from "../../layout";
+import { CARD, groupCardId, unknownCardId } from "../../picture";
 import type { Picture, WebMap } from "../web";
 import { deadEnds, type Shape } from "./model";
 import type { Card, Drawing, Line } from "./score";
@@ -40,13 +39,13 @@ export function drawingOf(map: WebMap, picture: Picture): Drawing {
   const { view, groups } = folded(map as unknown as MapView, new Set(map.unfolded));
   const ends = [
     ...view.connections.map((c) => [c.id, String(c.a), String(c.b)]),
-    ...groups.map((g) => [groupNodeId(g.hub), String(g.hub), groupNodeId(g.hub)]),
-    ...view.unknowns.map((u) => [unknownNodeId(u), String(u.system), unknownNodeId(u)]),
+    ...groups.map((g) => [groupCardId(g.hub), String(g.hub), groupCardId(g.hub)]),
+    ...view.unknowns.map((u) => [unknownCardId(u), String(u.system), unknownCardId(u)]),
   ];
   const ids = [
     ...view.systems.map((s) => String(s.id)),
-    ...groups.map((g) => groupNodeId(g.hub)),
-    ...view.unknowns.map(unknownNodeId),
+    ...groups.map((g) => groupCardId(g.hub)),
+    ...view.unknowns.map(unknownCardId),
   ];
   const placed = Object.keys(picture.cards);
   if (ids.length !== placed.length || ids.some((id) => !(id in picture.cards))) {

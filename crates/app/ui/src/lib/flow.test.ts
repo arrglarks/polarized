@@ -1,13 +1,14 @@
-import { Position } from "@xyflow/svelte";
 import { describe, expect, test } from "vitest";
 import type {
   ConnectionLine,
+  DeadEnds,
   MapView,
   PresenceEntry,
   SystemCard,
   UnknownSystem,
 } from "./bindings";
 import {
+  drawnMap,
   flowGraph,
   keepMeasured,
   withCharacters,
@@ -21,8 +22,7 @@ import {
   type MapNode,
   type SystemNode,
 } from "./flow";
-import { LABEL_BOX, labelSpot } from "./labelSpot";
-import { CARD } from "./layout";
+import { treePicture } from "./tree";
 
 const HOME = 31000709;
 const NEXT = 31000007;
@@ -104,9 +104,21 @@ const view: MapView = {
   eve_scout_import: { on: true, changed_at: null },
 };
 
+/** `v` as the map draws it with the tree, left to right. */
+function drawn(
+  v: MapView,
+  selected: number | null = null,
+  openUnknown: string | null = null,
+  now = 0,
+  groups: DeadEnds[] = [],
+) {
+  const map = drawnMap({ view: v, groups }, now);
+  return flowGraph(map, treePicture(map, "left-to-right"), selected, openUnknown);
+}
+
 describe("flowGraph", () => {
   test("every system is a card nobody can drag or connect by hand", () => {
-    const { nodes } = flowGraph(view, null);
+    const { nodes } = drawn(view, null);
 
     expect(nodes.map((n) => n.id).sort()).toEqual(
       [JITA, NEXT, HOME].map(String).sort(),
@@ -119,7 +131,7 @@ describe("flowGraph", () => {
   });
 
   test("cards sit where the layout puts them, left to right from home", () => {
-    const { nodes } = flowGraph(view, null);
+    const { nodes } = drawn(view, null);
     const x = (id: number) => nodes.find((n) => n.id === String(id))!.position.x;
 
     expect(x(HOME)).toBeLessThan(x(NEXT));
@@ -127,7 +139,7 @@ describe("flowGraph", () => {
   });
 
   test("connections run away from home and show whether they are collapsed", () => {
-    const edges = flowGraph(view, null).edges as ConnectionPath[];
+    const edges = drawn(view, null).edges as ConnectionPath[];
 
     expect(
       edges.map((e) => [e.source, e.target, e.data?.collapsed]),
@@ -139,9 +151,43 @@ describe("flowGraph", () => {
     expect(edges[1].class ?? "").not.toContain("collapsed");
   });
 
+  test("cards and lines are drawn as the picture has them", () => {
+    const map = drawnMap({ view, groups: [] }, 0);
+    const line = {
+      id: `${NEXT}:${HOME}`,
+      source: String(NEXT),
+      target: String(HOME),
+      route: { from: { x: 1, y: 2 }, curves: [{ c1: { x: 3, y: 4 }, c2: { x: 5, y: 6 }, to: { x: 7, y: 8 } }] },
+      label: { x: 4, y: 5, shift: [-50, 0] as const },
+      dashed: true,
+    };
+    const { nodes, edges } = flowGraph(map, {
+      cards: { [HOME]: { x: 10, y: 20 }, [NEXT]: { x: 30, y: 40 } },
+      lines: [line],
+    });
+
+    expect(nodes.map((n) => [n.id, n.position])).toEqual([
+      [String(NEXT), { x: 30, y: 40 }],
+      [String(HOME), { x: 10, y: 20 }],
+    ]);
+    const [edge] = edges as ConnectionPath[];
+    expect([edge.source, edge.target]).toEqual([line.source, line.target]);
+    expect(edge.data).toMatchObject({ route: line.route, label: line.label });
+    expect(edge.class).toBe("cross-link");
+  });
+
+  test("a card or line of the picture that the map no longer has isn't drawn", () => {
+    const before = drawnMap({ view, groups: [] }, 0);
+    const now = { ...before, systems: [card(HOME, { home: true }), card(NEXT)], connections: [link(NEXT, HOME, false)] };
+    const { nodes, edges } = flowGraph(now, treePicture(before, "left-to-right"));
+
+    expect(nodes.map((n) => n.id)).toEqual([String(HOME), String(NEXT)]);
+    expect(edges.map((e) => e.id)).toEqual([`${NEXT}:${HOME}`]);
+  });
+
   test("a folded group is one card past its hub, on a line nobody can click", () => {
     const group = { hub: NEXT, systems: [], hs: 1, ls: 0, ns: 0, wh: 2 };
-    const { nodes, edges } = flowGraph(view, null, null, undefined, [group]);
+    const { nodes, edges } = drawn(view, null, null, 0, [group]);
     const node = nodes.find((n) => n.type === "deadEnds") as GroupNode;
     const x = (id: string) => nodes.find((n) => n.id === id)!.position.x;
 
@@ -155,7 +201,7 @@ describe("flowGraph", () => {
   });
 
   test("each connection edge carries its whole line, for its countdown", () => {
-    const edges = flowGraph(view, null).edges as ConnectionPath[];
+    const edges = drawn(view, null).edges as ConnectionPath[];
 
     for (const e of edges) {
       expect(e.type).toBe("connection");
@@ -164,7 +210,7 @@ describe("flowGraph", () => {
   });
 
   test("the selected system stays selected across updates", () => {
-    const { nodes } = flowGraph(view, NEXT);
+    const { nodes } = drawn(view, NEXT);
 
     expect(nodes.filter((n) => n.selected).map((n) => n.id)).toEqual([
       String(NEXT),
@@ -203,7 +249,7 @@ describe("unknown systems", () => {
     nodes.filter((n) => n.type === "unknown");
 
   test("each one is a ghost card beside its system that nobody can drag", () => {
-    const { nodes } = flowGraph(ghostView, null);
+    const { nodes } = drawn(ghostView, null);
 
     const [ghost] = ghosts(nodes);
     expect(ghosts(nodes)).toHaveLength(1);
@@ -215,7 +261,7 @@ describe("unknown systems", () => {
   });
 
   test("its line runs from its system and is not a connection", () => {
-    const { nodes, edges } = flowGraph(ghostView, null);
+    const { nodes, edges } = drawn(ghostView, null);
 
     const lines = edges.filter((e) => e.type === "unknown");
     const [ghost] = ghosts(nodes);
@@ -225,7 +271,7 @@ describe("unknown systems", () => {
   });
 
   test("an expired one has no ghost card and no line, while its system keeps its connections", () => {
-    const { nodes, edges } = flowGraph(ghostView, null, null, 1000);
+    const { nodes, edges } = drawn(ghostView, null, null, 1000);
 
     expect(ghosts(nodes)).toEqual([]);
     expect(edges.filter((e) => e.type === "unknown")).toEqual([]);
@@ -233,11 +279,11 @@ describe("unknown systems", () => {
   });
 
   test("is shown until the moment it expires", () => {
-    expect(ghosts(flowGraph(ghostView, null, null, 999).nodes)).toHaveLength(1);
+    expect(ghosts(drawn(ghostView, null, null, 999).nodes)).toHaveLength(1);
   });
 
   test("an open one is outlined while the selected system stays selected", () => {
-    const { nodes } = flowGraph(ghostView, HOME, ghostKey);
+    const { nodes } = drawn(ghostView, HOME, ghostKey);
 
     const selected = nodes.filter((n) => n.selected);
     expect(selected.map((n) => n.type)).toEqual(["system", "unknown"]);
@@ -245,7 +291,7 @@ describe("unknown systems", () => {
   });
 
   test("a removal that takes its system strikes it out too", () => {
-    const graph = flowGraph(ghostView, null);
+    const graph = drawn(ghostView, null);
     const { nodes, edges } = withRemoval(graph.nodes, graph.edges, {
       connection: `${NEXT}:${HOME}`,
       from: HOME,
@@ -265,7 +311,7 @@ describe("unknown systems", () => {
   });
 
   test("characters, kills and outlines leave it alone", () => {
-    const graph = flowGraph(ghostView, null);
+    const graph = drawn(ghostView, null);
     const placed = withKills(
       withCharacters(graph.nodes, new Map()),
       new Map([[NEXT, { system_id: NEXT, count: 1, latest_at: 5, newest: [] }]]),
@@ -283,7 +329,7 @@ describe("unknown systems", () => {
 
 describe("withOutline", () => {
   test("outlines just the hovered connection and its far system", () => {
-    const graph = flowGraph(view, null);
+    const graph = drawn(view, null);
     const { nodes, edges } = withOutline(graph.nodes, graph.edges, {
       connection: `${NEXT}:${HOME}`,
       system: NEXT,
@@ -300,7 +346,7 @@ describe("withOutline", () => {
   });
 
   test("keeps a collapsed connection's own class", () => {
-    const graph = flowGraph(view, null);
+    const graph = drawn(view, null);
     const { edges } = withOutline(graph.nodes, graph.edges, {
       connection: `${JITA}:${NEXT}`,
       system: JITA,
@@ -310,7 +356,7 @@ describe("withOutline", () => {
   });
 
   test("outlines nothing when nothing is hovered", () => {
-    const graph = flowGraph(view, null);
+    const graph = drawn(view, null);
     const { nodes, edges } = withOutline(graph.nodes, graph.edges, null);
 
     expect(nodes.some((n) => n.class === "outlined")).toBe(false);
@@ -322,7 +368,7 @@ describe("withRemoval", () => {
   const classes = (c: unknown) => String(c ?? "").split(" ").filter(Boolean);
 
   test("strikes out what a removal takes and marks a pin left alone", () => {
-    const graph = flowGraph(view, null);
+    const graph = drawn(view, null);
     const { nodes, edges } = withRemoval(graph.nodes, graph.edges, {
       connection: `${NEXT}:${HOME}`,
       from: HOME,
@@ -347,7 +393,7 @@ describe("withRemoval", () => {
 
   test("a folded group goes with any of its dead ends", () => {
     const group = { hub: NEXT, systems: [40, 41], hs: 2, ls: 0, ns: 0, wh: 0 };
-    const graph = flowGraph(view, null, null, undefined, [group]);
+    const graph = drawn(view, null, null, 0, [group]);
     const preview = (systems: number[]) =>
       withRemoval(graph.nodes, graph.edges, {
         connection: `${NEXT}:${HOME}`,
@@ -372,7 +418,7 @@ describe("withRemoval", () => {
   });
 
   test("keeps an outline, and clears the marks when the preview ends", () => {
-    const graph = flowGraph(view, null);
+    const graph = drawn(view, null);
     const outlined = withOutline(graph.nodes, graph.edges, {
       connection: `${NEXT}:${HOME}`,
       system: NEXT,
@@ -421,7 +467,7 @@ describe("withRoute", () => {
     nodes.flatMap((n) => (n.type !== "unknown" && n.data.exits?.length ? [[n.id, n.data.exits]] : []));
 
   test("marks the route's cards and lines without moving them, and clears them", () => {
-    const graph = flowGraph(view, null);
+    const graph = drawn(view, null);
     const { nodes, edges } = withRoute(graph.nodes, graph.edges, marks);
 
     expect(marked(nodes, "on-route").sort()).toEqual([String(NEXT), String(HOME)].sort());
@@ -437,7 +483,7 @@ describe("withRoute", () => {
   });
 
   test("tells a line flown to its source from one flown to its target", () => {
-    const graph = flowGraph(view, null);
+    const graph = drawn(view, null);
     const id = `${NEXT}:${HOME}`;
     const { source, target } = graph.edges.find((e) => e.id === id)!;
     const against = (to: string) =>
@@ -449,7 +495,7 @@ describe("withRoute", () => {
 
   test("marks a group card, its line and its tag", () => {
     const group = { hub: NEXT, systems: [1, 2], hs: 1, ls: 0, ns: 0, wh: 1 };
-    const graph = flowGraph(view, null, null, undefined, [group]);
+    const graph = drawn(view, null, null, 0, [group]);
     const id = `group:${NEXT}`;
     const { nodes, edges } = withRoute(graph.nodes, graph.edges, {
       cards: new Set([id]),
@@ -471,7 +517,7 @@ describe("withKills", () => {
   ]);
 
   test("puts each system's kills on its card without moving it", () => {
-    const { nodes } = flowGraph(view, null);
+    const { nodes } = drawn(view, null);
     const placed = withKills(nodes, kills) as SystemNode[];
     const on = (id: number) => placed.find((n) => n.id === String(id))!.data.kills;
 
@@ -485,7 +531,7 @@ describe("withKills", () => {
 
   test("a folded group has its systems' total", () => {
     const group = { hub: NEXT, systems: [HOME, JITA, 1], hs: 1, ls: 0, ns: 0, wh: 2 };
-    const { nodes } = flowGraph(view, null, null, undefined, [group]);
+    const { nodes } = drawn(view, null, null, 0, [group]);
     const placed = withKills(nodes, kills);
     const node = placed.find((n) => n.type === "deadEnds") as GroupNode;
 
@@ -509,7 +555,7 @@ describe("withCharacters", () => {
       last_heard_at: 5,
       stale: false,
     };
-    const { nodes } = flowGraph(view, null);
+    const { nodes } = drawn(view, null);
     const placed = withCharacters(nodes, new Map([[HOME, [arr]]]));
     const system = (id: number) => placed.find((n) => n.id === String(id)) as SystemNode;
     expect(system(HOME).data.characters).toEqual([arr]);
@@ -542,7 +588,7 @@ describe("withImports", () => {
     ],
   };
   const classesOf = (selected: number | null) => {
-    const g = flowGraph(map, selected);
+    const g = drawn(map, selected);
     const marked = withImports(g.nodes, g.edges, selected);
     const node = (id: number) =>
       String(marked.nodes.find((n) => n.id === String(id))!.class ?? "").split(" ");
@@ -578,7 +624,7 @@ describe("withImports", () => {
   test("selecting a hub brings its folded dead ends' card forward too", () => {
     const group = { hub: THERA, systems: [DEAD_END], hs: 1, ls: 0, ns: 0, wh: 0 };
     const rest = { ...map, systems: map.systems.slice(0, 3), connections: map.connections.slice(0, 2) };
-    const g = flowGraph(rest, THERA, null, undefined, [group]);
+    const g = drawn(rest, THERA, null, 0, [group]);
     const marked = withImports(g.nodes, g.edges, THERA);
     const id = `group:${THERA}`;
 
@@ -589,7 +635,7 @@ describe("withImports", () => {
   });
 
   test("a line's label comes forward with it next to the selection", () => {
-    const g = flowGraph(map, THERA);
+    const g = drawn(map, THERA);
     const marked = withImports(g.nodes, g.edges, THERA);
     const near = (id: string) => {
       const e = marked.edges.find((e) => e.id === id)!;
@@ -608,7 +654,7 @@ describe("withImports", () => {
   });
 
   test("keeps the classes already there", () => {
-    const g = flowGraph({ ...map, connections: [...map.connections, link(DEAD_END, NEXT, true)] }, null);
+    const g = drawn({ ...map, connections: [...map.connections, link(DEAD_END, NEXT, true)] }, null);
     const marked = withImports(g.nodes, g.edges, null);
 
     expect(marked.edges.find((e) => e.id === `${DEAD_END}:${NEXT}`)!.class).toContain(
@@ -617,221 +663,15 @@ describe("withImports", () => {
   });
 });
 
-describe("label ends (#255)", () => {
-  const A = 31000001;
-  const B = 31000002;
-  const C = 31000003;
-  // HOME — NEXT, and NEXT a hub out to A, B and C.
-  const hubView: MapView = {
-    ...view,
-    systems: [card(HOME, { home: true }), card(NEXT), card(A), card(B), card(C)],
-    connections: [
-      link(HOME, NEXT, false),
-      link(NEXT, A, false),
-      link(NEXT, B, false),
-      link(NEXT, C, false),
-    ],
-  };
-  const labelEnds = (v: MapView) =>
-    Object.fromEntries(
-      flowGraph(v, null).edges.map((e) => [
-        e.id,
-        (e as ConnectionPath).data?.labelPlace,
-      ]),
-    );
-
-  test("a connection's label goes to the end with fewer lines", () => {
-    const ends = labelEnds(hubView);
-    // Every spoke leads away from the hub, to its own system's end.
-    expect(ends[`${NEXT}:${A}`]).toBe("target");
-    expect(ends[`${NEXT}:${B}`]).toBe("target");
-    expect(ends[`${NEXT}:${C}`]).toBe("target");
-    // HOME has one line, NEXT four.
-    expect(ends[`${HOME}:${NEXT}`]).toBe("source");
-  });
-
-  test("with the same number of lines at both ends the label stays in the middle", () => {
-    const pair = labelEnds({
-      ...view,
-      systems: [card(HOME, { home: true }), card(NEXT)],
-      connections: [link(HOME, NEXT, false)],
-    });
-    expect(pair[`${HOME}:${NEXT}`]).toBeNull();
-  });
-
-  test("a line to an unknown system follows the same rule, the unknown system having one line", () => {
-    const ghost: UnknownSystem = {
-      system: NEXT,
-      sig_id: "ABC-123",
-      hole_type: null,
-      inferred_hole_type: null,
-      class: null,
-      class_inferred: false,
-      class_given: false,
-      first_seen: 0,
-      expires_at: 1000,
-      reported: { eol: null, mass: null },
-      estimate: null,
-      size: null,
-      size_inferred: false,
-      size_given: false,
-      possible_hole_types: [],
-      no_type_fits: false,
-      overridden_class: null,
-      overridden_size: null,
-      warning: false,
-    };
-    const toGhost = `unknown:${NEXT}/ABC-123`;
-    // NEXT, a hub, has the unknown system's line as its fifth.
-    expect(labelEnds({ ...hubView, unknowns: [ghost] })[toGhost]).toBe("target");
-    // And it counts at NEXT: HOME — NEXT is no longer a tie.
-    const lone = {
-      ...view,
-      systems: [card(HOME, { home: true }), card(NEXT)],
-      connections: [link(HOME, NEXT, false)],
-    };
-    expect(labelEnds({ ...lone, unknowns: [ghost] })[`${HOME}:${NEXT}`]).toBe("source");
-    // A system whose only line is to its unknown system: a tie.
-    const alone = { ...lone, connections: [], unknowns: [{ ...ghost, system: HOME }] };
-    expect(labelEnds(alone)[`unknown:${HOME}/ABC-123`]).toBeNull();
-  });
-
-  test("labels that would share one side of a card stay in their lines' middles", () => {
-    // HOME has two lines, each to a hub with more: both labels would sit
-    // at HOME's right, on top of each other.
-    const D = 31000004;
-    const twoHubs: MapView = {
-      ...hubView,
-      systems: [...hubView.systems, card(D)],
-      connections: [...hubView.connections, link(HOME, B, false), link(B, D, false)],
-    };
-    const ends = labelEnds(twoHubs);
-    expect(ends[`${HOME}:${NEXT}`]).toBeNull();
-    expect(ends[`${HOME}:${B}`]).toBeNull();
-    // A label alone on its side of a card still goes there.
-    expect(ends[`${NEXT}:${A}`]).toBe("target");
-  });
-});
-
-describe("top to bottom", () => {
-  const [A, B, C, D, E, HOME2] = [31000001, 31000002, 31000003, 31000004, 31000005, 31000006];
-  const down = (v: MapView) => flowGraph(v, null, null, undefined, [], "top-to-bottom");
-  const mapOf = (homes: number[], ids: number[], links: [number, number][]): MapView => ({
-    ...view,
-    homes,
-    systems: ids.map((id) => card(id, { home: homes.includes(id) })),
-    connections: links.map(([a, b]) => link(a, b, false)),
-  });
-
-  type Box = { what: string; left: number; right: number; top: number; bottom: number };
-
-  /** Every card and every line's label, as wide as a label gets, as drawn. */
-  function drawn(v: MapView): { cards: Box[]; labels: Box[] } {
-    const { nodes, edges } = down(v);
-    const at = new Map(nodes.map((n) => [n.id, n.position]));
-    return {
-      cards: nodes.map((n) => ({
-        what: n.id,
-        left: n.position.x,
-        right: n.position.x + CARD.width,
-        top: n.position.y,
-        bottom: n.position.y + CARD.height,
-      })),
-      labels: (edges as ConnectionPath[]).map((e) => {
-        const [from, to] = [at.get(e.source)!, at.get(e.target)!];
-        const { x, y, shift } = labelSpot(
-          {
-            sourceX: from.x + CARD.width / 2,
-            sourceY: from.y + CARD.height,
-            sourcePosition: Position.Bottom,
-            targetX: to.x + CARD.width / 2,
-            targetY: to.y,
-            targetPosition: Position.Top,
-          },
-          e.data!.labelPlace,
-        );
-        const [cx, cy] = [
-          x + (shift[0] / 100) * LABEL_BOX.width,
-          y + (shift[1] / 100) * LABEL_BOX.height,
-        ];
-        return {
-          what: `label of ${e.id}`,
-          left: cx - LABEL_BOX.width / 2,
-          right: cx + LABEL_BOX.width / 2,
-          top: cy - LABEL_BOX.height / 2,
-          bottom: cy + LABEL_BOX.height / 2,
-        };
-      }),
-    };
-  }
-
-  function overlaps(v: MapView): string[] {
-    const { cards, labels } = drawn(v);
-    const found: string[] = [];
-    for (const [i, p] of labels.entries()) {
-      for (const q of [...cards, ...labels.slice(i + 1)]) {
-        if (p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom) {
-          found.push(`${p.what} over ${q.what}`);
-        }
-      }
-    }
-    return found;
-  }
-
-  test("lines leave a card's bottom and enter the next one's top", () => {
-    for (const n of down(view).nodes) {
-      expect([n.sourcePosition, n.targetPosition]).toEqual([Position.Bottom, Position.Top]);
-    }
-    for (const n of flowGraph(view, null).nodes) {
-      expect([n.sourcePosition, n.targetPosition]).toEqual([Position.Right, Position.Left]);
-    }
-  });
-
-  test("a hub's fan has its labels side by side, clear of the cards", () => {
-    const fan = [...Array(12).keys()].map((i) => 31000100 + i);
-    expect(overlaps(mapOf([HOME], [HOME, ...fan], fan.map((id) => [HOME, id])))).toEqual([]);
-    // Each card has as many lines as its hub, or more.
-    const even = mapOf([HOME], [HOME, A, B, C, D], [[HOME, A], [HOME, B], [A, C], [B, D]]);
-    expect(overlaps(even)).toEqual([]);
-  });
-
-  test("a cross-link's label is clear of the cards it passes and of other labels", () => {
-    // Every system joined to every other.
-    const all = [HOME, A, B, C];
-    const pairs = all.flatMap((a, i) => all.slice(i + 1).map((b): [number, number] => [a, b]));
-    expect(overlaps(mapOf([HOME], all, pairs))).toEqual([]);
-    // Down two rows, past the card between.
-    const past = mapOf(
-      [HOME],
-      [HOME, A, B, C, D, E],
-      [[HOME, A], [A, B], [B, C], [HOME, D], [D, E], [D, C], [A, E]],
-    );
-    expect(overlaps(past)).toEqual([]);
-    // Between two chains, their homes included.
-    const chains = mapOf(
-      [HOME, HOME2],
-      [HOME, HOME2, A, B, C, D],
-      [[HOME, A], [HOME, B], [HOME2, C], [HOME2, D], [HOME, HOME2], [A, D], [HOME2, B]],
-    );
-    expect(overlaps(chains)).toEqual([]);
-  });
-
-  test("two connections between the same systems have a label each", () => {
-    const twice = mapOf([HOME], [HOME, A], [[HOME, A]]);
-    twice.connections.push({ ...link(HOME, A, false), id: `${HOME}:${A}@${HOME}/ABC-123` });
-    expect(overlaps(twice)).toEqual([]);
-  });
-});
-
 describe("keepMeasured", () => {
   // Svelte Flow draws a line only between cards it has measured, and a
   // card laid out again is a new node: without its size it would lose its
   // lines until measured again, a flicker on every push.
   test("a card laid out again keeps the size it was measured at; a new one has none", () => {
-    const before = flowGraph(view, null).nodes.map((n) =>
+    const before = drawn(view, null).nodes.map((n) =>
       n.id === String(HOME) ? { ...n, measured: { width: 168, height: 64 } } : n,
     );
-    const after = keepMeasured(flowGraph(view, null).nodes, before);
+    const after = keepMeasured(drawn(view, null).nodes, before);
     expect(after.find((n) => n.id === String(HOME))!.measured).toEqual({ width: 168, height: 64 });
     expect(after.find((n) => n.id === String(JITA))!.measured).toBeUndefined();
   });

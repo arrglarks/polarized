@@ -1,5 +1,5 @@
 /** The cards the web places and the lines between them, whatever they stand for. */
-import { unknownKey, type UnknownRef } from "../layout";
+import { unknownKey, type UnknownRef } from "../picture";
 
 /** The map as shown: a `MapView` without what has expired, and the hubs unfolded on this screen. */
 export interface WebMap {

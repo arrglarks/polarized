@@ -1,12 +1,12 @@
 /** Draws one chain from scratch, on a sheet of its own (#688 D1). */
-import type { Position } from "../layout";
+import type { Point } from "../picture";
 import type { Chain } from "./cards";
 import { random, relax, unknot, untangle } from "./search";
 import { FLAT, SPAN, Sheet } from "./sheet";
 
 export interface DrawnChain {
   /** Middle of each card, in the order of `Chain.cards`, in whole pixels. */
-  middles: Position[];
+  middles: Point[];
   tries: number;
 }
 

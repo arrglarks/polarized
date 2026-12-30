@@ -1,21 +1,35 @@
 import { Position, getBezierPath } from "@xyflow/svelte";
 import { describe, expect, test } from "vitest";
+import { bezier, type Ends } from "./bezier";
 import { LABEL_GAP, labelSpot } from "./labelSpot";
+import { svgPath } from "./picture";
 
 // A line from a card's right side to the next card's left, as on the map.
-const straight = {
-  sourceX: 0,
-  sourceY: 0,
-  sourcePosition: Position.Right,
-  targetX: 300,
-  targetY: 0,
-  targetPosition: Position.Left,
+const straight: Ends = {
+  source: { x: 0, y: 0 },
+  sourceSide: "right",
+  target: { x: 300, y: 0 },
+  targetSide: "left",
 };
-const curved = { ...straight, targetY: 200 };
+const curved = { ...straight, target: { x: 300, y: 200 } };
+const back = { ...straight, target: { x: -300, y: 200 } };
+
+/** What Svelte Flow draws for `ends`: the path, and the spot in its middle. */
+function drawnBySvelteFlow({ source, sourceSide, target, targetSide }: Ends) {
+  const [path, x, y] = getBezierPath({
+    sourceX: source.x,
+    sourceY: source.y,
+    sourcePosition: sourceSide as Position,
+    targetX: target.x,
+    targetY: target.y,
+    targetPosition: targetSide as Position,
+  });
+  return { path, x, y };
+}
 
 /** How far `p` is from the path Svelte Flow draws for `ends`. */
-function offPath(ends: typeof straight, p: { x: number; y: number }): number {
-  const [path] = getBezierPath(ends);
+function offPath(ends: Ends, p: { x: number; y: number }): number {
+  const { path } = drawnBySvelteFlow(ends);
   const [x0, y0, x1, y1, x2, y2, x3, y3] = path.match(/-?[\d.]+/g)!.map(Number);
   let nearest = Infinity;
   for (let i = 0; i <= 10000; i++) {
@@ -28,9 +42,19 @@ function offPath(ends: typeof straight, p: { x: number; y: number }): number {
   return nearest;
 }
 
+describe("bezier", () => {
+  test("draws the line Svelte Flow draws, whichever way it runs", () => {
+    const down: Ends = { ...curved, sourceSide: "bottom", targetSide: "top" };
+    const up: Ends = { ...down, target: { x: 50, y: -100 } };
+    for (const ends of [straight, curved, back, down, up]) {
+      expect(svgPath(bezier(ends))).toBe(drawnBySvelteFlow(ends).path);
+    }
+  });
+});
+
 describe("labelSpot", () => {
   test("with no label end the label sits at the line's middle, centred, as Svelte Flow puts it", () => {
-    const [, x, y] = getBezierPath(curved);
+    const { x, y } = drawnBySvelteFlow(curved);
     expect(labelSpot(curved, null)).toEqual({ x, y, shift: [0, 0] });
   });
 
@@ -57,7 +81,6 @@ describe("labelSpot", () => {
   });
 
   test("it is on the path Svelte Flow draws, a line running back included", () => {
-    const back = { ...curved, targetX: -300 };
     for (const ends of [curved, back]) {
       for (const end of ["source", "target"] as const) {
         expect(offPath(ends, labelSpot(ends, end))).toBeLessThan(0.5);
@@ -66,8 +89,8 @@ describe("labelSpot", () => {
   });
 
   test("on a line shorter than two gaps it stops at the middle, on Svelte Flow's curve", () => {
-    const short = { ...curved, targetX: LABEL_GAP, targetY: LABEL_GAP / 2 };
-    const [, x, y] = getBezierPath(short);
+    const short = { ...curved, target: { x: LABEL_GAP, y: LABEL_GAP / 2 } };
+    const { x, y } = drawnBySvelteFlow(short);
     const spot = labelSpot(short, "target");
     expect(spot.x).toBeCloseTo(x, 1);
     expect(spot.y).toBeCloseTo(y, 1);

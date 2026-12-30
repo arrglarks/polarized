@@ -4,7 +4,7 @@
  * rules"). The search asks for costs hundreds of thousands of times per
  * picture, so this works on arrays of numbers and allocates nothing.
  */
-import { CARD } from "../layout";
+import { CARD } from "../picture";
 import type { Chain } from "./cards";
 
 /** How far apart two cards with a line between them want to be, side by side. */

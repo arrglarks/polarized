@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { CARD, layout, unknownKey, type LayoutInput, type Position } from "./layout";
+import { layout, type LayoutInput } from "./layout";
+import { CARD, unknownKey, type Point } from "./picture";
 
 const H1 = 31000001;
 const H2 = 31000002;
@@ -282,7 +283,7 @@ const TEST_MAPS = Object.values(
 /** What the test maps have little or nothing of. The first home has the higher ID. */
 const ODDS_AND_ENDS = map(
   [H2, H1, A, P + 99],
-  // -B is the card with hub B's folded dead ends, as `flowGraph` passes it.
+  // -B is the card with hub B's folded dead ends, as `treePicture` passes it.
   [H1, H2, A, B, C, D, -B, P, P + 1, P + 2, P + 3, P + 4, ...[10, 11, 12, 13, 14, 15, 16, 17].map((n) => P + n)],
   [
     // Two homes next to each other, a third in the middle of a chain, and a
@@ -301,8 +302,8 @@ const ODDS_AND_ENDS = map(
 function savedText(name: string, input: LayoutInput): string {
   const across = layout(input, "left-to-right");
   const down = layout(input, "top-to-bottom");
-  const at = (p: Position) => `${p.x},${p.y}`;
-  const line = (key: string, p: Position, q: Position) => `${key}  ${at(p)}  ${at(q)}`;
+  const at = (p: Point) => `${p.x},${p.y}`;
+  const line = (key: string, p: Point, q: Point) => `${key}  ${at(p)}  ${at(q)}`;
   return [
     `# ${name}`,
     ...Object.keys(across.positions).map(Number).sort((p, q) => p - q)

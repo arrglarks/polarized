@@ -3,47 +3,17 @@
   // drawn like a connection (countdown label, EOL colour, mass width) but
   // dashed. With nothing to go on it has no label. Its label is a
   // connection's: an inferred size is in the inferred style (#258).
-  import {
-    BaseEdge,
-    EdgeLabel,
-    getBezierPath,
-    type EdgeProps,
-  } from "@xyflow/svelte";
+  import { BaseEdge, EdgeLabel, type EdgeProps } from "@xyflow/svelte";
   import { clock } from "./clock.svelte";
   import type { UnknownPath } from "./flow";
-  import { labelSpot } from "./labelSpot";
   import LineLabelText from "./LineLabelText.svelte";
+  import { svgPath } from "./picture";
   import { lifeState, lineLabel } from "./wormhole";
 
-  let {
-    id,
-    data,
-    sourceX,
-    sourceY,
-    targetX,
-    targetY,
-    sourcePosition,
-    targetPosition,
-  }: EdgeProps<UnknownPath> = $props();
+  let { id, data }: EdgeProps<UnknownPath> = $props();
 
-  const geometry = $derived(
-    getBezierPath({
-      sourceX,
-      sourceY,
-      targetX,
-      targetY,
-      sourcePosition,
-      targetPosition,
-    }),
-  );
-  // Next to the card at one end, in the middle, or where `flowGraph` found
-  // it a clear spot (#255, #447).
-  const spot = $derived(
-    labelSpot(
-      { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition },
-      data!.labelPlace,
-    ),
-  );
+  // Where the layout puts the label (#688 §10).
+  const spot = $derived(data!.label);
   const unknown = $derived(data!.unknown);
   const life = $derived(lifeState(unknown, clock.now));
   // Led by a ⚠ when facts about its wormhole can't all be true (#261).
@@ -53,10 +23,10 @@
 
 <BaseEdge
   {id}
-  path={geometry[0]}
+  path={svgPath(data!.route)}
   class={["unknown-line", "life-" + life, mass && "mass-" + mass.toLowerCase()]}
 />
-{#if label !== null}
+{#if label !== null && spot !== null}
   <EdgeLabel
     x={spot.x}
     y={spot.y}

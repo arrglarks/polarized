@@ -8,7 +8,7 @@
  * or call a function of `Math` that engines round differently (D2). It knows
  * nothing of the DOM, a worker or Svelte Flow (D27).
  */
-import { CARD, type Position } from "../layout";
+import { CARD, type Point } from "../picture";
 import { chainsOf, type Chain, type WebMap } from "./cards";
 import { drawChain } from "./chain";
 import { FLAT, SPAN } from "./sheet";
@@ -18,7 +18,7 @@ export type { WebMap } from "./cards";
 /** Plain data, so that it can be sent to a worker and saved. */
 export interface Picture {
   /** Top-left corner of each card, by its ID (`Chain.cards`), in whole pixels. */
-  cards: Record<string, Position>;
+  cards: Record<string, Point>;
   /** The work it took, in tries (D3). */
   tries: number;
 }
@@ -40,7 +40,7 @@ export function web(previous: Picture | null, map: WebMap): Picture {
 
 /** Chains stacked top to bottom, and single systems in rows below them (D7, D12). */
 function fromScratch(map: WebMap): Picture {
-  const cards: Record<string, Position> = {};
+  const cards: Record<string, Point> = {};
   const all = chainsOf(map);
   const isSingle = (c: Chain) => c.cards.length === 1 && c.home === null;
   const chains = all.filter((c) => !isSingle(c));
