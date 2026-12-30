@@ -7,7 +7,7 @@ import { groupCardId, systemCardId, unknownCardId, type Point } from "../picture
 import type { WebMap } from "./cards";
 import { findRoom } from "./chain";
 import { wasFolded, type Remembered } from "./memory";
-import { corner, foundOut, middle } from "./place";
+import { corner, foundSince, middle } from "./place";
 import type { Sheet } from "./sheet";
 
 /** Where a card stood before it made way, and where it went. Top-left corners. */
@@ -79,7 +79,7 @@ export function fold(
   const index = new Map(ids.map((id, i) => [id, i]));
   const homes = new Set(map.homes.map(systemCardId));
   const changed = hasChanged(previous, map, ids);
-  const known = new Map(foundOut(map, previous).map((f) => [f.unknown, f.system]));
+  const known = new Map(foundSince(previous, map).map((f) => [f.unknown, f.system]));
   // Copies, as they are changed below.
   let open = previous.unfolded.map((h): UnfoldedHub => ({
     ...h,

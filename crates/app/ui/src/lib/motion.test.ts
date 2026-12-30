@@ -6,6 +6,7 @@ import { CARD, unknownCardId, groupCardId, type LineRoute, type Picture, type Po
 import { treePicture } from "./tree";
 import { TEST_MAPS } from "./web/bench/maps";
 import { play } from "./web/bench/model";
+import { web, type WebMap } from "./web/web";
 
 type Places = Record<string, readonly [x: number, y: number]>;
 
@@ -215,6 +216,19 @@ test("a dead end that gets a card of its own comes out from under the folded car
   const motion = Motion.still(folded).update(after, T0);
   expect(cardAt(motion.at(T0), 12)).toEqual([300, 0]);
   expect(motion.at(T0 + 250).cards[GROUP]).toMatchObject({ x: 300, y: 25, opacity: 1 });
+});
+
+test("a system that two unknown ones turned out to be plays from the one whose place the web gives it (#688 D4)", () => {
+  // The map may list its unknown systems and connections in any order.
+  const were: Contents = { systems: [1, 2], homes: [1], connections: [["1:2", 1, 2]], unknowns: [[2, "DEF-456"], [1, "ABC-123"]] };
+  const are: Contents = { ...were, systems: [1, 2, 9], connections: [["2:9", 2, 9, "DEF-456"], ["1:9", 1, 9, "ABC-123"], ["1:2", 1, 2]], unknowns: [] };
+  const mapOf = (c: Contents): WebMap => ({ ...contents(c), unfolded: [] });
+  const before = web(null, mapOf(were));
+  const after = web(before, mapOf(are));
+  const place = after.placed[9];
+  expect(Object.values(before.cards)).toContainEqual(place);
+  const motion = Motion.still(scene(were, before)).update(scene(are, after), T0);
+  expect(motion.at(T0).cards[9]).toMatchObject({ ...place, opacity: 1 });
 });
 
 const unknown = { system: 1, sig_id: "ABC-123" };

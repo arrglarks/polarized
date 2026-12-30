@@ -4,7 +4,7 @@ import { systemOf, type Chain, type WebMap } from "./cards";
 import { fold, unfold, type UnfoldedHub, type Way } from "./hubs";
 import { join } from "./join";
 import { hasNewLine, placeBefore, wasFolded, type Remembered } from "./memory";
-import { corner, foundOut, middle, placeAsBefore, placeNew } from "./place";
+import { corner, foundSince, middle, placeAsBefore, placeNew } from "./place";
 import { settle } from "./settle";
 import { Sheet } from "./sheet";
 import type { Places } from "./stack";
@@ -76,7 +76,7 @@ export function update(previous: Remembered, map: WebMap, chains: readonly Chain
  */
 export function isAnother(previous: Remembered, map: WebMap, chains: readonly Chain[], away: boolean): boolean {
   const unfolded = map.dead_ends.flatMap((d) => (wasFolded(previous, d.hub) ? d.systems.map(systemCardId) : []));
-  const there = new Set([...unfolded, ...foundOut(map, previous).map((f) => f.system)]);
+  const there = new Set([...unfolded, ...foundSince(previous, map).map((f) => f.system)]);
   const systems = chains.flatMap((c) => c.cards).filter((id) => systemOf(id) !== null);
   const known = systems.filter((id) =>
     Object.hasOwn(previous.cards, id) || there.has(id) || placeBefore(previous, map, id) !== null);

@@ -1,6 +1,7 @@
 /** Finds a place for each card that is new, without moving any other (#688 D4 to D8, D12). */
-import { CARD, systemCardId, unknownCardId, type Point } from "../picture";
-import { compare, type Chain, type WebMap } from "./cards";
+import { foundOut, type Found } from "../foundOut";
+import { CARD, type Point } from "../picture";
+import type { Chain, WebMap } from "./cards";
 import { findRoom, outward, roundOff } from "./chain";
 import { placeBefore, type Remembered } from "./memory";
 import { untangle } from "./search";
@@ -34,7 +35,7 @@ export function placeAsBefore(s: Sheet, ids: readonly string[], map: WebMap, pre
     const at = hadCard(id) ? null : placeBefore(previous, map, id);
     if (at) putIfFree(id, at);
   }
-  for (const { unknown, system } of foundOut(map, previous)) {
+  for (const { unknown, system } of foundSince(previous, map)) {
     if (index.has(system) && !hadCard(system) && !index.has(unknown)) putIfFree(system, previous.cards[unknown]);
   }
   return fixed;
@@ -79,26 +80,7 @@ function put(s: Sheet, i: number, at: Point): void {
   [s.x[i], s.y[i]] = [at.x, at.y];
 }
 
-/** An unknown system that has become known. */
-export interface Found {
-  /** Its card, which is gone. */
-  unknown: string;
-  /** The card of the system it turned out to be. */
-  system: string;
-  /** The card of the system it was seen from. */
-  owner: string;
-}
-
-/**
- * The unknown systems of `previous` that have become known. What each turned
- * out to be is the far end of the connection that claims its
- * signature (D4). By connection ID, should several claim one.
- */
-export function foundOut(map: WebMap, previous: Remembered): Found[] {
-  return [...map.connections].sort((p, q) => compare(p.id, q.id)).flatMap((c) =>
-    ([[c.a, c.a_wormhole, c.b], [c.b, c.b_wormhole, c.a]] as const).flatMap(([system, { sig_id }, far]): Found[] => {
-      if (sig_id === null) return [];
-      const unknown = unknownCardId({ system, sig_id });
-      return Object.hasOwn(previous.cards, unknown) ? [{ unknown, system: systemCardId(far), owner: systemCardId(system) }] : [];
-    }));
+/** The unknown systems of `previous` that have become known (D4). */
+export function foundSince(previous: Remembered, map: WebMap): Found[] {
+  return foundOut(map.connections, (unknown) => Object.hasOwn(previous.cards, unknown));
 }

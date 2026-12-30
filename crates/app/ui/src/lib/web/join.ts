@@ -8,7 +8,7 @@ import { systemOf, type Chain, type WebMap } from "./cards";
 import { carry, type Flip, type Piece, type Spot } from "./carry";
 import { findRoom, NEAREST, RING } from "./chain";
 import { broughtBack, pairOf, type Remembered } from "./memory";
-import { foundOut } from "./place";
+import { foundSince } from "./place";
 import { FLAT, overlap, SPAN, type Sheet } from "./sheet";
 
 /** A chain stays where it is if its new lines are in no fault and no longer than this. */
@@ -48,7 +48,7 @@ export function join(
   const { x, y, on, from, to, near, linesOf } = s;
   const index = new Map(ids.map((id, i) => [id, i]));
   const homes = new Set(map.homes.map(String));
-  const found = foundOut(map, previous).filter((f) => index.has(f.system) && index.has(f.owner));
+  const found = foundSince(previous, map).filter((f) => index.has(f.system) && index.has(f.owner));
   const wasThere = linesBefore(s, ids, map, previous);
 
   let tries = 0;

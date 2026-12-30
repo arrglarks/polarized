@@ -4,6 +4,7 @@
  * shows at that moment. It knows nothing of the layout that made the
  * pictures, nor of Svelte Flow, and has no clock of its own.
  */
+import { foundOut } from "./foundOut";
 import { alike, bend, between, distance, firstPart, pointsOn, reversed, shifted, straight } from "./lineRoute";
 import {
   CARD,
@@ -292,27 +293,15 @@ function successors(
   after: MapContents,
   isNew: (card: string) => boolean,
 ): Map<string, { card: string; line: string }> {
-  const claims = new Map<string, { card: string; line: string }>();
-  const byId = [...after.connections].sort((c, d) => (c.id < d.id ? -1 : 1));
-  for (const { id, a, b, a_wormhole, b_wormhole } of byId) {
-    for (const [near, sig_id, far] of [
-      [a, a_wormhole.sig_id, b],
-      [b, b_wormhole.sig_id, a],
-    ] as const) {
-      const claimed = sig_id === null ? null : unknownCardId({ system: near, sig_id });
-      if (claimed === null || claims.has(claimed) || !isNew(systemCardId(far))) continue;
-      claims.set(claimed, { card: systemCardId(far), line: id });
-    }
-  }
-  const found = new Map<string, { card: string; line: string }>();
+  const unknowns = new Set(before.unknowns.map(unknownCardId));
+  const heirs = new Map<string, { card: string; line: string }>();
   const taken = new Set<string>();
-  for (const u of before.unknowns) {
-    const by = claims.get(unknownCardId(u));
-    if (!by || taken.has(by.card)) continue;
-    taken.add(by.card);
-    found.set(unknownCardId(u), by);
+  for (const { unknown, system, line } of foundOut(after.connections, (card) => unknowns.has(card))) {
+    if (heirs.has(unknown) || taken.has(system) || !isNew(system)) continue;
+    taken.add(system);
+    heirs.set(unknown, { card: system, line });
   }
-  return found;
+  return heirs;
 }
 
 /** The card each dead end, and each unknown system of one, is folded into
