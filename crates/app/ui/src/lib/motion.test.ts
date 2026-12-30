@@ -1,6 +1,6 @@
 // Section 7 of #688: how an update plays. Every test sets the time itself.
 import { expect, test } from "vitest";
-import { straight } from "./lineRoute";
+import { distance, straight } from "./lineRoute";
 import { Motion, type MapContents, type Moment, type Scene } from "./motion";
 import { CARD, unknownCardId, groupCardId, type LineRoute, type Picture, type Point } from "./picture";
 import { treePicture } from "./tree";
@@ -46,7 +46,7 @@ function picture(places: Places, lines: Record<string, [string, string]> = {}, r
   };
 }
 
-type Contents = Partial<Record<"systems", number[]>> & {
+type Contents = Partial<Record<"systems" | "homes", number[]>> & {
   /** `[id, a, b]`, and the signature claimed in `a`. */
   connections?: [id: string, a: number, b: number, sig?: string][];
   collapsed?: string[];
@@ -54,8 +54,9 @@ type Contents = Partial<Record<"systems", number[]>> & {
   deadEnds?: Record<number, number[]>;
 };
 
-function contents({ systems = [], connections = [], collapsed = [], unknowns = [], deadEnds = {} }: Contents): MapContents {
+function contents({ homes = [], systems = [], connections = [], collapsed = [], unknowns = [], deadEnds = {} }: Contents): MapContents {
   return {
+    homes,
     systems: systems.map((id) => ({ id })),
     connections: connections.map(([id, a, b, sig]) => ({
       id,
@@ -573,6 +574,165 @@ test("with reduced motion everything is in its new place at once, with the same 
   expect(motion.at(T0 + 3_000).marked).toEqual(new Set());
 });
 
+// The card held still on screen (#688 D42). `view` is how far the view has
+// moved along: a card stands still if it has moved as far.
+
+const homes = { systems: [1, 2, 3], homes: [1, 2] } satisfies Contents;
+const homesBefore = scene(homes, picture({ 1: [0, 0], 2: [0, 1000], 3: [300, 0] }));
+const homesAfter = scene(homes, picture({ 1: [0, 100], 2: [0, 1400], 3: [300, 800] }));
+/** The middle of the screen over home 1, and over home 2. */
+const [nearOne, nearTwo] = [{ x: 200, y: 200 }, { x: 200, y: 800 }];
+
+/** The one card of `ids` that stands still on screen from `from` to `to`, as
+ * the view moves along. */
+function heldOf(motion: Motion, from: number, to: number, ...ids: (string | number)[]): (string | number)[] {
+  const onScreen = (id: string | number, t: number) => {
+    const { cards, view } = motion.at(t);
+    return { x: cards[id].x - view.x, y: cards[id].y - view.y };
+  };
+  const times = Array.from({ length: 11 }, (_, i) => from + ((to - from) * i) / 10);
+  return ids.filter((id) => times.every((t) => distance(onScreen(id, t), onScreen(id, from)) < 1e-9));
+}
+
+test("the selected system is held still all the way", () => {
+  const motion = Motion.still(homesBefore).update(homesAfter, T0, { looking: { selected: 3, middle: nearOne } });
+  expect(motion.at(T0).view).toEqual({ x: 0, y: 0 });
+  expect(motion.at(T0 + 250).view).toEqual({ x: 0, y: 400 });
+  expect(motion.at(T0 + 500).view).toEqual({ x: 0, y: 800 });
+  expect(motion.at(T0 + 9_000).view).toEqual({ x: 0, y: 800 });
+  expect(heldOf(motion, T0, T0 + 600, 1, 2, 3)).toEqual([3]);
+});
+
+test("without a selected system the home nearest to the middle of the screen is held", () => {
+  const near = (middle: Point) =>
+    heldOf(Motion.still(homesBefore).update(homesAfter, T0, { looking: { selected: null, middle } }), T0, T0 + 600, 1, 2, 3);
+  expect(near(nearOne)).toEqual([1]);
+  expect(near(nearTwo)).toEqual([2]);
+  // By where the cards are as it starts: home 2 ends up further away.
+  expect(near({ x: 0, y: 600 })).toEqual([2]);
+});
+
+test("if the selected system goes, or was not there yet, the nearest home takes over", () => {
+  const looking = { selected: 3, middle: nearTwo };
+  const without = scene({ ...homes, systems: [1, 2] }, picture({ 1: [0, 100], 2: [0, 1400] }));
+  expect(heldOf(Motion.still(homesBefore).update(without, T0, { looking }), T0, T0 + 600, 1, 2)).toEqual([2]);
+  expect(heldOf(Motion.still(without).update(homesBefore, T0, { looking }), T0, T0 + 600, 1, 2, 3)).toEqual([2]);
+});
+
+test("a home that comes or goes with the update isn't held, and with none left nothing is", () => {
+  const one = scene({ systems: [1, 3], homes: [1] }, picture({ 1: [0, 100], 3: [300, 800] }));
+  const looking = { selected: null, middle: nearTwo };
+  expect(heldOf(Motion.still(homesBefore).update(one, T0, { looking }), T0, T0 + 600, 1, 3)).toEqual([1]);
+  expect(heldOf(Motion.still(one).update(homesBefore, T0, { looking }), T0, T0 + 600, 1, 3)).toEqual([1]);
+
+  const homeless = scene({ systems: [1, 3] }, picture({ 1: [0, 500], 3: [300, 0] }));
+  const motion = Motion.still(one).update(homeless, T0, { looking });
+  for (const t of [0, 250, 600]) expect(motion.at(T0 + t).view).toEqual({ x: 0, y: 0 });
+});
+
+test("an unknown system that becomes known is held from its old card on, if it is selected", () => {
+  const before = scene({ systems: [1], homes: [1], unknowns: [[1, "ABC-123"]] }, picture({ 1: [0, 0], [GHOST]: [300, 0] }, { [GHOST]: ["1", GHOST] }));
+  const after = scene({ systems: [1, 9], homes: [1], connections: [["1:9", 1, 9, "ABC-123"]] }, picture({ 1: [0, 0], 9: [300, 50] }, { "1:9": ["1", "9"] }));
+  const motion = Motion.still(before).update(after, T0, { looking: { selected: 9, middle: nearOne } });
+  expect(heldOf(motion, T0, T0 + 600, 1, 9)).toEqual([9]);
+});
+
+/** `folded` or `unfolded` with a home, 5, and 6 besides, in other places. */
+function withHome({ map, picture: { cards, lines } }: Scene, y: number): Scene {
+  const more = { 5: { x: 0, y: 500 + y }, 6: { x: 300, y: 500 - y } };
+  return {
+    map: { ...map, homes: [5], systems: [...map.systems, { id: 5 }, { id: 6 }] },
+    picture: { cards: { ...cards, ...more }, lines },
+  };
+}
+const [hubFolded, hubUnfolded] = [withHome(folded, 0), withHome(unfolded, 70)];
+
+test("a hub that is unfolded or folded is held, whatever is selected", () => {
+  for (const selected of [6, 11, null]) {
+    const looking = { selected, middle: { x: 0, y: 500 } };
+    const out = Motion.still(hubFolded).update(hubUnfolded, T0, { looking });
+    expect(heldOf(out, T0, T0 + 600, 1, 5, 6)).toEqual([1]);
+    const back = Motion.still(hubUnfolded).update(hubFolded, T0, { looking });
+    expect(heldOf(back, T0, T0 + 600, 1, 5, 6)).toEqual([1]);
+  }
+});
+
+test("a hub stays held if the map changes while it is still unfolding, but no longer", () => {
+  const looking = { selected: 6, middle: { x: 0, y: 500 } };
+  const pushed: Scene = {
+    ...hubUnfolded,
+    picture: { ...hubUnfolded.picture, cards: { ...hubUnfolded.picture.cards, 1: { x: 0, y: 300 }, 6: { x: 300, y: 0 } } },
+  };
+  const out = Motion.still(hubFolded).update(hubUnfolded, T0, { looking });
+  const during = out.update(pushed, T0 + 200, { looking });
+  expect(heldOf(during, T0 + 200, T0 + 800, 1, 5, 6)).toEqual([1]);
+  const after = out.update(pushed, T0 + 500, { looking });
+  expect(heldOf(after, T0 + 500, T0 + 1_100, 1, 5, 6)).toEqual([6]);
+});
+
+test("of two hubs, the one unfolded last is held", () => {
+  const two = (map: Contents, places: Places) => scene({ systems: [1, 2, 11, 12], deadEnds: { 1: [11], 2: [12] }, ...map }, picture(places));
+  const [one, other] = [groupCardId(1), groupCardId(2)];
+  const looking = { selected: null, middle: nearOne };
+  const first = Motion.still(two({}, { 1: [0, 0], 2: [0, 300], [one]: [300, 0], [other]: [300, 300] })).update(
+    two({}, { 1: [0, 50], 2: [0, 400], 11: [300, 0], [other]: [300, 400] }),
+    T0,
+    { looking },
+  );
+  const both = first.update(two({}, { 1: [0, 90], 2: [0, 470], 11: [300, 0], 12: [300, 470] }), T0 + 200, { looking });
+  expect(heldOf(both, T0 + 200, T0 + 800, 1, 2)).toEqual([2]);
+});
+
+test("a folded card that comes or goes without anybody folding holds nothing of its own", () => {
+  const looking = { selected: 6, middle: { x: 0, y: 500 } };
+  const bare = withHome(scene({ systems: [1] }, picture({ 1: [0, 0] })), 0);
+  const imported = withHome(folded, 70);
+  expect(heldOf(Motion.still(bare).update(imported, T0, { looking }), T0, T0 + 600, 1, 5, 6)).toEqual([6]);
+  expect(heldOf(Motion.still(imported).update(bare, T0, { looking }), T0, T0 + 600, 1, 5, 6)).toEqual([6]);
+});
+
+test("the view goes on from where it is in an update during another, whichever card is held", () => {
+  const first = Motion.still(homesBefore).update(homesAfter, T0, { looking: { selected: 3, middle: nearOne } });
+  const now = first.at(T0 + 200).view;
+  expect(now.y).toBeGreaterThan(0);
+  // The same card goes on standing still.
+  const back = first.update(homesBefore, T0 + 200, { looking: { selected: 3, middle: nearOne } });
+  const onScreen = (motion: Motion, t: number) => motion.at(t).cards[3].y - motion.at(t).view.y;
+  for (const t of [200, 300, 700]) expect(onScreen(back, T0 + t)).toBeCloseTo(onScreen(first, T0 + 100), 9);
+  // Another one starts to.
+  const other = first.update(homesBefore, T0 + 200, { looking: { selected: 1, middle: nearOne } });
+  expect(other.at(T0 + 200).view).toEqual(now);
+  expect(heldOf(other, T0 + 200, T0 + 800, 1, 2, 3)).toEqual([1]);
+});
+
+test("a push that changes no place goes on holding the same card", () => {
+  const first = Motion.still(homesBefore).update(homesAfter, T0, { looking: { selected: 3, middle: nearOne } });
+  const second = first.update(structuredClone(homesAfter), T0 + 200, { looking: { selected: 1, middle: nearOne } });
+  expect(second.at(T0 + 300)).toEqual(first.at(T0 + 300));
+  expect(second.at(T0 + 600)).toEqual(first.at(T0 + 600));
+});
+
+test("once the user pans, the view follows nothing for the rest of that update", () => {
+  const looking = { selected: 3, middle: nearOne };
+  const first = Motion.still(homesBefore).update(homesAfter, T0, { looking });
+  const now = first.at(T0 + 200).view;
+  const panned = first.letGo(T0 + 200);
+  for (const t of [200, 300, 600]) expect(panned.at(T0 + t).view).toEqual(now);
+  expect(panned.at(T0 + 300).cards).toEqual(first.at(T0 + 300).cards);
+  // Nor after a push that moves nothing, but the next update has its own.
+  expect(panned.update(structuredClone(homesAfter), T0 + 300, { looking }).at(T0 + 600).view).toEqual(now);
+  const next = panned.update(homesBefore, T0 + 300, { looking });
+  expect(heldOf(next, T0 + 300, T0 + 900, 1, 2, 3)).toEqual([3]);
+});
+
+test("with reduced motion the held card is in its place on screen at once", () => {
+  const motion = Motion.still(homesBefore).update(homesAfter, T0, {
+    reducedMotion: true,
+    looking: { selected: 3, middle: nearOne },
+  });
+  expect(motion.at(T0)).toMatchObject({ cards: homesAfter.picture.cards, view: { x: 0, y: 800 } });
+});
+
 // On the tree, whose lines may also be drawn from their other end afterwards.
 
 test("on the test maps no line leaves its cards, and an update during another makes nothing jump", () => {
@@ -603,7 +763,7 @@ test("on the test maps no line leaves its cards, and an update during another ma
         // One that fades stays in place, wherever its cards go. One that
         // grows is on both cards as far as its whole route goes.
         const solid = lines.filter((l) => l.opacity === 1).map((l) => ({ ...l, route: l.whole }));
-        expect(onItsCards({ cards, lines: solid, marked: new Set() }), `${map.name}, step ${i}`).toBe(true);
+        expect(onItsCards({ ...second.at(T0 + t), cards, lines: solid }), `${map.name}, step ${i}`).toBe(true);
       }
     }
   }
