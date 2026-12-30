@@ -95,6 +95,8 @@ export interface Update {
   picture: Picture;
   /** The IDs of every connection there has been before the update: one of these is back by an undo. */
   earlier: ReadonlySet<string>;
+  /** Whether the map looks as it did before a hub was unfolded. Then the old picture is back, faults and all (D15). */
+  isBack?: boolean;
 }
 
 /** The cards in both pictures, and those of them that moved: by more than 1 px. */
@@ -107,7 +109,7 @@ export function movedBy({ previous, picture }: Pick<Update, "previous" | "pictur
   return { both: both.length, moved };
 }
 
-/** What an update breaks of R1 to R4, R7 and D8, a line each. */
+/** What an update breaks of R1 to R4, R7, D8, D14 and D15, a line each. */
 export function brokenBy(u: Update): string[] {
   const { was, previous, map, picture, earlier } = u;
   const { both, moved } = movedBy(u);
@@ -117,14 +119,9 @@ export function brokenBy(u: Update): string[] {
 
   const homes = moved.filter((id) => map.homes.map(String).includes(id));
   if (homes.length > 0) out.push(`R1: home ${homes} moved`);
-  // Folding brings the picture from before unfolding back.
-  if (moved.length === 0 || was.unfolded.some((hub) => !map.unfolded.includes(hub))) return out;
-
-  const pair = (c: { a: number; b: number }) => `${Math.min(c.a, c.b)}:${Math.max(c.a, c.b)}`;
-  const connected = new Set(was.connections.map(pair));
-  const line = map.connections.some((c) => !connected.has(pair(c)) && !earlier.has(c.id));
-  const unfolds = map.unfolded.some((hub) => !was.unfolded.includes(hub));
-  if (!line && !unfolds) out.push(`R2: ${moved} moved without a new line`);
+  const hub = map.dead_ends.find((d) => map.unfolded.includes(d.hub) && moved.includes(String(d.hub)))?.hub;
+  if (hub !== undefined) out.push(`D14: hub ${hub} moved while unfolded`);
+  if (moved.length === 0) return out;
 
   const faults = (d: Drawing) => {
     const { crossings, behind } = score(d);
@@ -133,6 +130,17 @@ export function brokenBy(u: Update): string[] {
   const places = Object.keys(picture.cards).map((id) => [id, previous.cards[id] ?? picture.placed[id]] as const);
   const first = faults(drawingOf(map, { ...picture, cards: Object.fromEntries(places) }));
   const left = faults(after);
+  // R2 to R4 aren't for folding, which brings back the picture from before.
+  if (was.unfolded.some((hub) => !map.unfolded.includes(hub))) {
+    if (!u.isBack && left > first) out.push(`D15: ${moved} went back, for ${first} faults before and ${left} after`);
+    return out;
+  }
+
+  const pair = (c: { a: number; b: number }) => `${Math.min(c.a, c.b)}:${Math.max(c.a, c.b)}`;
+  const connected = new Set(was.connections.map(pair));
+  const line = map.connections.some((c) => !connected.has(pair(c)) && !earlier.has(c.id));
+  const unfolds = map.unfolded.some((hub) => !was.unfolded.includes(hub));
+  if (!line && !unfolds) out.push(`R2: ${moved} moved without a new line`);
   if (first === 0) out.push(`R3: ${moved} moved though there was no fault`);
   if (moved.length > 5 * (first - left)) out.push(`R4: ${moved.length} cards moved, for ${first} faults before and ${left} after`);
   if (moved.length > Math.max(8, 0.15 * both)) out.push(`R4: ${moved.length} of ${both} cards moved`);

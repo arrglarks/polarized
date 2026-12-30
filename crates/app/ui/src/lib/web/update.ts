@@ -1,6 +1,7 @@
 /** The picture that follows an earlier one: few cards move (#688 D1, R1 to R4). */
 import { systemCardId } from "../picture";
 import { systemOf, type Chain, type WebMap } from "./cards";
+import { fold, unfold, type UnfoldedHub, type Way } from "./hubs";
 import { hasNewLine, placeBefore, wasFolded, type Remembered } from "./memory";
 import { corner, foundOut, middle, placeNew } from "./place";
 import { settle } from "./settle";
@@ -18,6 +19,7 @@ export interface Updated {
   /** Where each new card was put before any other card moved. */
   placed: Places;
   tries: number;
+  unfolded: UnfoldedHub[];
 }
 
 /** `map`, with its `chains`, as it follows from `previous`. */
@@ -32,20 +34,28 @@ export function update(previous: Remembered, map: WebMap, chains: readonly Chain
   }
   const places = () => Object.fromEntries(ids.map((id, i) => [id, corner({ x: s.x[i], y: s.y[i] })]));
 
-  const { tries: placing, fixed } = placeNew(s, ids, chains, map, previous, TO_PLACE);
-  let tries = placing;
+  const { tries: folding, open } = fold(s, ids, map, previous);
+  const { tries: placing, fixed } = placeNew(s, ids, chains, map, previous, TO_PLACE - folding);
+  let tries = folding + placing;
   const placed = Object.fromEntries(Object.entries(places()).filter(([id]) => !Object.hasOwn(previous.cards, id)));
 
+  const before = places();
   if (hasNewLine(previous, map, ids)) {
     const homes = new Set(map.homes.map(String));
+    const hubs = new Set(map.dead_ends.filter((d) => map.unfolded.includes(d.hub)).map((d) => systemCardId(d.hub)));
     // Single systems keep to their rows, and what a split has left nearer
-    // to another chain than it may be placed stays where it is.
+    // to another chain than it may be placed stays where it is. So does a hub
+    // for as long as it is unfolded (D14).
     const stays = (id: string, i: number) =>
-      homes.has(id) || fixed.has(i) || s.near[i].length === 0 || s.overlaps(i);
+      homes.has(id) || hubs.has(id) || fixed.has(i) || s.near[i].length === 0 || s.overlaps(i);
     const loose = ids.flatMap((id, i) => (stays(id, i) ? [] : [i]));
     tries += settle(s, loose, was, MOST_TRIES - tries);
   }
-  return { cards: places(), placed, tries };
+  const cards = places();
+  const madeWay = Object.fromEntries(was.map((i) => ids[i])
+    .filter((id) => cards[id].x !== before[id].x || cards[id].y !== before[id].y)
+    .map((id): [string, Way] => [id, { from: before[id], to: cards[id] }]));
+  return { cards, placed, tries, unfolded: [...open, ...unfold(previous, map, ids, madeWay)] };
 }
 
 /**

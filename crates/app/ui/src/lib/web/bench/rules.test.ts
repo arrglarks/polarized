@@ -3,7 +3,7 @@ import { web, type Picture, type WebMap } from "../web";
 import { mapOf } from "./handMade";
 import { RANDOM_MAPS, SLOW, TEST_MAPS } from "./maps";
 import { beginningOf, play } from "./model";
-import { broken, brokenBy, drawingOf, inAnotherOrder, webMapOf } from "./rules";
+import { broken, brokenBy, drawingOf, inAnotherOrder, movedBy, webMapOf } from "./rules";
 import type { Card, Line } from "./score";
 
 describe("the rule checker, on one picture", () => {
@@ -33,7 +33,7 @@ describe("the rule checker, on an update", () => {
   const was = mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [2, 4]], { homes: [1] });
   const connected = mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [2, 4], [3, 4]], { homes: [1] });
   const pictureOf = (places: Picture["cards"], placed: Picture["cards"] = {}): Picture =>
-    ({ cards: places, placed, tries: 0, connections: [], removed: { connections: [], cards: {} } });
+    ({ cards: places, placed, tries: 0, connections: [], removed: { connections: [], cards: {} }, unfolded: [] });
   const check = (map: WebMap, places: Picture["cards"], placed: Picture["cards"] = {}, earlier: string[] = []) =>
     brokenBy({ was, previous: pictureOf(cards), map, picture: pictureOf(places, placed), earlier: new Set(earlier) })
       .map((what) => what.slice(0, 2));
@@ -92,7 +92,8 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
     const earlier = new Set<string>();
     const found = maps.slice(1).flatMap((map, i) => {
       for (const c of maps[i].connections) earlier.add(c.id);
-      return brokenBy({ was: maps[i], previous: pictures[i], map, picture: pictures[i + 1], earlier })
+      const isBack = testMap.steps[i].sameAs !== undefined;
+      return brokenBy({ was: maps[i], previous: pictures[i], map, picture: pictures[i + 1], earlier, isBack })
         .map((what) => `${names[i + 1]}: ${what}`);
     });
     expect(found).toEqual([]);
@@ -121,10 +122,18 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
     expect(picture.tries).toBeLessThanOrEqual(150_000);
   });
 
-  test("an undone removal puts every system back exactly where it was (D6)", () => {
-    const undone = testMap.steps.findIndex((s) => s.changes.some((c) => c.do === "undo")) + 1;
-    expect(undone).toBeGreaterThan(0);
-    const before = pictures[undone - testMap.steps[undone - 1].sameAs!];
-    expect(pictures[undone].cards).toEqual(before.cards);
+  test("an undone removal, a hub folded again and a character leaving a dead end bring the old picture back (D6, D15, D16)", () => {
+    const back = testMap.steps.flatMap(({ name, sameAs }, i) => (sameAs === undefined ? [] : [{ name, at: i + 1, sameAs }]));
+    expect(back).not.toEqual([]);
+    for (const { name, at, sameAs } of back) expect(pictures[at].cards, name).toEqual(pictures[at - sameAs].cards);
+  });
+
+  test("a card that folding a hub moves goes back to where it was before (D15)", () => {
+    maps.slice(1).forEach((map, i) => {
+      if (!maps[i].unfolded.some((hub) => !map.unfolded.includes(hub))) return;
+      for (const id of movedBy({ previous: pictures[i], picture: pictures[i + 1] }).moved) {
+        expect(pictures.slice(0, i).map((p) => p.cards[id]), `${names[i + 1]}: ${id}`).toContainEqual(pictures[i + 1].cards[id]);
+      }
+    });
   });
 });
