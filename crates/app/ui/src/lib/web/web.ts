@@ -42,6 +42,8 @@ export interface Picture extends Memory {
   tries: number;
   /** Whether this is the tidy up that was asked for: `false` if it found nothing better (D47), and for any other picture. */
   tidiedUp: boolean;
+  /** Whether it was drawn from scratch: its places have nothing to do with those of the picture before. */
+  fromScratch: boolean;
 }
 
 /** Most tries for a first drawing (D3). */
@@ -89,13 +91,14 @@ export function web(previous: Remembered | null, map: WebMap, occasion: Occasion
     const next = fromScratch(chains, before);
     // Places in the earlier picture mean nothing in this one.
     const memory = remember(previous && forgetPlaces(previous), map, Object.keys(next.cards));
-    return { ...next, lines: linesOf(next.cards, null), ...memory, tidiedUp: false };
+    return { ...next, lines: linesOf(next.cards, null), ...memory, tidiedUp: false, fromScratch: true };
   };
   if (previous === null || isAnother(previous, map, chains, away)) return anew();
 
   const next = update(previous, map, chains);
   const kept: Picture = {
     ...next, lines: linesOf(next.cards, previous), ...remember(previous, map, Object.keys(next.cards)), tidiedUp: false,
+    fromScratch: false,
   };
   if (!tidyUp) return kept;
   const tidy = anew(previous.cards);

@@ -24,6 +24,7 @@
   import SettingsMenu from "./lib/SettingsMenu.svelte";
   import { waitingTroubleText } from "./lib/sharing";
   import { subscribe } from "./lib/topic";
+  import { webPictures } from "./lib/webPictures";
 
   let installation = $state.raw<Installation | null>(null);
   let maps = $state.raw<Maps | null>(null);
@@ -93,7 +94,15 @@
         },
         failed,
       ),
-      subscribe(events.maps, commands.getMaps, (v) => (maps = v), failed),
+      subscribe(
+        events.maps,
+        commands.getMaps,
+        (v) => {
+          maps = v;
+          webPictures.keepOnly(v.maps.map((m) => m.map_id));
+        },
+        failed,
+      ),
       subscribe(
         events.activeMapView,
         commands.getActiveMapView,

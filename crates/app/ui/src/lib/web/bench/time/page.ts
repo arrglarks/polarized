@@ -40,7 +40,7 @@ worker.onerror = (e) => void send({ error: e.message || "the worker didn't start
 /** The picture of `shape` after `previous`, and how long that takes. */
 async function draw(kind: Kind, what: string, previous: Picture | null, shape: Shape): Promise<Picture> {
   const map = webMapOf(shape);
-  const order: Order = { previous, map, labelWidths: labelWidthsOf(map) };
+  const order: Order = { previous, map, labelWidths: labelWidthsOf(map), away: false };
   const took: number[] = [];
   let picture: Picture;
   let systems: number;

@@ -369,10 +369,13 @@
     showsWeb ? (web.picture ?? NOTHING) : treePicture(drawn, treeDirection.value),
   );
 
-  // How `nodes` are laid out: as the web, or as a tree in this direction. The
-  // canvas is rebuilt when it changes, and fits the map.
+  // How `nodes` are laid out: as the web, or as a tree in this direction. When
+  // it changes, the canvas is rebuilt and fits the map. So it does when the map
+  // opens and its web is drawn from scratch (#688 D33).
   const arrangement = $derived(showsWeb ? "web" : treeDirection.value);
-  let laidOut = $state(untrack(() => arrangement));
+  let laidOut = untrack(() => arrangement);
+  let lastPicture = untrack(() => picture);
+  let canvases = $state(0);
 
   // Plays each update as one movement (#688 section 7). The first drawing
   // and a change of layout play nothing (D26, D33). The view moves
@@ -403,8 +406,15 @@
     const near = withImports(graph.nodes, graph.edges, selected);
     const scene = { map: shown.view, picture };
     untrack(() => {
-      const rebuilds = arranged !== laidOut;
-      if (rebuilds) viewports.forget(view.map_id);
+      // Without a pan and zoom from before, the canvas fits the map by itself.
+      const opensAnew =
+        showsWeb && web.drawnAnew && picture !== lastPicture && viewports.get(view.map_id) !== undefined;
+      lastPicture = picture;
+      const rebuilds = arranged !== laidOut || opensAnew;
+      if (rebuilds) {
+        viewports.forget(view.map_id);
+        canvases++;
+      }
       if (picture === NOTHING) playback.clear();
       else if (rebuilds) playback.show(scene);
       else playback.update(scene);
@@ -784,7 +794,7 @@
         {/if}
       </p>
     {:else}
-      {#key laidOut}
+      {#key canvases}
         <SvelteFlow
           bind:nodes
           bind:edges
