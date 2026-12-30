@@ -15,7 +15,7 @@ import {
   type Box,
   type LabelEnd,
 } from "./labelSpot";
-import { layout, type TreeDirection } from "./layout";
+import { layout, type LaidEdge, type TreeDirection } from "./layout";
 import {
   CARD,
   groupCardId,
@@ -30,7 +30,14 @@ import {
 } from "./picture";
 
 /** A line before it has a route and a label spot. */
-type Bare = Pick<PictureLine, "id" | "source" | "target" | "dashed"> & { labelled: boolean };
+type Bare = Pick<PictureLine, "id" | "source" | "target" | "dashed"> & {
+  labelled: boolean;
+  /** How far beside the middle of its cards' sides it is drawn, in px: down
+   * the map, or to the right when the tree grows top to bottom. */
+  aside: number;
+  /** Whether another connection joins the same two systems. */
+  parallel: boolean;
+};
 
 type Cards = Picture["cards"];
 
@@ -60,22 +67,25 @@ export function treePicture(map: ShownMap, direction: TreeDirection): Picture {
     ...unknowns.map((u) => [unknownCardId(u), laid.unknowns[unknownKey(u)]] as const),
   ]);
   const connections = new Set(map.connections.map((c) => c.id));
+  const joining = laid.edges.filter((e) => connections.has(e.id));
+  const lanes = lanesOf(joining);
   const lines: Bare[] = [
-    ...laid.edges
-      .filter((e) => connections.has(e.id))
-      .map((e) => ({
-        id: e.id,
-        source: systemCardId(e.source),
-        target: systemCardId(e.target),
-        dashed: e.crossLink,
-        labelled: true,
-      })),
+    ...joining.map((e, i) => ({
+      id: e.id,
+      source: systemCardId(e.source),
+      target: systemCardId(e.target),
+      dashed: e.crossLink,
+      labelled: true,
+      ...lanes[i],
+    })),
     ...groups.map(({ hub }) => ({
       id: groupCardId(hub),
       source: systemCardId(hub),
       target: groupCardId(hub),
       dashed: false,
       labelled: false,
+      aside: 0,
+      parallel: false,
     })),
     ...unknowns.map((u) => ({
       id: unknownCardId(u),
@@ -83,46 +93,70 @@ export function treePicture(map: ShownMap, direction: TreeDirection): Picture {
       target: unknownCardId(u),
       dashed: false,
       labelled: true,
+      aside: 0,
+      parallel: false,
     })),
   ];
   const labels = direction === "top-to-bottom" ? labelsAbove(cards, lines) : labelsAtEnds(cards, lines);
   return {
     cards,
-    lines: lines.map(({ labelled: _, ...line }, i) => ({
-      ...line,
+    lines: lines.map((line, i) => ({
+      id: line.id,
+      source: line.source,
+      target: line.target,
+      dashed: line.dashed,
       route: bezier(endsOf(line, cards, direction, OFF_CARD)),
       label: labels[i],
     })),
   };
 }
 
+/** Between connections that join the same two systems, in px (#688 D25). */
+const APART = 20;
+
+/** The lane each of `edges` is drawn in: those between the same two systems
+ * side by side in the order given, around where a single one goes. */
+function lanesOf(edges: readonly LaidEdge[]): Pick<Bare, "aside" | "parallel">[] {
+  const pair = (e: LaidEdge) => `${e.source} ${e.target}`;
+  const joining = tally(edges.map(pair));
+  const before = new Map<string, number>();
+  return edges.map((e) => {
+    const all = joining.get(pair(e))!;
+    const nth = before.get(pair(e)) ?? 0;
+    before.set(pair(e), nth + 1);
+    return { aside: (nth - (all - 1) / 2) * APART, parallel: all > 1 };
+  });
+}
+
 /** How far off its cards' edges a line starts and ends, in px. */
 const OFF_CARD = 1;
 
 /** Where `line` leaves its source and arrives at its target: in the middle
- * of their sides, `off` px outside them. */
+ * of their sides or `aside` that, `off` px outside them. */
 function endsOf(
-  line: Pick<PictureLine, "source" | "target">,
+  { source, target, aside }: Bare,
   cards: Cards,
   direction: TreeDirection,
   off: number,
 ): Ends {
-  const [from, to] = [cards[line.source], cards[line.target]];
+  const [from, to] = [cards[source], cards[target]];
   if (direction === "top-to-bottom") {
-    const across = CARD.width / 2;
+    const across = CARD.width / 2 + aside;
     return {
       source: { x: from.x + across, y: from.y + CARD.height + off },
       sourceSide: "bottom",
       target: { x: to.x + across, y: to.y - off },
       targetSide: "top",
+      aside,
     };
   }
-  const down = CARD.height / 2;
+  const down = CARD.height / 2 + aside;
   return {
     source: { x: from.x + CARD.width + off, y: from.y + down },
     sourceSide: "right",
     target: { x: to.x - off, y: to.y + down },
     targetSide: "left",
+    aside,
   };
 }
 
@@ -167,7 +201,10 @@ function labelsAbove(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
  * drawn at a card: connections, lines to unknown systems and to a folded
  * group card. A card's lines in meet at its left and its lines out at its
  * right, so two labels sent to the same side of a card would sit on top of
- * each other: those stay in their lines' middles.
+ * each other: those stay in their lines' middles. The middle of a line
+ * between two cards in one column is behind a card or in the narrow gap
+ * between two, with no room for a second label. So connections side by side
+ * there have theirs next to the card they leave, one under the other (#688 D25).
  */
 function labelsAtEnds(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
   const linesAt = tally(lines.flatMap((l) => [l.source, l.target]));
@@ -176,18 +213,23 @@ function labelsAtEnds(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
     const target = linesAt.get(line.target)!;
     return source < target ? "source" : target < source ? "target" : null;
   };
+  const inColumn = (line: Bare) => line.parallel && cards[line.source].x === cards[line.target].x;
+  const endOf = (line: Bare): LabelEnd => (inColumn(line) ? "source" : fewer(line));
   const side = (line: Bare, end: "source" | "target") => `${line[end]} ${end}`;
   const labelsAt = tally(
     lines.flatMap((line) => {
-      const end = line.labelled ? fewer(line) : null;
+      const end = line.labelled ? endOf(line) : null;
       return end === null ? [] : [side(line, end)];
     }),
   );
   return lines.map((line) => {
     if (!line.labelled) return null;
+    const ends = endsOf(line, cards, "left-to-right", OFF_CARD);
+    // Level with where it leaves: its bend may be too tight for a label on it.
+    if (inColumn(line)) return { x: ends.source.x + LABEL_GAP, y: ends.source.y, shift: [50, 0] };
     const end = fewer(line);
     const alone = end !== null && labelsAt.get(side(line, end)) === 1;
-    return labelSpot(endsOf(line, cards, "left-to-right", OFF_CARD), alone ? end : null);
+    return labelSpot(ends, alone ? end : null);
   });
 }
 

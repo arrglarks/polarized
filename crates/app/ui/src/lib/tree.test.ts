@@ -206,10 +206,114 @@ describe("labels top to bottom", () => {
     expect(overlaps(chains)).toEqual([]);
   });
 
-  test("two connections between the same systems have a label each", () => {
+  test("two or three connections between the same systems have a label each", () => {
     const twice = map([HOME], [HOME, A], [[HOME, A]]);
     twice.connections.push({ id: "second", a: HOME, b: A, collapsed: false });
     expect(overlaps(twice)).toEqual([]);
+    twice.connections.push({ id: "third", a: A, b: HOME, collapsed: false });
+    expect(overlaps(twice)).toEqual([]);
+  });
+});
+
+/** `steps` + 1 points along `line`, from its source to its target. */
+function pointsOf({ route: { from, curves } }: PictureLine, steps = 200): Point[] {
+  expect(curves).toHaveLength(1);
+  const [{ c1, c2, to }] = curves;
+  return [...Array(steps + 1).keys()].map((i) => {
+    const t = i / steps;
+    const at = (axis: "x" | "y") =>
+      (1 - t) ** 3 * from[axis] + 3 * (1 - t) ** 2 * t * c1[axis] + 3 * (1 - t) * t ** 2 * c2[axis] + t ** 3 * to[axis];
+    return { x: at("x"), y: at("y") };
+  });
+}
+
+describe("connections between the same two systems (#688 D25)", () => {
+  /** HOME with `ids` connected to A, handed over in that order, and every other one stored from A's end. */
+  const joined = (ids: string[]) => {
+    const m = map([HOME], [HOME, A], []);
+    m.connections = ids.map((id, i) => ({ id, ...(i % 2 ? { a: A, b: HOME } : { a: HOME, b: A }), collapsed: false }));
+    return m;
+  };
+
+  test.each([
+    ["left-to-right", ["first", "second"], [-10, 10]],
+    ["left-to-right", ["first", "second", "third"], [-20, 0, 20]],
+    ["top-to-bottom", ["first", "second"], [-10, 10]],
+    ["top-to-bottom", ["first", "second", "third"], [-20, 0, 20]],
+  ] as const)("%s, %j leave and arrive 20 px apart, in the order of their IDs", (direction, ids, offs) => {
+    for (const given of [[...ids], [...ids].reverse()]) {
+      const { cards, lines } = treePicture(joined(given), direction);
+      const off = (p: Point, card: string) =>
+        direction === "left-to-right"
+          ? p.y - cards[card].y - CARD.height / 2
+          : p.x - cards[card].x - CARD.width / 2;
+
+      expect(lines.map((l) => l.id)).toEqual(ids);
+      expect(lines.map((l) => off(l.route.from, l.source))).toEqual(offs);
+      expect(lines.map((l) => off(l.route.curves.at(-1)!.to, l.target))).toEqual(offs);
+    }
+  });
+
+  // Moved straight down or across, two steep lines would run into one.
+  test.each(["left-to-right", "top-to-bottom"] as const)("%s, they stay apart all the way, however steep they are", (direction) => {
+    // A fan of nine, and three of its cards next to each other joined too.
+    const fan = [...Array(9).keys()].map((i) => 100 + i);
+    const spokes = fan.map((id): [number, number] => [HOME, id]);
+    const links: [number, number][] = [...spokes, [106, 107], [107, 108], [106, 108]];
+    const m = map([HOME], [HOME, ...fan], links);
+    m.connections.push(...m.connections.map((c) => ({ ...c, id: `${c.id} again` })));
+    const lines = byId(treePicture(m, direction).lines);
+
+    for (const [a, b] of links) {
+      const [one, other] = [pointsOf(lines[`${a}:${b}`]), pointsOf(lines[`${a}:${b} again`])];
+      const gaps = one.map((p) => Math.min(...other.map((q) => Math.hypot(p.x - q.x, p.y - q.y))));
+      if (a === HOME) expect(gaps[100], `${a}:${b}`).toBeCloseTo(20, 1);
+      // In their bends they are nearer, but never so near that one is under
+      // the other's click area, 10 px to each side.
+      expect(Math.min(...gaps), `${a}:${b}`).toBeGreaterThan(11);
+    }
+  });
+
+  /** How far `label` is from `line`. */
+  const offLine = (label: Point, line: PictureLine) =>
+    Math.min(...pointsOf(line, 1000).map((p) => Math.hypot(p.x - label.x, p.y - label.y)));
+
+  test("left to right, each has a label on its own line, one under the other", () => {
+    const { lines } = treePicture(joined(["first", "second", "third"]), "left-to-right");
+    const labels = lines.map((l) => l.label!);
+
+    expect(labels.map((l) => l.shift)).toEqual([[0, 0], [0, 0], [0, 0]]);
+    for (const [i, line] of lines.entries()) expect(offLine(labels[i], line)).toBeLessThan(1);
+    expect(labels[1].y - labels[0].y).toBe(20);
+    expect(labels[2].y - labels[1].y).toBe(20);
+  });
+
+  test("left to right, between two cards in one column, the labels are beside the upper card, not behind the cards", () => {
+    // A hub, so the siblings' own labels are at their left.
+    const siblings = map([HOME], [HOME, A, B, C, D, E], [A, B, C, D, E].map((id) => [HOME, id]));
+    siblings.connections.push(...["1", "2", "3"].map((id) => ({ id, a: A, b: B, collapsed: false })));
+    const { cards, lines } = treePicture(siblings, "left-to-right");
+    const three = ["1", "2", "3"].map((id) => byId(lines)[id]);
+
+    expect(cards[A].x).toBe(cards[B].x);
+    for (const line of three) {
+      expect(line.label!.x).toBeGreaterThan(cards[A].x + CARD.width);
+      expect(line.label!.shift).toEqual([50, 0]);
+      expect(line.label!.y).toBe(line.route.from.y);
+    }
+    // The siblings' own stay where they are without the three.
+    expect(byId(lines)[`${HOME}:${B}`].label!.shift).toEqual([-50, 0]);
+  });
+
+  test("top to bottom, the first has its label above the lower card, the others on their own lines", () => {
+    const { cards, lines } = treePicture(joined(["first", "second", "third"]), "top-to-bottom");
+    const [first, ...others] = lines.map((l) => l.label!);
+
+    expect(first.x).toBe(cards[A].x + CARD.width / 2);
+    for (const [i, label] of others.entries()) expect(offLine(label, lines[i + 1])).toBeLessThan(1);
+    const ys = [first, ...others].map((l) => l.y).sort((p, q) => p - q);
+    expect(ys[1] - ys[0]).toBeGreaterThanOrEqual(LABEL_BOX.height);
+    expect(ys[2] - ys[1]).toBeGreaterThanOrEqual(LABEL_BOX.height);
   });
 });
 
