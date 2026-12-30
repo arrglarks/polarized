@@ -15,6 +15,7 @@ import {
   searchAndPick,
   variableColour,
   waitForCard,
+  waitForRest,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -152,7 +153,9 @@ appTest(
           JITA,
           [J214534, J120335],
         );
-        const folded = await waitForStrip(browser, group(JITA), /^3 [5-7]m$/);
+        await waitForStrip(browser, group(JITA), /^3 [5-7]m$/);
+        await waitForRest(browser);
+        const folded = await strip(browser, group(JITA));
         assert.match(folded.title, /^3 kills in the last 3 hours, the latest [5-7] min ago \(zKillboard\)$/);
         assert.equal(folded.shown, 1, "the strip isn't dimmed");
         assert.ok(Math.abs(folded.bodyShown - 0.45) < 0.01, `the rest is: ${folded.bodyShown}`);

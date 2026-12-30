@@ -1,5 +1,5 @@
-// How the main view is arranged (#447): three settings (GLOSSARY.md), each
-// on its own. The defaults are how it looked before there was a choice.
+// How the main view is arranged (#447): settings (GLOSSARY.md), each on its
+// own. The defaults are how it looked before there was a choice.
 
 import { Choice } from "./choice.svelte";
 import type { TreeDirection } from "./layout";
@@ -34,8 +34,27 @@ export const notificationCorner = new Choice<Corner>({
   initial: "bottom-right",
 });
 
-/** Changing it lays every map out anew, so each is fitted to the window
- * again when it next shows (`viewports.ts`). */
+/** How the map is laid out (GLOSSARY "Layout"). */
+export type MapLayout = "tree" | "web";
+
+/** The chosen layout (#688 D53). Changing it or the tree direction arranges
+ * every map anew, so each is fitted to the window again when it next shows
+ * (`viewports.ts`). */
+export const mapLayout = new Choice<MapLayout>(
+  {
+    key: "polarized.layout",
+    label: "Layout",
+    options: [
+      { value: "tree", label: "Tree" },
+      { value: "web", label: "Web" },
+    ],
+    initial: "tree",
+  },
+  { onChange: () => viewports.forgetAll() },
+);
+
+/** Which way the tree grows. The web has no direction, so the Settings panel
+ * shows it for the tree only (#688 D54). */
 export const treeDirection = new Choice<TreeDirection>(
   {
     key: "polarized.treeDirection",

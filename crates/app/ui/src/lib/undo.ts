@@ -39,6 +39,8 @@ export function undoText(action: UndoAction): string {
       return `Removed private destination ${action.system}`;
     case "RemovedMapDestination":
       return `Removed map-wide destination ${action.system}`;
+    case "TidiedUp":
+      return "Tidied up the map";
   }
 }
 

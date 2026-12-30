@@ -1,7 +1,8 @@
 <script lang="ts">
-  // The active map drawn as a graph. Layout is automatic and the same for
-  // every member with the same tree direction (#17, #447): nobody can drag
-  // systems; pan and zoom are local.
+  // The active map drawn as a graph. Layout is automatic: nobody can drag
+  // systems; pan and zoom are local, and an update keeps one card where it is
+  // on screen (#688 D42). The tree is the same for every member with the same
+  // tree direction (#17, #447), the web isn't (#688).
   import {
     Background,
     Controls,
@@ -11,8 +12,8 @@
     type Viewport,
   } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
-  import { onMount, untrack } from "svelte";
-  import { notificationCorner, panelSide, treeDirection } from "./arrangement";
+  import { onDestroy, onMount, untrack } from "svelte";
+  import { mapLayout, notificationCorner, panelSide, treeDirection } from "./arrangement";
   import {
     commands,
     events,
@@ -31,12 +32,14 @@
   import DestinationsBox from "./DestinationsBox.svelte";
   import { destinationsState } from "./destinationsState.svelte";
   import {
+    drawnMap,
     flowGraph,
-    groupNodeId,
     keepMeasured,
     withCharacters,
     withImports,
     withKills,
+    withLeaving,
+    withMarks,
     withOutline,
     withRemoval,
     withRoute,
@@ -45,7 +48,6 @@
     type GroupNode,
     type Outline,
     type UnknownNode,
-    unknownNodeId,
   } from "./flow";
   import { cardOf, folded, unfoldedHubs } from "./folding";
   import { centreTarget } from "./follow";
@@ -53,32 +55,42 @@
   import GroupPathLine from "./GroupPath.svelte";
   import { killsBySystem, warningsOf } from "./kills";
   import KillWarnings from "./KillWarnings.svelte";
-  import { unknownKey } from "./layout";
   import MapCorners from "./MapCorners.svelte";
+  import MapMessage from "./MapMessage.svelte";
   import { setOpenConnection } from "./openConnection";
   import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
   import { markHandled, shortcutFires } from "./shortcuts";
   import { PickedRoute } from "./pickedRoute.svelte";
+  import { groupCardId, unknownCardId, unknownKey, type Picture } from "./picture";
   import { routeMarks } from "./routeMarks";
+  import { MARKED } from "./motion";
+  import { placeCards, Playback, setPlayback } from "./playback.svelte";
   import { placePresence } from "./presence";
   import type { Committable } from "./sidePanel";
   import PresenceCounts from "./PresenceCounts.svelte";
   import { provideRemovalHost } from "./removal";
   import UndoToast from "./UndoToast.svelte";
+  import { notices } from "./noticeList.svelte";
   import Notices from "./Notices.svelte";
   import RemovalOffers from "./RemovalOffers.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
   import { CANVAS_ID, canvas, FocusFallback, focusOnceShown } from "./focusFallback";
   import { keepFocusWhenHidden } from "./leavingControl.svelte";
   import { subscribe } from "./topic";
+  import { treePicture } from "./tree";
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
+  import TidyUpButton from "./TidyUpButton.svelte";
   import SystemSearch from "./SystemSearch.svelte";
   import UnknownCard from "./UnknownCard.svelte";
   import UnknownPanel from "./UnknownPanel.svelte";
   import UnknownPathLine from "./UnknownPath.svelte";
-  import { expiredKeys, sameKeys } from "./unknown";
-  import { FIT_VIEW, keepGrab, PannedView, viewports, type PanSurface } from "./viewports";
+  import { expiredKeys, sameKeys, withoutExpired } from "./unknown";
+  import { FIT_VIEW, inHand, keepGrab, PannedView, viewports, type PanSurface } from "./viewports";
+  import type { Picture as WebPicture } from "./web/web";
+  import { WebDrawing } from "./webDrawing.svelte";
+  import { WebLines, setWebLines } from "./webLines.svelte";
+  import { labelTextWidth, labelWidthsOf, stillShown, webMapOf, type MapAndFolds } from "./webMap";
   import {
     clampWidth,
     DEFAULT_WIDTH,
@@ -111,43 +123,145 @@
     deadEnds: GroupPathLine,
   };
 
+  // The keys of the unknown systems expired by now (spec #100 §2), sorted.
+  // Replaced only when the set changes, so the map is laid out again only
+  // when one expires, not on every tick.
+  let expired = $state.raw<string[]>([]);
+  $effect(() => {
+    const next = expiredKeys(view.unknowns, clock.now);
+    if (!sameKeys(untrack(() => expired), next)) expired = next;
+  });
+
   // Each EVE-Scout hub's dead ends are folded into one card, the same for
   // every member (spec #131 §12.3). The hubs unfolded are this screen's
   // own, like pan and zoom, kept per map while the window is open.
   let foldChanges = $state(0);
-  const unfolded = $derived.by(() => {
-    void foldChanges;
-    return unfoldedHubs.of(view.map_id);
-  });
-  const fold = $derived(folded(view, unfolded));
 
-  // Unfolding and folding swap a group card for its Fold button and back.
-  // Focus on the one that goes moves to the one that comes (rule 21).
-  function unfold(hub: number) {
-    const hadFocus = holdsFocus(cardElement(groupNodeId(hub)));
-    unfoldedHubs.unfold(view.map_id, hub);
-    foldChanges++;
-    if (hadFocus) focusOnceShown(() => foldButtons[hub]);
+  /** The map as it is now. The clock is untracked: `expired` says when it matters. */
+  const newest: MapAndFolds = $derived.by(() => {
+    void expired;
+    void foldChanges;
+    return {
+      view: withoutExpired(view, untrack(() => clock.now)),
+      unfolded: unfoldedHubs.of(view.map_id),
+    };
+  });
+
+  // The web is worked out in a worker, each update from the picture before.
+  // Until that is ready the old picture stays (#688 D28), and once the member
+  // has picked the web, the tree does (D56). A map it can't draw shows as a
+  // tree, which has everything on it.
+  const web = new WebDrawing(untrack(() => view.map_id), {
+    onError: (e) => onError(e),
+    onTidyUp: (before) => void tidiedUp(before),
+  });
+  onDestroy(() => web.stop());
+  const showsWeb = $derived(mapLayout.value === "web" && !web.showsTree);
+  let waitedForWeb = false;
+  $effect(() => {
+    if (mapLayout.value !== "web") {
+      return untrack(() => {
+        web.stop();
+        // Picked again before the web showed: the tree is as it was, and so
+        // is its view, which picking a layout has forgotten.
+        if (waitedForWeb) viewports.remember(view.map_id, panned.at(0));
+        waitedForWeb = false;
+      });
+    }
+    waitedForWeb = !showsWeb;
+    const map = newest;
+    untrack(() => {
+      const drawn = drawnMap(folded(map.view, map.unfolded));
+      web.draw(webMapOf(map), labelWidthsOf(drawn, clock.now, labelTextWidth), map);
+    });
+  });
+
+  /** Undoes the last tidy up, until the undo toast takes it. */
+  let undoTidyUp: (() => void) | null = null;
+
+  /** The web was tidied up, and `before` was the picture until then; with
+   * `null` nothing better was found. */
+  async function tidiedUp(before: WebPicture | null) {
+    if (before === null) return notices.show("The map is already as tidy as it gets", true);
+    undoTidyUp = () => web.undoTidyUp(before);
+    try {
+      // Rust answers with the notice that opens the toast.
+      await commands.tidiedUp(view.map_id);
+    } catch (e) {
+      onError(e);
+    }
   }
 
-  function foldAgain(hub: number, button: HTMLElement) {
-    const hadFocus = holdsFocus(button);
+  function takeTidyUp() {
+    const undo = undoTidyUp;
+    undoTidyUp = null;
+    return undo;
+  }
+
+  /** The map as it shows: with the web, what comes and goes waits for the picture. */
+  const shown = $derived(showsWeb ? stillShown(web.map, newest) : newest);
+  const fold = $derived(folded(shown.view, shown.unfolded));
+
+  function unfold(hub: number) {
+    unfoldedHubs.unfold(view.map_id, hub);
+    foldChanges++;
+  }
+
+  function foldAgain(hub: number) {
     unfoldedHubs.fold(view.map_id, hub);
     foldChanges++;
-    if (hadFocus) focusOnceShown(() => cardElement(groupNodeId(hub)));
   }
 
   /** Each unfolded hub's Fold button. */
   const foldButtons: Record<number, HTMLElement> = $state({});
 
+  // Unfolding and folding swap a group card for its Fold button and back.
+  // Focus on the one that goes moves to the one that comes (rule 21): before
+  // the DOM update, while the one that goes can still hold it.
+  let foldedBefore = untrack(() => fold.groups);
+  $effect.pre(() => {
+    const [was, now] = [foldedBefore, fold.groups];
+    foldedBefore = now;
+    untrack(() => {
+      for (const { hub } of was) {
+        if (!now.some((g) => g.hub === hub) && holdsFocus(cardElement(groupCardId(hub)))) {
+          focusOnceShown(() => foldButtons[hub]);
+        }
+      }
+      for (const { hub } of now) {
+        if (!was.some((g) => g.hub === hub) && holdsFocus(foldButtons[hub])) {
+          focusOnceShown(() => cardElement(groupCardId(hub)));
+        }
+      }
+    });
+  });
+
+  /** The canvas is about to be rebuilt, which can be long after the member
+   * picked the web: focus in it stays on its card or its control, or else
+   * goes to the canvas (rule 21). */
+  function keepFocusOnCanvas() {
+    const focused = document.activeElement;
+    if (!focused?.closest(`#${CANVAS_ID} .svelte-flow`)) return;
+    const id = focused.closest<HTMLElement>(".svelte-flow__node")?.dataset.id;
+    const control = focused.closest(".svelte-flow__controls-button")?.getAttribute("aria-label") ?? null;
+    focusOnceShown(() => (id !== undefined ? cardElement(id) : control !== null ? controlElement(control) : null) ?? canvas());
+  }
+
   function holdsFocus(element: Element | null | undefined): boolean {
     return !!element && element.contains(document.activeElement);
   }
 
-  /** A card on the canvas, by its Svelte Flow node ID. */
+  /** A card on the canvas, by its ID: none for one that is only fading. */
   function cardElement(id: string): HTMLElement | null {
     return document.querySelector<HTMLElement>(
-      `#${CANVAS_ID} .svelte-flow__node[data-id="${CSS.escape(id)}"]`,
+      `#${CANVAS_ID} .svelte-flow__node[data-id="${CSS.escape(id)}"]:not(.leaving)`,
+    );
+  }
+
+  /** One of the map's corner controls, by its label. */
+  function controlElement(label: string): HTMLElement | null {
+    return document.querySelector<HTMLElement>(
+      `#${CANVAS_ID} .svelte-flow__controls-button[aria-label="${CSS.escape(label)}"]`,
     );
   }
 
@@ -200,18 +314,12 @@
 
   function focusTarget(to: FocusTarget): HTMLElement | null {
     if (to.kind === "heading") return panelBox?.querySelector<HTMLElement>("aside h2") ?? canvas();
-    if (to.kind === "unknown") return cardElement(unknownNodeId(to.unknown));
-    return cardElement(String(to.id)) ?? (to.orCanvas ? canvas() : null);
+    if (to.kind === "unknown") return cardElement(unknownCardId(to.unknown));
+    // The card can still be waiting for the web's next picture.
+    const waits = showsWeb && !(to.id in picture.cards);
+    return cardElement(String(to.id)) ?? (to.orCanvas || waits ? canvas() : null);
   }
 
-  // The keys of the unknown systems expired by now (spec #100 §2), sorted.
-  // Replaced only when the set changes, so the map is laid out again only
-  // when one expires, not on every tick.
-  let expired = $state.raw<string[]>([]);
-  $effect(() => {
-    const next = expiredKeys(view.unknowns, clock.now);
-    if (!sameKeys(untrack(() => expired), next)) expired = next;
-  });
   // Before the DOM update, while a panel about to go still shows whether it
   // holds focus.
   $effect.pre(() => openPanel.viewChanged(expired));
@@ -275,8 +383,18 @@
     outline = null;
   });
 
+  /** A click on a line or its label. One that has left the map, and waits for
+   * the web's next picture to go, opens nothing. One to an unknown system or a hub's
+   * folded dead ends opens nothing: it counts as a click beside it. The
+   * tree's let clicks through. */
+  function clickLine(id: string) {
+    const edge = edges.find((e) => e.id === id);
+    if (edge?.type !== "connection") openPanel.select(null);
+    else if (view.connections.some((c) => c.id === id)) openPanel.openConnection(id);
+  }
+
   // A connection's label opens it too, wherever on its line it sits.
-  setOpenConnection((id) => openPanel.openConnection(id));
+  setOpenConnection(clickLine);
 
   // An Unpin, Remove home or Remove system that takes the system off the
   // view closes its panel; focus then goes to the canvas, not to the page (rule 21).
@@ -300,29 +418,76 @@
     showing?.kind === "unknown" ? unknownKey(showing.unknown) : null,
   );
 
-  // The tree direction `nodes` are laid out in. The canvas is rebuilt when
-  // it changes, as the cards' handles move to other sides, and fits the map:
-  // its viewport has been forgotten.
-  let laidDirection = $state(treeDirection.value);
+  // What the map draws, and the layout's picture of it. Worked out again on
+  // every push, when a hub is folded or unfolded and when an unknown system
+  // expires, and the picture when the tree direction changes too.
+  const drawn = $derived(drawnMap(fold));
+  const NOTHING: Picture = { cards: {}, lines: [] };
+  const picture: Picture = $derived(
+    showsWeb ? (web.picture ?? NOTHING) : treePicture(drawn, treeDirection.value),
+  );
 
-  // Lay the whole map out again on every push, when an unknown system
-  // expires, and when the tree direction changes. Reads `view`, `selected`,
-  // `openGhost`, `expired` and the direction, writes `nodes` and `edges`, so
-  // the writes and the clock are untracked.
+  // How `nodes` are laid out: as the web, or as a tree in this direction. When
+  // it changes, the canvas is rebuilt and fits the map. So it does when the map
+  // opens and its web is drawn from scratch (#688 D33).
+  const arrangement = $derived(showsWeb ? "web" : treeDirection.value);
+  let laidOut = untrack(() => arrangement);
+  let lastPicture = untrack(() => picture);
+  let canvases = $state(0);
+
+  // Plays each update as one movement (#688 section 7). The first drawing
+  // and a change of layout play nothing (D26, D33). The view moves
+  // along with one card (D42), and that never counts as a move of the user's.
+  const playback = new Playback({
+    looking: () => ({
+      selected,
+      middle: panned.middle({ width: mapWidth - (showing ? panelWidth : 0), height: canvasHeight }, inset),
+    }),
+    inHand: () => inHand(panSurface()),
+    move(by, left) {
+      panned = panned.movedBy(by);
+      rememberView(panned.movedBy(left));
+    },
+  });
+  setPlayback(playback);
+  setWebLines(
+    new WebLines({ shown: () => showsWeb, edges: () => edges, moving: () => playback.moving?.lines ?? null }),
+  );
+  onDestroy(() => playback.stop());
+
+  // Draw the whole map again when it, its picture or the selection changes.
+  // Writes `nodes` and `edges`, which the marks below then update alone, so
+  // the marks are untracked here.
   $effect(() => {
-    void expired;
-    const now = untrack(() => clock.now);
-    const direction = treeDirection.value;
-    const laid = flowGraph(fold.view, selected, openGhost, now, fold.groups, direction);
-    const graph = withImports(laid.nodes, laid.edges, selected);
+    const arranged = arrangement;
+    const graph = flowGraph(drawn, picture, selected, openGhost);
+    const near = withImports(graph.nodes, graph.edges, selected);
+    const scene = { map: shown.view, picture };
     untrack(() => {
-      const outlined = withOutline(graph.nodes, graph.edges, outline);
+      // Without a pan and zoom from before, the canvas fits the map by itself.
+      const opensAnew =
+        showsWeb && web.drawnAnew && picture !== lastPicture && viewports.get(view.map_id) !== undefined;
+      lastPicture = picture;
+      const rebuilds = arranged !== laidOut || opensAnew;
+      if (rebuilds) {
+        viewports.forget(view.map_id);
+        keepFocusOnCanvas();
+        canvases++;
+      }
+      if (picture === NOTHING) playback.clear();
+      else if (rebuilds) playback.show(scene);
+      else playback.update(scene);
+      const outlined = withOutline(near.nodes, near.edges, outline);
       const removed = withRemoval(outlined.nodes, outlined.edges, view.removal);
       const routed = withRoute(removed.nodes, removed.edges, marks);
       const placedNodes = withCharacters(routed.nodes, placed.onCards);
-      nodes = keepMeasured(withKills(placedNodes, systemKills), nodes);
-      edges = routed.edges;
-      laidDirection = direction;
+      const next = withKills(placedNodes, systemKills);
+      // A rebuilt canvas measures its cards itself. Given their old sizes it
+      // would find nothing changed, and never draw their lines.
+      const sized = rebuilds ? next : keepMeasured(next, nodes);
+      const marked = withMarks(sized, routed.edges, playback.marked);
+      ({ nodes, edges } = withLeaving(marked.nodes, marked.edges, { nodes, edges }, playback.moving));
+      laidOut = arranged;
     });
   });
 
@@ -343,6 +508,33 @@
       const routed = withRoute(nodes, edges, m);
       nodes = routed.nodes;
       edges = routed.edges;
+    });
+  });
+
+  // Once an update has played, what has faded leaves the page. While it plays,
+  // a card that gets focus doesn't bring itself into view: the view is
+  // holding another card still.
+  const plays = $derived(playback.moving !== null);
+  $effect(() => {
+    if (plays) return;
+    untrack(() => {
+      const leaving = (n: MapNode | MapEdge) => !(n.id in picture.cards) && !picture.lines.some((l) => l.id === n.id);
+      if (nodes.some(leaving)) nodes = nodes.filter((n) => !leaving(n));
+      if (edges.some(leaving)) edges = edges.filter((e) => !leaving(e));
+    });
+  });
+
+  // Each card where the playing update has it.
+  let canvasElement = $state<HTMLElement>();
+  $effect(() => {
+    if (canvasElement) placeCards(canvasElement, nodes, playback.moving?.cards ?? null);
+  });
+
+  // What an update brought is marked for a while.
+  $effect(() => {
+    const marked = playback.marked;
+    untrack(() => {
+      ({ nodes, edges } = withMarks(nodes, edges, marked));
     });
   });
 
@@ -383,14 +575,25 @@
   // Before the canvas gets the viewport that makes up for the panel.
   let lastInset = untrack(() => inset);
   $effect.pre(() => {
-    const surface = document.querySelector(`#${CANVAS_ID} .svelte-flow__zoom`);
-    keepGrab(surface as PanSurface | null, inset - lastInset);
+    keepGrab(panSurface(), inset - lastInset);
     lastInset = inset;
   });
 
+  function panSurface(): PanSurface | null {
+    return document.querySelector<Element & PanSurface>(`#${CANVAS_ID} .svelte-flow__zoom`);
+  }
+
+  /** Every move of the canvas's own: a pan, a zoom, a fit or a centring. */
   function setViewport(viewport: Viewport) {
     panned = new PannedView(viewport, inset);
-    viewports.remember(view.map_id, panned.at(0));
+    rememberView(panned);
+    playback.viewMoved();
+  }
+
+  /** Keeps `seen` for when the map next shows. The view of a tree that shows
+   * with the web picked isn't kept: the web will be fitted (#688 D55). */
+  function rememberView(seen: PannedView) {
+    if (showsWeb || mapLayout.value !== "web") viewports.remember(view.map_id, seen.at(0));
   }
 
   // The notifications keep their corner, and what else is over the map makes
@@ -483,14 +686,21 @@
   });
 
   function nameOf(systemId: number): string {
-    return view.systems.find((s) => s.id === systemId)?.name ?? String(systemId);
+    const named = (map: MapView) => map.systems.find((s) => s.id === systemId)?.name;
+    return named(view) ?? named(shown.view) ?? String(systemId);
   }
 
-  /** What a click on a card, or Enter or Space on it, does. */
+  /** What a click on a card, or Enter or Space on it, does: nothing if it has
+   * left the map, and waits for the web's next picture to go. */
   function openCard(node: MapNode) {
-    if (node.type === "deadEnds") unfold((node as GroupNode).data.group.hub);
-    else if (node.type === "unknown") openPanel.openUnknown((node as UnknownNode).data.unknown);
-    else openPanel.select(Number(node.id));
+    if (node.type === "deadEnds") {
+      unfold((node as GroupNode).data.group.hub);
+    } else if (node.type === "unknown") {
+      const { unknown } = (node as UnknownNode).data;
+      if (newest.view.unknowns.some((u) => unknownKey(u) === unknownKey(unknown))) openPanel.openUnknown(unknown);
+    } else if (view.systems.some((s) => s.id === Number(node.id))) {
+      openPanel.select(Number(node.id));
+    }
   }
 
   /** Closes `node`'s own panel, if it is showing. Whether it was. */
@@ -592,15 +802,18 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div
     class="canvas"
+    class:web={showsWeb}
     id={CANVAS_ID}
     tabindex="-1"
     role="region"
     aria-label="Map"
+    bind:this={canvasElement}
     bind:clientHeight={canvasHeight}
     style:--destinations-height="{destinationsHeight}px"
+    style:--marked="{MARKED}ms"
     onkeydowncapture={cardKeydown}
   >
-    <MapCorners {corner} {controlsCorner} low={canvasHeight < LOW_CANVAS} {boxOpen} bind:wide>
+    <MapCorners {corner} {controlsCorner} controls={showsWeb ? 5 : 4} low={canvasHeight < LOW_CANVAS} {boxOpen} bind:wide>
       {#snippet box()}
         {#if shownDestinations}
           <DestinationsBox
@@ -614,28 +827,30 @@
           />
         {/if}
       {/snippet}
-      <!-- The signature prompts, the offers to remove signatures a scan didn't
+      <!-- What the map is busy with, which comes and goes without moving the
+           rest, the signature prompts, the offers to remove signatures a scan didn't
            contain (#576), the kill warnings, the notices, then the undo toast
            nearest the corner (spec #316 §1.8, §14.4). -->
       {#snippet notifications()}
+        <MapMessage text={web.message} />
         <SignaturePrompts mapId={view.map_id} prompts={view.prompts} {nameOf} {onError} />
         <RemovalOffers mapId={view.map_id} systems={view.systems} {onError} />
         <KillWarnings warnings={killWarnings} onCentre={centreOnSystem} {onError} />
         <Notices />
-        <UndoToast mapId={view.map_id} {onError} />
+        <UndoToast mapId={view.map_id} {showsWeb} {takeTidyUp} {onError} />
       {/snippet}
       {#snippet folds()}
         {#each fold.unfolded as g (g.hub)}
           <button
             bind:this={foldButtons[g.hub]}
-            onclick={(e) => foldAgain(g.hub, e.currentTarget)}
+            onclick={() => foldAgain(g.hub)}
           >
             Fold {nameOf(g.hub)}'s {g.systems.length} dead ends
           </button>
         {/each}
       {/snippet}
     </MapCorners>
-    {#if view.systems.length === 0}
+    {#if view.systems.length === 0 && shown.view.systems.length === 0}
       <p class="hint">
         {#if view.may_edit_homes}
           Add a home to start the map, then select a system to connect it to
@@ -645,7 +860,7 @@
         {/if}
       </p>
     {:else}
-      {#key laidDirection}
+      {#key canvases}
         <SvelteFlow
           bind:nodes
           bind:edges
@@ -658,15 +873,14 @@
           nodesDraggable={false}
           nodesConnectable={false}
           elementsSelectable={true}
+          autoPanOnNodeFocus={!plays}
           deleteKey={null}
           selectionKey={null}
           multiSelectionKey={null}
           proOptions={{ hideAttribution: true }}
           onnodeclick={({ node }) => openCard(node as MapNode)}
           onpaneclick={() => openPanel.select(null)}
-          onedgeclick={({ edge }) => {
-            if (edge.type === "connection") openPanel.openConnection(edge.id);
-          }}
+          onedgeclick={({ edge }) => clickLine(edge.id)}
         >
           <Background gap={24} />
           <Controls showLock={false} fitViewOptions={FIT_VIEW} position={controlsCorner}>
@@ -674,6 +888,9 @@
               target={centreTarget(view.followed, nodes)}
               bind:this={centreButton}
             />
+            {#if showsWeb}
+              <TidyUpButton off={!web.canTidyUp} onclick={() => web.tidyUp()} />
+            {/if}
           </Controls>
         </SvelteFlow>
       {/key}
@@ -959,6 +1176,26 @@
     cursor: pointer;
   }
 
+  /* While an update plays (#688 section 7), `--opacity` fades cards, lines
+     and labels on top of whatever else dims them. */
+  .canvas :global(.svelte-flow__node),
+  .canvas :global(.svelte-flow__edge-label) {
+    opacity: var(--opacity, 1);
+  }
+
+  .canvas :global(.svelte-flow__edge-path) {
+    stroke-opacity: var(--opacity, 1);
+  }
+
+  /* One that comes out from under another, or goes back there. */
+  .canvas :global(.svelte-flow__node[data-under]) {
+    z-index: -1 !important;
+  }
+
+  .canvas :global(.svelte-flow__edge.leaving) {
+    pointer-events: none;
+  }
+
   /* EVE-Scout's imports (spec #131 §12.2): drawn in its blue, unless their
      life state has a colour, and dimmed with the systems on the map only
      through them. Each lights up on hover, next to the selected system or on
@@ -967,13 +1204,16 @@
     --xy-edge-stroke: var(--life-colour, var(--es));
   }
 
-  .canvas :global(.svelte-flow__edge.imported:not(.near-selected, .on-route)),
-  .canvas :global(.connection-label.imported:not(.near-selected)) {
+  .canvas :global(.svelte-flow__edge.imported:not(.near-selected, .on-route, .marked)) {
     opacity: 0.3;
   }
 
+  .canvas :global(.connection-label.imported:not(.near-selected)) {
+    opacity: calc(0.3 * var(--opacity, 1));
+  }
+
   .canvas :global(.svelte-flow__node.import-only:not(.selected, .near-selected, .on-route)) {
-    opacity: 0.45;
+    opacity: calc(0.45 * var(--opacity, 1));
   }
 
   /* Its card dims itself, all but its kills (spec #382 §7.2). */
@@ -981,7 +1221,7 @@
     --dim: 0.45;
   }
 
-  .canvas :global(.svelte-flow__edge-deadEnds:not(.near-selected, .on-route)) {
+  .canvas :global(.svelte-flow__edge-deadEnds:not(.near-selected, .on-route, .marked)) {
     opacity: 0.3;
   }
 
@@ -989,7 +1229,7 @@
   .canvas :global(.svelte-flow__edge.imported:has(.lit)),
   .canvas :global(.connection-label.imported:hover),
   .canvas :global(.svelte-flow__node.import-only:hover) {
-    opacity: 1;
+    opacity: var(--opacity, 1);
   }
 
   /* The line to a hub's folded dead ends: thick, in EVE-Scout's blue, and
@@ -1063,7 +1303,7 @@
   /* A previewed cascade removal: what it takes is struck out in red, and
      a pin it leaves alone gets a dotted outline (#84 §6). */
   .canvas :global(.svelte-flow__node.removing) {
-    opacity: 0.55;
+    opacity: calc(0.55 * var(--opacity, 1));
     outline: 2px dashed var(--danger);
     outline-offset: 3px;
     border-radius: 8px;
@@ -1100,6 +1340,71 @@
     stroke-dasharray: 8 4;
   }
 
+  /* What an update has just brought, in green for as long as `MARKED` (#688 D39): a frame
+     around a card, a band under a line. */
+  .canvas :global(.svelte-flow__node.marked)::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    border: 3px solid var(--new);
+    border-radius: 11px;
+    pointer-events: none;
+    animation: mark-fades var(--marked) both;
+  }
+
+  .canvas :global(.svelte-flow__edge path.mark) {
+    fill: none;
+    stroke: var(--new);
+    stroke-width: 9;
+    stroke-dasharray: none;
+    stroke-opacity: var(--opacity, 1);
+    opacity: 0.45;
+    animation: line-mark-fades var(--marked) both;
+  }
+
+  @keyframes -global-mark-fades {
+    0%,
+    60% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+
+  @keyframes -global-line-mark-fades {
+    0%,
+    60% {
+      opacity: 0.45;
+    }
+    100% {
+      opacity: 0;
+    }
+  }
+
+  /* A line of the web glows its whole way while it or its label is pointed at
+     (#688 D21), faded lines as well. There each kind of line can be. */
+  .canvas :global(.svelte-flow__edge path.glow) {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 11;
+    stroke-linecap: round;
+    stroke-dasharray: none;
+    opacity: 0.35;
+  }
+
+  .canvas.web :global(.svelte-flow__edge:not(.leaving)) {
+    pointer-events: visiblestroke;
+  }
+
+  .canvas.web :global(.svelte-flow__edge:has(.glow)) {
+    opacity: 1;
+  }
+
+  .canvas.web :global(.connection-label) {
+    pointer-events: all !important;
+  }
+
   .canvas :global(.svelte-flow__edge-label) {
     font-size: 10px;
     color: var(--muted);
@@ -1124,7 +1429,7 @@
   }
 
   .canvas :global(.connection-label.life-collapsed) {
-    opacity: 0.5;
+    opacity: calc(0.5 * var(--opacity, 1));
   }
 
   /* One of the line's sigs is claimed for another connection too (spec

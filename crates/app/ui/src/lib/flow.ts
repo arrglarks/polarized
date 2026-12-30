@@ -1,9 +1,10 @@
 /**
- * Turns the `active_map_view` topic into Svelte Flow nodes and edges, placed
- * by the automatic layout. Nobody can drag a system or draw a connection by
- * hand (#17); pan and zoom stay with Svelte Flow and are local.
+ * Turns the `active_map_view` topic, and the picture a layout made of it,
+ * into Svelte Flow nodes and edges. Nobody can drag a system or draw a
+ * connection by hand (#17); pan and zoom stay with Svelte Flow and are
+ * local.
  */
-import { Position, type Edge, type Node } from "@xyflow/svelte";
+import type { Edge, Node } from "@xyflow/svelte";
 import type {
   ConnectionLine,
   DeadEnds,
@@ -14,19 +15,21 @@ import type {
   SystemKills,
   UnknownSystem,
 } from "./bindings";
+import type { Folded } from "./folding";
 import { totalKills, type CardKills } from "./kills";
+import type { Moment } from "./motion";
 import {
-  clearSpot,
-  labelBox,
-  LABEL_BOX,
-  LABEL_GAP,
-  type Box,
-  type Ends,
+  groupCardId,
+  systemCardId,
+  unknownCardId,
+  unknownKey,
+  type LabelSpot,
+  type LineRoute,
+  type Picture,
   type Point,
-} from "./labelSpot";
-import { CARD, layout, unknownKey, type TreeDirection } from "./layout";
+  type ShownMap,
+} from "./picture";
 import type { RouteMarks } from "./routeMarks";
-import { isExpired } from "./unknown";
 
 /** The tags where the picked route leaves this card by gate (`withRoute`). */
 type RouteExits = { exits?: readonly string[] };
@@ -45,23 +48,13 @@ export type GroupNode = Node<
 >;
 export type MapNode = SystemNode | UnknownNode | GroupNode;
 
-/**
- * The end of a line its label sits at (#255): the one whose card has fewer
- * lines, so labels spread out with a hub's fan instead of piling up by it.
- * `null` (the same number at both ends) keeps it in the middle. Set by
- * `flowGraph` once every line is drawn.
- */
-export type LabelEnd = "source" | "target" | null;
-
-/** Where a line's label goes: at an end, or centred on a spot of its own. */
-export type LabelPlace = LabelEnd | Point;
+/** How a line is drawn, as the layout says: its route and its label's spot. */
+type Drawn = { route: LineRoute; label: LabelSpot | null };
 
 export type ConnectionPath = Edge<
-  {
+  Drawn & {
     collapsed: boolean;
-    crossLink: boolean;
     line: ConnectionLine;
-    labelPlace: LabelPlace;
     /** Next to the selected system, so its label lights up with it. */
     nearSelected?: boolean;
     /** On the picked route (`withRoute`), so its label isn't dimmed either. */
@@ -70,245 +63,104 @@ export type ConnectionPath = Edge<
   "connection"
 >;
 /** The dashed line from a system to one of its unknown systems, drawn like a connection. */
-export type UnknownPath = Edge<
-  { unknown: UnknownSystem; labelPlace: LabelPlace },
-  "unknown"
->;
+export type UnknownPath = Edge<Drawn & { unknown: UnknownSystem }, "unknown">;
 /** The line from a hub to its folded dead ends' card: not clickable. */
-export type GroupPath = Edge<{ group: DeadEnds }, "deadEnds">;
+export type GroupPath = Edge<Drawn & { group: DeadEnds }, "deadEnds">;
 export type MapEdge = ConnectionPath | UnknownPath | GroupPath;
 
-/** The Svelte Flow node ID of `hub`'s folded dead ends' card. */
-export function groupNodeId(hub: number): string {
-  return `group:${hub}`;
+/** What the map draws: enough for a layout, and what the cards and lines say. */
+export interface DrawnMap extends ShownMap {
+  systems: SystemCard[];
+  connections: ConnectionLine[];
+  unknowns: UnknownSystem[];
+  groups: DeadEnds[];
 }
 
-/** The Svelte Flow node (and line) ID of unknown system `u`. */
-export function unknownNodeId(u: UnknownSystem): string {
-  return `unknown:${unknownKey(u)}`;
+/** What the map draws of a folded view: its cards and lines, and the folded groups. */
+export function drawnMap({ view, groups }: Pick<Folded, "view" | "groups">): DrawnMap {
+  return {
+    homes: view.homes,
+    systems: view.systems,
+    connections: view.connections,
+    unknowns: view.unknowns,
+    groups,
+  };
 }
 
 /**
- * The map's nodes and edges at `now`, with `selected` the selected system
- * and `openUnknown` (by `unknownKey`) the unknown system whose panel is
- * open. Both show as selected: opening an unknown system doesn't change the
- * selected system. Unknown systems expired at `now` are left out, card and
- * line, and take no room in the layout; `now` defaults to before anything
- * expires. Each of `groups` is a card past its hub, laid out like a dead
- * end (see `folded`, which leaves its systems out of `view`). Chains grow
- * in `direction`.
+ * `map`'s cards and lines as nodes and edges, where `picture` has them. What
+ * only one of the two has is left out. `selected` is the selected system and
+ * `openUnknown` (by `unknownKey`) the unknown system whose panel is open.
+ * Both show as selected: opening an unknown system doesn't change the
+ * selected system.
  */
 export function flowGraph(
-  view: MapView,
-  selected: number | null,
+  map: DrawnMap,
+  picture: Picture,
+  selected: number | null = null,
   openUnknown: string | null = null,
-  now: number = Number.NEGATIVE_INFINITY,
-  groups: DeadEnds[] = [],
-  direction: TreeDirection = "left-to-right",
 ): { nodes: MapNode[]; edges: MapEdge[] } {
-  const live = view.unknowns.filter((u) => !isExpired(u, now));
-  // A group takes the place of its dead ends in the layout, under an ID no
-  // system has: minus its hub's.
-  const input = {
-    ...view,
-    systems: [...view.systems, ...groups.map((g) => ({ id: -g.hub }))],
-    connections: [
-      ...view.connections,
-      ...groups.map((g) => ({ id: groupNodeId(g.hub), a: g.hub, b: -g.hub, collapsed: false })),
-    ],
-    unknowns: live,
+  /** What every node has; none for a card that isn't in the picture. */
+  const placed = (id: string) => {
+    const position: Point | undefined = picture.cards[id];
+    return position ? [{ id, position, draggable: false, connectable: false, deletable: false }] : [];
   };
-  const laid = layout(input, direction);
-  const fixed = {
-    draggable: false,
-    connectable: false,
-    deletable: false,
-    ...SIDES[direction],
-  };
-  const systems = view.systems.map(
-    (card): SystemNode => ({
-      id: String(card.id),
-      type: "system",
-      position: laid.positions[card.id],
-      data: { card },
-      ...fixed,
-      selected: card.id === selected,
-    }),
-  );
-  const shown = live.filter((u) => laid.unknowns[unknownKey(u)]);
-  const ghosts = shown.map(
-    (unknown): UnknownNode => ({
-      id: unknownNodeId(unknown),
-      type: "unknown",
-      position: laid.unknowns[unknownKey(unknown)],
-      data: { unknown },
-      ...fixed,
-      selected: unknownKey(unknown) === openUnknown,
-    }),
-  );
-  const folds = groups.map(
-    (group): GroupNode => ({
-      id: groupNodeId(group.hub),
-      type: "deadEnds",
-      position: laid.positions[-group.hub],
-      data: { group },
-      ...fixed,
-    }),
-  );
-  const foldLines = groups.map(
-    (group): GroupPath => ({
-      id: groupNodeId(group.hub),
-      type: "deadEnds",
-      source: String(group.hub),
-      target: groupNodeId(group.hub),
-      data: { group },
-      ariaLabel: "Line to dead ends from EVE-Scout",
-      selectable: false,
-      deletable: false,
-      focusable: false,
-    }),
-  );
-  const lines = new Map(view.connections.map((c) => [c.id, c]));
-  const connections = laid.edges.filter((e) => lines.has(e.id)).map(
-    (e): ConnectionPath => ({
-      id: e.id,
-      type: "connection",
-      source: String(e.source),
-      target: String(e.target),
-      data: {
-        collapsed: e.collapsed,
-        crossLink: e.crossLink,
-        line: lines.get(e.id)!,
-        labelPlace: null,
-      },
-      class: [e.collapsed && "collapsed", e.crossLink && "cross-link"]
-        .filter(Boolean)
-        .join(" "),
-      ariaLabel: e.collapsed ? "Collapsed connection" : "Open connection",
-      selectable: false,
-      deletable: false,
-      focusable: false,
-    }),
-  );
-  const ghostLines = shown.map(
-    (u): UnknownPath => ({
-      id: unknownNodeId(u),
-      type: "unknown",
-      source: String(u.system),
-      target: unknownNodeId(u),
-      data: { unknown: u, labelPlace: null },
-      ariaLabel: "Line to an unknown system",
-      selectable: false,
-      deletable: false,
-      focusable: false,
-    }),
-  );
-  const nodes = [...systems, ...folds, ...ghosts];
-  const edges = [...connections, ...foldLines, ...ghostLines];
-  return {
-    nodes,
-    edges:
-      direction === "top-to-bottom" ? withLabelsAbove(nodes, edges) : withLabelEnds(edges),
-  };
-}
-
-/** The sides of a card its lines leave from and arrive at. */
-const SIDES = {
-  "left-to-right": { sourcePosition: Position.Right, targetPosition: Position.Left },
-  "top-to-bottom": { sourcePosition: Position.Bottom, targetPosition: Position.Top },
-} as const;
-
-/**
- * `edges` with each label's place, top to bottom. A label can be a little
- * wider than a card, so two in their lines' middles would overlap in a
- * hub's fan: each goes above its line's lower card instead, past the hub's
- * badge there, where siblings are far enough apart for it. Only one line of the tree
- * comes in there; any other line (a cross-link, or a second connection
- * between the same two systems) gets a spot clear of the cards and of the
- * labels already placed.
- */
-function withLabelsAbove(nodes: MapNode[], edges: MapEdge[]): MapEdge[] {
-  const at = new Map(nodes.map((n) => [n.id, n.position]));
-  // Each card, with the label above it, which sticks out on both sides.
-  const out = (LABEL_BOX.width - CARD.width) / 2;
-  const taken = nodes.map(({ position: { x, y } }): Box => [
-    x - out,
-    y - LABEL_GAP - LABEL_BOX.height,
-    x + CARD.width + out,
-    y + CARD.height,
-  ]);
-  const above = new Set<string>();
-  return edges.map((e) => {
-    if (!labelled(e)) return e;
-    const [from, to] = [at.get(e.source)!, at.get(e.target)!];
-    const crossLink = e.type === "connection" && e.data!.crossLink;
-    if (!crossLink && !above.has(e.target)) {
-      above.add(e.target);
-      return labelledAt(e, {
-        x: to.x + CARD.width / 2,
-        y: to.y - LABEL_GAP - LABEL_BOX.height / 2,
-      });
+  const nodes: MapNode[] = [
+    ...map.systems.flatMap((card) =>
+      placed(systemCardId(card.id)).map((node): SystemNode => ({
+        ...node,
+        type: "system",
+        data: { card },
+        selected: card.id === selected,
+      })),
+    ),
+    ...map.groups.flatMap((group) =>
+      placed(groupCardId(group.hub)).map((node): GroupNode => ({
+        ...node,
+        type: "deadEnds",
+        data: { group },
+      })),
+    ),
+    ...map.unknowns.flatMap((unknown) =>
+      placed(unknownCardId(unknown)).map((node): UnknownNode => ({
+        ...node,
+        type: "unknown",
+        data: { unknown },
+        selected: unknownKey(unknown) === openUnknown,
+      })),
+    ),
+  ];
+  const connections = new Map(map.connections.map((c) => [c.id, c]));
+  const groups = new Map(map.groups.map((g) => [groupCardId(g.hub), g]));
+  const unknowns = new Map(map.unknowns.map((u) => [unknownCardId(u), u]));
+  const edges = picture.lines.flatMap(({ id, source, target, route, label, dashed }): MapEdge[] => {
+    const common = { id, source, target, selectable: false, deletable: false, focusable: false };
+    const drawn = { route, label };
+    const line = connections.get(id);
+    if (line) {
+      return [
+        {
+          ...common,
+          type: "connection",
+          data: { ...drawn, collapsed: line.collapsed, line },
+          class: [line.collapsed && "collapsed", dashed && "cross-link"].filter(Boolean).join(" "),
+          ariaLabel: line.collapsed ? "Collapsed connection" : "Open connection",
+        },
+      ];
     }
-    const ends: Ends = {
-      ...SIDES["top-to-bottom"],
-      sourceX: from.x + CARD.width / 2,
-      sourceY: from.y + CARD.height,
-      targetX: to.x + CARD.width / 2,
-      targetY: to.y,
-    };
-    const spot = clearSpot(ends, taken);
-    taken.push(labelBox(spot));
-    return labelledAt(e, spot);
+    const group = groups.get(id);
+    if (group) {
+      const ariaLabel = "Line to dead ends from EVE-Scout";
+      return [{ ...common, type: "deadEnds", data: { ...drawn, group }, ariaLabel }];
+    }
+    const unknown = unknowns.get(id);
+    if (unknown) {
+      const ariaLabel = "Line to an unknown system";
+      return [{ ...common, type: "unknown", data: { ...drawn, unknown }, ariaLabel }];
+    }
+    return [];
   });
-}
-
-/**
- * `edges` with each labelled line's `labelPlace`, left to right, counting
- * every line drawn at a card: connections, lines to unknown systems and to
- * a folded group card. A card's lines in meet at its left and its lines out
- * at its right, so two labels sent to the same side of a card would sit on
- * top of each other: those stay in their lines' middles.
- */
-function withLabelEnds(edges: MapEdge[]): MapEdge[] {
-  const linesAt = tally(edges.flatMap((e) => [e.source, e.target]));
-  const fewer = (e: MapEdge): LabelEnd => {
-    const source = linesAt.get(e.source)!;
-    const target = linesAt.get(e.target)!;
-    return source < target ? "source" : target < source ? "target" : null;
-  };
-  const side = (e: MapEdge, end: "source" | "target") => `${e[end]} ${end}`;
-  const labelsAt = tally(
-    edges.flatMap((e) => {
-      const end = labelled(e) ? fewer(e) : null;
-      return end === null ? [] : [side(e, end)];
-    }),
-  );
-  return edges.map((e) => {
-    if (!labelled(e)) return e;
-    const end = fewer(e);
-    const alone = end !== null && labelsAt.get(side(e, end)) === 1;
-    return labelledAt(e, alone ? end : null);
-  });
-}
-
-/** Whether line `e` has a label: a connection or a line to an unknown system. */
-function labelled(e: MapEdge): e is ConnectionPath | UnknownPath {
-  return e.type === "connection" || e.type === "unknown";
-}
-
-/** Line `e` with its label at `labelPlace`. */
-function labelledAt<E extends ConnectionPath | UnknownPath>(
-  e: E,
-  labelPlace: LabelPlace,
-): E {
-  return { ...e, data: { ...e.data!, labelPlace } };
-}
-
-/** How many times each of `keys` comes up. */
-function tally(keys: string[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const k of keys) counts.set(k, (counts.get(k) ?? 0) + 1);
-  return counts;
+  return { nodes, edges };
 }
 
 /**
@@ -470,6 +322,61 @@ export function withImports(
         data: { ...e.data!, nearSelected: near },
       };
     }),
+  };
+}
+
+/**
+ * `nodes` and `edges` with what an update has just brought `marked` (#688
+ * D39), and nothing else. Leaves the layout and other classes alone.
+ */
+export function withMarks(
+  nodes: MapNode[],
+  edges: MapEdge[],
+  marked: ReadonlySet<string>,
+): { nodes: MapNode[]; edges: MapEdge[] } {
+  return {
+    nodes: nodes.map((n) => ({ ...n, class: toggled(n.class, "marked", marked.has(n.id)) })),
+    edges: edges.map((e) => ({ ...e, class: toggled(e.class, "marked", marked.has(e.id)) })),
+  };
+}
+
+/**
+ * `nodes` and `edges`, and with them the cards and lines of `previous` that
+ * have left the map but still show in `moving` as an update plays (#688
+ * D36). Those can't be clicked or focused any more.
+ */
+export function withLeaving(
+  nodes: MapNode[],
+  edges: MapEdge[],
+  previous: { nodes: MapNode[]; edges: MapEdge[] },
+  moving: Moment | null,
+): { nodes: MapNode[]; edges: MapEdge[] } {
+  if (moving === null) return { nodes, edges };
+  const shown = new Set(nodes.map((n) => n.id));
+  const drawn = new Set(edges.map((e) => e.id));
+  const lines = new Set(moving.lines.map((l) => l.id));
+  return {
+    nodes: [
+      ...previous.nodes
+        .filter((n) => n.id in moving.cards && !shown.has(n.id))
+        .map(
+          (n) =>
+            ({
+              ...n,
+              class: toggled(n.class, "leaving", true),
+              selected: false,
+              focusable: false,
+              domAttributes: { inert: true },
+            }) as MapNode,
+        ),
+      ...nodes,
+    ],
+    edges: [
+      ...previous.edges
+        .filter((e) => lines.has(e.id) && !drawn.has(e.id))
+        .map((e) => ({ ...e, class: toggled(e.class, "leaving", true) })),
+      ...edges,
+    ],
   };
 }
 

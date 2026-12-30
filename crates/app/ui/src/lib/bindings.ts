@@ -207,6 +207,16 @@ export const commands = {
 	openSystemKills: (system: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("open_system_kills", { system }, options),
 	/**  The `active_map_view` topic's current value. */
 	getActiveMapView: (options?: InvokeOptions) => __TAURI_INVOKE<ActiveMapView>("get_active_map_view", undefined, options),
+	/**
+	 *  The web layout's last picture of `map_id`, as `save_web_picture` was given
+	 *  it. `None` if there is none that can be read (#688 D31).
+	 */
+	getWebPicture: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_web_picture", { mapId }, options),
+	/**
+	 *  Keeps `picture` on this computer as `map_id`'s until the map is left. Only
+	 *  the UI knows what is in it.
+	 */
+	saveWebPicture: (mapId: MapId, picture: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_web_picture", { mapId, picture }, options),
 	/**  Adds `system_id` to the end of the map's home list. */
 	addHome: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_home", { mapId, systemId }, options),
 	/**  Takes `system_id` off the map's home list (not the only home). */
@@ -405,6 +415,12 @@ export const commands = {
 	 *  offers that alternative.
 	 */
 	confirmRemoval: (mapId: MapId, choice: RemovalChoice, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId, choice }, options),
+	/**
+	 *  Says that this installation has tidied up the web of `map_id`, which gets
+	 *  the undo toast. The UI keeps the picture from before it, and shows that
+	 *  again once `undo` succeeds.
+	 */
+	tidiedUp: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("tidied_up", { mapId }, options),
 	/**
 	 *  Undoes the action whose `Undoable` notice carried `map_id` and `token`,
 	 *  in one commit. Refused once the token has stopped working: after its
@@ -2741,7 +2757,12 @@ export type UndoAction =
  *  and its line went with it (#622): "Removed map-wide destination
  *  Jita".
  */
-{ kind: "RemovedMapDestination"; system: string };
+{ kind: "RemovedMapDestination"; system: string } | 
+/**
+ *  The web was tidied up, on this installation only (#688 D51): "Tidied
+ *  up the map".
+ */
+{ kind: "TidiedUp" };
 
 /**
  *  An unknown system: the far side of an unclaimed wormhole signature,

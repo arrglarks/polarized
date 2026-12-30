@@ -12,6 +12,7 @@ import {
   lineLabel,
   massText,
   overriddenText,
+  shortLabel,
   shortState,
   toLocalInput,
   warningMark,
@@ -235,6 +236,29 @@ describe("warnings (#261)", () => {
     expect(warningMark({ conflict: true, warning: false })).toBe("⚠");
     expect(warningMark({ conflict: false, warning: true })).toBe("⚠");
     expect(warningMark({ conflict: true, warning: true })).toBe("⚠");
+  });
+});
+
+describe("shortLabel", () => {
+  const text = (l: ConnectionLine, now: number, conflict = false) => {
+    const label = shortLabel(l, now, { conflict });
+    return label && [label.mark, label.size?.text, label.rest].filter(Boolean).join("|");
+  };
+
+  test("reads as a wormhole's row, with the size and ⚠ in front as on the tree (#688 D23)", () => {
+    const reported = { eol: null, mass: { mass: "Reduced" as const, at: T0 }, collapsed: null };
+    expect(text(line({ size: "XL", warning: true, reported }), T0 + 20 * H + 1)).toBe("⚠|XL|3h · <50%");
+    expect(text(line(), T0, true)).toBe("⚠");
+    expect(text(line({ size: "L" }), T0 + 25 * H)).toBe("expired");
+    expect(text(line({ collapsed: true }), T0)).toBe("collapsed");
+  });
+
+  test("marks an inferred size as inferred", () => {
+    expect(shortLabel(line({ size: "L", size_inferred: true }), T0)?.size).toEqual({ text: "L", inferred: true });
+  });
+
+  test("is nothing when there is nothing to show", () => {
+    expect(shortLabel(line(), T0)).toBeNull();
   });
 });
 

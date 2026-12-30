@@ -5,7 +5,7 @@
  */
 import type { SignatureLine, UnknownSystem } from "./bindings";
 import { classColour, inferredClassColour } from "./classColour";
-import { unknownKey } from "./layout";
+import { unknownKey } from "./picture";
 
 /**
  * A value the map shows, and whether it is inferred (#258): an inferred
@@ -66,6 +66,12 @@ export function expiredKeys(unknowns: UnknownSystem[], now: number): string[] {
     .filter((u) => isExpired(u, now))
     .map(unknownKey)
     .sort();
+}
+
+/** `view` as it is drawn at `now`: an expired unknown system has no card and
+ * takes no room in a layout either. */
+export function withoutExpired<T extends { unknowns: UnknownSystem[] }>(view: T, now: number): T {
+  return { ...view, unknowns: view.unknowns.filter((u) => !isExpired(u, now)) };
 }
 
 /** Whether two sorted key lists, as from `expiredKeys`, hold the same keys. */

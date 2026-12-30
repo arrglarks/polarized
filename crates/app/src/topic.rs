@@ -865,6 +865,9 @@ pub enum UndoAction {
     /// and its line went with it (#622): "Removed map-wide destination
     /// Jita".
     RemovedMapDestination { system: String },
+    /// The web was tidied up, on this installation only (#688 D51): "Tidied
+    /// up the map".
+    TidiedUp,
 }
 
 /// The corporations and alliances of a gated map's access policy, as the UI

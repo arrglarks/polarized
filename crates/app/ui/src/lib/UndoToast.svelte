@@ -6,7 +6,10 @@
   // slot, so a newer action replaces the toast. It is announced through its
   // own live region and never takes focus. Cmd/Ctrl+Z presses Undo; Esc
   // inside it dismisses it. However it closes, Rust drops the record.
-  import { onMount, tick } from "svelte";
+  //
+  // Rust only notes a tidy up of the web (#688 D51). The picture from before
+  // it is kept here while the toast shows, as what puts it back.
+  import { onMount, tick, untrack } from "svelte";
   import { commands, events, type MapId, type Notice } from "./bindings";
   import { Countdown, POPUP_MS } from "./countdown.svelte";
   import { errorMessage } from "./errors";
@@ -17,9 +20,22 @@
 
   type Undoable = Extract<Notice, { kind: "Undoable" }>;
 
-  let { mapId, onError }: { mapId: MapId; onError: (message: string) => void } = $props();
+  let {
+    mapId,
+    showsWeb,
+    takeTidyUp,
+    onError,
+  }: {
+    mapId: MapId;
+    showsWeb: boolean;
+    /** What undoes the last tidy up on the page. It is given once. */
+    takeTidyUp: () => (() => void) | null;
+    onError: (message: string) => void;
+  } = $props();
 
   let shown = $state.raw<Undoable | null>(null);
+  /** What undoes the action on the page, once Rust has taken the undo. */
+  let onPage: (() => void) | null = null;
   let toast = $state<HTMLElement>();
   const countdown = new Countdown();
   /** Where focus goes if the toast had it when it closed (rule 21). */
@@ -33,6 +49,7 @@
     if (toast) fallback.leaving(toast, places);
     places = acting();
     shown = notice;
+    onPage = notice.action.kind === "TidiedUp" ? takeTidyUp() : null;
     countdown.start(dismiss);
     await tick();
     fallback.settle();
@@ -60,24 +77,35 @@
     countdown.stop();
     if (toast) fallback.leaving(toast, places);
     shown = null;
+    onPage = null;
     await tick();
     fallback.settle();
   }
 
-  /** Closes the toast and runs `command` with the action it showed. */
-  async function closeWith(command: (mapId: MapId, token: number) => Promise<null>) {
+  /** Closes the toast and runs `command` with the action it showed, `then`
+   * what is left to do on the page. */
+  async function closeWith(
+    command: (mapId: MapId, token: number) => Promise<null>,
+    then: (() => void) | null = null,
+  ) {
     const action = shown;
     if (action === null) return;
     void close();
     try {
       await command(action.map_id, action.token);
+      then?.();
     } catch (e) {
       onError(errorMessage(e));
     }
   }
 
-  const undo = () => closeWith(commands.undo);
+  const undo = () => closeWith(commands.undo, onPage);
   const dismiss = () => closeWith(commands.forgetUndo);
+
+  // The tree ends the offer to undo a tidy up, but no other (#688 D51).
+  $effect(() => {
+    if (!showsWeb && shown?.action.kind === "TidiedUp") untrack(() => void dismiss());
+  });
 
   /** Cmd/Ctrl+Z anywhere the shortcut filter lets it through. */
   function windowKeydown(e: KeyboardEvent) {

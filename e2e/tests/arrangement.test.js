@@ -1,6 +1,7 @@
 // #447: how the main view is arranged. The Settings panel offers the side
-// panel's side, the notifications' corner and the tree's direction. Each
-// applies at once, is kept across restarts and never changes another.
+// panel's side, the notifications' corner, the layout (#688; see also
+// `layout.test.js`) and the tree's direction. Each applies at once, is kept
+// across restarts and never changes another.
 
 import { push, raiseAll, showUnfoldedDeadEnds, unfoldDeadEnds } from "../lib/corners.js";
 import { BOX, destinationsButton } from "../lib/destinations.js";
@@ -35,7 +36,9 @@ import {
   waitForNotice,
   waitForPanel,
   waitForSwitcher,
+  zoomOut,
 } from "../lib/ui.js";
+import { pickLayout } from "../lib/web.js";
 
 const JITA = 30000142;
 const AMARR = 30002187;
@@ -45,7 +48,7 @@ const J214534 = 31000100;
 const EDGE = "[role='separator'][aria-label='Resize panel']";
 const CORNERS = ["Top left", "Top right", "Bottom left", "Bottom right"];
 
-const ARRANGEMENT = ["Side panel", "Notifications", "Tree direction"];
+const ARRANGEMENT = ["Side panel", "Notifications", "Layout", "Tree direction"];
 
 /** What each of these settings reads in the open Settings panel. */
 function picked(browser) {
@@ -80,6 +83,7 @@ appTest("each setting is picked by keyboard, and kept", "arrangement", async (ap
     const defaults = {
       "Side panel": "Right",
       Notifications: "Bottom right",
+      Layout: "Tree",
       "Tree direction": "Left to right",
     };
     assert.deepEqual(await picked(browser), defaults);
@@ -99,13 +103,20 @@ appTest("each setting is picked by keyboard, and kept", "arrangement", async (ap
       "Side panel": "Left",
       Notifications: "Top left",
     });
-    for (let i = 0; i < 5; i++) await browser.keys("Tab");
+    // Past the other three corners and the layout's two.
+    for (let i = 0; i < 7; i++) await browser.keys("Tab");
     await browser.keys("Enter");
-    const all = {
+    const tree = {
       "Side panel": "Left",
       Notifications: "Top left",
+      Layout: "Tree",
       "Tree direction": "Top to bottom",
     };
+    assert.deepEqual(await picked(browser), tree);
+    // The web has no direction (#688 D54). The tree's is kept.
+    for (let i = 0; i < 2; i++) await browser.keys(["Shift", "Tab"]);
+    await browser.keys(" ");
+    const { "Tree direction": _, ...all } = { ...tree, Layout: "Web" };
     assert.deepEqual(await picked(browser), all);
     await browser.keys("Escape");
     await settings.waitForExist({ reverse: true });
@@ -114,20 +125,25 @@ appTest("each setting is picked by keyboard, and kept", "arrangement", async (ap
     await waitForWritten(browser, {
       panelSide: "left",
       notificationCorner: "top-left",
+      layout: "web",
       treeDirection: "top-to-bottom",
     });
     browser = await app.restart();
     settings = await openSettings(browser);
     assert.deepEqual(await picked(browser), all, "kept across a restart");
+    await (await settings.$("[role=radiogroup][aria-label=Layout]").$("button=Tree")).click();
+    assert.deepEqual(await picked(browser), tree, "the tree has the direction it had");
 
     await browser.execute(() => {
       localStorage.setItem("polarized.panelSide", "middle");
       localStorage.setItem("polarized.notificationCorner", "");
+      localStorage.setItem("polarized.layout", "graph");
       localStorage.removeItem("polarized.treeDirection");
     });
     await waitForWritten(browser, {
       panelSide: "middle",
       notificationCorner: "",
+      layout: "graph",
       treeDirection: null,
     });
     browser = await app.restart();
@@ -390,10 +406,6 @@ appTest("with no map, notices are in the chosen corner of the window", "corners-
 
 appTest("changing the tree direction fits each map once", "tree-direction", async (app, browser) => {
   await restoringSettings(app, async () => {
-    const zoomOut = async () => {
-      await (await browser.$(".svelte-flow__controls-zoomout")).click();
-      await browser.pause(300);
-    };
     /** Whether the whole map is fitted: fitting it changes nothing. */
     const assertFitted = async (when) => {
       await browser.pause(300);
@@ -406,21 +418,20 @@ appTest("changing the tree direction fits each map once", "tree-direction", asyn
     await (await card(browser, JITA)).click();
     await searchAndPick(browser, "Connect to a system", "J214534", await panel(browser));
     await waitForCard(browser, J214534);
-    await zoomOut();
+    await zoomOut(browser, 1);
     await createMap(browser, "Second");
     await waitForSwitcher(browser, ["First", "Second"], "Second");
     await addHome(browser, "Amarr", AMARR);
     await searchAndPick(browser, "Pin a system", "Jita");
     await waitForCard(browser, JITA);
-    await zoomOut();
+    await zoomOut(browser, 1);
 
     await pickSetting(browser, "Tree direction", "Top to bottom");
     await assertFitted("after the change");
     const [amarr, pinned] = [await onScreen(browser, AMARR), await onScreen(browser, JITA)];
     assert.ok(pinned.left > amarr.right, "the pinned system is right of the chain");
     await app.shot("second");
-    await zoomOut();
-    const mine = await viewport(browser);
+    const mine = await zoomOut(browser, 1);
     await pickSetting(browser, "Side panel", "Left");
     await pickSetting(browser, "Notifications", "Top left");
     assert.deepEqual(await viewport(browser), mine, "the other settings don't refit");
@@ -430,11 +441,10 @@ appTest("changing the tree direction fits each map once", "tree-direction", asyn
     await assertFitted("when next opened");
     const [home, next] = [await onScreen(browser, JITA), await onScreen(browser, J214534)];
     assert.ok(next.top > home.bottom && Math.abs(next.left - home.left) < 1, "the chain runs down");
-    const [line] = await boxes(browser, ".svelte-flow__edge path");
+    const [line] = await boxes(browser, ".svelte-flow__edge-path");
     assert.ok(line.top >= home.bottom - 2 && line.bottom <= next.top + 2, "the line joins bottom and top");
     await app.shot("first");
-    await zoomOut();
-    const kept = await viewport(browser);
+    const kept = await zoomOut(browser, 1);
 
     // Once: after that each map keeps the user's view.
     await switchTo(browser, "Second");
@@ -446,7 +456,22 @@ appTest("changing the tree direction fits each map once", "tree-direction", asyn
     await browser.pause(300);
     assert.deepEqual(await viewport(browser), kept);
 
-    await pickSetting(browser, "Tree direction", "Left to right");
+    // The line is there at once, not only when something has the map drawn
+    // again, which any push may do. So it changes a few times, and looks
+    // after a set number of frames, which any machine has time for.
+    await openSettings(browser);
+    const lines = await browser.execute(async () => {
+      const chips = [...document.querySelectorAll("[role=radiogroup][aria-label='Tree direction'] button")];
+      const seen = [];
+      for (const way of ["Left to right", "Top to bottom", "Left to right", "Top to bottom", "Left to right"]) {
+        chips.find((chip) => chip.textContent.trim() === way).click();
+        for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+        seen.push(document.querySelectorAll(".svelte-flow__edge").length);
+      }
+      return seen;
+    });
+    assert.deepEqual(lines, [1, 1, 1, 1, 1], "a line is gone after a change");
+    await (await gear(browser)).click();
     await assertFitted("after changing back");
     assert.ok((await onScreen(browser, J214534)).left > (await onScreen(browser, JITA)).right);
   });
@@ -550,17 +575,18 @@ appTest("at 200% in the smallest window, every arrangement is in reach", "arrang
     await setTextSize(browser, 200);
 
     const found = [];
-    for (const direction of ["Top to bottom", "Left to right"]) {
+    for (const layout of ["Top to bottom", "Left to right", "Web"]) {
       for (const side of ["Left", "Right"]) {
         for (const corner of CORNERS) {
           await resize(browser, 1200, 860);
-          await pickSetting(browser, "Tree direction", direction);
+          if (layout === "Web") await pickLayout(browser, "Web");
+          else await pickSetting(browser, "Tree direction", layout);
           await pickSetting(browser, "Side panel", side);
           await pickSetting(browser, "Notifications", corner);
           await resize(browser, 640, 480);
           await holdToast(browser);
           await browser.pause(150);
-          const name = `${direction}, ${side}, ${corner}`;
+          const name = `${layout}, ${side}, ${corner}`;
           await app.shot(name.replace(/[ ,]+/g, "-"));
           for (const problem of await cutOff(browser)) found.push(`${name}: ${problem}`);
           const controls =

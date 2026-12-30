@@ -12,6 +12,9 @@
   /* EVE-Scout blue, from its brand guide: imported connections (spec #131
      §12.1). The same in both themes. */
   --es: #347bb7;
+  /* What an update has just brought to the map (#688 D39). The same in both
+     themes. */
+  --new: #3fb950;
   /* Each class's colour (#351), the same in both themes: a badge or chip
      fills with it under dark --class-text, which is AA on every one.
      classColour() names them. C1 to C6 get warmer as the class rises; Thera,

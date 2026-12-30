@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { CARD, layout, unknownKey, type LayoutInput } from "./layout";
+import { layout, type LayoutInput } from "./layout";
+import { CARD, unknownKey, type Point } from "./picture";
+import { SAVED_TREES } from "./web/bench/maps";
 
 const H1 = 31000001;
 const H2 = 31000002;
@@ -268,4 +270,60 @@ describe("top to bottom", () => {
       }
     }
   });
+});
+
+/** What the test maps have little or nothing of. The first home has the higher ID. */
+const ODDS_AND_ENDS = map(
+  [H2, H1, A, P + 99],
+  // -B is the card with hub B's folded dead ends, as `treePicture` passes it.
+  [H1, H2, A, B, C, D, -B, P, P + 1, P + 2, P + 3, P + 4, ...[10, 11, 12, 13, 14, 15, 16, 17].map((n) => P + n)],
+  [
+    // Two homes next to each other, a third in the middle of a chain, and a
+    // system both of the first two reach.
+    [H1, H2], [H1, A], [A, B], [H1, C], [H2, C], [C, D, true], [B, -B],
+    // A chain without a home, with a loop and a second connection.
+    [P, P + 1], [P + 1, P + 2], [P, P + 2], [P + 2, P + 3], [P + 3, P + 2],
+    // P + 99 is a home that is not shown.
+    [D, P + 99],
+  ],
+  // P + 4 has only unknown systems.
+  [[P + 4, "ABC-123"], [P + 4, "DEF-456"], [H2, "GHI-789"], [P + 3, "JKL-012"], [P + 99, "MNO-345"]],
+);
+
+/** Where every card of `input` is in both tree directions, a line per card. */
+function savedText(name: string, input: LayoutInput): string {
+  const across = layout(input, "left-to-right");
+  const down = layout(input, "top-to-bottom");
+  const at = (p: Point) => `${p.x},${p.y}`;
+  const line = (key: string, p: Point, q: Point) => `${key}  ${at(p)}  ${at(q)}`;
+  return [
+    `# ${name}`,
+    ...Object.keys(across.positions).map(Number).sort((p, q) => p - q)
+      .map((id) => line(String(id), across.positions[id], down.positions[id])),
+    ...Object.keys(across.unknowns).sort()
+      .map((key) => line(key, across.unknowns[key], down.unknowns[key])),
+  ].join("\n");
+}
+
+const SAVED_HEADER = `\
+Where the tree puts every card (layout.test.ts, #651): its system ID, or system/signature for an
+unknown system, then x,y left to right, then x,y top to bottom.
+
+CHANGING THESE POSITIONS REARRANGES EVERY MEMBER'S MAP, and members on different versions of the
+app see different maps. So it has to be on purpose. If this test fails after a dependency update or
+a change that wasn't meant to move cards, undo that instead of saving the new positions.
+
+Only if every map should be rearranged: npx vitest run src/lib/layout.test.ts -u`;
+
+// The maps' `steps` are for the web: the tree doesn't depend on what the map was before.
+test("the tree puts every card where it always has, in both tree directions", async () => {
+  expect(SAVED_TREES).toHaveLength(8);
+  const saved = [
+    SAVED_HEADER,
+    ...SAVED_TREES.map(({ name, start }) =>
+      savedText(name, { ...start, systems: start.systems.map((id) => ({ id })) }),
+    ),
+    savedText("odds and ends", ODDS_AND_ENDS),
+  ];
+  await expect(`${saved.join("\n\n")}\n`).toMatchFileSnapshot("./treePositions.txt");
 });

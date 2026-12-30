@@ -1,0 +1,369 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { LABEL_BOX } from "./labelSpot";
+import { CARD, svgPath, type PictureLine, type Point, type ShownMap } from "./picture";
+import { treePicture } from "./tree";
+import { SAVED_TREES } from "./web/bench/maps";
+
+const [HOME, NEXT, A, B, C, D, E, HOME2] = [709, 7, 1, 2, 3, 4, 5, 6];
+
+/** A map with `homes`, `ids` and a connection per pair of `links`, with the ID `a:b`. */
+function map(homes: number[], ids: number[], links: [number, number][], extra: Partial<ShownMap> = {}): ShownMap {
+  return {
+    homes,
+    systems: ids.map((id) => ({ id })),
+    connections: links.map(([a, b]) => ({ id: `${a}:${b}`, a, b, collapsed: false })),
+    unknowns: [],
+    groups: [],
+    ...extra,
+  };
+}
+
+const byId = (lines: readonly PictureLine[]) => Object.fromEntries(lines.map((l) => [l.id, l]));
+
+describe("without a window", () => {
+  afterEach(() => {
+    vi.doUnmock("@xyflow/svelte");
+    vi.resetModules();
+  });
+
+  // The web is worked out in a web worker (#688 D27).
+  test("the code the layouts share loads in plain Node, without Svelte Flow", async () => {
+    expect(typeof window).toBe("undefined");
+    vi.resetModules();
+    vi.doMock("@xyflow/svelte", () => {
+      throw new Error("Svelte Flow was loaded");
+    });
+    const { treePicture } = await import("./tree");
+    const { svgPath } = await import("./picture");
+
+    const { lines } = treePicture(map([HOME], [HOME, NEXT], [[HOME, NEXT]]), "left-to-right");
+    expect(svgPath(lines[0].route)).toBe("M169,32 C243,32 243,32 317,32");
+  });
+});
+
+describe("the tree's picture", () => {
+  test("has a card for every system, unknown system and folded group, by its card's ID", () => {
+    const { cards } = treePicture(
+      map([HOME], [HOME, NEXT], [[HOME, NEXT]], {
+        unknowns: [{ system: HOME, sig_id: "ABC-123" }],
+        groups: [{ hub: NEXT }],
+      }),
+      "left-to-right",
+    );
+
+    expect(Object.keys(cards).sort()).toEqual(["7", "709", "group:7", "unknown:709/ABC-123"]);
+    expect(cards["group:7"].x).toBeGreaterThan(cards["7"].x + CARD.width);
+  });
+
+  test("a group whose hub isn't shown has neither card nor line", () => {
+    const { cards, lines } = treePicture(map([HOME], [HOME], [], { groups: [{ hub: NEXT }] }), "left-to-right");
+
+    expect(Object.keys(cards)).toEqual(["709"]);
+    expect(lines).toEqual([]);
+  });
+
+  test("a line outside the tree is dashed, the tree's own are not", () => {
+    const { lines } = treePicture(
+      map([HOME], [HOME, A, B], [[HOME, A], [HOME, B], [A, B]], { unknowns: [{ system: A, sig_id: "ABC-123" }] }),
+      "left-to-right",
+    );
+
+    expect(lines.filter((l) => l.dashed).map((l) => l.id)).toEqual([`${A}:${B}`]);
+  });
+
+  test("the line to a folded group has no label", () => {
+    const { lines } = treePicture(
+      map([HOME], [HOME, NEXT], [[HOME, NEXT]], { groups: [{ hub: NEXT }] }),
+      "left-to-right",
+    );
+
+    expect(byId(lines)[`group:${NEXT}`].label).toBeNull();
+    expect(byId(lines)[`${HOME}:${NEXT}`].label).not.toBeNull();
+  });
+
+  test.each([
+    ["left-to-right", { x: CARD.width + 1, y: CARD.height / 2 }, { x: -1, y: CARD.height / 2 }],
+    ["top-to-bottom", { x: CARD.width / 2, y: CARD.height + 1 }, { x: CARD.width / 2, y: -1 }],
+  ] as const)("%s, a line leaves by the far side of a card and arrives at the near side", (direction, out, into) => {
+    const { cards, lines } = treePicture(map([HOME], [HOME, NEXT], [[HOME, NEXT]]), direction);
+    const off = (p: Point, card: string) => ({ x: p.x - cards[card].x, y: p.y - cards[card].y });
+    const [{ route, source, target }] = lines;
+
+    expect([source, target]).toEqual([String(HOME), String(NEXT)]);
+    expect(off(route.from, source)).toEqual(out);
+    expect(off(route.curves.at(-1)!.to, target)).toEqual(into);
+  });
+});
+
+describe("label ends (#255)", () => {
+  // HOME — NEXT, and NEXT a hub out to A, B and C.
+  const hubLinks: [number, number][] = [[HOME, NEXT], [NEXT, A], [NEXT, B], [NEXT, C]];
+  const hubMap = map([HOME], [HOME, NEXT, A, B, C], hubLinks);
+  /** The end of its line each label is at, or `null` for the middle. */
+  const labelEnds = (m: ShownMap) =>
+    Object.fromEntries(
+      treePicture(m, "left-to-right").lines.map((l) => {
+        const [across] = l.label!.shift;
+        return [l.id, across > 0 ? "source" : across < 0 ? "target" : null];
+      }),
+    );
+
+  test("a connection's label goes to the end with fewer lines", () => {
+    const ends = labelEnds(hubMap);
+    // Every spoke leads away from the hub, to its own system's end.
+    expect(ends[`${NEXT}:${A}`]).toBe("target");
+    expect(ends[`${NEXT}:${B}`]).toBe("target");
+    expect(ends[`${NEXT}:${C}`]).toBe("target");
+    // HOME has one line, NEXT four.
+    expect(ends[`${HOME}:${NEXT}`]).toBe("source");
+  });
+
+  test("with the same number of lines at both ends the label stays in the middle", () => {
+    expect(labelEnds(map([HOME], [HOME, NEXT], [[HOME, NEXT]]))[`${HOME}:${NEXT}`]).toBeNull();
+  });
+
+  test("a line to an unknown system follows the same rule, the unknown system having one line", () => {
+    const ghost = { system: NEXT, sig_id: "ABC-123" };
+    const toGhost = `unknown:${NEXT}/ABC-123`;
+    // NEXT, a hub, has the unknown system's line as its fifth.
+    expect(labelEnds({ ...hubMap, unknowns: [ghost] })[toGhost]).toBe("target");
+    // And it counts at NEXT: HOME — NEXT is no longer a tie.
+    const lone = map([HOME], [HOME, NEXT], [[HOME, NEXT]]);
+    expect(labelEnds({ ...lone, unknowns: [ghost] })[`${HOME}:${NEXT}`]).toBe("source");
+    // A system whose only line is to its unknown system: a tie.
+    const alone = { ...lone, connections: [], unknowns: [{ ...ghost, system: HOME }] };
+    expect(labelEnds(alone)[`unknown:${HOME}/ABC-123`]).toBeNull();
+  });
+
+  test("labels that would share one side of a card stay in their lines' middles", () => {
+    // HOME has two lines, each to a hub with more: both labels would sit
+    // at HOME's right, on top of each other.
+    const twoHubs = map([HOME], [HOME, NEXT, A, B, C, D], [...hubLinks, [HOME, B], [B, D]]);
+    const ends = labelEnds(twoHubs);
+    expect(ends[`${HOME}:${NEXT}`]).toBeNull();
+    expect(ends[`${HOME}:${B}`]).toBeNull();
+    // A label alone on its side of a card still goes there.
+    expect(ends[`${NEXT}:${A}`]).toBe("target");
+  });
+});
+
+describe("labels top to bottom", () => {
+  type Box = { what: string; left: number; right: number; top: number; bottom: number };
+
+  /** Every label, as wide as a label gets, that is over a card or another label. */
+  function overlaps(m: ShownMap): string[] {
+    const { cards, lines } = treePicture(m, "top-to-bottom");
+    const labels = lines.map(({ id, label }): Box => {
+      const x = label!.x + (label!.shift[0] / 100) * LABEL_BOX.width;
+      const y = label!.y + (label!.shift[1] / 100) * LABEL_BOX.height;
+      return {
+        what: `label of ${id}`,
+        left: x - LABEL_BOX.width / 2,
+        right: x + LABEL_BOX.width / 2,
+        top: y - LABEL_BOX.height / 2,
+        bottom: y + LABEL_BOX.height / 2,
+      };
+    });
+    const boxes = Object.entries(cards).map(
+      ([what, { x, y }]): Box => ({ what, left: x, right: x + CARD.width, top: y, bottom: y + CARD.height }),
+    );
+    const found: string[] = [];
+    for (const [i, p] of labels.entries()) {
+      for (const q of [...boxes, ...labels.slice(i + 1)]) {
+        if (p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom) {
+          found.push(`${p.what} over ${q.what}`);
+        }
+      }
+    }
+    return found;
+  }
+
+  test("a hub's fan has its labels side by side, clear of the cards", () => {
+    const fan = [...Array(12).keys()].map((i) => 100 + i);
+    expect(overlaps(map([HOME], [HOME, ...fan], fan.map((id) => [HOME, id])))).toEqual([]);
+    // Each card has as many lines as its hub, or more.
+    const even = map([HOME], [HOME, A, B, C, D], [[HOME, A], [HOME, B], [A, C], [B, D]]);
+    expect(overlaps(even)).toEqual([]);
+  });
+
+  test("a cross-link's label is clear of the cards it passes and of other labels", () => {
+    // Every system joined to every other.
+    const all = [HOME, A, B, C];
+    const pairs = all.flatMap((a, i) => all.slice(i + 1).map((b): [number, number] => [a, b]));
+    expect(overlaps(map([HOME], all, pairs))).toEqual([]);
+    // Down two rows, past the card between.
+    const past = map(
+      [HOME],
+      [HOME, A, B, C, D, E],
+      [[HOME, A], [A, B], [B, C], [HOME, D], [D, E], [D, C], [A, E]],
+    );
+    expect(overlaps(past)).toEqual([]);
+    // Between two chains, their homes included.
+    const chains = map(
+      [HOME, HOME2],
+      [HOME, HOME2, A, B, C, D],
+      [[HOME, A], [HOME, B], [HOME2, C], [HOME2, D], [HOME, HOME2], [A, D], [HOME2, B]],
+    );
+    expect(overlaps(chains)).toEqual([]);
+  });
+
+  test("two or three connections between the same systems have a label each", () => {
+    const twice = map([HOME], [HOME, A], [[HOME, A]]);
+    twice.connections.push({ id: "second", a: HOME, b: A, collapsed: false });
+    expect(overlaps(twice)).toEqual([]);
+    twice.connections.push({ id: "third", a: A, b: HOME, collapsed: false });
+    expect(overlaps(twice)).toEqual([]);
+  });
+});
+
+/** `steps` + 1 points along `line`, from its source to its target. */
+function pointsOf({ route: { from, curves } }: PictureLine, steps = 200): Point[] {
+  expect(curves).toHaveLength(1);
+  const [{ c1, c2, to }] = curves;
+  return [...Array(steps + 1).keys()].map((i) => {
+    const t = i / steps;
+    const at = (axis: "x" | "y") =>
+      (1 - t) ** 3 * from[axis] + 3 * (1 - t) ** 2 * t * c1[axis] + 3 * (1 - t) * t ** 2 * c2[axis] + t ** 3 * to[axis];
+    return { x: at("x"), y: at("y") };
+  });
+}
+
+describe("connections between the same two systems (#688 D25)", () => {
+  /** HOME with `ids` connected to A, handed over in that order, and every other one stored from A's end. */
+  const joined = (ids: string[]) => {
+    const m = map([HOME], [HOME, A], []);
+    m.connections = ids.map((id, i) => ({ id, ...(i % 2 ? { a: A, b: HOME } : { a: HOME, b: A }), collapsed: false }));
+    return m;
+  };
+
+  test.each([
+    ["left-to-right", ["first", "second"], [-10, 10]],
+    ["left-to-right", ["first", "second", "third"], [-20, 0, 20]],
+    ["top-to-bottom", ["first", "second"], [-10, 10]],
+    ["top-to-bottom", ["first", "second", "third"], [-20, 0, 20]],
+  ] as const)("%s, %j leave and arrive 20 px apart, in the order of their IDs", (direction, ids, offs) => {
+    for (const given of [[...ids], [...ids].reverse()]) {
+      const { cards, lines } = treePicture(joined(given), direction);
+      const off = (p: Point, card: string) =>
+        direction === "left-to-right"
+          ? p.y - cards[card].y - CARD.height / 2
+          : p.x - cards[card].x - CARD.width / 2;
+
+      expect(lines.map((l) => l.id)).toEqual(ids);
+      expect(lines.map((l) => off(l.route.from, l.source))).toEqual(offs);
+      expect(lines.map((l) => off(l.route.curves.at(-1)!.to, l.target))).toEqual(offs);
+    }
+  });
+
+  // Moved straight down or across, two steep lines would run into one.
+  test.each(["left-to-right", "top-to-bottom"] as const)("%s, they stay apart all the way, however steep they are", (direction) => {
+    // A fan of nine, and three of its cards next to each other joined too.
+    const fan = [...Array(9).keys()].map((i) => 100 + i);
+    const spokes = fan.map((id): [number, number] => [HOME, id]);
+    const links: [number, number][] = [...spokes, [106, 107], [107, 108], [106, 108]];
+    const m = map([HOME], [HOME, ...fan], links);
+    m.connections.push(...m.connections.map((c) => ({ ...c, id: `${c.id} again` })));
+    const lines = byId(treePicture(m, direction).lines);
+
+    for (const [a, b] of links) {
+      const [one, other] = [pointsOf(lines[`${a}:${b}`]), pointsOf(lines[`${a}:${b} again`])];
+      const gaps = one.map((p) => Math.min(...other.map((q) => Math.hypot(p.x - q.x, p.y - q.y))));
+      if (a === HOME) expect(gaps[100], `${a}:${b}`).toBeCloseTo(20, 1);
+      // In their bends they are nearer, but never so near that one is under
+      // the other's click area, 10 px to each side.
+      expect(Math.min(...gaps), `${a}:${b}`).toBeGreaterThan(11);
+    }
+  });
+
+  /** How far `label` is from `line`. */
+  const offLine = (label: Point, line: PictureLine) =>
+    Math.min(...pointsOf(line, 1000).map((p) => Math.hypot(p.x - label.x, p.y - label.y)));
+
+  test("left to right, each has a label on its own line, one under the other", () => {
+    const { lines } = treePicture(joined(["first", "second", "third"]), "left-to-right");
+    const labels = lines.map((l) => l.label!);
+
+    expect(labels.map((l) => l.shift)).toEqual([[0, 0], [0, 0], [0, 0]]);
+    for (const [i, line] of lines.entries()) expect(offLine(labels[i], line)).toBeLessThan(1);
+    expect(labels[1].y - labels[0].y).toBe(20);
+    expect(labels[2].y - labels[1].y).toBe(20);
+  });
+
+  test("left to right, between two cards in one column, the labels are beside the upper card, not behind the cards", () => {
+    // A hub, so the siblings' own labels are at their left.
+    const siblings = map([HOME], [HOME, A, B, C, D, E], [A, B, C, D, E].map((id) => [HOME, id]));
+    siblings.connections.push(...["1", "2", "3"].map((id) => ({ id, a: A, b: B, collapsed: false })));
+    const { cards, lines } = treePicture(siblings, "left-to-right");
+    const three = ["1", "2", "3"].map((id) => byId(lines)[id]);
+
+    expect(cards[A].x).toBe(cards[B].x);
+    for (const line of three) {
+      expect(line.label!.x).toBeGreaterThan(cards[A].x + CARD.width);
+      expect(line.label!.shift).toEqual([50, 0]);
+      expect(line.label!.y).toBe(line.route.from.y);
+    }
+    // The siblings' own stay where they are without the three.
+    expect(byId(lines)[`${HOME}:${B}`].label!.shift).toEqual([-50, 0]);
+  });
+
+  test("top to bottom, the first has its label above the lower card, the others on their own lines", () => {
+    const { cards, lines } = treePicture(joined(["first", "second", "third"]), "top-to-bottom");
+    const [first, ...others] = lines.map((l) => l.label!);
+
+    expect(first.x).toBe(cards[A].x + CARD.width / 2);
+    for (const [i, label] of others.entries()) expect(offLine(label, lines[i + 1])).toBeLessThan(1);
+    const ys = [first, ...others].map((l) => l.y).sort((p, q) => p - q);
+    expect(ys[1] - ys[0]).toBeGreaterThanOrEqual(LABEL_BOX.height);
+    expect(ys[2] - ys[1]).toBeGreaterThanOrEqual(LABEL_BOX.height);
+  });
+});
+
+/** What the test maps have little or nothing of. */
+const ODDS_AND_ENDS = map(
+  [HOME2, HOME, A],
+  [HOME, HOME2, NEXT, A, B, C, D, E, 100, 101, 102],
+  [
+    // Homes next to each other, a system two of them reach, and a loop.
+    [HOME, HOME2], [HOME, A], [A, NEXT], [HOME2, B], [HOME, B], [B, C], [HOME, D], [D, E], [E, C],
+    // A chain without a home, with a second connection.
+    [100, 101], [101, 102], [102, 101],
+  ],
+  { groups: [{ hub: NEXT }], unknowns: [{ system: HOME, sig_id: "ABC-123" }, { system: 102, sig_id: "DEF-456" }] },
+);
+
+/** How `m`'s lines are drawn in both tree directions, three rows per line. */
+function savedText(name: string, m: ShownMap): string {
+  const across = treePicture(m, "left-to-right").lines;
+  const down = byId(treePicture(m, "top-to-bottom").lines);
+  const round = (n: number) => Number(n.toFixed(2));
+  const drawn = ({ source, target, dashed, route, label }: PictureLine) =>
+    [
+      `  ${source} > ${target}`,
+      svgPath(route),
+      label && `${round(label.x)},${round(label.y)} ${label.shift}`,
+      dashed && "dashed",
+    ]
+      .filter(Boolean)
+      .join("  ");
+  return [`# ${name}`, ...across.flatMap((l) => [l.id, drawn(l), drawn(down[l.id])])].join("\n");
+}
+
+const SAVED_HEADER = `\
+How the tree draws every line (tree.test.ts, #689): its ID, then a row left to right and a row top to
+bottom, each with the cards it runs from and to, its route, where its label goes and how far the label is
+moved off that spot (in percent of its own size), and whether it is dashed.
+
+If this test fails after a change that wasn't meant to change the tree's lines, undo that instead of
+saving them. To save them on purpose: npx vitest run src/lib/tree.test.ts -u`;
+
+test("the tree draws every line as it always has, in both tree directions", async () => {
+  expect(SAVED_TREES).toHaveLength(8);
+  const saved = [
+    SAVED_HEADER,
+    ...SAVED_TREES.map(({ name, start }) =>
+      savedText(name, { ...start, systems: start.systems.map((id) => ({ id })), groups: [] }),
+    ),
+    savedText("odds and ends", ODDS_AND_ENDS),
+  ];
+  await expect(`${saved.join("\n\n")}\n`).toMatchFileSnapshot("./treeLines.txt");
+});

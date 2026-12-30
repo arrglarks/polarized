@@ -9,10 +9,12 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run",
+    "web:save": "node src/lib/web/bench/save.mjs",
+    "web:time": "node src/lib/web/bench/time/time.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
-    "@dagrejs/dagre": "^3.1.4",
+    "@dagrejs/dagre": "3.1.4",
     "@tauri-apps/api": "~2.12.5",
     "@xyflow/svelte": "^2.0.3"
   },

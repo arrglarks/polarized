@@ -1,10 +1,12 @@
 // #271: the map controls' "centre on my character" button pans to the
 // followed character's card at the current zoom, and changes nothing
-// else. The view never moves by itself: a jump leaves it where it was.
+// else. The view doesn't go to a character by itself: after a jump the
+// selected system is still where it was on screen (#688 D42).
 
 import { appTest } from "../lib/harness.js";
 import {
   assert,
+  boxes,
   card,
   createMap,
   fitView,
@@ -85,9 +87,13 @@ appTest("the centre button pans to the followed character", "centre-on-character
   await browser.pause(300);
   assert.deepEqual(await viewport(browser), centred, "Follow comes back centred");
 
-  // A jump moves the character, not the view.
+  // A jump moves the character, not what the user is looking at.
+  const amarr = () => boxes(browser, `.svelte-flow__node[data-id="${AMARR}"]`);
+  const [held] = await amarr();
   await app.eve.putCharacter(PILOT, J120335);
   await waitForCard(browser, J120335);
   await browser.pause(500);
-  assert.deepEqual(await viewport(browser), centred, "a jump doesn't pan");
+  const [now] = await amarr();
+  assert.ok(Math.hypot(now.left - held.left, now.top - held.top) < 0.6, "a jump doesn't pan");
+  assert.equal((await viewport(browser)).zoom, centred.zoom, "a jump doesn't zoom");
 });

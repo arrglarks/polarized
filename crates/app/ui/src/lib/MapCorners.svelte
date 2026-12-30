@@ -12,6 +12,7 @@
   let {
     corner,
     controlsCorner,
+    controls,
     low,
     boxOpen,
     wide = $bindable(),
@@ -23,6 +24,8 @@
     corner: Corner;
     /** The zoom controls'. */
     controlsCorner: "bottom-left" | "bottom-right";
+    /** How many buttons those have. */
+    controls: number;
     /** Whether the map area is too low for notifications in a top corner to
      * end above the zoom controls: they go beside them. */
     low: boolean;
@@ -52,6 +55,7 @@
   class:stacked
   class:wide
   style:--folds-height="{foldsHeight}px"
+  style:--controls={controls}
 >
   <div class="spare-width" bind:clientWidth={null, (width) => (wide = (width ?? 0) > 0)}></div>
   <div class="corners">
@@ -77,7 +81,7 @@
     /* What the zoom controls take up along each side of their corner:
        Svelte Flow's margin, the buttons and a gap. */
     --controls-width: 49px;
-    --controls-height: 134px;
+    --controls-height: calc(30px + var(--controls) * 26px);
   }
 
   .spare-width {
@@ -179,9 +183,9 @@
     pointer-events: auto;
   }
 
-  /* The same gap between whichever of them show. Four children are always
-     there: the notices' list, kept while empty so its live region is
-     ready, takes no gap then; the live regions of the offers, the kill
+  /* The same gap between whichever of them show. Five children are always
+     there: the map's message and the notices' list, kept while empty so
+     their live regions are ready, take no gap then; the live regions of the offers, the kill
      warnings and the undo toast are absolutely positioned, so they take
      none either. */
   .stack > :global(*:not(:first-child):not(:empty)) {

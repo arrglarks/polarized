@@ -320,6 +320,7 @@ mod roster;
 mod roster_addresses;
 mod switching;
 mod unix_millis;
+mod web_picture;
 
 #[cfg(feature = "fixtures")]
 pub use affiliation::AffiliationCache;

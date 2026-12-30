@@ -2,9 +2,9 @@
   // The text of a line's label on the map (`lineLabel`), for a connection
   // and the line to an unknown system alike: the ⚠, then the size, in the
   // inferred style when inferred (#258, #259), then the rest.
-  import type { lineLabel } from "./wormhole";
+  import type { LineText } from "./wormhole";
 
-  let { label }: { label: NonNullable<ReturnType<typeof lineLabel>> } = $props();
+  let { label }: { label: LineText } = $props();
 </script>
 
 {#if label.mark !== ""}<span class="warn-mark">{label.mark}</span>{#if label.size !== null || label.rest !== ""}{" "}{/if}{/if}{#if label.size !== null}<span

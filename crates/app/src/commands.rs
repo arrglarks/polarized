@@ -523,6 +523,29 @@ pub async fn get_active_map_view(
     shell.get_active_map_view().await
 }
 
+/// The web layout's last picture of `map_id`, as `save_web_picture` was given
+/// it. `None` if there is none that can be read (#688 D31).
+#[tauri::command]
+#[specta::specta]
+pub async fn get_web_picture(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+) -> Result<Option<String>, CommandError> {
+    shell.get_web_picture(map_id).await
+}
+
+/// Keeps `picture` on this computer as `map_id`'s until the map is left. Only
+/// the UI knows what is in it.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_web_picture(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    picture: String,
+) -> Result<(), CommandError> {
+    shell.save_web_picture(map_id, picture).await
+}
+
 /// Adds `system_id` to the end of the map's home list.
 #[tauri::command]
 #[specta::specta]
@@ -1108,6 +1131,15 @@ pub async fn confirm_removal(
     choice: topic::RemovalChoice,
 ) -> Result<(), CommandError> {
     shell.confirm_removal(map_id, choice).await
+}
+
+/// Says that this installation has tidied up the web of `map_id`, which gets
+/// the undo toast. The UI keeps the picture from before it, and shows that
+/// again once `undo` succeeds.
+#[tauri::command]
+#[specta::specta]
+pub fn tidied_up(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
+    shell.tidied_up(map_id)
 }
 
 /// Undoes the action whose `Undoable` notice carried `map_id` and `token`,
