@@ -44,7 +44,7 @@ export interface Score {
   hidden: number;
   /** Pairs of cards that overlap. */
   overlaps: number;
-  /** Labels that overlap a card or another label, each as big as a label gets. */
+  /** Labels that overlap a card or another label. */
   labels: number;
   /** Total length of the lines, px. */
   length: number;
@@ -193,7 +193,8 @@ function evenly(points: Point[], n: number): Point[] {
   return out;
 }
 
-function distanceTo(p: Point, line: Point[]): number {
+/** How far `p` is from the nearest point of `line`. */
+export function distanceTo(p: Point, line: Point[]): number {
   let best = Infinity;
   for (let i = 1; i < line.length; i++) {
     const [a, b] = [line[i - 1], line[i]];
