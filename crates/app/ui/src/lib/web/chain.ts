@@ -113,10 +113,10 @@ export function outward(s: Sheet): number[] {
 }
 
 /** Directions around a card. */
-const RING = [[1, 0], [0.924, 0.383], [0.707, 0.707], [0.383, 0.924]]
+export const RING = [[1, 0], [0.924, 0.383], [0.707, 0.707], [0.383, 0.924]]
   .flatMap(([a, b]) => [[a, b], [-b, a], [-a, -b], [b, -a]]);
 /** How far out room is looked for first, in `SPAN`s. */
-const NEAREST = [1, 1.5, 2.2, 3];
+export const NEAREST = [1, 1.5, 2.2, 3];
 
 /**
  * Puts card `i` where it does least harm around a neighbour, but never on
@@ -139,5 +139,16 @@ export function findRoom(s: Sheet, i: number): number {
     }
   }
   [s.x[i], s.y[i]] = [bestX, bestY];
+  return tries;
+}
+
+/**
+ * Puts `cards` on whole pixels, and finds new room for one that then is too
+ * near another. Says how many tries that took.
+ */
+export function roundOff(s: Sheet, cards: readonly number[]): number {
+  for (const i of cards) [s.x[i], s.y[i]] = [Math.round(s.x[i]), Math.round(s.y[i])];
+  let tries = 0;
+  for (const i of cards) if (s.overlaps(i)) tries += findRoom(s, i);
   return tries;
 }

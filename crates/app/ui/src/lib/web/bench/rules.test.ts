@@ -66,6 +66,21 @@ describe("the rule checker, on an update", () => {
     expect(check(connected, { ...cards, 4: { x: 300, y: 300 } })).toEqual(["R4"]);
   });
 
+  test("a chain without a home may move to its new connection, and isn't counted (D11)", () => {
+    const loose = mapOf([1, 2, 5, 6], [[1, 2], [5, 6]], { homes: [1] });
+    const far = { 1: { x: 0, y: 0 }, 2: { x: 300, y: 0 }, 5: { x: 0, y: 900 }, 6: { x: 300, y: 900 } };
+    const near = { 5: { x: 600, y: 0 }, 6: { x: 900, y: 0 } };
+    const check = (homes: number[], placed: Picture["cards"], earlier: string[] = []) => brokenBy({
+      was: { ...loose, homes }, previous: pictureOf(far), earlier: new Set(earlier),
+      map: mapOf([1, 2, 5, 6], [[1, 2], [5, 6], [2, 5]], { homes }), picture: pictureOf({ ...far, ...near }, placed),
+    }).map((what) => what.slice(0, 2));
+    expect(check([1], near)).toEqual([]);
+    // Not if it has a home, if the picture doesn't say that it moved as a chain, or if the line is back.
+    expect(check([1, 5], near)).toEqual(["R1", "R3", "R4"]);
+    expect(check([1], {})).toEqual(["R3", "R4"]);
+    expect(check([1], near, ["2-5"])).toEqual(["R2", "R3", "R4"]);
+  });
+
   test("D8 is for the cards an update placed or moved", () => {
     const split = mapOf([1, 2, 3, 4], [[1, 2], [2, 3]], { homes: [1] });
     const near = { ...cards, 4: { x: 600, y: 80 } };
@@ -141,9 +156,10 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
   });
 
   test("an undone removal puts every system back exactly where it was (D6)", () => {
-    const undone = testMap.steps.findIndex((s) => s.changes.some((c) => c.do === "undo")) + 1;
-    expect(undone).toBeGreaterThan(0);
-    const before = pictures[undone - testMap.steps[undone - 1].sameAs!];
-    expect(pictures[undone].cards).toEqual(before.cards);
+    const undone = testMap.steps.flatMap((s, i) => (s.changes.some((c) => c.do === "undo") ? [i + 1] : []));
+    expect(undone.length).toBeGreaterThan(0);
+    for (const i of undone) {
+      expect(pictures[i].cards, names[i]).toEqual(pictures[i - testMap.steps[i - 1].sameAs!].cards);
+    }
   });
 });
