@@ -10,8 +10,9 @@ publish.workspace = true
 
 [features]
 # Test fixtures for this crate's tests and its dependents' (#115): editing
-# helpers that skip the document's rules. Only ever a dev-dependency feature.
-fixtures = ["polarized-core/fixtures"]
+# helpers that skip the document's rules, and files written without fsync
+# (#707). Only ever a dev-dependency feature.
+fixtures = ["polarized-core/fixtures", "polarized-store/no-fsync"]
 
 [dependencies]
 getrandom = "0.4.4"

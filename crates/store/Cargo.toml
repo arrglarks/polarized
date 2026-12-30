@@ -8,6 +8,14 @@ repository.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Turns off the fsync of files and of directories, for tests that run many
+# installations at once (#707). Only ever enabled as a dev-dependency feature,
+# through runtime's `fixtures`, so no build of the app or of the always-on
+# member has it; it refuses to compile into a release build (see
+# `src/lib.rs`).
+no-fsync = []
+
 [dependencies]
 polarized-core = { path = "../core" }
 serde = { version = "1.0.229", features = ["derive"] }
