@@ -4,15 +4,17 @@
   import { EdgeLabel, type EdgeLabelProps } from "@xyflow/svelte";
   import LineLabelText from "./LineLabelText.svelte";
   import type { DrawnLine } from "./playback.svelte";
-  import type { lineLabel } from "./wormhole";
+  import type { LineText } from "./wormhole";
 
   let {
     line,
     label,
+    hovered = $bindable(),
     ...rest
   }: Omit<EdgeLabelProps, "x" | "y" | "style" | "children"> & {
     line: DrawnLine;
-    label: ReturnType<typeof lineLabel>;
+    label: LineText | null;
+    hovered: boolean;
   } = $props();
 
   const spot = $derived(line.label);
@@ -20,7 +22,14 @@
 </script>
 
 {#if label !== null && spot !== null}
-  <EdgeLabel x={spot.x} y={spot.y} style="translate: {spot.shift[0]}% {spot.shift[1]}%{fade}" {...rest}>
+  <EdgeLabel
+    x={spot.x}
+    y={spot.y}
+    style="translate: {spot.shift[0]}% {spot.shift[1]}%{fade}"
+    onpointerenter={() => (hovered = true)}
+    onpointerleave={() => (hovered = false)}
+    {...rest}
+  >
     <LineLabelText {label} />
   </EdgeLabel>
 {/if}

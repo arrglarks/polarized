@@ -9,6 +9,8 @@
   let { id, data }: EdgeProps<GroupPath> = $props();
 
   const playback = getPlayback();
+  // Only the web's can be pointed at (#688 D21).
+  let hovered = $state(false);
 </script>
 
-<MapLine {id} line={playback.line(id, data!)} class="group-line" />
+<MapLine {id} line={playback.line(id, data!)} class="group-line" bind:hovered />

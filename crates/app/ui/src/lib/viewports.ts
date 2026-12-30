@@ -32,6 +32,11 @@ export class Viewports {
     this.#byMap.set(mapId, { ...viewport });
   }
 
+  /** `mapId` is fitted again when it next shows. */
+  forget(mapId: MapId): void {
+    this.#byMap.delete(mapId);
+  }
+
   /** Every map is fitted again when it next shows. */
   forgetAll(): void {
     this.#byMap.clear();

@@ -10,6 +10,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run",
     "web:save": "node src/lib/web/bench/save.mjs",
+    "web:time": "node src/lib/web/bench/time/time.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

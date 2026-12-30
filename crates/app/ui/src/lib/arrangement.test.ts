@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { notificationCorner, panelSide, treeDirection } from "./arrangement";
+import { mapLayout, notificationCorner, panelSide, treeDirection } from "./arrangement";
 import { Choice, type ChoiceSetting } from "./choice.svelte";
 import type { UiStorage } from "./uiStorage";
 import { viewports } from "./viewports";
@@ -26,6 +26,7 @@ function memory(saved?: string): UiStorage {
 test("each setting starts as the map view always was", () => {
   expect(panelSide.value).toBe("right");
   expect(notificationCorner.value).toBe("bottom-right");
+  expect(mapLayout.value).toBe("tree");
   expect(treeDirection.value).toBe("left-to-right");
 });
 
