@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use polarized_core::{MapId, RoleSnapshots, Timestamp};
+use polarized_core::{Acl, MapId, RoleSnapshots, RosterEntry, Timestamp};
 use polarized_net::{
     Accepted, BoxFuture, BoxedStream, FrameError, FrameReader, GateReason, Gatekeeper,
     HANDSHAKE_TIMEOUT, HandshakeError, MapSecret, Membership, OnionAddr, OnlineEntry, PeerMsg,
@@ -41,6 +41,7 @@ use crate::online_sharing::{ReportsHeld, ReportsToSend};
 use crate::pace::{Pace, sleep_until};
 use crate::peer_characters::{Answer, CheckStarted, Dropped, Gone, PeerCharacters, TokenChecked};
 use crate::presence::PresenceBook;
+use crate::roster_addresses::RosterAddresses;
 use crate::switching::OffReason;
 use crate::{PeerState, RefusalReason, kill_sharing, now, online_sharing};
 
@@ -172,6 +173,7 @@ struct Links {
     /// When the list next changes by itself, as of its last change.
     list_changes: Option<Instant>,
     heard_of: HeardOf,
+    on_roster: RosterAddresses,
     connections: Connections,
 }
 
@@ -211,6 +213,8 @@ impl Links {
             me: &self.me,
             peers: &self.peers,
             listed: &self.listed,
+            heard_of: &self.heard_of,
+            on_roster: &self.on_roster,
         }
     }
 }
@@ -278,6 +282,7 @@ impl Network {
             listed: BTreeSet::new(),
             list_changes: None,
             heard_of,
+            on_roster: RosterAddresses::default(),
             connections: Connections::new(),
         };
         for addr in self.member.known_peers() {
@@ -319,6 +324,9 @@ impl Network {
         let mut in_grace = false;
         let mut switches = self.member.switches_changed();
         let mut roles = self.member.roles_changed().filter(|_| self.gate.is_some());
+        let mut acl = acl_in_force(&roles);
+        let mut roster = self.member.roster_changed();
+        self.follow_roster(&mut links, &mut roster);
         let mut sleeps = Sleeps::new(self.member.clock());
         // While disconnected, a map with an owner key still fetches its
         // known peers' snapshots now and then (ADR 0018): first at once.
@@ -384,16 +392,17 @@ impl Network {
                                 gate.disconnected = true;
                                 let _ = close.send(Close::Disconnect);
                             }
-                        } else if peer.known && peer.live.is_none() && !peer.dialing {
+                        } else if peer.known && peer.live.is_none() && peer.dialing.is_none() {
                             // Back with a character: dial at once.
                             peer.redial.at_once();
                         }
                     }
                 }
                 Ok(()) = changed(&mut roles) => {
-                    // It may admit again those it refused.
-                    let known = links.known();
-                    self.update_list(&mut links, |book| book.undrop(&known, Duration::ZERO));
+                    let before = std::mem::replace(&mut acl, acl_in_force(&roles));
+                    if acl != before {
+                        self.forgive(&mut links);
+                    }
                     // At once, with no ESI (ADR 0018). (This member's own
                     // characters are switched off by `keep_admitted`.)
                     for addr in links.live() {
@@ -402,7 +411,9 @@ impl Network {
                     // It also decides which characters that were passed on
                     // are shown.
                     self.update_list(&mut links, |_| ());
+                    self.follow_roster(&mut links, &mut roster);
                 }
+                Ok(()) = roster.changed() => self.follow_roster(&mut links, &mut roster),
                 incoming = listener.accept(), if listening => match incoming {
                     // With no character switched on for a gated map, this
                     // member is disconnected from it.
@@ -434,7 +445,7 @@ impl Network {
                 () = sleep_until(next_fetch) => {
                     next_fetch = Some(Instant::now() + self.fetch_interval());
                     for (addr, peer) in &links.peers {
-                        if peer.known && peer.live.is_none() && !peer.dialing {
+                        if peer.known && peer.live.is_none() && peer.dialing.is_none() {
                             tasks.spawn(fetch(
                                 self.transport.clone(),
                                 self.map_id,
@@ -450,7 +461,7 @@ impl Network {
                     match event {
                         Event::Handshake { dialed, result, gate } => {
                             if let Some(addr) = &dialed {
-                                links.peers.entry(addr.clone()).or_default().dialing = false;
+                                links.peers.entry(addr.clone()).or_default().dialing = None;
                             }
                             let stopped = self.handshaken(
                                 dialed, result, gate, &mut links, &mut tasks,
@@ -619,11 +630,13 @@ impl Network {
             me: &links.me,
             peers: &links.peers,
             listed: &links.listed,
+            heard_of: &links.heard_of,
+            on_roster: &links.on_roster,
         };
-        let dials = (links.connections).dials(&members, &links.heard_of, self.member.clock());
-        for addr in dials.now {
+        let dials = (links.connections).dials(&members, self.member.clock());
+        for (addr, source) in dials.now {
             let peer = links.peers.entry(addr.clone()).or_default();
-            peer.dialing = true;
+            peer.dialing = Some(source);
             peer.redial.dialing();
             if peer.known && self.member.peer_state(&addr).is_none() {
                 self.member.set_peer_state(&addr, PeerState::Connecting);
@@ -640,12 +653,36 @@ impl Network {
         dials.next
     }
 
+    /// The ACL has changed, so it may admit those again that this member
+    /// refused and that aren't known peers: they don't wait any longer.
+    fn forgive(&self, links: &mut Links) {
+        let known = links.known();
+        let undropped = self.update_list(links, |book| book.undrop(&known, Duration::ZERO));
+        for addr in undropped {
+            if let Some(peer) = links.peers.get_mut(&addr) {
+                peer.redial.held = None;
+            }
+        }
+    }
+
+    /// Takes the addresses to dial from the map's `roster`. In a map with an
+    /// ACL, only those of members with a character on it.
+    fn follow_roster(&self, links: &mut Links, roster: &mut watch::Receiver<Vec<RosterEntry>>) {
+        let roster = roster.borrow_and_update();
+        (links.on_roster).update(&roster, &links.me, |id| self.member.admits(id));
+    }
+
     /// The computer has woken up, and [`Instant`] `missed` some of the time.
     fn woke_up(&self, links: &mut Links, missed: Duration) {
         self.update_list(links, |book| book.slept(missed));
         for (addr, peer) in &mut links.peers {
+            let held = peer.redial.held;
             peer.redial.at_once();
-            peer.redial.held = self.retry_instant(addr);
+            peer.redial.held = match peer.known {
+                true => self.retry_instant(addr),
+                // An hour is an hour, slept or not.
+                false => held.and_then(|at| at.checked_sub(missed)),
+            };
         }
     }
 
@@ -658,13 +695,16 @@ impl Network {
         }
         links.heard_of.drop_old(self.member.clock());
         let (listed, heard_of) = (&links.listed, &links.heard_of);
+        let on_roster = &links.on_roster;
         links.peers.retain(|addr, peer| {
             peer.known
                 || peer.live.is_some()
-                || peer.dialing
+                || peer.dialing.is_some()
                 || !peer.redial.is_over()
                 || listed.contains(addr)
                 || heard_of.contains(addr)
+                // Or a dead one would seem never to have been tried.
+                || on_roster.contains(addr)
         });
     }
 
@@ -841,6 +881,9 @@ impl Network {
         }
         peer.redial.refused |= matches!(state, PeerState::Refused(_));
         let known = peer.known;
+        // How long one that isn't a known peer waits after a refusal that
+        // stands. (Known ones have rules of their own.)
+        let in_an_hour = Some(Instant::now() + DROPPED_REDIAL);
         // One that is only heard of stays on the list if this member couldn't
         // check it, or it would never be dialed again.
         if let PeerState::Refused(RefusalReason::TheirCharactersRefused(reason)) = state
@@ -867,31 +910,36 @@ impl Network {
             let forgotten = self.contact(addr, contact, dialed).await;
             if let Some(peer) = links.peers.get_mut(addr) {
                 peer.known = !forgotten;
-                peer.redial.held = self.retry_instant(addr);
+                peer.redial.held = match forgotten {
+                    true => in_an_hour,
+                    false => self.retry_instant(addr),
+                };
             }
             if forgotten {
-                // It is only checked again if it dials in.
+                // It is only checked again if it dials in, or if it is on the
+                // map's roster.
                 links.heard_of.forget(addr);
                 return;
             }
         } else {
-            match state {
-                PeerState::Refused(RefusalReason::TheirCharactersRefused(reason))
-                    if is_final(reason) =>
-                {
-                    links.heard_of.forget(addr);
+            let (for_good, by_us) = match state {
+                PeerState::Refused(RefusalReason::TheirCharactersRefused(reason)) => {
+                    (is_final(reason), true)
                 }
-                // As with a known peer that dropped this member.
-                PeerState::Refused(RefusalReason::OurCharactersRefused(reason))
-                    if is_final(reason) =>
-                {
-                    if let Some(peer) = links.peers.get_mut(addr) {
-                        peer.redial.held = Some(Instant::now() + DROPPED_REDIAL);
-                    }
+                PeerState::Refused(RefusalReason::OurCharactersRefused(reason)) => {
+                    (is_final(reason), false)
                 }
-                _ => {}
+                _ => (false, false),
+            };
+            if for_good && by_us {
+                links.heard_of.forget(addr);
             }
-            // One that was only heard of isn't shown until it connects.
+            // As with a known peer that dropped this member.
+            if for_good && let Some(peer) = links.peers.get_mut(addr) {
+                peer.redial.held = in_an_hour;
+            }
+            // One that was only heard of, or is only on the roster, isn't
+            // shown until it connects.
             if dialed {
                 return;
             }
@@ -1128,6 +1176,11 @@ fn is_final(reason: GateReason) -> bool {
         GateReason::NotAllowed | GateReason::NotAdmitted => true,
         GateReason::BadToken | GateReason::Unverifiable => false,
     }
+}
+
+/// The ACL in force, if there is one (ADR 0018).
+fn acl_in_force(held: &Option<watch::Receiver<RoleSnapshots>>) -> Option<Acl> {
+    held.as_ref()?.borrow().roles().acl().cloned()
 }
 
 /// Waits for `watch` to change; never, without one.

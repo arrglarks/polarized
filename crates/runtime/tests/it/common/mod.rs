@@ -6,13 +6,15 @@ mod scripted_feed;
 mod transport;
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use polarized_core::{MapName, System, SystemId, Timestamp};
+use polarized_core::{DocumentId, MapDocument, MapName, RosterEntry, System, SystemId, Timestamp};
 use polarized_runtime::{
-    GateServices, Installation, Member, MemberError, MemoryNetwork, PeerState, Status,
+    Character, CharacterPresence, GateServices, Installation, Invite, Member, MemberError,
+    MemoryNetwork, PeerState, Reported, Status,
 };
+use polarized_store::{DataDir, MapRecord};
 use tokio::sync::broadcast;
 
 pub use fake_peer::{FakePeer, SelfReport, listed};
@@ -224,5 +226,84 @@ impl Kind {
                 | (Kind::Unreachable, PeerState::Unreachable { .. })
                 | (Kind::Refused, PeerState::Refused(_))
         )
+    }
+}
+
+/// Logs `installation` in as character `id`.
+pub async fn log_in(installation: &Installation, id: u64, name: &str) {
+    let character = Character {
+        id,
+        name: name.to_owned(),
+    };
+    installation
+        .update_characters(move |list| list.push(character))
+        .await
+        .unwrap();
+}
+
+/// An invite to `member`'s map that lists only `member`.
+pub async fn invite_to(member: &Member) -> Invite {
+    let invite = member.invite().await.unwrap();
+    let only = vec![invite.addresses()[0].clone()];
+    Invite::new(
+        invite.map_id(),
+        invite.secret().clone(),
+        name("Chain"),
+        only,
+    )
+    .unwrap()
+}
+
+/// Changes the record (`map.json`) of the only map in the closed
+/// installation at `dir`.
+pub fn edit_record(dir: &Path, edit: impl FnOnce(&mut MapRecord)) {
+    let dir = DataDir::open(dir).unwrap();
+    let mut map = dir.maps().unwrap().pop().unwrap();
+    map.update_record(edit).unwrap();
+}
+
+/// Changes the document of the only map in the closed installation at `dir`,
+/// as one of its members could at any time.
+pub fn edit_document(dir: &Path, edit: impl FnOnce(&mut MapDocument)) {
+    let dir = DataDir::open(dir).unwrap();
+    let mut map = dir.maps().unwrap().pop().unwrap();
+    let id = DocumentId {
+        map_id: map.record().map_id,
+        epoch: map.record().epoch.unwrap(),
+    };
+    let stored = map.load().unwrap().unwrap();
+    let actor = map.record().actor_id.clone();
+    let mut doc = MapDocument::load(id, actor, &stored.snapshot).unwrap();
+    for change in &stored.changes {
+        doc.load_incremental(change).unwrap();
+    }
+    edit(&mut doc);
+    map.compact(&doc.save()).unwrap();
+}
+
+/// Puts these on the roster of the only map in the closed installation at
+/// `dir`: characters, each with its member's address.
+pub fn add_to_roster(dir: &Path, entries: &[(&str, u64)]) {
+    edit_document(dir, |doc| {
+        for (member, character_id) in entries {
+            doc.add_to_roster(&RosterEntry {
+                character_id: *character_id,
+                name: format!("Pilot {character_id}"),
+                member: (*member).to_owned(),
+                joined_at: Timestamp(1),
+            })
+            .unwrap();
+        }
+    });
+}
+
+/// Character `id`, online.
+pub fn pilot(id: u64) -> CharacterPresence {
+    CharacterPresence {
+        character_id: id,
+        name: format!("Pilot {id}"),
+        online: true,
+        system: Reported::Known(SystemId(31000001)),
+        ship: Reported::Unknown,
     }
 }

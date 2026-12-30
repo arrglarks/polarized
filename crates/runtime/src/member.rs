@@ -249,6 +249,9 @@ struct NetShared {
     /// What the installation read itself. Locked before `switches` and
     /// `kills`.
     own_kills: Arc<Mutex<OwnKills>>,
+    /// The map's roster (ADR 0017), for the network task. Written by the
+    /// actor only, and marked changed only when it changed.
+    roster: watch::Sender<Vec<RosterEntry>>,
     /// Ticks each time a switch is written, for the network task.
     switched: watch::Sender<()>,
     /// In a gated map, the known peers dropped or refused `NotAllowed` on
@@ -1840,6 +1843,11 @@ impl Member {
         self.net.own_addr.subscribe()
     }
 
+    /// The map's roster.
+    pub(crate) fn roster_changed(&self) -> watch::Receiver<Vec<RosterEntry>> {
+        self.net.roster.subscribe()
+    }
+
     /// Who is online in the map, as this member knows.
     pub(crate) fn presence_book(&self) -> &watch::Sender<PresenceBook> {
         &self.net.online
@@ -2129,6 +2137,7 @@ pub(crate) fn spawn(
         peer_presence: watch::Sender::new(Vec::new()),
         kills: watch::Sender::new(Kills::default()),
         own_kills,
+        roster: watch::Sender::new(doc.roster()),
         switched: watch::Sender::new(()),
         gate_drops: Mutex::new(record.gate_drops.clone()),
         gate_characters: Mutex::default(),
@@ -2213,6 +2222,7 @@ impl Actor {
                         reply(Ok(()));
                         continue;
                     }
+                    self.publish_roster();
                     match self.persist().await {
                         Ok(()) => {
                             let _ = self.status.send(Status::Changed { heads });
@@ -2284,6 +2294,18 @@ impl Actor {
             let homes = held.roles().homes().map(|list| list.homes().to_vec());
             self.doc.set_signed_homes(homes);
         }
+    }
+
+    /// Tells the network task of the roster, if it changed.
+    fn publish_roster(&self) {
+        let roster = self.doc.roster();
+        self.net.roster.send_if_modified(|current| {
+            let changed = *current != roster;
+            if changed {
+                *current = roster;
+            }
+            changed
+        });
     }
 
     async fn open_session(&mut self, start: SessionStart) -> SessionOutcome {
@@ -2383,6 +2405,7 @@ impl Actor {
         }
         let heads = self.doc.heads();
         if heads != before {
+            self.publish_roster();
             // One batch: everything this message brought, persisted at once.
             if self.persist().await.is_ok() {
                 let _ = self.status.send(Status::Changed { heads });

@@ -103,8 +103,9 @@
 //!
 //! - Known peers are the invite's addresses plus every address that
 //!   completed a handshake. Addresses only heard of from others are saved
-//!   too, at most [`MAX_HEARD_OF`] and for [`HEARD_OF_FOR`], but apart, and
-//!   aren't shown until they connect.
+//!   too, at most [`MAX_HEARD_OF`] and for [`HEARD_OF_FOR`], but apart. The
+//!   map's roster gives more, of which at most [`MAX_ROSTER_ADDRESSES`] are
+//!   considered. Neither are shown until they connect.
 //! - With no more than [`TARGET_SESSIONS`] other members online, each member
 //!   connects to all of them. Above that, it dials the [`RING_NEIGHBOURS`]
 //!   whose addresses come after its own, and random others up to the target.
@@ -112,6 +113,11 @@
 //!   addresses that nobody lists as online, and every [`PROBE_INTERVAL`] or
 //!   so it tries one even with enough. So it does with known peers that
 //!   refused it or that it dropped, whenever they may be dialed again.
+//! - Addresses that only the roster has come last, and only while there are
+//!   too few sessions. They are dialed at most [`ROSTER_DIALS`] at once, and
+//!   one per [`ROSTER_DIAL_INTERVAL`] after a burst of [`ROSTER_DIAL_BURST`].
+//!   The one every [`PROBE_INTERVAL`] can be one of them too, besides that.
+//!   In a map with an ACL, only those with a character on it are.
 //! - A member takes up to [`MAX_SESSIONS`]. It closes those above the target
 //!   after [`SURPLUS_GRACE`] (or at once, to make room at the limit), and says
 //!   why. Such a peer is
@@ -311,6 +317,7 @@ mod peer_characters;
 mod presence;
 mod roles;
 mod roster;
+mod roster_addresses;
 mod switching;
 mod unix_millis;
 mod web_picture;
@@ -323,7 +330,8 @@ pub use affiliation::{
 };
 pub use connections::{
     HEARD_OF_DIAL_BURST, HEARD_OF_DIAL_INTERVAL, HEARD_OF_DIALS, MAX_REDIAL_INTERVAL, MAX_SESSIONS,
-    PROBE_INTERVAL, PROBE_SPREAD, RING_NEIGHBOURS, SURPLUS_GRACE, TARGET_SESSIONS,
+    PROBE_INTERVAL, PROBE_SPREAD, RING_NEIGHBOURS, ROSTER_DIAL_BURST, ROSTER_DIAL_INTERVAL,
+    ROSTER_DIALS, SURPLUS_GRACE, TARGET_SESSIONS,
 };
 pub use dropped::{DroppedPeer, FORGET_AFTER};
 pub use feed_turns::{FeedTurns, KillSource, NO_NEWS_AFTER, WAIT_SPREAD};
@@ -378,6 +386,7 @@ pub use presence::{
     PRESENCE_HEARTBEAT, PRESENCE_INTERVAL, PRESENCE_STALE_AFTER, PeerCharacter,
 };
 pub use roles::{AclEdit, SignError};
+pub use roster_addresses::MAX_ROSTER_ADDRESSES;
 pub use switching::{
     OffReason, PolicyCheck, PolicyChecks, SwitchError, check_policy, check_to_join,
 };

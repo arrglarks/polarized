@@ -336,11 +336,14 @@ impl PresenceBook {
     }
 
     /// Takes in again what is said of the members this one dropped at least
-    /// `ago` ago, but for the `known` peers. This member dials those until
-    /// they pass, but others only if they are listed.
-    pub fn undrop(&mut self, known: &BTreeSet<OnionAddr>, ago: Duration) {
+    /// `ago` ago, and returns them. Not the `known` peers: this member dials
+    /// those until they pass, but others only if they are listed or on the
+    /// map's roster.
+    pub fn undrop(&mut self, known: &BTreeSet<OnionAddr>, ago: Duration) -> Vec<OnionAddr> {
         let since = self.now() - millis(ago);
-        (self.dropped).retain(|addr, at| known.contains(addr) || *at > since);
+        let again = |addr: &OnionAddr, at: &mut _| !known.contains(addr) && *at <= since;
+        let undropped = self.dropped.extract_if(.., again);
+        undropped.map(|(addr, _)| addr).collect()
     }
 
     /// Takes in what connected `peer` lists, and gives the members it had
