@@ -1,8 +1,8 @@
 <!--
   The popover of a top bar menu: a labelled region under its toggle, inside
   the window whatever the text size, scrolling when it is taller than the
-  room below. It stays put when the toggle moves. Put it in a
-  DisclosureMenu's `children`.
+  room below. It stays put when the toggle moves along its row of the bar.
+  Put it in a DisclosureMenu's `children`.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
