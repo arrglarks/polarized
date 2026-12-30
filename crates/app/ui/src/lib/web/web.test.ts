@@ -1,19 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { CARD, type Point } from "../picture";
-import { web, type WebMap } from "./web";
-
-/** A map of `systems` with `links` between them; anything else as given. */
-function map(systems: number[], links: [number, number][] = [], more: Partial<WebMap> = {}): WebMap {
-  return {
-    homes: [],
-    systems: systems.map((id) => ({ id })),
-    connections: links.map(([a, b], i) => ({ id: `c${i}`, a, b })),
-    unknowns: [],
-    dead_ends: [],
-    unfolded: [],
-    ...more,
-  };
-}
+import { mapOf as map } from "./bench/handMade";
+import { web } from "./web";
 
 /** The box around `ids`: left, top, right, bottom. */
 function around(cards: Record<string, Point>, ids: (string | number)[]): [number, number, number, number] {
@@ -88,7 +76,7 @@ describe("chains drawn from scratch (D7)", () => {
   });
 
   test("an empty map gives an empty picture", () => {
-    expect(web(null, map([]))).toEqual({ cards: {}, tries: 0 });
+    expect(web(null, map([]))).toMatchObject({ cards: {}, tries: 0 });
   });
 });
 

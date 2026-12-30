@@ -1,6 +1,6 @@
 /**
- * One chain's cards while a place is looked for, and what is wrong with where
- * they are. Lines are straight here, between the cards' middles (#688, "The
+ * Cards while a place is looked for, one chain's or the whole map's, and what
+ * is wrong with where they are. Lines are straight here, between the cards' middles (#688, "The
  * rules"). The search asks for costs hundreds of thousands of times per
  * picture, so this works on arrays of numbers and allocates nothing.
  */
@@ -17,6 +17,8 @@ const CLEAR = 10;
 const APART = 12;
 /** Cards want at least this much between them. */
 const ROOM = { x: 34, y: 30 };
+/** Between cards of different chains, single systems included (#688 D8). */
+export const CHAIN_GAP = 90;
 /**
  * A crossing, a line behind a card or two cards overlapping. So much more
  * than anything else that short lines never pay for one (#688 D1).
@@ -34,9 +36,17 @@ export interface Tangle {
   crossing: boolean;
 }
 
+/** What a sheet is made for: cards and the lines between them. */
+export type Cards = Pick<Chain, "cards" | "lines">;
+
 export class Sheet {
+  /**
+   * What two cards that overlap cost, or two of different chains that are too
+   * close. In an update more than undoing any fault is worth (R7, D8).
+   */
+  clash = FAULT;
   readonly size: number;
-  /** Middles of the cards, by their place in `Chain.cards`. */
+  /** Middles of the cards, by their place in `Cards.cards`. */
   readonly x: Float64Array;
   readonly y: Float64Array;
   /** 1 for the cards on the sheet; the others and their lines don't count yet. */
@@ -48,7 +58,7 @@ export class Sheet {
   readonly from: Int32Array;
   readonly to: Int32Array;
   readonly count: Int32Array;
-  /** Lines between each two cards on the shortest way, `size` per card. */
+  /** Lines between each two cards on the shortest way, `size` per card. 0 for cards of different chains. */
   readonly hops: Uint16Array;
   /** How far apart each two cards want to be, and how much that counts. */
   readonly want: Float64Array;
@@ -58,7 +68,7 @@ export class Sheet {
   readonly #moving: Uint8Array;
   readonly #own: Int32Array;
 
-  constructor(chain: Chain) {
+  constructor(chain: Cards) {
     const n = (this.size = chain.cards.length);
     const index = new Map(chain.cards.map((id, i) => [id, i]));
     this.x = new Float64Array(n);
@@ -182,12 +192,16 @@ export class Sheet {
       for (let j = 0; j < size; j++) {
         if (j === i || on[j] === 0 || (moving[j] === 1 && j < i)) continue;
         const dx = ix - x[j], dy = iy - y[j];
+        if (want[row + j] === 0) {
+          if (tooClose(dx, dy, CHAIN_GAP)) sum += this.clash;
+          continue;
+        }
         if (dx < NEAR.x && dx > -NEAR.x && dy < NEAR.y && dy > -NEAR.y) {
           const inX = NEAR.x - (dx < 0 ? -dx : dx);
           const inY = NEAR.y - (dy < 0 ? -dy : dy);
           const p = inX / 100, q = inY / 60;
           sum += COST.crowded * (0.2 + (p < q ? p : q));
-          if (inX > ROOM.x - APART && inY > ROOM.y - APART) sum += FAULT;
+          if (inX > ROOM.x - APART && inY > ROOM.y - APART) sum += this.clash;
         }
         const off = Math.sqrt(dx * dx + dy * dy * (FLAT * FLAT)) - want[row + j];
         sum += off * off * weight[row + j];
@@ -211,14 +225,7 @@ export class Sheet {
   /** Whether line `l` passes behind card `i`, which isn't one of its ends. */
   hides(l: number, i: number): boolean {
     const { x, y, from, to } = this;
-    const ax = x[from[l]] - x[i], ay = y[from[l]] - y[i];
-    const bx = x[to[l]] - x[i], by = y[to[l]] - y[i];
-    if ((ax < -HALF.w && bx < -HALF.w) || (ax > HALF.w && bx > HALF.w)) return false;
-    if ((ay < -HALF.h && by < -HALF.h) || (ay > HALF.h && by > HALF.h)) return false;
-    const px = bx - ax, py = by - ay;
-    const off = px * ay - py * ax;
-    const reach = (px < 0 ? -px : px) * HALF.h + (py < 0 ? -py : py) * HALF.w;
-    return off < reach && off > -reach;
+    return behind(x[from[l]] - x[i], y[from[l]] - y[i], x[to[l]] - x[i], y[to[l]] - y[i], HALF.w, HALF.h);
   }
 
   /** Whether lines `l` and `k` share a card. */
@@ -249,15 +256,40 @@ export class Sheet {
     return out;
   }
 
-  /** Whether card `i` overlaps another. */
+  /** Whether card `i` overlaps another, or is too close to one of another chain. */
   overlaps(i: number): boolean {
-    const { x, y, on } = this;
+    const { x, y, on, hops } = this;
     for (let j = 0; j < this.size; j++) {
       if (j === i || on[j] === 0) continue;
       const dx = x[i] - x[j], dy = y[i] - y[j];
-      if ((dx < 0 ? -dx : dx) < CARD.width + APART && (dy < 0 ? -dy : dy) < CARD.height + APART) return true;
+      if (hops[i * this.size + j] === 0) {
+        if (tooClose(dx, dy, CHAIN_GAP)) return true;
+      } else if ((dx < 0 ? -dx : dx) < CARD.width + APART && (dy < 0 ? -dy : dy) < CARD.height + APART) return true;
     }
     return false;
+  }
+
+  /**
+   * The faults as the rules count them (#688, "The rules"): crossings and
+   * lines behind cards, for each connection a line stands for. `tangles` and
+   * `cost` are stricter, as they want room between a line and a card.
+   */
+  faults(): number {
+    const { x, y, on, from, to, count } = this;
+    let sum = 0;
+    for (let l = 0; l < from.length; l++) {
+      if (!this.drawn(l)) continue;
+      for (let k = 0; k < l; k++) {
+        if (this.drawn(k) && !this.meet(l, k) && this.crosses(l, k)) sum += count[l] * count[k];
+      }
+      for (let i = 0; i < this.size; i++) {
+        if (on[i] === 0 || i === from[l] || i === to[l]) continue;
+        if (behind(x[from[l]] - x[i], y[from[l]] - y[i], x[to[l]] - x[i], y[to[l]] - y[i], CARD.width / 2 - 1, CARD.height / 2 - 1)) {
+          sum += count[l];
+        }
+      }
+    }
+    return sum;
   }
 
   /** Where every card is, to go back to with `restore`. */
@@ -269,4 +301,22 @@ export class Sheet {
     this.x.set(places.x);
     this.y.set(places.y);
   }
+}
+
+/** Whether two cards whose middles are this far apart have less than `gap` between them. */
+function tooClose(dx: number, dy: number, gap: number): boolean {
+  const byX = (dx < 0 ? -dx : dx) - CARD.width, byY = (dy < 0 ? -dy : dy) - CARD.height;
+  if (byX >= gap || byY >= gap) return false;
+  const x = byX > 0 ? byX : 0, y = byY > 0 ? byY : 0;
+  return x * x + y * y < gap * gap;
+}
+
+/** Whether the line from (ax, ay) to (bx, by) passes through the box around (0, 0) of half that width and height. */
+function behind(ax: number, ay: number, bx: number, by: number, w: number, h: number): boolean {
+  if ((ax <= -w && bx <= -w) || (ax >= w && bx >= w)) return false;
+  if ((ay <= -h && by <= -h) || (ay >= h && by >= h)) return false;
+  const px = bx - ax, py = by - ay;
+  const off = px * ay - py * ax;
+  const reach = (px < 0 ? -px : px) * h + (py < 0 ? -py : py) * w;
+  return off < reach && off > -reach;
 }

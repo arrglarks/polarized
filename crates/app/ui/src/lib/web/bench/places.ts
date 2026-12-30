@@ -3,10 +3,10 @@
  * (#688, "Saved positions"): a file per map in `places/`, with a section per
  * step and a line per card.
  */
-import { web } from "../web";
+import { web, type Picture } from "../web";
 import { TEST_MAPS } from "./maps";
-import type { TestMap } from "./model";
-import { drawingOf, webMapOf } from "./rules";
+import { play, type TestMap } from "./model";
+import { drawingOf, movedBy, webMapOf } from "./rules";
 import { score } from "./score";
 
 const HEADER = `\
@@ -22,18 +22,30 @@ interface Played {
   crossings: number;
   behind: number;
   length: number;
+  /** The share of the cards there already that the step moved. */
+  moved: number;
   tries: number;
 }
 
-// Updates that go on from the picture before, step by step, come with #694.
-function playThrough({ start }: TestMap): Played[] {
-  const map = webMapOf(start);
-  const picture = web(null, map);
-  const { crossings, behind, length } = score(drawingOf(map, picture));
-  const cards = Object.entries(picture.cards)
-    .map(([id, p]): Played["cards"][0] => [id, p.x, p.y])
-    .sort(([p], [q]) => (p < q ? -1 : 1));
-  return [{ step: "Start", cards, crossings, behind, length, tries: picture.tries }];
+/** The first drawing and the picture after each step, each going on from the one before. */
+function playThrough(testMap: TestMap): Played[] {
+  let previous: Picture | null = null;
+  return play(testMap).map((shape, i) => {
+    const map = webMapOf(shape);
+    const picture = web(previous, map);
+    const { crossings, behind, length } = score(drawingOf(map, picture));
+    const cards = Object.entries(picture.cards)
+      .map(([id, p]): Played["cards"][0] => [id, p.x, p.y])
+      .sort(([p], [q]) => (p < q ? -1 : 1));
+    let share = 0;
+    if (previous !== null) {
+      const { both, moved } = movedBy({ previous, picture });
+      share = moved.length / both;
+    }
+    previous = picture;
+    const step = i === 0 ? "Start" : testMap.steps[i - 1].name;
+    return { step, cards, crossings, behind, length, moved: share, tries: picture.tries };
+  });
 }
 
 function textOf(steps: Played[]): string {
@@ -43,21 +55,30 @@ function textOf(steps: Played[]): string {
 }
 
 /** Each test map's file, by the map's name, and the averages over them all. */
-export function places(): { files: Map<string, string>; averages: string } {
+export function places(): { files: Map<string, string>; averages: string; moved: number } {
   const played = TEST_MAPS.map((m) => ({ name: m.name, steps: playThrough(m) }));
-  const mean = (f: (p: Played) => number) => {
-    const all = played.flatMap((m) => m.steps).map(f);
-    return all.reduce((a, b) => a + b, 0) / all.length;
-  };
-  const top = Math.max(...played.flatMap((m) => m.steps).map((p) => p.tries));
+  const starts = played.map((m) => m.steps[0]);
+  const changes = played.flatMap((m) => m.steps.slice(1));
   return {
     files: new Map(played.map((m) => [m.name, textOf(m.steps)])),
     averages: [
-      "First drawings of the eight test maps, with straight lines:",
-      `- crossings per picture: ${mean((p) => p.crossings).toFixed(2)}`,
-      `- lines behind cards per picture: ${mean((p) => p.behind).toFixed(2)}`,
-      `- total length of the lines: ${Math.round(mean((p) => p.length))} px`,
-      `- tries: ${Math.round(mean((p) => p.tries))}, at most ${top}`,
+      ...averagesOf("First drawings of the eight test maps", starts),
+      ...averagesOf("The pictures after each of their changes", changes),
+      `- cards moved per change: ${(100 * mean(changes.map((p) => p.moved))).toFixed(1)}%`,
     ].join("\n"),
+    moved: mean(changes.map((p) => p.moved)),
   };
+}
+
+const mean = (all: number[]) => all.reduce((a, b) => a + b, 0) / all.length;
+
+function averagesOf(title: string, all: Played[]): string[] {
+  const of = (f: (p: Played) => number) => mean(all.map(f));
+  return [
+    `${title}, with straight lines:`,
+    `- crossings per picture: ${of((p) => p.crossings).toFixed(2)}`,
+    `- lines behind cards per picture: ${of((p) => p.behind).toFixed(2)}`,
+    `- total length of the lines: ${Math.round(of((p) => p.length))} px`,
+    `- tries: ${Math.round(of((p) => p.tries))}, at most ${Math.max(...all.map((p) => p.tries))}`,
+  ];
 }

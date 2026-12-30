@@ -6,11 +6,20 @@ export interface WebMap {
   /** In the map's home-list order. */
   homes: readonly number[];
   systems: readonly { id: number }[];
-  connections: readonly { id: string; a: number; b: number }[];
+  connections: readonly Connection[];
   unknowns: readonly UnknownRef[];
   /** Every hub's dead ends, folded or not. */
   dead_ends: readonly { hub: number; systems: readonly number[] }[];
   unfolded: readonly number[];
+}
+
+/** A connection, with the signature it claims at each end (D4), if any. */
+export interface Connection {
+  id: string;
+  a: number;
+  b: number;
+  a_wormhole: { sig_id: string | null };
+  b_wormhole: { sig_id: string | null };
 }
 
 /** A connected set of cards: a chain, or a single system. */
@@ -94,9 +103,15 @@ export function chainsOf(map: WebMap): Chain[] {
     (p.home === null ? q.cards.length - p.cards.length : 0));
 }
 
+/** The system a system's card stands for, or `null` for any other card. */
+export function systemOf(card: string): number | null {
+  return /^\d+$/.test(card) ? Number(card) : null;
+}
+
 const low = (c: { a: number; b: number }) => (c.a < c.b ? c.a : c.b);
 const high = (c: { a: number; b: number }) => (c.a < c.b ? c.b : c.a);
 
-function compare(a: string, b: string): number {
+/** Sorts by code units, the same everywhere. */
+export function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }

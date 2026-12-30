@@ -10,6 +10,8 @@ export interface Connection {
   collapsed: boolean;
   /** From EVE-Scout: an import-only system with one of these is a dead end. */
   imported: boolean;
+  /** The signature it claims in system `a`, if it took an unknown system's place. */
+  a_sig?: string;
 }
 
 export interface Shape {
@@ -51,6 +53,20 @@ export interface TestMap {
   about: string;
   start: Shape;
   steps: Step[];
+}
+
+/** The first home of `s` with up to `most` systems nearest to it: what was known before the rest arrives at once. */
+export function beginningOf(s: Shape, most: number): Shape {
+  const hidden = new Set([...deadEnds(s).values()].flat());
+  const near = [...hops(s, [s.homes[0]]).keys()].filter((id) => !hidden.has(id)).slice(0, most + 1);
+  const known = new Set(near);
+  return {
+    ...s,
+    homes: s.homes.filter((id) => known.has(id)), pins: [],
+    systems: s.systems.filter((id) => known.has(id)),
+    connections: s.connections.filter((c) => known.has(c.a) && known.has(c.b)),
+    unknowns: [],
+  };
 }
 
 /** Each system's neighbours, without connection `without`. */
@@ -109,7 +125,10 @@ export function applied(s: Shape, c: Change, taken: Taken | null): [Shape, Taken
   switch (c.do) {
     case "add":
       s.systems.push(c.system);
-      s.connections.push({ id: c.connection, a: c.from, b: c.system, collapsed: false, imported: false });
+      s.connections.push({
+        id: c.connection, a: c.from, b: c.system, collapsed: false, imported: false,
+        ...(c.unknown !== undefined && { a_sig: c.unknown }),
+      });
       s.unknowns = s.unknowns.filter((u) => u.system !== c.from || u.sig_id !== c.unknown);
       return [s, taken];
     case "connect":
