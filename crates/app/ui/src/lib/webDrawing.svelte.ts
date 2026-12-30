@@ -125,6 +125,11 @@ export class WebDrawing {
     return (this.#current?.tidyUp || this.#next?.tidyUp) === true;
   }
 
+  /** Whether there is a picture to tidy up, and it isn't being tidied up already (D49). */
+  get canTidyUp(): boolean {
+    return this.#shown !== null && !this.tidying;
+  }
+
   /** What to tell the member while a picture takes long (D29). */
   get message(): string | null {
     if (!this.#slow) return null;
@@ -164,7 +169,7 @@ export class WebDrawing {
   /** Has the map that shows drawn from scratch (GLOSSARY "Tidy up"), once
    * what is being worked out is done. `onTidyUp` says what came of it. */
   tidyUp(): void {
-    if (this.#shown === null || this.#newest === null || this.tidying) return;
+    if (!this.canTidyUp || this.#newest === null) return;
     const wanted = { ...this.#newest, tidyUp: true };
     if (!this.#slow) this.#beQuiet();
     if (this.#current === null) this.#ask(wanted);

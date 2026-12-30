@@ -236,13 +236,14 @@
   });
 
   /** The canvas is about to be rebuilt, which can be long after the member
-   * picked the web: focus in it stays on its card, or else goes to the
-   * canvas (rule 21). */
+   * picked the web: focus in it stays on its card or its control, or else
+   * goes to the canvas (rule 21). */
   function keepFocusOnCanvas() {
     const focused = document.activeElement;
     if (!focused?.closest(`#${CANVAS_ID} .svelte-flow`)) return;
     const id = focused.closest<HTMLElement>(".svelte-flow__node")?.dataset.id;
-    focusOnceShown(() => (id === undefined ? null : cardElement(id)) ?? canvas());
+    const control = focused.closest(".svelte-flow__controls-button")?.getAttribute("aria-label") ?? null;
+    focusOnceShown(() => (id !== undefined ? cardElement(id) : control !== null ? controlElement(control) : null) ?? canvas());
   }
 
   function holdsFocus(element: Element | null | undefined): boolean {
@@ -253,6 +254,13 @@
   function cardElement(id: string): HTMLElement | null {
     return document.querySelector<HTMLElement>(
       `#${CANVAS_ID} .svelte-flow__node[data-id="${CSS.escape(id)}"]:not(.leaving)`,
+    );
+  }
+
+  /** One of the map's corner controls, by its label. */
+  function controlElement(label: string): HTMLElement | null {
+    return document.querySelector<HTMLElement>(
+      `#${CANVAS_ID} .svelte-flow__controls-button[aria-label="${CSS.escape(label)}"]`,
     );
   }
 
@@ -879,7 +887,7 @@
               bind:this={centreButton}
             />
             {#if showsWeb}
-              <TidyUpButton busy={web.tidying} onclick={() => web.tidyUp()} />
+              <TidyUpButton off={!web.canTidyUp} onclick={() => web.tidyUp()} />
             {/if}
           </Controls>
         </SvelteFlow>

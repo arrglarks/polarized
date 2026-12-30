@@ -5,18 +5,30 @@
 import { push } from "../lib/corners.js";
 import { appTest } from "../lib/harness.js";
 import {
+  addHome,
   assert,
+  createMap,
   holdToast,
   restoringSettings,
+  switchTo,
+  waitForCard,
   waitForConnection,
   waitForFocus,
   waitForGone,
   waitForNotice,
   waitForRest,
+  waitForSwitcher,
+  waitForSwitchSaved,
   waitForText,
   waitUntil,
 } from "../lib/ui.js";
-import { holdWeb, letGo, pickLayout, places, showSquare, waitForMessage } from "../lib/web.js";
+import {
+  createParts, holdWeb, letGo, partsOf, pickLayout, places, showMap, showSquare, showWeb, standIn, waitForLayout, waitForMessage,
+} from "../lib/web.js";
+
+const JITA = 30000142;
+const AMARR = 30002187;
+const J214534 = 31000100;
 
 const TIDY_UP = "Tidy up the map";
 const BUTTON = `button[aria-label="${TIDY_UP}"]`;
@@ -100,6 +112,44 @@ appTest("a tidy up can be undone, and every card is back", "tidy-up", async (app
     assert.notDeepEqual(await places(browser), larger);
     await (await browser.$(".toast").$("button=Undo")).click();
     await waitForPlaces(browser, larger);
+  });
+});
+
+appTest("the button is off while the first picture is drawn, and keeps focus", "tidy-up-first", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await createMap(browser, "Other");
+    await addHome(browser, "Amarr", AMARR);
+    await createParts(browser, "Opened");
+    await waitForSwitchSaved(app);
+    browser = await showWeb(app);
+    await waitForConnection(browser, JITA, J214534);
+    // As if the last picture had been of none of its systems: then the map is
+    // drawn from scratch as it opens, and its canvas rebuilt.
+    await showMap(browser, standIn(await partsOf(browser), {
+      systems: [1, 2], connections: [{ id: "1:2", a: 1, b: 2 }],
+    }), [1, 2]);
+    await switchTo(browser, "Other");
+    await waitForSwitcher(browser, ["Opened", "Other"], "Other");
+    await waitForCard(browser, AMARR);
+    await holdWeb(browser);
+    await switchTo(browser, "Opened");
+    await waitForSwitcher(browser, ["Opened", "Other"], "Opened");
+    await waitForMessage(browser, "Drawing the map…");
+    const isOff = () => browser.execute((button) => document.querySelector(button).getAttribute("aria-disabled"), BUTTON);
+    assert.equal(await isOff(), "true");
+    await browser.execute(() => document.querySelector(".centre-on-character").focus());
+    await browser.keys("Tab");
+    await waitForFocus(browser, TIDY_UP);
+    await browser.keys("Enter");
+    await app.shot("off");
+
+    await letGo(browser, { last: true });
+    await waitForConnection(browser, JITA, J214534);
+    await waitForLayout(browser, "Web");
+    assert.equal(await isOff(), "false");
+    await waitForFocus(browser, TIDY_UP);
+    await browser.keys("Enter");
+    await waitForNotice(browser, "The map is already as tidy as it gets");
   });
 });
 

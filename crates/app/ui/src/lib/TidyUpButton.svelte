@@ -3,18 +3,18 @@
   // has. Rendered inside the flow's <Controls>.
   import { ControlButton } from "@xyflow/svelte";
 
-  let { busy, onclick }: { /** A tidy up is being worked out. */ busy: boolean; onclick: () => void } = $props();
+  let { off, onclick }: { /** The first picture or a tidy up is being worked out. */ off: boolean; onclick: () => void } = $props();
 </script>
 
 <!-- Off by aria-disabled, not disabled, so that it keeps focus (D49). -->
 <ControlButton
   class="tidy-up"
   onclick={() => {
-    if (!busy) onclick();
+    if (!off) onclick();
   }}
   title="Tidy up the map"
   aria-label="Tidy up the map"
-  aria-disabled={busy}
+  aria-disabled={off}
 >
   <!-- A broom. -->
   <svg viewBox="0 0 24 24" aria-hidden="true">
