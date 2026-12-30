@@ -8,7 +8,7 @@ import type { LineRoute, PictureLine, Point } from "../picture";
 import { roundedOff, wayAround } from "./around";
 import { compare, type Chain, type Pair } from "./cards";
 import type { Places } from "./stack";
-import { boxOf, crossings, meet, middleOf, passes, piece, routeOf, strokeOf, type Box, type Drawn, type Stroke } from "./stroke";
+import { boxOf, coincide, crossings, meet, middleOf, passes, piece, routeOf, strokeOf, type Box, type Drawn, type Stroke } from "./stroke";
 import { leaving } from "./turns";
 
 /** Between the middles of two lines between the same two cards (D19), in px. */
@@ -170,7 +170,8 @@ function strokes({ ids, a, b }: Bundle, bend: number, bow: number): Stroke[] {
 
 /**
  * The lines of `own` led around the corners of `cards`, side by side in the
- * same order as curves are, or `null` if they don't get past them either.
+ * same order as curves are, and not on top of another line if that can be
+ * helped. `null` if they don't get past the cards either.
  */
 function ledAround(own: Bundle, cards: readonly Box[], bundles: readonly Bundle[]): Stroke[] | null {
   const { ids, a, b } = own;
@@ -178,6 +179,7 @@ function ledAround(own: Bundle, cards: readonly Box[], bundles: readonly Bundle[
   const toll = (p: Point, q: Point) =>
     DETOUR * others.reduce((sum, o) => sum + crossed(own, piece(p, q), o), 0);
   const [dx, dy] = [b.middle.x - a.middle.x, b.middle.y - a.middle.y];
+  let onTop: Stroke[] | null = null;
   for (const lane of ids.length === 1 ? [0] : LANES_AROUND) {
     for (const room of ROOMS) {
       const way = (out: number) => wayAround(a.middle, b.middle, { cards, room, out: room + 4 + out, toll });
@@ -190,10 +192,12 @@ function ledAround(own: Bundle, cards: readonly Box[], bundles: readonly Bundle[
         const along = inside === 0 ? first : way(lane * inside);
         return along && softened(along, own, cards);
       });
-      if (drawn.every((s) => s !== null)) return drawn;
+      if (!drawn.every((s) => s !== null)) continue;
+      if (!others.some((o) => o.drawn.some((t) => drawn.some((s) => coincide(s, t))))) return drawn;
+      onTop ??= drawn;
     }
   }
-  return null;
+  return onTop;
 }
 
 /** The line along `way` with its corners as round as `cards` allow, or `null` if it passes behind one anyhow. */
