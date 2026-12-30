@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "vitest";
+import { unknownCardId } from "../../picture";
 import { web, type Picture, type WebMap } from "../web";
 import { mapOf } from "./handMade";
 import { RANDOM_MAPS, SLOW, TEST_MAPS } from "./maps";
@@ -140,7 +141,11 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
     maps.slice(1).forEach((map, i) => {
       if (!maps[i].unfolded.some((hub) => !map.unfolded.includes(hub))) return;
       for (const id of movedBy({ previous: pictures[i], picture: pictures[i + 1] }).moved) {
-        expect(pictures.slice(0, i).map((p) => p.cards[id]), `${names[i + 1]}: ${id}`).toContainEqual(pictures[i + 1].cards[id]);
+        // Or its unknown system was, if it was one (D4).
+        const was = map.connections.filter((c) => String(c.b) === id && c.a_wormhole.sig_id !== null)
+          .map((c) => unknownCardId({ system: c.a, sig_id: c.a_wormhole.sig_id! }));
+        const places = pictures.slice(0, i).flatMap((p) => [id, ...was].map((card) => p.cards[card]));
+        expect(places, `${names[i + 1]}: ${id}`).toContainEqual(pictures[i + 1].cards[id]);
       }
     });
   });
