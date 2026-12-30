@@ -6,14 +6,12 @@
  */
 import { CARD } from "../picture";
 import type { Chain } from "./cards";
-import { Faults } from "./faults";
+import { Faults, HALF } from "./faults";
 
 /** How far apart two cards with a line between them want to be, side by side. */
 export const SPAN = 330;
 /** Cards are wide and low, so they may be this much closer one above the other. */
 export const FLAT = 1.5;
-/** A line this close to a card's box counts as behind it. */
-const CLEAR = 10;
 /** Cards closer than this count as overlapping. */
 const APART = 12;
 /** Cards want at least this much between them. */
@@ -28,7 +26,6 @@ const FAULT = 100;
 const COST = { crowded: 12, narrow: 0.8 };
 
 const NEAR = { x: CARD.width + ROOM.x, y: CARD.height + ROOM.y };
-const HALF = { w: CARD.width / 2 + CLEAR, h: CARD.height / 2 + CLEAR };
 
 /** Something wrong: `line` crosses line `with`, or passes behind card `with`. */
 export interface Tangle {
@@ -64,6 +61,7 @@ export class Sheet {
   /** How far apart each two cards want to be, and how much that counts. */
   readonly want: Float64Array;
   readonly weight: Float64Array;
+  /** What is wrong, as it was found the last time. */
   readonly #faults: Faults;
   /** Scratch space of `cost`. */
   readonly #mine: Uint8Array;
@@ -110,8 +108,26 @@ export class Sheet {
 
   /** What is wrong around `cards`. Stops adding up once that is over `most`. */
   cost(cards: readonly number[], most = Infinity): number {
+    return this.#cost(cards, most, null);
+  }
+
+  /**
+   * The same for cards that are all on the sheet, and faster if few have moved
+   * since this, `tangles` or `faults` was last asked for.
+   */
+  costAgain(cards: readonly number[]): number {
+    this.#faults.update();
+    return this.#cost(cards, Infinity, this.#faults);
+  }
+
+  /**
+   * Adds up `cost`, always in the same order, as rounding depends on it. What
+   * `known` says is fine would add nothing and is skipped.
+   */
+  #cost(cards: readonly number[], most: number, known: Faults | null): number {
     const { x, y, on, size, want, weight, from, to, count, linesOf } = this;
     const [mine, moving, own] = [this.#mine, this.#moving, this.#own];
+    const { w, h } = HALF;
     const lines = from.length;
     let owned = 0;
     let sum = 0;
@@ -134,7 +150,8 @@ export class Sheet {
       const px = bx - ax, py = by - ay;
       const left = ax < bx ? ax : bx, right = ax < bx ? bx : ax;
       const top = ay < by ? ay : by, bottom = ay < by ? by : ay;
-      for (let k = 0; k < lines; k++) {
+      const others = known?.isLineFine(l) ? 0 : lines;
+      for (let k = 0; k < others; k++) {
         // Two of these cards' own lines are compared once.
         if (mine[k] === 1 && k <= l) continue;
         const c = from[k], d = to[k];
@@ -147,9 +164,8 @@ export class Sheet {
           const o = c === shared ? d : c;
           const ux = x[m] - x[shared], uy = y[m] - y[shared];
           const vx = x[o] - x[shared], vy = y[o] - y[shared];
-          const dot = ux * vx + uy * vy;
-          const both = (ux * ux + uy * uy) * (vx * vx + vy * vy);
-          if (dot > 0 && dot * dot > 0.81 * both) sum += COST.narrow * (10 * dot / Math.sqrt(both) - 9);
+          const much = tooNarrow(ux, uy, vx, vy);
+          if (much !== 0) sum += COST.narrow * much;
           continue;
         }
         if ((cx < left && dx < left) || (cx > right && dx > right)) continue;
@@ -161,10 +177,11 @@ export class Sheet {
         }
       }
       // Cards these lines pass behind.
-      const reach = (px < 0 ? -px : px) * HALF.h + (py < 0 ? -py : py) * HALF.w;
+      if (known?.hasNoCards(l)) continue;
+      const reach = (px < 0 ? -px : px) * h + (py < 0 ? -py : py) * w;
       for (let i = 0; i < size; i++) {
         const ix = x[i], iy = y[i];
-        if (ix < left - HALF.w || ix > right + HALF.w || iy < top - HALF.h || iy > bottom + HALF.h) continue;
+        if (ix < left - w || ix > right + w || iy < top - h || iy > bottom + h) continue;
         if (i === a || i === b || on[i] === 0) continue;
         const off = px * (ay - iy) - py * (ax - ix);
         if (off < reach && off > -reach) sum += FAULT;
@@ -172,18 +189,19 @@ export class Sheet {
     }
     // Other lines behind these cards.
     for (let u = 0; u < cards.length && sum <= most; u++) {
+      if (known?.hasNoLines(cards[u])) continue;
       const ix = x[cards[u]], iy = y[cards[u]];
       for (let k = 0; k < lines; k++) {
         if (mine[k] === 1) continue;
         const c = from[k], d = to[k];
         const cx = x[c] - ix, dx = x[d] - ix;
-        if ((cx < -HALF.w && dx < -HALF.w) || (cx > HALF.w && dx > HALF.w)) continue;
+        if ((cx < -w && dx < -w) || (cx > w && dx > w)) continue;
         const cy = y[c] - iy, dy = y[d] - iy;
-        if ((cy < -HALF.h && dy < -HALF.h) || (cy > HALF.h && dy > HALF.h)) continue;
+        if ((cy < -h && dy < -h) || (cy > h && dy > h)) continue;
         if (on[c] === 0 || on[d] === 0) continue;
         const px = dx - cx, py = dy - cy;
         const off = px * cy - py * cx;
-        const reach = (px < 0 ? -px : px) * HALF.h + (py < 0 ? -py : py) * HALF.w;
+        const reach = (px < 0 ? -px : px) * h + (py < 0 ? -py : py) * w;
         if (off < reach && off > -reach) sum += FAULT;
       }
     }
@@ -227,14 +245,21 @@ export class Sheet {
 
   /** Whether line `l` passes behind card `i`, which isn't one of its ends. */
   hides(l: number, i: number): boolean {
-    const { x, y, from, to } = this;
-    return behind(x[from[l]] - x[i], y[from[l]] - y[i], x[to[l]] - x[i], y[to[l]] - y[i], HALF.w, HALF.h);
+    return this.passes(l, i, HALF);
   }
 
-  /** The same without room between the two, as the rules count it. */
-  isBehind(l: number, i: number): boolean {
+  /** Whether line `l` passes through the box around card `i` of `half` that width and height. */
+  passes(l: number, i: number, half: { w: number; h: number }): boolean {
     const { x, y, from, to } = this;
-    return behind(x[from[l]] - x[i], y[from[l]] - y[i], x[to[l]] - x[i], y[to[l]] - y[i], CARD.width / 2 - 1, CARD.height / 2 - 1);
+    return behind(x[from[l]] - x[i], y[from[l]] - y[i], x[to[l]] - x[i], y[to[l]] - y[i], half.w, half.h);
+  }
+
+  /** Whether lines `l` and `k`, which share a card, leave it in nearly the same direction. */
+  isNarrow(l: number, k: number): boolean {
+    const { x, y, from, to } = this;
+    const shared = from[l] === from[k] || from[l] === to[k] ? from[l] : to[l];
+    const [m, o] = [from[l] + to[l] - shared, from[k] + to[k] - shared];
+    return tooNarrow(x[m] - x[shared], y[m] - y[shared], x[o] - x[shared], y[o] - y[shared]) !== 0;
   }
 
   /** Whether lines `l` and `k` share a card. */
@@ -312,6 +337,13 @@ export function tooClose(dx: number, dy: number, gap: number): boolean {
   if (byX >= gap || byY >= gap) return false;
   const x = byX > 0 ? byX : 0, y = byY > 0 ? byY : 0;
   return x * x + y * y < gap * gap;
+}
+
+/** How much too narrow the angle between two directions is: 0 if it isn't, 1 if there is none. */
+function tooNarrow(ux: number, uy: number, vx: number, vy: number): number {
+  const dot = ux * vx + uy * vy;
+  const both = (ux * ux + uy * uy) * (vx * vx + vy * vy);
+  return dot > 0 && dot * dot > 0.81 * both ? 10 * dot / Math.sqrt(both) - 9 : 0;
 }
 
 /** Whether the line from (ax, ay) to (bx, by) passes through the box around (0, 0) of half that width and height. */

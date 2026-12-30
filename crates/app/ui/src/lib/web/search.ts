@@ -232,7 +232,7 @@ export function untangle(
       put(oldX, oldY);
       if (more > 0 && allGone + more > held.most) continue;
     }
-    const before = s.cost(moved);
+    const before = s.costAgain(moved);
     put(goalX, goalY);
     const change = s.cost(moved, before + bar - price) - before + price;
     if (change > bar) {
