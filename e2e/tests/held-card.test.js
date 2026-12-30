@@ -20,6 +20,7 @@ import {
   waitForPanel,
   waitForRest,
 } from "../lib/ui.js";
+import { waitUntil } from "../lib/waitUntil.js";
 
 const JITA = 30000142;
 const AMARR = 30002187;
@@ -46,7 +47,9 @@ function watch(browser, systemId) {
  * place on the map. */
 async function watched(browser) {
   await waitForRest(browser);
-  return browser.execute(() => {
+  return browser.execute(async () => {
+    // At least one look at the map at rest: with reduced motion that is all.
+    for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
     const { left, top, map } = window.__seen;
     window.__seen = null;
     const spread = (all) => Math.max(...all) - Math.min(...all);
@@ -156,7 +159,7 @@ appTest("a pan or zoom during an update is the user's, and isn't cut short", "he
 
   /** Pushes `map` and, once its cards move, has the user do `what`, which the
    * page does itself: a movement is over in ½ s. Returns the view as it was
-   * then, and `x`, `y` where the pointer was. */
+   * then, and where on the canvas the pointer was. */
   const during = (map, what) =>
     browser.execute(
       async (map, what) => {
@@ -207,11 +210,12 @@ appTest("a pan or zoom during an update is the user's, and isn't cut short", "he
   const { x, y } = zoomed.pointer;
   const goal = { x: x - (x - zoomed.before.x) * 2, y: y - (y - zoomed.before.y) * 2, zoom: zoomed.before.zoom * 2 };
   let last;
-  await browser.waitUntil(
+  await waitUntil(
+    browser,
     async () => {
       last = await viewport(browser);
       return near(last.x, goal.x) && near(last.y, goal.y) && Math.abs(last.zoom - goal.zoom) < 0.001;
     },
-    { timeoutMsg: `the zoom was cut short: ${JSON.stringify([goal, await viewport(browser)])}` },
+    () => `the zoom to ${JSON.stringify(goal)} was cut short: ${JSON.stringify(last)}`,
   );
 });
