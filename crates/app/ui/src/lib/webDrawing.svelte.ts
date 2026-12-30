@@ -44,10 +44,16 @@ export class WebPictures {
 const webPictures = new WebPictures();
 
 /** A map to work out. */
-interface Wanted extends Omit<Order, "previous"> {
+interface Wanted extends Pick<Order, "map" | "labelWidths"> {
   key: string;
   /** What `map` was made of. */
   of: MapAndFolds;
+  /** The map is to be tidied up. */
+  tidyUp?: boolean;
+  /** That tidy up has started over with a newer map. */
+  again?: boolean;
+  /** A tidy up is to be undone: the picture from before it. */
+  undoTidyUp?: Picture;
 }
 
 /** How long a picture may take, in ms, before a message says so (#688 D29). */
@@ -56,13 +62,15 @@ const QUIET = 400;
 /**
  * One map's web while that map shows. What waits, and what is dropped, is
  * decided here and not in the worker (#688 D34): one picture is worked out at
- * a time, and what has changed meanwhile waits for it.
+ * a time, and what has changed meanwhile waits for it. Only a tidy up starts
+ * over for a change, once (D49).
  */
 export class WebDrawing {
   readonly #mapId: MapId;
   readonly #pictures: WebPictures;
   readonly #start: () => Drawer;
   readonly #onError: (e: unknown) => void;
+  readonly #onTidyUp: (before: Picture | null) => void;
   /** The last picture worked out, which the next goes on from. It isn't
    * shown before it is up to date (D33). */
   #last: Drawn | null;
@@ -70,23 +78,35 @@ export class WebDrawing {
   #failed = $state(false);
   #worker: Drawer | null = null;
   /** What the worker is on, and what it is to do after that. */
-  #current: Wanted | null = null;
-  #next: Wanted | null = null;
+  #current: Wanted | null = $state.raw(null);
+  #next: Wanted | null = $state.raw(null);
+  /** The newest map, whether or not it is drawn yet. */
+  #newest: Wanted | null = null;
   /** The last map the worker couldn't draw. */
   #failedKey: string | null = null;
-  #message: string | null = $state(null);
+  /** Whether it takes long enough to say so. */
+  #slow = $state(false);
   #quiet: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     mapId: MapId,
     {
       onError,
+      onTidyUp,
       pictures = webPictures,
       start = startWorker,
-    }: { onError: (e: unknown) => void; pictures?: WebPictures; start?: () => Drawer },
+    }: {
+      onError: (e: unknown) => void;
+      /** A tidy up is done and shows. `before` is the picture it replaced, for
+       * `undoTidyUp`, or `null` if nothing better was found (#688 D47, D51). */
+      onTidyUp: (before: Picture | null) => void;
+      pictures?: WebPictures;
+      start?: () => Drawer;
+    },
   ) {
     this.#mapId = mapId;
     this.#onError = onError;
+    this.#onTidyUp = onTidyUp;
     this.#pictures = pictures;
     this.#start = start;
     this.#last = pictures.get(mapId);
@@ -108,45 +128,85 @@ export class WebDrawing {
     return this.#failed;
   }
 
+  /** Whether a tidy up is being worked out, or waits for what is. */
+  get tidying(): boolean {
+    return (this.#current?.tidyUp || this.#next?.tidyUp) === true;
+  }
+
   /** What to tell the member while a picture takes long (D29). */
   get message(): string | null {
-    return this.#message;
+    if (!this.#slow) return null;
+    if (this.tidying) return "Tidying up the map…";
+    return Object.keys(this.picture?.cards ?? {}).length === 0 ? "Drawing the map…" : "Arranging the map…";
   }
 
   /**
    * The map has become `map`, made of `of`. A change during a calculation
    * waits for it to finish, and then everything since is worked out as one
-   * update (D34). A map drawn already isn't worked out again: only its labels
-   * can say something else, and then they stay where they are (D23).
+   * update (D34). A tidy up starts over with the first change instead, so
+   * that both show together (D49). A map drawn already isn't worked out again:
+   * only its labels can say something else, and then they stay where they are
+   * (D23).
    */
   draw(map: WebMap, labelWidths: Order["labelWidths"], of: MapAndFolds): void {
     const wanted = { map, labelWidths, of, key: JSON.stringify(map) };
-    if (this.#current !== null) {
-      this.#next = wanted;
+    this.#newest = wanted;
+    const { tidyUp, again, key } = this.#current ?? {};
+    if (tidyUp && !again && wanted.key !== key) {
+      this.#stopWorker();
+      this.#ask({ ...wanted, tidyUp, again: true });
+    } else if (this.#current !== null) {
+      this.#next = { ...wanted, tidyUp: this.#next?.tidyUp };
     } else if (this.#last !== null && wanted.key === this.#last.key) {
       this.#failed = false;
       this.#shown ??= { picture: this.#last.picture, of };
     } else if (wanted.key !== this.#failedKey) {
+      this.#beQuiet();
       this.#ask(wanted);
     }
   }
 
+  /** Has the map that shows drawn from scratch (GLOSSARY "Tidy up"), once
+   * what is being worked out is done. `onTidyUp` says what came of it. */
+  tidyUp(): void {
+    if (this.#shown === null || this.#newest === null || this.tidying) return;
+    const wanted = { ...this.#newest, tidyUp: true };
+    if (!this.#slow) this.#beQuiet();
+    if (this.#current === null) this.#ask(wanted);
+    else this.#next = wanted;
+  }
+
+  /**
+   * Undoes a tidy up: brings back the whole picture from `before` it, as
+   * `onTidyUp` gave it, with all that has changed since as one update (D52).
+   * It waits for nothing, as whatever is being worked out would be replaced.
+   */
+  undoTidyUp(before: Picture): void {
+    if (this.#shown === null || this.#newest === null) return;
+    if (this.#current !== null) this.#stopWorker();
+    this.#next = null;
+    this.#beQuiet();
+    this.#ask({ ...this.#newest, undoTidyUp: before });
+  }
+
   /** The map no longer shows as the web: drops what is being worked out. The
-   * last picture is kept, for `draw` to go on from. */
+   * last picture is kept, for `draw` to go on from: with an undo that wasn't
+   * worked out yet, the one it was to bring back. */
   stop(): void {
     this.#stopWorker();
-    this.#next = this.#shown = null;
-    this.#finish();
+    const undone = this.#current?.undoTidyUp;
+    // No map's key, so that `draw` applies what has changed since.
+    if (undone) this.#keep({ picture: undone, key: "" });
+    this.#current = this.#next = this.#shown = null;
+    this.#noLongerSlow();
   }
 
   #ask(wanted: Wanted): void {
-    const { map, labelWidths } = wanted;
+    const { map, labelWidths, tidyUp, undoTidyUp } = wanted;
     this.#current = wanted;
-    const first = Object.keys(this.picture?.cards ?? {}).length === 0;
-    this.#quiet = setTimeout(() => (this.#message = first ? "Drawing the map…" : "Arranging the map…"), QUIET);
     try {
       this.#worker ??= this.#started();
-      this.#worker.postMessage({ previous: this.#last?.picture ?? null, map, labelWidths });
+      this.#worker.postMessage({ previous: this.#last?.picture ?? null, map, labelWidths, tidyUp, undoTidyUp });
     } catch (e) {
       this.#breakDown(errorMessage(e));
     }
@@ -174,30 +234,49 @@ export class WebDrawing {
     this.#answered({ error });
   }
 
-  /** The calculation has ended. */
-  #finish(): void {
+  #keep(drawn: Drawn): void {
+    this.#last = drawn;
+    this.#pictures.keep(this.#mapId, drawn);
+  }
+
+  /** Says nothing for as long as `QUIET`. */
+  #beQuiet(): void {
+    this.#noLongerSlow();
+    this.#quiet = setTimeout(() => (this.#slow = true), QUIET);
+  }
+
+  #noLongerSlow(): void {
     clearTimeout(this.#quiet);
-    this.#message = null;
-    this.#current = null;
+    this.#slow = false;
   }
 
   #answered(answer: Answer): void {
-    const { key, of } = this.#current!;
-    this.#finish();
+    const answered = this.#current!;
+    const { key, of, tidyUp, undoTidyUp } = answered;
+    let next = this.#next;
+    this.#current = this.#next = null;
+    // The time of a tidy up that waited counts from when it was asked for.
+    if (!next?.tidyUp || "error" in answer) this.#noLongerSlow();
     if ("picture" in answer) {
       const { picture } = answer;
-      this.#last = { picture, key };
-      this.#pictures.keep(this.#mapId, this.#last);
+      const before = this.#last;
+      this.#keep({ picture, key });
       this.#shown = { picture, of };
       [this.#failed, this.#failedKey] = [false, null];
+      if (tidyUp) this.#onTidyUp(picture.tidiedUp ? before!.picture : null);
+    } else if (tidyUp || undoTidyUp) {
+      // The picture there is stays, and still has to follow the map.
+      const failed = tidyUp ? "The map can't be tidied up" : "The tidy up can't be undone";
+      this.#onError(new Error(`${failed}: ${answer.error}`));
+      next ??= answered;
     } else {
       const told = this.#failed;
       this.#shown = null;
       [this.#failed, this.#failedKey] = [true, key];
       if (!told) this.#onError(new Error(`The web can't be drawn, so the map shows as a tree: ${answer.error}`));
     }
-    const next = this.#next;
-    this.#next = null;
-    if (next !== null) this.draw(next.map, next.labelWidths, next.of);
+    // After a failure, one that waits is dropped too.
+    if (next?.tidyUp && "picture" in answer) this.#ask(next);
+    else if (next !== null) this.draw(next.map, next.labelWidths, next.of);
   }
 }

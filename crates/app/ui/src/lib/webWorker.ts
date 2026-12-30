@@ -4,10 +4,11 @@
  * and `webDrawing.svelte.ts` decides on the page what to ask it for.
  */
 import type { LabelWidths } from "./web/labels";
-import { web, type Picture, type WebMap } from "./web/web";
+import { web, type Occasion, type Picture, type WebMap } from "./web/web";
 
-/** One picture to work out. The worker answers each order, in turn. */
-export interface Order {
+/** One picture to work out, on some `Occasion`. The worker answers each
+ * order, in turn. */
+export interface Order extends Occasion {
   /** The whole picture before, lines included, so that labels stay (D23). */
   previous: Picture | null;
   map: WebMap;
@@ -16,10 +17,10 @@ export interface Order {
 
 export type Answer = { picture: Picture } | { error: string };
 
-self.onmessage = ({ data: { previous, map, labelWidths } }: MessageEvent<Order>) => {
+self.onmessage = ({ data: { previous, map, ...occasion } }: MessageEvent<Order>) => {
   let answer: Answer;
   try {
-    answer = { picture: web(previous, map, { labelWidths }) };
+    answer = { picture: web(previous, map, occasion) };
   } catch (e) {
     answer = { error: e instanceof Error ? e.message : String(e) };
   }

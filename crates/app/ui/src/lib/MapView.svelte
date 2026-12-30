@@ -69,6 +69,7 @@
   import PresenceCounts from "./PresenceCounts.svelte";
   import { provideRemovalHost } from "./removal";
   import UndoToast from "./UndoToast.svelte";
+  import { notices } from "./noticeList.svelte";
   import Notices from "./Notices.svelte";
   import RemovalOffers from "./RemovalOffers.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
@@ -78,12 +79,14 @@
   import { treePicture } from "./tree";
   import SystemNodeCard from "./SystemNode.svelte";
   import SystemPanel from "./SystemPanel.svelte";
+  import TidyUpButton from "./TidyUpButton.svelte";
   import SystemSearch from "./SystemSearch.svelte";
   import UnknownCard from "./UnknownCard.svelte";
   import UnknownPanel from "./UnknownPanel.svelte";
   import UnknownPathLine from "./UnknownPath.svelte";
   import { expiredKeys, sameKeys, withoutExpired } from "./unknown";
   import { FIT_VIEW, inHand, keepGrab, PannedView, viewports, type PanSurface } from "./viewports";
+  import type { Picture as WebPicture } from "./web/web";
   import { WebDrawing } from "./webDrawing.svelte";
   import { WebLines, setWebLines } from "./webLines.svelte";
   import { labelTextWidth, labelWidthsOf, stillShown, webMapOf, type MapAndFolds } from "./webMap";
@@ -146,17 +149,42 @@
   // The web is worked out in a worker, each update from the picture before.
   // Until that is ready the old picture stays (#688 D28). A map it can't draw
   // shows as a tree, which has everything on it.
-  const web = new WebDrawing(untrack(() => view.map_id), { onError: (e) => onError(e) });
+  const web = new WebDrawing(untrack(() => view.map_id), {
+    onError: (e) => onError(e),
+    onTidyUp: (before) => void tidiedUp(before),
+  });
   onDestroy(() => web.stop());
   const showsWeb = $derived(mapLayout.value === "web" && !web.failed);
   $effect(() => {
-    if (mapLayout.value !== "web") return;
+    if (mapLayout.value !== "web") return untrack(() => web.stop());
     const map = newest;
     untrack(() => {
       const drawn = drawnMap(folded(map.view, map.unfolded));
       web.draw(webMapOf(map), labelWidthsOf(drawn, clock.now, labelTextWidth), map);
     });
   });
+
+  /** Undoes the last tidy up, until the undo toast takes it. */
+  let undoTidyUp: (() => void) | null = null;
+
+  /** The web was tidied up, and `before` was the picture until then; with
+   * `null` nothing better was found. */
+  async function tidiedUp(before: WebPicture | null) {
+    if (before === null) return notices.show("The map is already as tidy as it gets", true);
+    undoTidyUp = () => web.undoTidyUp(before);
+    try {
+      // Rust answers with the notice that opens the toast.
+      await commands.tidiedUp(view.map_id);
+    } catch (e) {
+      onError(e);
+    }
+  }
+
+  function takeTidyUp() {
+    const undo = undoTidyUp;
+    undoTidyUp = null;
+    return undo;
+  }
 
   /** The map as it shows: with the web, what comes and goes waits for the picture. */
   const shown = $derived(showsWeb ? stillShown(web.map, newest) : newest);
@@ -737,7 +765,7 @@
     style:--destinations-height="{destinationsHeight}px"
     onkeydowncapture={cardKeydown}
   >
-    <MapCorners {corner} {controlsCorner} low={canvasHeight < LOW_CANVAS} {boxOpen} bind:wide>
+    <MapCorners {corner} {controlsCorner} controls={showsWeb ? 5 : 4} low={canvasHeight < LOW_CANVAS} {boxOpen} bind:wide>
       {#snippet box()}
         {#if shownDestinations}
           <DestinationsBox
@@ -761,7 +789,7 @@
         <RemovalOffers mapId={view.map_id} systems={view.systems} {onError} />
         <KillWarnings warnings={killWarnings} onCentre={centreOnSystem} {onError} />
         <Notices />
-        <UndoToast mapId={view.map_id} {onError} />
+        <UndoToast mapId={view.map_id} {showsWeb} {takeTidyUp} {onError} />
       {/snippet}
       {#snippet folds()}
         {#each fold.unfolded as g (g.hub)}
@@ -812,6 +840,9 @@
               target={centreTarget(view.followed, nodes)}
               bind:this={centreButton}
             />
+            {#if showsWeb}
+              <TidyUpButton busy={web.tidying} onclick={() => web.tidyUp()} />
+            {/if}
           </Controls>
         </SvelteFlow>
       {/key}
