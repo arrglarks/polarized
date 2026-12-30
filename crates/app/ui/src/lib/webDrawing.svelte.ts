@@ -55,7 +55,10 @@ export class WebDrawing {
   /** Whether `#last` is known: the file is read when the map first shows. */
   #loading: "not yet" | "now" | "done";
   #shown: { picture: Picture; of: MapAndFolds; anew: boolean } | null = $state.raw(null);
-  #failed = $state(false);
+  /** Whether the map has shown as a tree since it was opened. */
+  #wasTree = $state(false);
+  /** Whether the member knows that the map can't be drawn. */
+  #failed = false;
   #worker: Drawer | null = null;
   /** What the worker is on, and what it is to do after that. */
   #current: Wanted | null = $state.raw(null);
@@ -110,9 +113,11 @@ export class WebDrawing {
     return this.#shown?.anew ?? false;
   }
 
-  /** Whether the map couldn't be drawn as it is now. */
-  get failed(): boolean {
-    return this.#failed;
+  /** Whether the map shows as a tree with the web chosen: because it did so
+   * before and its picture isn't ready yet (#688 D56), or because the web
+   * can't be drawn. A map opened as a web shows nothing until then (D29). */
+  get showsTree(): boolean {
+    return this.#wasTree && this.#shown === null;
   }
 
   /** Whether a tidy up is being worked out, or waits for what is. */
@@ -179,15 +184,18 @@ export class WebDrawing {
     this.#ask({ ...this.#newest, undoTidyUp: before });
   }
 
-  /** The map no longer shows as the web: drops what is being worked out. The
-   * last picture is kept, for `draw` to go on from: with an undo that wasn't
-   * worked out yet, the one it was to bring back. */
+  /** The map no longer shows as the web, but as a tree or not at all: drops
+   * what is being worked out. The last picture is kept, for `draw` to go on
+   * from (D57): with an undo that wasn't worked out yet, the one it was to
+   * bring back. A map that couldn't be drawn is tried again then. */
   stop(): void {
     this.#stopWorker();
     const undone = this.#current?.undoTidyUp;
     // Without a key, `draw` applies what has changed since.
     if (undone) this.#keep({ picture: undone, key: null });
     this.#current = this.#next = this.#shown = null;
+    this.#wasTree = true;
+    [this.#failed, this.#failedKey] = [false, null];
     this.#noLongerSlow();
   }
 
@@ -279,6 +287,7 @@ export class WebDrawing {
     } else {
       const told = this.#failed;
       this.#shown = null;
+      this.#wasTree = true;
       [this.#failed, this.#failedKey] = [true, key];
       if (!told) this.#onError(new Error(`The web can't be drawn, so the map shows as a tree: ${answer.error}`));
     }

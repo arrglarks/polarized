@@ -1,12 +1,13 @@
 // Pan and zoom are the user's: the map is fitted to the window only the
 // first time a map is shown, and after that the view moves only by the
 // fit-view button or the "centre on my character" button (#271). It moves by
-// itself in three cases only. A change of the tree direction (#447) moves every
-// card: the map is then fitted once, and every other map when it next shows.
-// A map that has mostly changed since it last showed can be drawn from scratch
-// as a web when it opens, and is then fitted too (#688 D33). And when an update moves cards, the view moves along with one of them, so
-// that it stays where it is on screen (#688 D42, D44; `motion.ts` says which).
-// That never changes the zoom.
+// itself in three cases only. A change of the layout or the tree direction
+// (#688 D55, #447) moves every card: the map is then fitted once, and every
+// other map when it next shows. A map that has mostly changed since it last
+// showed can be drawn from scratch as a web when it opens, and is then fitted
+// too (#688 D33). And when an update moves cards, the view moves along with one
+// of them, so that it stays where it is on screen (#688 D42, D44; `motion.ts`
+// says which). That never changes the zoom.
 // Each map keeps its own viewport while the app runs, so switching maps
 // doesn't carry one map's pan and zoom over to another.
 //

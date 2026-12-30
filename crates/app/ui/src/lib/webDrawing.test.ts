@@ -74,7 +74,7 @@ function drawing(pictures = new WebPictures(files()), mapId = "a") {
     get picture() { return web.picture; },
     get map() { return web.map; },
     get drawnAnew() { return web.drawnAnew; },
-    get failed() { return web.failed; },
+    get showsTree() { return web.showsTree; },
     get message() { return web.message; },
   };
   return { drawn, started, errors, tidyUps, cards: () => (drawn.picture ? Object.keys(drawn.picture.cards) : null) };
@@ -130,7 +130,7 @@ test("an error is told, and the next change of the map tries again", async () =>
   await drawn.draw(TWO, {});
   started[0].fail("no room");
   expect(errors).toEqual(["The web can't be drawn, so the map shows as a tree: no room"]);
-  expect(drawn.failed).toBe(true);
+  expect(drawn.showsTree).toBe(true);
   // A push that changes nothing would only fail again.
   await drawn.draw(structuredClone(TWO), {});
   expect(started[0].orders).toHaveLength(2);
@@ -140,9 +140,9 @@ test("an error is told, and the next change of the map tries again", async () =>
   started[0].fail("no room");
   expect(errors).toHaveLength(1);
   await drawn.draw(mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [1, 4]], { homes: [1] }), {});
-  expect(drawn.failed).toBe(true);
+  expect(drawn.showsTree).toBe(true);
   started[0].answer();
-  expect(drawn.failed).toBe(false);
+  expect(drawn.showsTree).toBe(false);
   expect(cards()).toEqual(["1", "2", "3", "4"]);
   expect(errors).toHaveLength(1);
 });
@@ -156,7 +156,7 @@ test("a worker that breaks down is told of too, and replaced", async () => {
   await drawn.draw(TWO, {});
   started[1].answer();
   expect(cards()).toEqual(["1", "2", "3"]);
-  expect(drawn.failed).toBe(false);
+  expect(drawn.showsTree).toBe(false);
 });
 
 test("a picture comes with the map it is of, also when that has changed since (#688 D28)", async () => {
@@ -228,6 +228,56 @@ test("one that has stopped goes on with the next map it is given", async () => {
   await drawn.draw(TWO, {});
   started[1].answer();
   expect(cards()).toEqual(["1", "2", "3"]);
+});
+
+test("a map shown as a tree stays one until its web is ready, and picking the tree again drops that (#688 D56)", async () => {
+  const { drawn, started, cards } = drawing();
+  // Opened as a web, it is never a tree (D29).
+  await drawn.draw(ONE, {});
+  expect(drawn.showsTree).toBe(false);
+
+  drawn.stop();
+  await drawn.draw(ONE, {});
+  await drawn.draw(TWO, {});
+  expect(drawn.showsTree).toBe(true);
+  drawn.stop();
+  expect(started[1].stopped).toBe(true);
+  started[1].answer();
+  expect(cards()).toBeNull();
+  expect(drawn.showsTree).toBe(true);
+
+  await drawn.draw(TWO, {});
+  started[2].answer();
+  expect(cards()).toEqual(["1", "2", "3"]);
+  expect(drawn.showsTree).toBe(false);
+});
+
+test("back from the tree a web has its picture, with what was missed as one update of it (#688 D57)", async () => {
+  const { drawn, started } = drawing();
+  await drawn.draw(ONE, {});
+  started[0].answer();
+  const picture = drawn.picture;
+  drawn.stop();
+  // Nothing was missed, so there is nothing to work out.
+  await drawn.draw(ONE, {});
+  expect(drawn.picture).toBe(picture);
+  expect(drawn.showsTree).toBe(false);
+  expect(started).toHaveLength(1);
+
+  drawn.stop();
+  await drawn.draw(THREE, {});
+  expect(started[1].orders).toEqual([{ previous: picture, map: THREE, labelWidths: {}, away: true }]);
+});
+
+test("picking the web again tries a map again that couldn't be drawn, and tells of it again", async () => {
+  const { drawn, started, errors } = drawing();
+  await drawn.draw(ONE, {});
+  started[0].fail("no room");
+  drawn.stop();
+  await drawn.draw(ONE, {});
+  started[1].fail("no room");
+  expect(errors).toHaveLength(2);
+  expect(drawn.showsTree).toBe(true);
 });
 
 test("a message shows once a calculation has taken 0.4 s, and goes when the picture is ready (#688 D29)", async () => {
@@ -628,7 +678,7 @@ test("a tidy up or its undo that fails leaves the picture, and what has changed 
   started[2].fail("no room");
   expect(errors.slice(2)).toEqual(["The tidy up can't be undone: no room"]);
   expect(drawn.picture).toBe(picture);
-  expect(drawn.failed).toBe(false);
+  expect(drawn.showsTree).toBe(false);
 });
 
 test("a tidy up that waits is dropped if the map then can't be drawn", async () => {
@@ -637,7 +687,7 @@ test("a tidy up that waits is dropped if the map then can't be drawn", async () 
   drawn.tidyUp();
   started[0].fail("no room");
   expect(errors).toHaveLength(1);
-  expect(drawn.failed).toBe(true);
+  expect(drawn.showsTree).toBe(true);
   expect(drawn.tidying).toBe(false);
   expect(started[0].orders).toHaveLength(1);
 });

@@ -6,7 +6,7 @@
   // versions (#474), routes (#620), zKillboard's kills (#504, #506, #508) and
   // reading EVE's logs (#541) are Rust's settings, in the `installation`
   // topic. The About dialog opens from here too (#367).
-  import { notificationCorner, panelSide, treeDirection } from "./arrangement";
+  import { mapLayout, notificationCorner, panelSide, treeDirection } from "./arrangement";
   import { pickAtOnce, switchAsAnswered, switchAtOnce } from "./atOnce";
   import {
     commands,
@@ -214,7 +214,16 @@
       <SettingChoice choice={theme} />
       <SettingChoice choice={panelSide} />
       <SettingChoice choice={notificationCorner} />
-      <SettingChoice choice={treeDirection} />
+      <!-- #688 D54. -->
+      <SettingChoice
+        choice={mapLayout}
+        note={mapLayout.value === "web"
+          ? "Fewer crossing lines. Other members may see the map arranged differently."
+          : null}
+      />
+      {#if mapLayout.value === "tree"}
+        <SettingChoice choice={treeDirection} />
+      {/if}
       <RouteChoices {routes} {onError} />
       <SettingChoice choice={{ setting: KILLS, value: kills.choice, pick: pickKills }} />
       {#if kills.choice === "ShowAndWarn"}

@@ -5,6 +5,7 @@
 
   let {
     choice,
+    note = null,
   }: {
     /** A `Choice` of the UI's own, or one that Rust keeps. */
     choice: {
@@ -12,7 +13,11 @@
       readonly value: T;
       pick(value: T): void;
     };
+    /** A line under the chips. */
+    note?: string | null;
   } = $props();
+
+  const noteId = $props.id();
 
   /** A chip pressed. It keeps focus, which a click doesn't give a button in
    * WebKit on macOS, so Esc still closes the panel. */
@@ -24,7 +29,7 @@
 
 <div class="setting">
   <span>{choice.setting.label}</span>
-  <div class="chips" role="radiogroup" aria-label={choice.setting.label}>
+  <div class="chips" role="radiogroup" aria-label={choice.setting.label} aria-describedby={note ? noteId : undefined}>
     {#each choice.setting.options as option (option.value)}
       <button
         type="button"
@@ -35,6 +40,9 @@
       >
     {/each}
   </div>
+  {#if note}
+    <small id={noteId}>{note}</small>
+  {/if}
 </div>
 
 <style>
@@ -47,5 +55,9 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.3rem;
+  }
+
+  small {
+    color: var(--muted);
   }
 </style>

@@ -147,16 +147,27 @@
   });
 
   // The web is worked out in a worker, each update from the picture before.
-  // Until that is ready the old picture stays (#688 D28). A map it can't draw
-  // shows as a tree, which has everything on it.
+  // Until that is ready the old picture stays (#688 D28), and once the member
+  // has picked the web, the tree does (D56). A map it can't draw shows as a
+  // tree, which has everything on it.
   const web = new WebDrawing(untrack(() => view.map_id), {
     onError: (e) => onError(e),
     onTidyUp: (before) => void tidiedUp(before),
   });
   onDestroy(() => web.stop());
-  const showsWeb = $derived(mapLayout.value === "web" && !web.failed);
+  const showsWeb = $derived(mapLayout.value === "web" && !web.showsTree);
+  let waitedForWeb = false;
   $effect(() => {
-    if (mapLayout.value !== "web") return untrack(() => web.stop());
+    if (mapLayout.value !== "web") {
+      return untrack(() => {
+        web.stop();
+        // Picked again before the web showed: the tree is as it was, and so
+        // is its view, which picking a layout has forgotten.
+        if (waitedForWeb) viewports.remember(view.map_id, panned.at(0));
+        waitedForWeb = false;
+      });
+    }
+    waitedForWeb = !showsWeb;
     const map = newest;
     untrack(() => {
       const drawn = drawnMap(folded(map.view, map.unfolded));
@@ -223,6 +234,16 @@
       }
     });
   });
+
+  /** The canvas is about to be rebuilt, which can be long after the member
+   * picked the web: focus in it stays on its card, or else goes to the
+   * canvas (rule 21). */
+  function keepFocusOnCanvas() {
+    const focused = document.activeElement;
+    if (!focused?.closest(`#${CANVAS_ID} .svelte-flow`)) return;
+    const id = focused.closest<HTMLElement>(".svelte-flow__node")?.dataset.id;
+    focusOnceShown(() => (id === undefined ? null : cardElement(id)) ?? canvas());
+  }
 
   function holdsFocus(element: Element | null | undefined): boolean {
     return !!element && element.contains(document.activeElement);
@@ -416,7 +437,7 @@
     inHand: () => inHand(panSurface()),
     move(by, left) {
       panned = panned.movedBy(by);
-      viewports.remember(view.map_id, panned.movedBy(left).at(0));
+      rememberView(panned.movedBy(left));
     },
   });
   setPlayback(playback);
@@ -441,6 +462,7 @@
       const rebuilds = arranged !== laidOut || opensAnew;
       if (rebuilds) {
         viewports.forget(view.map_id);
+        keepFocusOnCanvas();
         canvases++;
       }
       if (picture === NOTHING) playback.clear();
@@ -555,8 +577,14 @@
   /** Every move of the canvas's own: a pan, a zoom, a fit or a centring. */
   function setViewport(viewport: Viewport) {
     panned = new PannedView(viewport, inset);
-    viewports.remember(view.map_id, panned.at(0));
+    rememberView(panned);
     playback.viewMoved();
+  }
+
+  /** Keeps `seen` for when the map next shows. The view of a tree that shows
+   * with the web picked isn't kept: the web will be fitted (#688 D55). */
+  function rememberView(seen: PannedView) {
+    if (showsWeb || mapLayout.value !== "web") viewports.remember(view.map_id, seen.at(0));
   }
 
   // The notifications keep their corner, and what else is over the map makes
