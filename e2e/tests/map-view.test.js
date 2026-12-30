@@ -89,8 +89,8 @@ function flowPosition(browser, systemId) {
 }
 
 // Pan and zoom are the user's: a map is fitted (never past 1:1) only the
-// first time it shows (or the tree direction changes), and each map keeps its
-// own pan and zoom across switches. A system added later moves the view only
+// first time it shows (or its layout or tree direction changes), and each map
+// keeps its own pan and zoom across switches. A system added later moves the view only
 // along with the card held still on screen (#688 D42; `held-card.test.js`):
 // here that one, the home, stays in its place on the map too.
 appTest("each map keeps the user's pan and zoom", "viewport", async (app, browser) => {
