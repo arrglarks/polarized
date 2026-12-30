@@ -166,3 +166,16 @@ test("an update that starts during a pan doesn't move the view", () => {
   go(600);
   expect(view.at).toBe(0);
 });
+
+test("after nothing has shown, the next map is there at once, unmarked (#688 D33)", () => {
+  const { playback, frames, timers, go } = played();
+  playback.show(scene(0));
+  playback.update(scene(500, 2));
+  go(100);
+  playback.clear();
+  expect([playback.moving, playback.marked.size, frames.size, timers.size]).toEqual([null, 0, 0, 0]);
+  playback.update(scene(0, 2, 3));
+  expect([playback.moving, playback.marked.size]).toEqual([null, 0]);
+  playback.update(scene(500, 2, 3));
+  expect(playback.moving).not.toBeNull();
+});

@@ -179,9 +179,9 @@
     pointer-events: auto;
   }
 
-  /* The same gap between whichever of them show. Four children are always
-     there: the notices' list, kept while empty so its live region is
-     ready, takes no gap then; the live regions of the offers, the kill
+  /* The same gap between whichever of them show. Five children are always
+     there: the map's message and the notices' list, kept while empty so
+     their live regions are ready, take no gap then; the live regions of the offers, the kill
      warnings and the undo toast are absolutely positioned, so they take
      none either. */
   .stack > :global(*:not(:first-child):not(:empty)) {

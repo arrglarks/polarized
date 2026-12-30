@@ -1,17 +1,20 @@
 /** What the map view tells the web layout (#688): the map as shown, and how wide its labels are. */
-import type { ConnectionLine, MapView, UnknownSystem } from "./bindings";
+import type { ConnectionLine, DeadEnds, MapView, UnknownSystem } from "./bindings";
 import { isConflicted } from "./conflict";
 import { unknownCardId } from "./picture";
-import { isExpired } from "./unknown";
 import type { WebMap } from "./web/web";
 import { shortLabel, type LineText } from "./wormhole";
 
-/**
- * `view` at `now` with the hubs in `unfolded` unfolded, as the web wants it:
- * without what has expired, and with nothing it doesn't use, so that a map
- * whose names or masses alone have changed is the same map to it.
- */
-export function webMapOf(view: MapView, unfolded: ReadonlySet<number>, now: number): WebMap {
+/** A map with the hubs this screen has unfolded. */
+export interface MapAndFolds {
+  /** Without the unknown systems that have expired. */
+  view: MapView;
+  unfolded: ReadonlySet<number>;
+}
+
+/** The map as the web wants it: with nothing it doesn't use, so that a map whose
+ * names or masses alone have changed is the same map to it. */
+export function webMapOf({ view, unfolded }: MapAndFolds): WebMap {
   return {
     homes: view.homes,
     systems: view.systems.map(({ id }) => ({ id })),
@@ -22,10 +25,49 @@ export function webMapOf(view: MapView, unfolded: ReadonlySet<number>, now: numb
       a_wormhole: { sig_id: a_wormhole.sig_id },
       b_wormhole: { sig_id: b_wormhole.sig_id },
     })),
-    unknowns: view.unknowns.filter((u) => !isExpired(u, now)).map(({ system, sig_id }) => ({ system, sig_id })),
+    unknowns: view.unknowns.map(({ system, sig_id }) => ({ system, sig_id })),
     dead_ends: view.dead_ends.map(({ hub, systems }) => ({ hub, systems })),
     unfolded: [...unfolded].sort((p, q) => p - q),
   };
+}
+
+const NOTHING: Pick<MapView, "systems" | "connections" | "unknowns" | "dead_ends"> = {
+  systems: [],
+  connections: [],
+  unknowns: [],
+  dead_ends: [],
+};
+
+/**
+ * What shows while the picture is still that of `was` and the map has become
+ * `now` (#688 D28): the cards and lines of `was`, saying what they say in
+ * `now`. What has gone says what it last did, and hubs are folded as they
+ * were. Before the first picture `was` is `null`, and nothing shows.
+ */
+export function stillShown(was: MapAndFolds | null, now: MapAndFolds): MapAndFolds {
+  const { systems, connections, unknowns, dead_ends } = was?.view ?? NOTHING;
+  const sameSystems = (p: DeadEnds, q: DeadEnds) => String(p.systems) === String(q.systems);
+  return {
+    view: {
+      ...now.view,
+      systems: latest(systems, now.view.systems, (s) => s.id),
+      connections: latest(connections, now.view.connections, (c) => c.id),
+      unknowns: latest(unknowns, now.view.unknowns, unknownCardId),
+      // One that has other systems now would say how many there are.
+      dead_ends: latest(dead_ends, now.view.dead_ends, (g) => g.hub, sameSystems),
+    },
+    unfolded: was?.unfolded ?? new Set(),
+  };
+}
+
+/** Each of `was` as it is in `now`, or as it was if `now` doesn't have it (or
+ * not as `goesOn` wants it). */
+function latest<T>(was: T[], now: T[], idOf: (item: T) => unknown, goesOn = (_was: T, _now: T) => true): T[] {
+  const byId = new Map(now.map((item) => [idOf(item), item]));
+  return was.map((item) => {
+    const newer = byId.get(idOf(item));
+    return newer !== undefined && goesOn(item, newer) ? newer : item;
+  });
 }
 
 /** The padding on a label's left and right, in px, as `MapView.svelte` styles it. */
