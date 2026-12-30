@@ -1,8 +1,8 @@
 /**
  * Checks a picture against the rules of #688. It works out what the map shows
  * with the app's own code, and shares nothing with the web but the picture.
- * "Before" an update is the previous picture with the new cards where they
- * were first put (`Picture.placed`).
+ * "Before" an update is the previous picture with the new cards, and the chains
+ * that moved to their new connection, where they were first put (`Picture.placed`).
  */
 import type { MapView } from "../../bindings";
 import { folded } from "../../folding";
@@ -107,20 +107,44 @@ export function movedBy({ previous, picture }: Pick<Update, "previous" | "pictur
   return { both: both.length, moved };
 }
 
+const pair = (c: { a: number; b: number }) => `${Math.min(c.a, c.b)}:${Math.max(c.a, c.b)}`;
+
+/**
+ * The cards of the chains without a home that moved to their new connection
+ * (D11). R3 and R4 don't count them, and "before" they are where they went.
+ * Only a chain that a new line connects to another one that stayed may do so.
+ */
+export function carriedBy({ was, previous, map, picture, earlier }: Update): Set<string> {
+  const after = drawingOf(map, picture);
+  const connected = new Set(was.connections.map(pair));
+  const connections = new Map(map.connections.map((c) => [c.id, c]));
+  const isOld = ({ id }: Line) => {
+    const c = connections.get(id);
+    return !c || earlier.has(id) || connected.has(pair(c));
+  };
+  const chain = chainOf(after);
+  const part = chainOf({ ...after, lines: after.lines.filter(isOld) });
+  const there = after.cards.map((c) => c.id).filter((id) => id in previous.cards);
+  const atHome = new Set(map.homes.map((id) => part.get(String(id))));
+  return new Set(there.filter((id) => id in picture.placed && !atHome.has(part.get(id)) &&
+    there.some((o) => chain.get(o) === chain.get(id) && part.get(o) !== part.get(id) && !(o in picture.placed))));
+}
+
 /** What an update breaks of R1 to R4, R7 and D8, a line each. */
 export function brokenBy(u: Update): string[] {
   const { was, previous, map, picture, earlier } = u;
-  const { both, moved } = movedBy(u);
+  const { both, moved: all } = movedBy(u);
+  const carried = carriedBy(u);
+  const moved = all.filter((id) => !carried.has(id));
   const isNew = Object.keys(picture.cards).filter((id) => !(id in previous.cards));
   const after = drawingOf(map, picture);
-  const out = broken(after, new Set([...isNew, ...moved]));
+  const out = broken(after, new Set([...isNew, ...all]));
 
   const homes = moved.filter((id) => map.homes.map(String).includes(id));
   if (homes.length > 0) out.push(`R1: home ${homes} moved`);
   // Folding brings the picture from before unfolding back.
   if (moved.length === 0 || was.unfolded.some((hub) => !map.unfolded.includes(hub))) return out;
 
-  const pair = (c: { a: number; b: number }) => `${Math.min(c.a, c.b)}:${Math.max(c.a, c.b)}`;
   const connected = new Set(was.connections.map(pair));
   const line = map.connections.some((c) => !connected.has(pair(c)) && !earlier.has(c.id));
   const unfolds = map.unfolded.some((hub) => !was.unfolded.includes(hub));
@@ -130,7 +154,7 @@ export function brokenBy(u: Update): string[] {
     const { crossings, behind } = score(d);
     return crossings + behind;
   };
-  const places = Object.keys(picture.cards).map((id) => [id, previous.cards[id] ?? picture.placed[id]] as const);
+  const places = Object.keys(picture.cards).map((id) => [id, (carried.has(id) ? null : previous.cards[id]) ?? picture.placed[id]] as const);
   const first = faults(drawingOf(map, { ...picture, cards: Object.fromEntries(places) }));
   const left = faults(after);
   if (first === 0) out.push(`R3: ${moved} moved though there was no fault`);

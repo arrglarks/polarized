@@ -63,18 +63,22 @@ export function placeBefore(previous: Remembered, map: WebMap, card: string): Po
   return { x, y };
 }
 
+/** The same for all connections between the same two systems. */
+export function pairOf(c: { a: number; b: number }): string {
+  return `${Math.min(c.a, c.b)}:${Math.max(c.a, c.b)}`;
+}
+
 /**
  * Whether `map` shows a connection between two systems that weren't connected
  * in `previous`: only then may cards move (R2). One that is back isn't new,
  * but unfolding a hub counts.
  */
 export function hasNewLine(previous: Remembered, map: WebMap, cards: readonly string[]): boolean {
-  const pair = (c: { a: number; b: number }) => `${Math.min(c.a, c.b)}:${Math.max(c.a, c.b)}`;
   const shown = new Set(cards);
-  const connected = new Set(previous.connections.map(pair));
+  const connected = new Set(previous.connections.map(pairOf));
   const back = new Set(previous.removed.connections);
   return map.connections.some((c) =>
-    c.a !== c.b && shown.has(String(c.a)) && shown.has(String(c.b)) && !connected.has(pair(c)) && !back.has(c.id)) ||
+    c.a !== c.b && shown.has(String(c.a)) && shown.has(String(c.b)) && !connected.has(pairOf(c)) && !back.has(c.id)) ||
     map.dead_ends.some((d) => map.unfolded.includes(d.hub) && wasFolded(previous, d.hub));
 }
 
