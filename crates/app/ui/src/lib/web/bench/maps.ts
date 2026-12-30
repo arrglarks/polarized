@@ -1,13 +1,22 @@
 /** The maps the rules are checked on. */
 import { generate } from "./generate";
 import { withHubs } from "./hubs";
-import type { TestMap } from "./model";
+import type { Shape, TestMap } from "./model";
 import { bulk } from "./recipes";
 
 /** The eight test maps, small ones first. Their steps stay as they are, so that averages stay comparable. */
 export const TEST_MAPS: TestMap[] = Object.values(
   import.meta.glob("../../testMaps/*.ts", { import: "default", eager: true }) as Record<string, TestMap>,
 ).sort((p, q) => parseInt(p.name) - parseInt(q.name) || (p.name < q.name ? -1 : 1));
+
+/**
+ * The test maps as they start, in the order and by the names that
+ * `treePositions.txt` and `treeLines.txt` have them. Those files don't change,
+ * so a map that was renamed keeps its first name there.
+ */
+export const SAVED_TREES: { name: string; start: Shape }[] = TEST_MAPS
+  .map(({ name, start }) => ({ name: name === "40-twelve-connections" ? "40-hub" : name, start }))
+  .sort((p, q) => (p.name < q.name ? -1 : 1));
 
 const ALL = Boolean(import.meta.env.VITE_ALL_RANDOM_MAPS);
 

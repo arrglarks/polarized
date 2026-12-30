@@ -1,5 +1,5 @@
 export default {
-  "name": "40-hub",
+  "name": "40-twelve-connections",
   "about": "A system with 12 connections, four loops, two connections between the same systems.",
   "start": {"homes":[398],"pins":[],"hubs":[],"unfolded":[],"systems":[108,121,159,173,182,184,214,232,300,303,306,351,355,371,377,398,401,408,416,418,434,473,485,503,509,604,634,645,664,696,717,810,851,869,874,945,975,993,996,997],"unknowns":[{"system":503,"sig_id":"u1"},{"system":398,"sig_id":"u2"},{"system":121,"sig_id":"u3"},{"system":416,"sig_id":"u4"}], "connections": [
     {"id":"c1","a":398,"b":214,"collapsed":false,"imported":false},

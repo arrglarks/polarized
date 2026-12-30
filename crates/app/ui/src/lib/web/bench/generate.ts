@@ -14,7 +14,7 @@ export interface Recipe {
   chains: number[];
   loops: number;
   /** Connections of the best-connected system that isn't a home, if set. */
-  hub?: number;
+  busiest?: number;
   /** Dead ends of an EVE-Scout hub, folded at the start. */
   deadEnds?: number;
   /** Further connections between two systems already connected. */
@@ -92,14 +92,14 @@ export function generate(recipe: Recipe): TestMap {
     }
   });
   const degree = (id: number) => s.connections.filter((c) => c.a === id || c.b === id).length;
-  let hub: number | null = null;
-  if (recipe.hub !== undefined) {
-    hub = grow(s.homes[0]);
-    chainOf.set(hub, 0);
-    while (degree(hub) < recipe.hub) chainOf.set(grow(hub), 0);
+  let busiest: number | null = null;
+  if (recipe.busiest !== undefined) {
+    busiest = grow(s.homes[0]);
+    chainOf.set(busiest, 0);
+    while (degree(busiest) < recipe.busiest) chainOf.set(grow(busiest), 0);
   }
   if (recipe.deadEnds !== undefined) {
-    const scout = grow(pick(r, s.systems.filter((id) => id !== hub && !s.homes.includes(id))));
+    const scout = grow(pick(r, s.systems.filter((id) => id !== busiest && !s.homes.includes(id))));
     chainOf.set(scout, 0);
     s.hubs.push(scout);
     for (let i = 0; i < recipe.deadEnds; i++) grow(scout, true);
@@ -108,7 +108,7 @@ export function generate(recipe: Recipe): TestMap {
   while (s.systems.length < recipe.systems - (recipe.pins ?? 0)) {
     const depth = hops(s, s.homes);
     const from = pick(r, [...chainOf.keys()], (id) =>
-      id === hub || s.hubs.includes(id) || depth.get(id)! > 7 ? 0
+      id === busiest || s.hubs.includes(id) || depth.get(id)! > 7 ? 0
       : s.homes.includes(id) ? 3 : [2, 2, 2, 1, 0.4, 0.1][degree(id)] ?? 0.02);
     chainOf.set(grow(from), chainOf.get(from)!);
   }

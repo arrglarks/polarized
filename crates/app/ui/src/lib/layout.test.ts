@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { layout, type LayoutInput } from "./layout";
 import { CARD, unknownKey, type Point } from "./picture";
+import { SAVED_TREES } from "./web/bench/maps";
 
 const H1 = 31000001;
 const H2 = 31000002;
@@ -271,15 +272,6 @@ describe("top to bottom", () => {
   });
 });
 
-// The eight test maps of #688, as they start. Their `steps` are for the web:
-// the tree doesn't depend on what the map was before.
-const TEST_MAPS = Object.values(
-  import.meta.glob("./testMaps/*.ts", { import: "default", eager: true }) as Record<
-    string,
-    { name: string; start: Omit<LayoutInput, "systems"> & { systems: number[] } }
-  >,
-);
-
 /** What the test maps have little or nothing of. The first home has the higher ID. */
 const ODDS_AND_ENDS = map(
   [H2, H1, A, P + 99],
@@ -323,11 +315,12 @@ a change that wasn't meant to move cards, undo that instead of saving the new po
 
 Only if every map should be rearranged: npx vitest run src/lib/layout.test.ts -u`;
 
+// The maps' `steps` are for the web: the tree doesn't depend on what the map was before.
 test("the tree puts every card where it always has, in both tree directions", async () => {
-  expect(TEST_MAPS).toHaveLength(8);
+  expect(SAVED_TREES).toHaveLength(8);
   const saved = [
     SAVED_HEADER,
-    ...TEST_MAPS.map(({ name, start }) =>
+    ...SAVED_TREES.map(({ name, start }) =>
       savedText(name, { ...start, systems: start.systems.map((id) => ({ id })) }),
     ),
     savedText("odds and ends", ODDS_AND_ENDS),
