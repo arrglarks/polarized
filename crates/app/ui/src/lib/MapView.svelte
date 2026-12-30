@@ -1,7 +1,8 @@
 <script lang="ts">
   // The active map drawn as a graph. Layout is automatic: nobody can drag
-  // systems; pan and zoom are local. The tree is the same for every member
-  // with the same tree direction (#17, #447), the web isn't (#688).
+  // systems; pan and zoom are local, and an update keeps one card where it is
+  // on screen (#688 D42). The tree is the same for every member with the same
+  // tree direction (#17, #447), the web isn't (#688).
   import {
     Background,
     Controls,
@@ -81,7 +82,7 @@
   import UnknownPanel from "./UnknownPanel.svelte";
   import UnknownPathLine from "./UnknownPath.svelte";
   import { expiredKeys, sameKeys } from "./unknown";
-  import { FIT_VIEW, keepGrab, PannedView, viewports, type PanSurface } from "./viewports";
+  import { FIT_VIEW, inHand, keepGrab, PannedView, viewports, type PanSurface } from "./viewports";
   import { WebDrawing } from "./webDrawing.svelte";
   import { WebLines, setWebLines } from "./webLines.svelte";
   import { labelTextWidth, labelWidthsOf, webMapOf } from "./webMap";
@@ -351,8 +352,19 @@
   let laidOut = $state(untrack(() => arrangement));
 
   // Plays each update as one movement (#688 section 7). The first drawing
-  // and a change of tree direction play nothing (D26, D33).
-  const playback = new Playback();
+  // and a change of tree direction play nothing (D26, D33). The view moves
+  // along with one card (D42), and that never counts as a move of the user's.
+  const playback = new Playback({
+    looking: () => ({
+      selected,
+      middle: panned.middle({ width: mapWidth - (showing ? panelWidth : 0), height: canvasHeight }, inset),
+    }),
+    inHand: () => inHand(panSurface()),
+    move(by, left) {
+      panned = panned.movedBy(by);
+      viewports.remember(view.map_id, panned.movedBy(left).at(0));
+    },
+  });
   setPlayback(playback);
   onDestroy(() => playback.stop());
 
@@ -403,7 +415,9 @@
     });
   });
 
-  // Once an update has played, what has faded leaves the page.
+  // Once an update has played, what has faded leaves the page. While it plays,
+  // a card that gets focus doesn't bring itself into view: the view is
+  // holding another card still.
   const plays = $derived(playback.moving !== null);
   $effect(() => {
     if (plays) return;
@@ -465,14 +479,19 @@
   // Before the canvas gets the viewport that makes up for the panel.
   let lastInset = untrack(() => inset);
   $effect.pre(() => {
-    const surface = document.querySelector(`#${CANVAS_ID} .svelte-flow__zoom`);
-    keepGrab(surface as PanSurface | null, inset - lastInset);
+    keepGrab(panSurface(), inset - lastInset);
     lastInset = inset;
   });
 
+  function panSurface(): PanSurface | null {
+    return document.querySelector<Element & PanSurface>(`#${CANVAS_ID} .svelte-flow__zoom`);
+  }
+
+  /** Every move of the canvas's own: a pan, a zoom, a fit or a centring. */
   function setViewport(viewport: Viewport) {
     panned = new PannedView(viewport, inset);
     viewports.remember(view.map_id, panned.at(0));
+    playback.viewMoved();
   }
 
   // The notifications keep their corner, and what else is over the map makes
@@ -742,6 +761,7 @@
           nodesDraggable={false}
           nodesConnectable={false}
           elementsSelectable={true}
+          autoPanOnNodeFocus={!plays}
           deleteKey={null}
           selectionKey={null}
           multiSelectionKey={null}

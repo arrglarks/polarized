@@ -8,7 +8,7 @@ import type { LineRoute, PictureLine, Point } from "../picture";
 import { roundedOff, wayAround } from "./around";
 import { compare, type Chain, type Pair } from "./cards";
 import type { Places } from "./stack";
-import { boxOf, crossings, meet, middleOf, passes, piece, routeOf, strokeOf, type Box, type Drawn, type Stroke } from "./stroke";
+import { boxOf, coincide, crossings, meet, middleOf, passes, piece, routeOf, strokeOf, type Box, type Drawn, type Stroke } from "./stroke";
 import { leaving } from "./turns";
 
 /** Between the middles of two lines between the same two cards (D19), in px. */
@@ -20,8 +20,8 @@ const ENDS_WITHIN = 48;
 const CLEAR = 7;
 /** Closer than this to a card that two lines share, they don't cross yet but leave it. */
 const LEAVING = 16;
-/** What is wrong with a line. Passing behind a card is worst (D18). */
-const COST = { behind: 10, crossing: 3, close: 0.6 };
+/** What is wrong with a line. Passing behind a card is worst (D18). Two lines on top of each other look like one. */
+const COST = { behind: 10, crossing: 3, onTop: 3, close: 0.6 };
 /** How far along a line its curve follows the direction in which it leaves a card. */
 const REACH = 0.38;
 
@@ -120,9 +120,19 @@ function wrongWith(b: Bundle, drawn: readonly Stroke[], cards: readonly Box[], b
   for (const o of bundles) {
     if (o === b) continue;
     for (const s of drawn) sum += COST.crossing * crossed(b, s, o);
+    if (sharesCard(b, o) && isOnTop(drawn, o)) sum += COST.onTop;
     if (sum >= most) return sum;
   }
   return sum;
+}
+
+function sharesCard({ a, b }: Bundle, o: Bundle): boolean {
+  return a.card === o.a.card || a.card === o.b.card || b.card === o.a.card || b.card === o.b.card;
+}
+
+/** Whether one of the lines `drawn` runs on top of one of `o`. */
+function isOnTop(drawn: readonly Stroke[], o: Bundle): boolean {
+  return o.drawn.some((t) => drawn.some((s) => coincide(s, t)));
 }
 
 /** How often `s`, one of the lines of `b`, crosses those of `o`. */
@@ -170,7 +180,8 @@ function strokes({ ids, a, b }: Bundle, bend: number, bow: number): Stroke[] {
 
 /**
  * The lines of `own` led around the corners of `cards`, side by side in the
- * same order as curves are, or `null` if they don't get past them either.
+ * same order as curves are, and not on top of another line if that can be
+ * helped. `null` if they don't get past the cards either.
  */
 function ledAround(own: Bundle, cards: readonly Box[], bundles: readonly Bundle[]): Stroke[] | null {
   const { ids, a, b } = own;
@@ -178,6 +189,7 @@ function ledAround(own: Bundle, cards: readonly Box[], bundles: readonly Bundle[
   const toll = (p: Point, q: Point) =>
     DETOUR * others.reduce((sum, o) => sum + crossed(own, piece(p, q), o), 0);
   const [dx, dy] = [b.middle.x - a.middle.x, b.middle.y - a.middle.y];
+  let onTop: Stroke[] | null = null;
   for (const lane of ids.length === 1 ? [0] : LANES_AROUND) {
     for (const room of ROOMS) {
       const way = (out: number) => wayAround(a.middle, b.middle, { cards, room, out: room + 4 + out, toll });
@@ -190,10 +202,12 @@ function ledAround(own: Bundle, cards: readonly Box[], bundles: readonly Bundle[
         const along = inside === 0 ? first : way(lane * inside);
         return along && softened(along, own, cards);
       });
-      if (drawn.every((s) => s !== null)) return drawn;
+      if (!drawn.every((s) => s !== null)) continue;
+      if (!others.some((o) => isOnTop(drawn, o))) return drawn;
+      onTop ??= drawn;
     }
   }
-  return null;
+  return onTop;
 }
 
 /** The line along `way` with its corners as round as `cards` allow, or `null` if it passes behind one anyhow. */

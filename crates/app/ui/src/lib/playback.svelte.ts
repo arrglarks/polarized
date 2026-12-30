@@ -4,8 +4,8 @@
 // are in their new places from the start, needn't work them out each frame.
 
 import { createContext } from "svelte";
-import { Motion, type Moment, type Scene, type ShownLine } from "./motion";
-import type { LabelSpot, LineRoute } from "./picture";
+import { Motion, type Looking, type Moment, type Scene, type ShownLine } from "./motion";
+import type { LabelSpot, LineRoute, Point } from "./picture";
 
 /** The page's clock, frames and timers. */
 export interface Stage {
@@ -16,6 +16,17 @@ export interface Stage {
   cancelAfter(handle: number): void;
   /** Whether the system's "reduce motion" is on (#688 D43). */
   reducedMotion(): boolean;
+}
+
+/** The map's pan and zoom, which move along with the card held still on
+ * screen (#688 D42). */
+export interface FollowingView {
+  looking(): Looking;
+  /** Whether the user is moving it right now. */
+  inHand(): boolean;
+  /** Moves it along with a card that has moved `by`, and by the end of the
+   * update moves `left` more, both in px on the map. */
+  move(by: Point, left: Point): void;
 }
 
 const page: Stage = {
@@ -37,7 +48,10 @@ export interface DrawnLine {
 }
 
 export class Playback {
+  readonly #view: FollowingView;
   readonly #stage: Stage;
+  /** How far the view has moved along, as `Moment.view` counts it. */
+  #followed: Point = { x: 0, y: 0 };
   #motion: Motion | null = null;
   #moving = $state.raw<Moment | null>(null);
   #marked = $state.raw<ReadonlySet<string>>(new Set());
@@ -47,7 +61,8 @@ export class Playback {
   #frame: number | null = null;
   #timer: number | null = null;
 
-  constructor(stage: Stage = page) {
+  constructor(view: FollowingView, stage: Stage = page) {
+    this.#view = view;
     this.#stage = stage;
   }
 
@@ -70,16 +85,29 @@ export class Playback {
    * arranged in another way. */
   show(scene: Scene): void {
     this.#motion = Motion.still(scene);
+    this.#followed = { x: 0, y: 0 };
     this.#draw();
   }
 
   /** The map has become `scene`: plays the way there. */
   update(scene: Scene): void {
     if (this.#motion === null) return this.show(scene);
+    const inHand = this.#view.inHand();
+    if (inHand) this.viewMoved();
     this.#motion = this.#motion.update(scene, this.#stage.now(), {
       reducedMotion: this.#stage.reducedMotion(),
+      looking: inHand ? null : this.#view.looking(),
     });
     this.#draw();
+  }
+
+  /** The user has moved the view: it stays there for the rest of the update,
+   * from where the last frame left it. */
+  viewMoved(): void {
+    if (this.#motion === null) return;
+    const now = this.#stage.now();
+    this.#motion = this.#motion.letGo(now);
+    this.#followed = this.#motion.at(now).view;
   }
 
   /** Ends it, as when the map leaves the page. */
@@ -91,16 +119,26 @@ export class Playback {
 
   /** Shows this moment, and plans the next frame and when marks end. */
   #draw(): void {
+    if (this.#view.inHand()) this.viewMoved();
     const motion = this.#motion!;
     const now = this.#stage.now();
     const moment = motion.at(now);
     const moves = now < motion.movesUntil;
     this.#moving = moves ? moment : null;
+    this.#follow(moment.view, motion.at(Infinity).view);
     if (!sameIds(moment.marked, this.#marked)) this.#marked = moment.marked;
     this.stop();
     if (moves) this.#frame = this.#stage.frame(() => this.#draw());
     const change = motion.marksChange(now);
     if (change < Infinity) this.#timer = this.#stage.after(change - now, () => this.#draw());
+  }
+
+  /** Moves the view on to `to`; at the end of the update it is at `end`. */
+  #follow(to: Point, end: Point): void {
+    const by = { x: to.x - this.#followed.x, y: to.y - this.#followed.y };
+    const left = { x: end.x - to.x, y: end.y - to.y };
+    this.#followed = to;
+    if (by.x || by.y || left.x || left.y) this.#view.move(by, left);
   }
 }
 

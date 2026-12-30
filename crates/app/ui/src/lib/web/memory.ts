@@ -4,6 +4,7 @@
  */
 import { groupCardId, unknownCardId, type PictureLine, type Point } from "../picture";
 import { compare, systemOf, type WebMap } from "./cards";
+import type { UnfoldedHub } from "./hubs";
 
 export interface Memory {
   /** The map's connections, folded away ones included, by ID: what tells a new line. */
@@ -18,6 +19,8 @@ export interface Memory {
      */
     cards: Record<string, Point & { connections: string[] }>;
   };
+  /** The unfolded hubs that were folded when last seen so, in the order they were unfolded (D15). */
+  unfolded: UnfoldedHub[];
 }
 
 /** What every picture has for the next one to go on from. */
@@ -28,7 +31,7 @@ export type Remembered = Memory & {
 };
 
 /** The memory of the picture of `map` that shows `cards` and follows `previous`. */
-export function remember(previous: Remembered | null, map: WebMap, cards: readonly string[]): Memory {
+export function remember(previous: Remembered | null, map: WebMap, cards: readonly string[]): Omit<Memory, "unfolded"> {
   const connections = map.connections.map(({ id, a, b }) => ({ id, a: Math.min(a, b), b: Math.max(a, b) }))
     .sort((p, q) => compare(p.id, q.id));
   const removed: Memory["removed"] = { connections: [], cards: {} };
@@ -39,10 +42,12 @@ export function remember(previous: Remembered | null, map: WebMap, cards: readon
   removed.connections = [...new Set(ids)].filter((id) => !there.has(id)).sort(compare);
 
   const shown = new Set(cards);
-  // Folded away isn't gone.
+  // Folded away isn't gone, nor is the folded card of a hub that is unfolded.
   const systems = new Set(map.systems.map((s) => s.id));
+  const unfolded = new Set(map.unfolded.map(groupCardId));
   const unknowns = new Set(map.unknowns.map(unknownCardId));
-  const isGone = (id: string) => !shown.has(id) && !unknowns.has(id) && !systems.has(systemOf(id) ?? NaN);
+  const isGone = (id: string) =>
+    !shown.has(id) && !unknowns.has(id) && !unfolded.has(id) && !systems.has(systemOf(id) ?? NaN);
   for (const [id, was] of Object.entries(previous.removed.cards)) if (isGone(id)) removed.cards[id] = was;
   for (const [id, { x, y }] of Object.entries(previous.cards)) {
     if (!isGone(id)) continue;
@@ -56,7 +61,7 @@ export function remember(previous: Remembered | null, map: WebMap, cards: readon
 
 /** `previous` without any place: what a picture drawn from scratch still has to know. */
 export function forgetPlaces(previous: Remembered): Remembered {
-  return { ...previous, cards: {}, removed: { ...previous.removed, cards: {} } };
+  return { ...previous, cards: {}, removed: { ...previous.removed, cards: {} }, unfolded: [] };
 }
 
 /** Where a card that has come back goes: exactly where it was, or `null` if what it hung on hasn't come back (D6). */

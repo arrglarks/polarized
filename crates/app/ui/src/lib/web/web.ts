@@ -78,8 +78,8 @@ export function web(
 }
 
 /** Chains stacked top to bottom, and single systems in rows below them (D7, D12). */
-function fromScratch(chains: readonly Chain[]): Pick<Picture, "cards" | "placed" | "tries"> {
+function fromScratch(chains: readonly Chain[]): Pick<Picture, "cards" | "placed" | "tries" | "unfolded"> {
   const { places, tries } = stack(chains.filter((c) => !isSingle(c)), 0, MOST_TRIES);
   addToRows(chains.filter(isSingle).map((c) => c.cards[0]), [], places);
-  return { cards: places, placed: { ...places }, tries };
+  return { cards: places, placed: { ...places }, tries, unfolded: [] };
 }

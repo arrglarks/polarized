@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { FIT_VIEW, keepGrab, PannedView, Viewports } from "./viewports";
+import { FIT_VIEW, inHand, keepGrab, PannedView, Viewports } from "./viewports";
 
 test("each map keeps its own pan and zoom", () => {
   const viewports = new Viewports();
@@ -45,4 +45,30 @@ test("a pan in progress has its pointer measured from where the canvas starts no
   // With nothing being panned, or no canvas, there is nothing to do.
   keepGrab({}, 330);
   keepGrab(null, 330);
+});
+
+test("a view that moves along with a card keeps it where it is on screen, and never zooms", () => {
+  // The card goes from 100, 40 on the map to 160, 20.
+  const view = new PannedView({ x: -290, y: 7, zoom: 0.5 }, 330).movedBy({ x: 60, y: -20 });
+  expect(view.at(330)).toEqual({ x: -320, y: 17, zoom: 0.5 });
+  expect(view.at(0)).toEqual({ x: 10, y: 17, zoom: 0.5 });
+});
+
+test("the middle of the canvas is a point on the map", () => {
+  const view = new PannedView({ x: 40, y: 7, zoom: 0.5 });
+  expect(view.middle({ width: 1000, height: 600 }, 0)).toEqual({ x: 920, y: 586 });
+  // A panel 330 px wide on the left leaves a canvas of 670 px.
+  expect(view.middle({ width: 670, height: 600 }, 330)).toEqual({ x: 1250, y: 586 });
+});
+
+test("the user moves the map while they drag or pinch it, turn the wheel or a button's pan runs", () => {
+  expect(inHand(null)).toBe(false);
+  expect(inHand({})).toBe(false);
+  const mouse: [[number, number]] = [[500, 80]];
+  // Pressed, as in a click, but not moved.
+  expect(inHand({ __zooming: { mouse } })).toBe(false);
+  expect(inHand({ __zooming: { mouse, moved: true } })).toBe(true);
+  expect(inHand({ __zooming: { mouse, wheel: 12 } })).toBe(true);
+  expect(inHand({ __zooming: { touch0: mouse } })).toBe(true);
+  expect(inHand({ __transition: { 3: {} } })).toBe(true);
 });
