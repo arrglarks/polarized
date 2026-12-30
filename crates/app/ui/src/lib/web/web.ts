@@ -8,9 +8,10 @@
  * or call a function of `Math` that engines round differently (D2). It knows
  * nothing of the DOM, a worker or Svelte Flow (D27).
  */
-import type { Point } from "../picture";
+import type { PictureLine, Point } from "../picture";
 import { chainsOf, type Chain, type WebMap } from "./cards";
-import { forgetPlaces, remember, type Memory } from "./memory";
+import { drawLines } from "./lines";
+import { forgetPlaces, remember, type Memory, type Remembered } from "./memory";
 import { addToRows, isSingle, stack } from "./stack";
 import { isAnother, update } from "./update";
 
@@ -24,6 +25,8 @@ export type { WebMap } from "./cards";
 export interface Picture extends Memory {
   /** Top-left corner of each card, by its ID (`Chain.cards`), in whole pixels. */
   cards: Record<string, Point>;
+  /** Every line, by its ID. They depend on nothing but the cards' places and what is connected. */
+  lines: PictureLine[];
   /**
    * Where each card that is new was put before any other card moved: with
    * those, the picture before is what the rules compare this one with (R3, R4).
@@ -47,15 +50,16 @@ export interface Occasion {
 }
 
 /** The picture of `map` that follows `previous`, or a first drawing if there is none. */
-export function web(previous: Picture | null, map: WebMap, { away = false }: Occasion = {}): Picture {
+export function web(previous: Remembered | null, map: WebMap, { away = false }: Occasion = {}): Picture {
   const chains = chainsOf(map);
   if (previous !== null && !isAnother(previous, map, chains, away)) {
     const next = update(previous, map, chains);
-    return { ...next, ...remember(previous, map, Object.keys(next.cards)) };
+    return { ...next, lines: drawLines(chains, next.cards), ...remember(previous, map, Object.keys(next.cards)) };
   }
   const next = fromScratch(chains);
   // Places in the earlier picture mean nothing in this one.
-  return { ...next, ...remember(previous && forgetPlaces(previous), map, Object.keys(next.cards)) };
+  const memory = remember(previous && forgetPlaces(previous), map, Object.keys(next.cards));
+  return { ...next, lines: drawLines(chains, next.cards), ...memory };
 }
 
 /** Chains stacked top to bottom, and single systems in rows below them (D7, D12). */
