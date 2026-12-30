@@ -17,6 +17,7 @@ import type {
 } from "./bindings";
 import type { Folded } from "./folding";
 import { totalKills, type CardKills } from "./kills";
+import type { Moment } from "./motion";
 import {
   groupCardId,
   systemCardId,
@@ -325,6 +326,61 @@ export function withImports(
         data: { ...e.data!, nearSelected: near },
       };
     }),
+  };
+}
+
+/**
+ * `nodes` and `edges` with what an update has just brought `marked` (#688
+ * D39), and nothing else. Leaves the layout and other classes alone.
+ */
+export function withMarks(
+  nodes: MapNode[],
+  edges: MapEdge[],
+  marked: ReadonlySet<string>,
+): { nodes: MapNode[]; edges: MapEdge[] } {
+  return {
+    nodes: nodes.map((n) => ({ ...n, class: toggled(n.class, "marked", marked.has(n.id)) })),
+    edges: edges.map((e) => ({ ...e, class: toggled(e.class, "marked", marked.has(e.id)) })),
+  };
+}
+
+/**
+ * `nodes` and `edges`, and with them the cards and lines of `previous` that
+ * have left the map but still show in `moving` as an update plays (#688
+ * D36). Those can't be clicked or focused any more.
+ */
+export function withLeaving(
+  nodes: MapNode[],
+  edges: MapEdge[],
+  previous: { nodes: MapNode[]; edges: MapEdge[] },
+  moving: Moment | null,
+): { nodes: MapNode[]; edges: MapEdge[] } {
+  if (moving === null) return { nodes, edges };
+  const shown = new Set(nodes.map((n) => n.id));
+  const drawn = new Set(edges.map((e) => e.id));
+  const lines = new Set(moving.lines.map((l) => l.id));
+  return {
+    nodes: [
+      ...previous.nodes
+        .filter((n) => n.id in moving.cards && !shown.has(n.id))
+        .map(
+          (n) =>
+            ({
+              ...n,
+              class: toggled(n.class, "leaving", true),
+              selected: false,
+              focusable: false,
+              domAttributes: { inert: true },
+            }) as MapNode,
+        ),
+      ...nodes,
+    ],
+    edges: [
+      ...previous.edges
+        .filter((e) => lines.has(e.id) && !drawn.has(e.id))
+        .map((e) => ({ ...e, class: toggled(e.class, "leaving", true) })),
+      ...edges,
+    ],
   };
 }
 
