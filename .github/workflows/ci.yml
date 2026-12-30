@@ -99,11 +99,8 @@ jobs:
           cache-dependency-path: crates/app/ui/package-lock.json
       - run: npm ci --prefix crates/app/ui
       - run: npm --prefix crates/app/ui run check
+      # Checks the web's rules (#688) on 12 random maps; random-maps has the rest.
       - run: npm --prefix crates/app/ui test
-        env:
-          # The web's rules (#688) are checked on 12 random maps, but for
-          # release tags and manual runs on all 120. Empty means 12.
-          VITE_ALL_RANDOM_MAPS: ${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && '1' || '' }}
       - run: node --test scripts/flaky-tests.test.mjs scripts/e2e-shards.test.mjs scripts/clean-local-log.test.mjs
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -113,6 +110,34 @@ jobs:
       - name: Build the app
         working-directory: crates/app
         run: npm --prefix ui exec -- tauri build --debug --no-bundle
+
+  # The web's rules (#688) on all 120 random maps, for release tags and manual
+  # runs. They take 20 minutes of computing, so two machines per system share
+  # them, each with half of the files in web/bench/parts (#717).
+  random-maps:
+    name: random maps ${{ matrix.part }}/2 (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        part: [1, 2]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/app/ui/package-lock.json
+      - run: npm ci --prefix crates/app/ui
+      - run: npm --prefix crates/app/ui test -- src/lib/web/bench/parts --shard=${{ matrix.part }}/2
+        # PowerShell, the default on Windows, may not pass npm the `--`.
+        shell: bash
+        env:
+          VITE_ALL_RANDOM_MAPS: '1'
 
   # The always-on member (#420) on both Linux architectures it ships for,
   # natively: x86_64 and aarch64 (a Raspberry Pi, an ARM VPS). Needs none

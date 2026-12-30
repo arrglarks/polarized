@@ -11,10 +11,11 @@ import { withTidyUp } from "./tidyUps";
 
 /**
  * How many test files share the maps: `parts/1.test.ts` and so on. Vitest runs
- * files side by side, but the tests of one file one after another. CI's
- * machines have three or four cores, and 12 parts keep either busy to the end.
+ * files side by side, but the tests of one file one after another. CI plays all
+ * random maps in two jobs per system, each with half of the files, on machines
+ * with three or four cores. 8 files keep either busy to the end.
  */
-export const PARTS = 12;
+export const PARTS = 16;
 
 const MAPS = [...TEST_MAPS, ...RANDOM_MAPS].map(withTidyUp).map((m, i) => ({ ...m, name: `${i + 1}: ${m.name}` }));
 
