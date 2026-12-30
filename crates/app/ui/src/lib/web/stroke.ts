@@ -186,3 +186,44 @@ export function crossings(s: Drawn, t: Drawn, shared: readonly Box[], room: numb
   }
   return sum;
 }
+
+/** Lines closer than this look like one. */
+const SAME_LINE = 3;
+
+/** Whether more than half of the shorter of `s` and `t` runs on top of the other. */
+export function coincide(s: Drawn, t: Drawn): boolean {
+  if (!meet(s.box, t.box, SAME_LINE)) return false;
+  const [short, long] = lengthOf(s) < lengthOf(t) ? [s, t] : [t, s];
+  const p = short.points;
+  let on = 0;
+  for (let i = 2; i < p.length; i += 2) {
+    const x = (p[i - 2] + p[i]) / 2, y = (p[i - 1] + p[i + 1]) / 2;
+    if (isNear(x, y, long)) on += lengthAt(p, i);
+  }
+  return on > lengthOf(short) / 2;
+}
+
+/** The length of the piece of `p` that ends at `i`. */
+function lengthAt(p: readonly number[], i: number): number {
+  const dx = p[i] - p[i - 2], dy = p[i + 1] - p[i - 1];
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+function lengthOf({ points }: Drawn): number {
+  let sum = 0;
+  for (let i = 2; i < points.length; i += 2) sum += lengthAt(points, i);
+  return sum;
+}
+
+/** Whether `s` comes nearer than `SAME_LINE` to (`x`, `y`). */
+function isNear(x: number, y: number, { points: p }: Drawn): boolean {
+  for (let i = 2; i < p.length; i += 2) {
+    const px = p[i - 2], py = p[i - 1];
+    const dx = p[i] - px, dy = p[i + 1] - py;
+    const size = dx * dx + dy * dy;
+    const at = size === 0 ? 0 : Math.max(0, Math.min(1, ((x - px) * dx + (y - py) * dy) / size));
+    const offX = x - px - at * dx, offY = y - py - at * dy;
+    if (offX * offX + offY * offY < SAME_LINE * SAME_LINE) return true;
+  }
+  return false;
+}
