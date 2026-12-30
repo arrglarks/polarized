@@ -92,7 +92,7 @@ type Shown = Pick<Moment, "cards" | "lines">;
 /** How long an update plays, in ms (#688 D36). What goes is gone halfway. */
 const PLAYS = 500;
 /** How long what is new stays marked, in ms (#688 D39). */
-const MARKED = 3000;
+export const MARKED = 3000;
 
 /** What plays, and from when. */
 interface Playing {

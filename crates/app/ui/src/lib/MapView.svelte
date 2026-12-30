@@ -63,6 +63,7 @@
   import { PickedRoute } from "./pickedRoute.svelte";
   import { groupCardId, unknownCardId, unknownKey, type Picture } from "./picture";
   import { routeMarks } from "./routeMarks";
+  import { MARKED } from "./motion";
   import { placeCards, Playback, setPlayback } from "./playback.svelte";
   import { placePresence } from "./presence";
   import type { Committable } from "./sidePanel";
@@ -809,6 +810,7 @@
     bind:this={canvasElement}
     bind:clientHeight={canvasHeight}
     style:--destinations-height="{destinationsHeight}px"
+    style:--marked="{MARKED}ms"
     onkeydowncapture={cardKeydown}
   >
     <MapCorners {corner} {controlsCorner} controls={showsWeb ? 5 : 4} low={canvasHeight < LOW_CANVAS} {boxOpen} bind:wide>
@@ -1338,7 +1340,7 @@
     stroke-dasharray: 8 4;
   }
 
-  /* What an update has just brought, in green for 3 s (#688 D39): a frame
+  /* What an update has just brought, in green for as long as `MARKED` (#688 D39): a frame
      around a card, a band under a line. */
   .canvas :global(.svelte-flow__node.marked)::after {
     content: "";
@@ -1347,7 +1349,7 @@
     border: 3px solid var(--new);
     border-radius: 11px;
     pointer-events: none;
-    animation: mark-fades 3s both;
+    animation: mark-fades var(--marked) both;
   }
 
   .canvas :global(.svelte-flow__edge path.mark) {
@@ -1357,7 +1359,7 @@
     stroke-dasharray: none;
     stroke-opacity: var(--opacity, 1);
     opacity: 0.45;
-    animation: line-mark-fades 3s both;
+    animation: line-mark-fades var(--marked) both;
   }
 
   @keyframes -global-mark-fades {
