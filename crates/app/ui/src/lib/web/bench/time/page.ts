@@ -4,6 +4,7 @@
  * in a browser and sums up what it sends back.
  */
 import type { Answer, Order } from "../../../webWorker";
+import { systemOf } from "../../cards";
 import type { Picture } from "../../web";
 import { labelWidthsOf } from "../labels";
 import { generate } from "../generate";
@@ -20,7 +21,7 @@ export interface Timed {
   kind: Kind;
   /** The map and what happened to it. Without it, nothing is noted. */
   what: string;
-  /** How many systems the map has. */
+  /** How many systems have a card of their own, so not a folded hub's dead ends. */
   systems: number;
   /** In ms, each time it was measured. */
   took: number[];
@@ -42,6 +43,7 @@ async function draw(kind: Kind, what: string, previous: Picture | null, shape: S
   const order: Order = { previous, map, labelWidths: labelWidthsOf(map) };
   const took: number[] = [];
   let picture: Picture;
+  let systems: number;
   do {
     const from = performance.now();
     const answer = await new Promise<Answer>((done) => {
@@ -51,8 +53,9 @@ async function draw(kind: Kind, what: string, previous: Picture | null, shape: S
     took.push(performance.now() - from);
     if ("error" in answer) throw new Error(`${what}: ${answer.error}`);
     picture = answer.picture;
-  } while (shape.systems.length <= LARGE && Math.min(...took) > MOST[kind] && took.length < TIMES);
-  if (what !== "") await send({ timed: { kind, what, systems: shape.systems.length, took } });
+    systems = Object.keys(picture.cards).filter((id) => systemOf(id) !== null).length;
+  } while (systems <= LARGE && Math.min(...took) > MOST[kind] && took.length < TIMES);
+  if (what !== "") await send({ timed: { kind, what, systems, took } });
   return picture;
 }
 

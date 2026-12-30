@@ -102,8 +102,9 @@ for (const [title, belongs] of [
   ["A change (0.2 s on average, 1.5 s at most)", (t) => t.kind === "change" && !large(t)],
   ["A change around chains without a home (the same)", (t) => t.kind === "join" && !large(t)],
   ["All but 6 systems at once, while the map shows (1.5 s at most)", (t) => t.kind === "sync"],
-  ["A first drawing of 130 systems (no limit)", (t) => t.kind === "first" && large(t)],
-  ["A change around chains without a home, with 130 systems (no limit)", (t) => t.kind === "join" && large(t)],
+  ["A first drawing of more than 110 systems (no limit)", (t) => t.kind === "first" && large(t)],
+  ["A change with more than 110 systems (no limit)", (t) => t.kind === "change" && large(t)],
+  ["A change around chains without a home, with more than 110 systems (no limit)", (t) => t.kind === "join" && large(t)],
 ]) {
   const all = timed
     .filter(belongs)
