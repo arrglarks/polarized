@@ -663,22 +663,34 @@ export async function clickMiddleOf(browser, element) {
 }
 
 /**
+ * The spot on screen that is `share` (0 to 1) of the way along the line with
+ * ID `edgeId`, on its whole way even where it has a gap (#688 D20). Worked out
+ * from the map's pan and zoom, as `getScreenCTM` is off in WebKitGTK while the
+ * map is zoomed.
+ */
+export function spotOnLine(browser, edgeId, share) {
+  return browser.execute(
+    (id, share) => {
+      const line = document.querySelector(`.svelte-flow__edge[data-id="${id}"] .svelte-flow__edge-interaction`);
+      const p = line.getPointAtLength(line.getTotalLength() * share);
+      const map = document.querySelector(".svelte-flow").getBoundingClientRect();
+      const { e, f, a: zoom } = new DOMMatrix(document.querySelector(".svelte-flow__viewport").style.transform);
+      return { x: Math.round(map.left + e + p.x * zoom), y: Math.round(map.top + f + p.y * zoom) };
+    },
+    edgeId,
+    share,
+  );
+}
+
+/**
  * Clicks a connection's line a quarter of the way along, clear of a label in
  * its middle (a label at either end opens the connection too).
  * WebKitWebDriver won't click SVG elements, so this clicks the spot with the
- * pointer, on the path itself so it works on a curved line too.
+ * pointer, on the line itself so it works on a curved line too.
  */
 export async function clickConnection(browser, a, b, via = null) {
   await waitForRest(browser);
-  const { x, y } = await browser.execute((id) => {
-    const path = document.querySelector(`.svelte-flow__edge[data-id="${id}"] .svelte-flow__edge-path`);
-    const p = path.getPointAtLength(path.getTotalLength() / 4);
-    const m = path.getScreenCTM();
-    return {
-      x: Math.round(m.a * p.x + m.c * p.y + m.e),
-      y: Math.round(m.b * p.x + m.d * p.y + m.f),
-    };
-  }, connectionId(a, b, via));
+  const { x, y } = await spotOnLine(browser, connectionId(a, b, via), 1 / 4);
   await browser
     .action("pointer")
     .move({ x, y, origin: "viewport" })
@@ -983,6 +995,7 @@ const SETTINGS = [
   "panelSide",
   "panelWidth",
   "notificationCorner",
+  "layout",
   "treeDirection",
   "destinationsOpen",
   "destinationsFolded",
