@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import { CARD, type PictureLine, type Point } from "../picture";
 import { link, mapOf } from "./bench/handMade";
 import { flattened } from "./bench/rules";
+import { score } from "./bench/score";
 import { web, type WebMap } from "./web";
 
 type Places = Record<string, [x: number, y: number]>;
@@ -63,6 +64,20 @@ describe("lines (D18)", () => {
     const { route } = linesOf(mapOf([1, 2, 3], [[1, 2]]), places).get("1-2")!;
     expect(nearest(flattened(route), [places[3]])).toBeGreaterThan(5);
     expect(route.curves).toHaveLength(1);
+  });
+
+  test("two lines of one card that would bend onto each other don't", () => {
+    // From a random map: 1 to 2 and to 3 leave to the same side, a bit apart.
+    const places: Places = {
+      1: [-250, 916], 2: [671, 573], 3: [183, 676], 4: [782, 354], 5: [1303, 900], 6: [101, 559], 7: [562, 447], 8: [637, 845],
+      9: [255, 805], 10: [-483, 760], 11: [332, 528], 12: [-475, -23], 13: [1161, 716], 14: [-135, 754],
+    };
+    const lines = linesOf(mapOf(Object.keys(places).map(Number), [
+      [2, 4], [1, 5], [3, 6], [2, 7], [1, 8], [2, 8], [1, 9], [1, 10], [1, 2], [1, 3], [1, 12], [2, 11], [2, 3], [2, 13], [3, 11], [1, 14],
+    ]), places);
+    const drawn = [...lines.values()].map(({ id, source, target, route }) => ({ id, source, target, points: flattened(route) }));
+    const cards = Object.entries(places).map(([id, [x, y]]) => ({ id, x, y, ...CARD }));
+    expect(score({ cards, lines: drawn, labels: [] }).hidden).toBe(0);
   });
 
   /** Eleven cards one on the other, higher than any curve bends, between 1 and 2. */

@@ -25,11 +25,13 @@ export interface Shape {
   systems: number[];
   connections: Connection[];
   unknowns: { system: number; sig_id: string }[];
+  /** Dead ends with a character in them, which have cards of their own (#688 D16). */
+  present?: number[];
 }
 
 export type Change =
-  /** A new system past `from`, in place of unknown system `unknown` if given. */
-  | { do: "add"; from: number; system: number; connection: string; unknown?: string }
+  /** A new system past `from`, in place of unknown system `unknown` if given, or by an import. */
+  | { do: "add"; from: number; system: number; connection: string; unknown?: string; imported?: true }
   /** A system nothing leads to yet. A pinned one stays when it is cut off. */
   | { do: "appear"; system: number; pinned: boolean }
   /** A connection between two systems that are there, in place of `a`'s unknown system `unknown` if given. */
@@ -40,14 +42,16 @@ export type Change =
   | { do: "cut"; connection: string }
   /** Brings back what the last cut took. */
   | { do: "undo" }
-  | { do: "unfold" | "fold"; hub: number };
+  | { do: "unfold" | "fold"; hub: number }
+  /** A character enters or leaves a system. */
+  | { do: "enter" | "leave"; system: number };
 
 export interface Step {
   name: string;
   changes: Change[];
   /** The card the view follows: the home nearest to the change. */
   follow: number;
-  /** After an undo: how many steps ago the map looked the same. */
+  /** After an undo, a folding or a character leaving: how many steps ago the map looked the same. */
   sameAs?: number;
 }
 
@@ -129,7 +133,7 @@ export function applied(s: Shape, c: Change, taken: Taken | null): [Shape, Taken
     case "add":
       s.systems.push(c.system);
       s.connections.push({
-        id: c.connection, a: c.from, b: c.system, collapsed: false, imported: false,
+        id: c.connection, a: c.from, b: c.system, collapsed: false, imported: c.imported ?? false,
         ...(c.unknown !== undefined && { a_sig: c.unknown }),
       });
       s.unknowns = s.unknowns.filter((u) => u.system !== c.from || u.sig_id !== c.unknown);
@@ -180,14 +184,20 @@ export function applied(s: Shape, c: Change, taken: Taken | null): [Shape, Taken
     case "fold":
       s.unfolded = s.unfolded.filter((h) => h !== c.hub);
       return [s, taken];
+    case "enter":
+      s.present = [...(s.present ?? []), c.system];
+      return [s, taken];
+    case "leave":
+      s.present = s.present?.filter((id) => id !== c.system);
+      return [s, taken];
   }
 }
 
-/** Each hub's dead ends, by the app's rule (`dead_ends` in `map_view.rs`). */
+/** Each hub's dead ends that are in its group, by the app's rule (`group_dead_ends` in `map_view.rs`). */
 export function deadEnds(s: Shape): Map<number, number[]> {
   const groups = new Map<number, number[]>();
   for (const id of s.systems) {
-    if (s.hubs.includes(id) || s.homes.includes(id) || s.pins.includes(id)) continue;
+    if (s.hubs.includes(id) || s.homes.includes(id) || s.pins.includes(id) || s.present?.includes(id)) continue;
     const at = s.connections.filter((c) => c.a === id || c.b === id);
     if (at.length !== 1 || !at[0].imported) continue;
     const hub = at[0].a === id ? at[0].b : at[0].a;
