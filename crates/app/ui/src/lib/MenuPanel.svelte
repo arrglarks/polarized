@@ -1,11 +1,12 @@
 <!--
   The popover of a top bar menu: a labelled region under its toggle, inside
   the window whatever the text size, scrolling when it is taller than the
-  room below. Put it in a DisclosureMenu's `children`.
+  room below. It stays put when the toggle moves. Put it in a
+  DisclosureMenu's `children`.
 -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { GAP, MARGIN, underToggle } from "./menuPlacement";
+  import { MARGIN, underToggle } from "./menuPlacement";
 
   let {
     label,
@@ -34,7 +35,6 @@
   aria-label={label}
   tabindex={takesFocus ? -1 : undefined}
   style:width
-  style:top="calc(100% + {GAP}px)"
   style:max-width="calc(100vw - {2 * MARGIN}px)"
   {@attach underToggle}
 >
@@ -43,7 +43,7 @@
 
 <style>
   .menu-panel {
-    position: absolute;
+    position: fixed;
     z-index: 10;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
