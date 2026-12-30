@@ -59,6 +59,17 @@ export function remember(previous: Remembered | null, map: WebMap, cards: readon
   return { connections, removed };
 }
 
+/**
+ * `removed`, and the connections `other` knows that aren't in `map`: what came
+ * and went in a picture that is given up is still no new line if it comes back.
+ * Its places mean nothing in another picture.
+ */
+export function withGone(removed: Memory["removed"], other: Memory, map: WebMap): Memory["removed"] {
+  const there = new Set(map.connections.map((c) => c.id));
+  const known = [...removed.connections, ...other.removed.connections, ...other.connections.map((c) => c.id)];
+  return { ...removed, connections: [...new Set(known)].filter((id) => !there.has(id)).sort(compare) };
+}
+
 /** `previous` without any place: what a picture drawn from scratch still has to know. */
 export function forgetPlaces(previous: Remembered): Remembered {
   return { ...previous, cards: {}, removed: { ...previous.removed, cards: {} }, unfolded: [] };

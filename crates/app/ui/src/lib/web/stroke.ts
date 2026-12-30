@@ -61,6 +61,23 @@ export function strokeOf(whole: LineRoute, from: Point, to: Point): Stroke {
   return { whole, start, end, points, box: [left, top, right, bottom] };
 }
 
+/** `route` cut into straight pieces. */
+export function drawnOf(route: LineRoute): Drawn {
+  const points = [route.from.x, route.from.y];
+  for (let i = 1; i <= route.curves.length * PIECES; i++) {
+    const { x, y } = spotOn(route, i / PIECES);
+    points.push(x, y);
+  }
+  const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < points.length; i += 2) {
+    box[0] = Math.min(box[0], points[i]);
+    box[1] = Math.min(box[1], points[i + 1]);
+    box[2] = Math.max(box[2], points[i]);
+    box[3] = Math.max(box[3], points[i + 1]);
+  }
+  return { points, box };
+}
+
 /** The straight piece from `p` to `q`. */
 export function piece(p: Point, q: Point): Drawn {
   return {
