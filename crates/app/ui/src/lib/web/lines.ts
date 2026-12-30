@@ -35,7 +35,7 @@ const ROUNDS = 3;
 /** Ways around cards: how far from them, and from how far before a corner it is rounded off. */
 const ROOMS = [18, 12, 7, 4];
 const CUTS = [60, 36, 18, 6];
-/** How far apart lines between the same two cards are there, or as far as there is room for. */
+/** How far apart lines between the same two cards are where there is little room: as far as there is room for. */
 const LANES_AROUND = [LANE, 20, 8];
 /** How much longer such a way may be to cross one line fewer, in px. */
 const DETOUR = 300;
@@ -120,7 +120,7 @@ function redraw(b: Bundle, bundles: readonly Bundle[], cards: readonly { id: str
     if (all < least) [b.drawn, least] = [drawn, all];
   }
   b.fine = least === 0;
-  if (b.drawn.some((s) => isBehind(s, others))) b.drawn = ledAround(b, others, bundles) ?? b.drawn;
+  if (b.drawn.some((s) => isBehind(s, others))) b.drawn = pastCards(b, others, bundles) ?? b.drawn;
 }
 
 /** What is wrong with `drawn` as the lines of `b`. Stops adding up once that is `most`. */
@@ -162,8 +162,8 @@ function isBehind(s: Stroke, cards: readonly Box[]): boolean {
   return cards.some((c) => passes(s, c, 0));
 }
 
-/** The lines of `b` as curves between their cards, side by side in the order of their IDs. */
-function strokes({ ids, a, b }: Bundle, bend: number, bow: number): Stroke[] {
+/** The lines of `b` as curves between their cards, side by side in the order of their IDs, `apart` in the middle. */
+function strokes({ ids, a, b }: Bundle, bend: number, bow: number, apart = LANE): Stroke[] {
   const [p, q] = [a.middle, b.middle];
   const [dx, dy] = [q.x - p.x, q.y - p.y];
   const size = Math.sqrt(dx * dx + dy * dy) || 1;
@@ -180,9 +180,9 @@ function strokes({ ids, a, b }: Bundle, bend: number, bow: number): Stroke[] {
   // One sweep to a card at the end of a chain, not an S.
   if (b.last) c2 = { x: q.x + (c1.x - q.x) * 0.45, y: q.y + (c1.y - q.y) * 0.45 };
   else if (a.last) c1 = { x: p.x + (c2.x - p.x) * 0.45, y: p.y + (c2.y - p.y) * 0.45 };
-  const atCard = ids.length === 1 ? 0 : Math.min(LANE_AT_CARD, ENDS_WITHIN / (ids.length - 1));
+  const atCard = ids.length === 1 ? 0 : Math.min(LANE_AT_CARD, apart, ENDS_WITHIN / (ids.length - 1));
   // The control points count for 3/4 of where a curve's middle is, its ends for the rest.
-  const between = (LANE - atCard / 4) / 0.75;
+  const between = (apart - atCard / 4) / 0.75;
   return ids.map((_, i) => {
     const lane = i - (ids.length - 1) / 2;
     const aside = (at: Point, by: number): Point => ({ x: at.x - uy * by * lane, y: at.y + ux * by * lane });
@@ -195,9 +195,31 @@ function strokes({ ids, a, b }: Bundle, bend: number, bow: number): Stroke[] {
 }
 
 /**
+ * The lines of `own` past `cards` that every curve passes behind: straight and
+ * nearer to each other, if there is room for that and they cross no more, or
+ * else led around corners. `null` if they don't get past the cards either way.
+ */
+function pastCards(own: Bundle, cards: readonly Box[], bundles: readonly Bundle[]): Stroke[] | null {
+  const around = ledAround(own, cards, bundles);
+  if (own.ids.length === 1) return around;
+  const others = bundles.filter((o) => o !== own);
+  const straight = LANES_AROUND.map((apart) => strokes(own, 0, 0, apart))
+    .find((drawn) => !drawn.some((s) => isBehind(s, cards)) && !others.some((o) => isOnTop(drawn, o)));
+  if (!straight || !around) return straight ?? around;
+  const crossing = (drawn: readonly Stroke[]) => drawn.reduce((sum, s, i) =>
+    sum + others.reduce((n, o) => n + crossed(own, s, o), 0) + crossed(own, s, { ...own, drawn: drawn.slice(0, i) }), 0);
+  return isOnItself(around) || crossing(straight) <= crossing(around) ? straight : around;
+}
+
+/** Whether two of `drawn` run on top of each other. */
+function isOnItself(drawn: readonly Stroke[]): boolean {
+  return drawn.some((s, i) => drawn.slice(0, i).some((t) => coincide(s, t)));
+}
+
+/**
  * The lines of `own` led around the corners of `cards`, side by side in the
- * same order as curves are, and not on top of another line if that can be
- * helped. `null` if they don't get past the cards either.
+ * same order as curves are, and not on top of each other or of another line if
+ * that can be helped. `null` if they don't get past the cards either.
  */
 function ledAround(own: Bundle, cards: readonly Box[], bundles: readonly Bundle[]): Stroke[] | null {
   const { ids, a, b } = own;
@@ -219,7 +241,7 @@ function ledAround(own: Bundle, cards: readonly Box[], bundles: readonly Bundle[
         return along && softened(along, own, cards);
       });
       if (!drawn.every((s) => s !== null)) continue;
-      if (!others.some((o) => isOnTop(drawn, o))) return drawn;
+      if (!isOnItself(drawn) && !others.some((o) => isOnTop(drawn, o))) return drawn;
       onTop ??= drawn;
     }
   }

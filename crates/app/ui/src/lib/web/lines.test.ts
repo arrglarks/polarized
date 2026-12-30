@@ -160,5 +160,15 @@ describe("lines (D18)", () => {
       // Below the wall, the first is the inner one, as it is on the left.
       expect(halfway(b).y - halfway(a).y).toBeCloseTo(43, -1);
     });
+
+    test("stay side by side through a gap that is too narrow for their curves", () => {
+      // The wall with a gap of 40 px at the height of the line between 1 and 2.
+      const gap = Object.fromEntries(Object.entries(wall).map(([id, [x, y]]) => [id, [x, y < 0 ? y + 12 : y + 52]])) as Places;
+      const places: Places = { 1: [0, 0], 2: [1000, 0], ...gap };
+      const lines = linesOf(parallel(["a", "b"], walled.slice(2)), places);
+      const [a, b] = ["a", "b"].map((id) => flattened(lines.get(id)!.route));
+      expect(nearest([...a, ...b], Object.values(gap))).toBeGreaterThan(5);
+      expect(halfway(b).y - halfway(a).y).toBeCloseTo(20, -1);
+    });
   });
 });
