@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import type { MapView } from "./bindings";
 import { mapOf } from "./web/bench/handMade";
-import { web, type WebMap } from "./web/web";
+import { web, type Picture, type WebMap } from "./web/web";
 import { WebDrawing, type Answer, type Order } from "./webDrawing.svelte";
 import type { MapAndFolds } from "./webMap";
 import { WebPictures, type PictureFiles } from "./webPictures";
@@ -22,8 +22,8 @@ function workers() {
       orders,
       stopped: false,
       answer: () => {
-        const { previous, map, labelWidths, away } = orders.at(-1)!;
-        say({ picture: web(previous, map, { labelWidths, away }) });
+        const { previous, map, ...occasion } = orders.at(-1)!;
+        say({ picture: web(previous, map, occasion) });
       },
       fail: (error: string) => say({ error }),
       // As browsers tell of a script that didn't load: with no message.
@@ -53,7 +53,14 @@ async function settled() {
 function drawing(pictures = new WebPictures(files()), mapId = "a") {
   const { started, start } = workers();
   const errors: string[] = [];
-  const web = new WebDrawing(mapId, { pictures, start, onError: (e) => errors.push((e as Error).message) });
+  /** What came of each tidy up. */
+  const tidyUps: (Picture | null)[] = [];
+  const web = new WebDrawing(mapId, {
+    pictures,
+    start,
+    onError: (e) => errors.push((e as Error).message),
+    onTidyUp: (before) => tidyUps.push(before),
+  });
   const drawn = {
     /** The map view's contents only go along, so any will do. */
     draw: async (map: WebMap, labelWidths: Order["labelWidths"], of = contents()) => {
@@ -61,13 +68,16 @@ function drawing(pictures = new WebPictures(files()), mapId = "a") {
       await settled();
     },
     stop: () => web.stop(),
+    tidyUp: () => web.tidyUp(),
+    undoTidyUp: (before: Picture) => web.undoTidyUp(before),
+    get tidying() { return web.tidying; },
     get picture() { return web.picture; },
     get map() { return web.map; },
     get drawnAnew() { return web.drawnAnew; },
     get failed() { return web.failed; },
     get message() { return web.message; },
   };
-  return { drawn, started, errors, cards: () => (drawn.picture ? Object.keys(drawn.picture.cards) : null) };
+  return { drawn, started, errors, tidyUps, cards: () => (drawn.picture ? Object.keys(drawn.picture.cards) : null) };
 }
 
 const contents = (): MapAndFolds => ({ view: {} as MapView, unfolded: new Set() });
@@ -361,4 +371,273 @@ test("while a map couldn't be drawn the tree showed, so what comes after that co
   started[0].fail("no room");
   await drawn.draw(THREE, {});
   expect(started[0].orders.map((o) => o.away)).toEqual([true, false, true]);
+});
+
+/** A square whose corners came one by one, so that drawn from scratch it looks
+ * different, and one more system on it. */
+const SQUARE: WebMap = mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [3, 4], [1, 4]], { homes: [1] });
+const LARGER: WebMap = mapOf([1, 2, 3, 4, 5], [[1, 2], [2, 3], [3, 4], [1, 4], [4, 5]], { homes: [1] });
+const LARGEST: WebMap = mapOf([1, 2, 3, 4, 5, 6], [[1, 2], [2, 3], [3, 4], [1, 4], [4, 5], [2, 6]], { homes: [1] });
+
+/** A drawing that shows `SQUARE`, which can be tidied up. */
+async function untidy(disk = files()) {
+  const all = drawing(new WebPictures(disk));
+  for (const map of [ONE, TWO, THREE, SQUARE]) {
+    await all.drawn.draw(map, { c1: 20 });
+    all.started[0].answer();
+  }
+  all.started[0].orders.length = 0;
+  return { ...all, before: all.drawn.picture! };
+}
+
+test("a tidy up draws the map anew from the picture there is, and hands that over for its undo (#688 D51)", async () => {
+  const { drawn, started, tidyUps, before } = await untidy();
+  drawn.tidyUp();
+  expect(started[0].orders).toEqual([{ previous: before, map: SQUARE, labelWidths: { c1: 20 }, away: false, tidyUp: true }]);
+  expect(drawn.tidying).toBe(true);
+  expect(drawn.picture).toBe(before);
+  // Once at a time.
+  drawn.tidyUp();
+  started[0].answer();
+  expect(started[0].orders).toHaveLength(1);
+  expect(drawn.tidying).toBe(false);
+  expect(drawn.picture!.cards).not.toEqual(before.cards);
+  expect(tidyUps).toEqual([before]);
+});
+
+test("the places of a tidy up are saved (#688 D48)", async () => {
+  const disk = files();
+  const { drawn, started } = await untidy(disk);
+  drawn.tidyUp();
+  started[0].answer();
+  await settled();
+  const after = drawing(new WebPictures(disk));
+  await after.drawn.draw(SQUARE, {});
+  after.started[0].answer();
+  expect(after.drawn.picture!.cards).toEqual(drawn.picture!.cards);
+});
+
+test("a tidy up that finds nothing better leaves the picture, and says so (#688 D47)", async () => {
+  const { drawn, started, tidyUps } = drawing();
+  // There is no picture to tidy up yet.
+  drawn.tidyUp();
+  await drawn.draw(ONE, {});
+  drawn.tidyUp();
+  expect(started[0].orders).toHaveLength(1);
+  started[0].answer();
+  const { cards } = drawn.picture!;
+  drawn.tidyUp();
+  started[0].answer();
+  expect(drawn.picture!.cards).toEqual(cards);
+  expect(drawn.tidying).toBe(false);
+  expect(tidyUps).toEqual([null]);
+});
+
+test("a change during a tidy up starts it over with the newest map, once at most, and shows with it (#688 D49)", async () => {
+  const { drawn, started, tidyUps, before, cards } = await untidy();
+  drawn.tidyUp();
+  // A name or a mass alone is no change.
+  await drawn.draw(structuredClone(SQUARE), { c1: 80 });
+  expect(started).toHaveLength(1);
+
+  const larger = contents();
+  await drawn.draw(LARGER, { c5: 30 }, larger);
+  expect(started[0].stopped).toBe(true);
+  expect(started[1].orders).toEqual([{ previous: before, map: LARGER, labelWidths: { c5: 30 }, away: false, tidyUp: true }]);
+  // An answer that was on its way is out of date.
+  started[0].answer();
+  expect(drawn.picture).toBe(before);
+
+  await drawn.draw(LARGEST, { c6: 40 });
+  expect(started).toHaveLength(2);
+  expect(started[1].orders).toHaveLength(1);
+  expect(drawn.tidying).toBe(true);
+  started[1].answer();
+  expect(cards()).toEqual(["1", "2", "3", "4", "5"]);
+  expect(drawn.map).toBe(larger);
+  expect(drawn.picture!.tidiedUp).toBe(true);
+  expect(tidyUps).toEqual([before]);
+  expect(drawn.tidying).toBe(false);
+
+  // What came later is an ordinary update.
+  expect(started[1].orders.slice(1)).toEqual([{ previous: drawn.picture, map: LARGEST, labelWidths: { c6: 40 }, away: false }]);
+  started[1].answer();
+  expect(cards()).toEqual(["1", "2", "3", "4", "5", "6"]);
+  expect(tidyUps).toHaveLength(1);
+});
+
+test("a tidy up during a calculation waits for it, and takes in what has changed since", async () => {
+  const { drawn, started, tidyUps, cards } = await untidy();
+  await drawn.draw(LARGER, {});
+  drawn.tidyUp();
+  expect(drawn.tidying).toBe(true);
+  await drawn.draw(LARGEST, { c6: 40 });
+  expect(started[0].orders).toHaveLength(1);
+  started[0].answer();
+  expect(cards()).toEqual(["1", "2", "3", "4", "5"]);
+  expect(tidyUps).toEqual([]);
+  const between = drawn.picture;
+  expect(started[0].orders.slice(1)).toEqual([
+    { previous: between, map: LARGEST, labelWidths: { c6: 40 }, away: false, tidyUp: true },
+  ]);
+  started[0].answer();
+  expect(cards()).toEqual(["1", "2", "3", "4", "5", "6"]);
+  expect(tidyUps).toEqual([between]);
+  expect(started[0].orders).toHaveLength(2);
+});
+
+test("a map left during a tidy up drops it (#688 D49)", async () => {
+  const { drawn, started, tidyUps, before } = await untidy();
+  drawn.tidyUp();
+  drawn.stop();
+  started[0].answer();
+  expect(started[0].stopped).toBe(true);
+  expect(drawn.tidying).toBe(false);
+  expect(tidyUps).toEqual([]);
+  await drawn.draw(SQUARE, {});
+  expect(drawn.picture).toBe(before);
+  expect(started).toHaveLength(1);
+});
+
+test("a tidy up says so once it has taken 0.4 s, however often it starts over (#688 D49)", async () => {
+  vi.useFakeTimers();
+  try {
+    const { drawn, started } = await untidy();
+    drawn.tidyUp();
+    vi.advanceTimersByTime(300);
+    await drawn.draw(LARGER, {});
+    vi.advanceTimersByTime(99);
+    expect(drawn.message).toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(drawn.message).toBe("Tidying up the map…");
+    await drawn.draw(LARGEST, {});
+    started[1].answer();
+    expect(drawn.message).toBeNull();
+    vi.advanceTimersByTime(400);
+    expect(drawn.message).toBe("Arranging the map…");
+
+    // Pressed while another message shows, it takes over at once.
+    drawn.tidyUp();
+    expect(drawn.message).toBe("Tidying up the map…");
+    started[1].answer();
+    expect(drawn.message).toBe("Tidying up the map…");
+    started[1].answer();
+    expect(drawn.message).toBeNull();
+
+    // Otherwise its time counts from when the button was pressed.
+    await drawn.draw(SQUARE, {});
+    vi.advanceTimersByTime(300);
+    drawn.tidyUp();
+    vi.advanceTimersByTime(200);
+    started[1].answer();
+    vi.advanceTimersByTime(199);
+    expect(drawn.message).toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(drawn.message).toBe("Tidying up the map…");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+/** A drawing whose map was tidied up, and then got one more system. */
+async function tidiedAndChanged() {
+  const all = await untidy();
+  all.drawn.tidyUp();
+  all.started[0].answer();
+  await all.drawn.draw(LARGER, {});
+  all.started[0].answer();
+  all.started[0].orders.length = 0;
+  return all;
+}
+
+const placesOf = (picture: Picture | null, cards: string[]) => cards.map((id) => picture!.cards[id]);
+const CORNERS = ["1", "2", "3", "4"];
+
+test("undoing a tidy up brings back the whole old picture, with what has changed since (#688 D52)", async () => {
+  const { drawn, started, before, cards } = await tidiedAndChanged();
+  const tidied = drawn.picture;
+  drawn.undoTidyUp(before);
+  expect(started[0].orders).toEqual([{ previous: tidied, map: LARGER, labelWidths: {}, away: false, undoTidyUp: before }]);
+  expect(drawn.tidying).toBe(false);
+  // A change meanwhile is an ordinary one.
+  await drawn.draw(LARGEST, {});
+  started[0].answer();
+  expect(cards()).toEqual(["1", "2", "3", "4", "5"]);
+  expect(placesOf(drawn.picture, CORNERS)).toEqual(placesOf(before, CORNERS));
+  expect(started[0].orders.slice(1)).toEqual([{ previous: drawn.picture, map: LARGEST, labelWidths: {}, away: false }]);
+  started[0].answer();
+  expect(placesOf(drawn.picture, CORNERS)).toEqual(placesOf(before, CORNERS));
+});
+
+test("the undo of a tidy up waits for nothing, as it replaces the whole picture", async () => {
+  const { drawn, started, tidyUps, before } = await tidiedAndChanged();
+  const tidied = drawn.picture;
+  await drawn.draw(LARGEST, {});
+  drawn.tidyUp();
+  drawn.undoTidyUp(before);
+  expect(started[0].stopped).toBe(true);
+  expect(drawn.tidying).toBe(false);
+  expect(started[1].orders).toEqual([{ previous: tidied, map: LARGEST, labelWidths: {}, away: false, undoTidyUp: before }]);
+  started[1].answer();
+  expect(placesOf(drawn.picture, CORNERS)).toEqual(placesOf(before, CORNERS));
+  expect(started[1].orders).toHaveLength(1);
+  expect(tidyUps).toHaveLength(1);
+});
+
+test("a map left before its tidy up was undone comes back with the old picture", async () => {
+  const disk = files();
+  const pictures = new WebPictures(disk);
+  const { drawn, started } = drawing(pictures);
+  for (const map of [ONE, TWO, THREE, SQUARE]) {
+    await drawn.draw(map, {});
+    started[0].answer();
+  }
+  const before = drawn.picture!;
+  drawn.tidyUp();
+  started[0].answer();
+  drawn.undoTidyUp(before);
+  drawn.stop();
+  await settled();
+  // When the map next shows, or after a restart.
+  for (const again of [drawing(pictures), drawing(new WebPictures(disk))]) {
+    await again.drawn.draw(SQUARE, {});
+    again.started[0].answer();
+    expect(again.drawn.picture!.cards).toEqual(before.cards);
+  }
+});
+
+test("a tidy up or its undo that fails leaves the picture, and what has changed is drawn (#688 D28)", async () => {
+  const { drawn, started, errors, tidyUps, before, cards } = await untidy();
+  drawn.tidyUp();
+  started[0].fail("no room");
+  expect(errors).toEqual(["The map can't be tidied up: no room"]);
+  expect(drawn.tidying).toBe(false);
+  expect(drawn.picture).toBe(before);
+  expect(started[0].orders).toHaveLength(1);
+
+  drawn.tidyUp();
+  await drawn.draw(LARGER, {});
+  started[1].breakDown();
+  expect(started[2].orders).toEqual([{ previous: before, map: LARGER, labelWidths: {}, away: false }]);
+  started[2].answer();
+  expect(cards()).toEqual(["1", "2", "3", "4", "5"]);
+  expect(tidyUps).toEqual([]);
+
+  drawn.undoTidyUp(before);
+  const picture = drawn.picture;
+  started[2].fail("no room");
+  expect(errors.slice(2)).toEqual(["The tidy up can't be undone: no room"]);
+  expect(drawn.picture).toBe(picture);
+  expect(drawn.failed).toBe(false);
+});
+
+test("a tidy up that waits is dropped if the map then can't be drawn", async () => {
+  const { drawn, started, errors } = await untidy();
+  await drawn.draw(LARGER, {});
+  drawn.tidyUp();
+  started[0].fail("no room");
+  expect(errors).toHaveLength(1);
+  expect(drawn.failed).toBe(true);
+  expect(drawn.tidying).toBe(false);
+  expect(started[0].orders).toHaveLength(1);
 });

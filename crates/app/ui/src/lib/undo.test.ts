@@ -34,6 +34,10 @@ describe("undoText", () => {
     );
   });
 
+  test("a tidy up names the map", () => {
+    expect(undoText({ kind: "TidiedUp" })).toBe("Tidied up the map");
+  });
+
   test("a founding signature set back to unknown names it", () => {
     expect(undoText({ kind: "SetUnknown", sig_id: "ABC-123" })).toBe(
       "Set ABC-123 back to unknown",

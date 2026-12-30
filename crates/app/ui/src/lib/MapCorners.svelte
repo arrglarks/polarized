@@ -12,6 +12,7 @@
   let {
     corner,
     controlsCorner,
+    controls,
     low,
     boxOpen,
     wide = $bindable(),
@@ -23,6 +24,8 @@
     corner: Corner;
     /** The zoom controls'. */
     controlsCorner: "bottom-left" | "bottom-right";
+    /** How many buttons those have. */
+    controls: number;
     /** Whether the map area is too low for notifications in a top corner to
      * end above the zoom controls: they go beside them. */
     low: boolean;
@@ -52,6 +55,7 @@
   class:stacked
   class:wide
   style:--folds-height="{foldsHeight}px"
+  style:--controls={controls}
 >
   <div class="spare-width" bind:clientWidth={null, (width) => (wide = (width ?? 0) > 0)}></div>
   <div class="corners">
@@ -77,7 +81,7 @@
     /* What the zoom controls take up along each side of their corner:
        Svelte Flow's margin, the buttons and a gap. */
     --controls-width: 49px;
-    --controls-height: 134px;
+    --controls-height: calc(30px + var(--controls) * 26px);
   }
 
   .spare-width {
