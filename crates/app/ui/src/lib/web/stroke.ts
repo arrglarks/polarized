@@ -71,16 +71,21 @@ export function piece(p: Point, q: Point): Drawn {
 
 /** The part of `stroke` that shows, to a tenth of a pixel. */
 export function routeOf({ whole, start, end }: Stroke): LineRoute {
-  const first = Math.floor(start);
+  const { from, curves } = partOf(whole, start, end);
+  return {
+    from: rounded(from),
+    curves: curves.map(({ c1, c2, to }) => ({ c1: rounded(c1), c2: rounded(c2), to: rounded(to) })),
+  };
+}
+
+/** `route` from `start` to `end`: each a whole number for the curve, and how far along it. */
+export function partOf(route: LineRoute, start: number, end: number): LineRoute {
   const curves: Curve[] = [];
-  let from = spotOn(whole, start);
-  for (let i = first; i < end; i++) {
-    const own = i === 0 ? whole.from : whole.curves[i - 1].to;
-    const [t0, t1] = [Math.max(0, start - i), Math.min(1, end - i)];
-    curves.push(part(own, whole.curves[i], t0, t1));
+  for (let i = Math.floor(start); i < end; i++) {
+    const from = i === 0 ? route.from : route.curves[i - 1].to;
+    curves.push(part(from, route.curves[i], Math.max(0, start - i), Math.min(1, end - i)));
   }
-  from = rounded(from);
-  return { from, curves: curves.map((c) => ({ c1: rounded(c.c1), c2: rounded(c.c2), to: rounded(c.to) })) };
+  return { from: spotOn(route, start), curves };
 }
 
 /** Whether `p` is on the card at `corner`, or right beside it. */
@@ -100,8 +105,8 @@ function edge(whole: LineRoute, inside: number, outside: number, card: Point): n
   return outside;
 }
 
-/** The spot on `route` at `at`: a whole number for the curve, and how far along it. */
-function spotOn({ from, curves }: LineRoute, at: number): Point {
+/** The spot on `route` at `at`, a whole number for the curve, and how far along it. */
+export function spotOn({ from, curves }: LineRoute, at: number): Point {
   const i = Math.min(curves.length - 1, Math.floor(at));
   const p = i === 0 ? from : curves[i - 1].to;
   const { c1, c2, to } = curves[i];
@@ -111,7 +116,9 @@ function spotOn({ from, curves }: LineRoute, at: number): Point {
 }
 
 /** The curve `c` from `from`, but only from `t0` to `t1` of the way. */
-function part(from: Point, { c1, c2, to }: Curve, t0: number, t1: number): Curve {
+function part(from: Point, curve: Curve, t0: number, t1: number): Curve {
+  if (t0 === 0 && t1 === 1) return curve;
+  const { c1, c2, to } = curve;
   // Mixing with a different `t` at each of the three steps gives the control
   // points of any part of the curve.
   const at = (r: number, s: number, t: number): Point => {
