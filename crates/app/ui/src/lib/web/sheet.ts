@@ -6,6 +6,7 @@
  */
 import { CARD } from "../picture";
 import type { Chain } from "./cards";
+import { Faults } from "./faults";
 
 /** How far apart two cards with a line between them want to be, side by side. */
 export const SPAN = 330;
@@ -63,6 +64,7 @@ export class Sheet {
   /** How far apart each two cards want to be, and how much that counts. */
   readonly want: Float64Array;
   readonly weight: Float64Array;
+  readonly #faults: Faults;
   /** Scratch space of `cost`. */
   readonly #mine: Uint8Array;
   readonly #moving: Uint8Array;
@@ -100,6 +102,7 @@ export class Sheet {
     this.want = Float64Array.from(this.hops, (d) => d * SPAN);
     this.weight = Float64Array.from(this.hops, (d) =>
       d === 0 ? 0 : 1 / (SPAN * SPAN * d * d * (d > 2 ? 2 : 1)));
+    this.#faults = new Faults(this);
     this.#mine = new Uint8Array(chain.lines.length);
     this.#moving = new Uint8Array(n);
     this.#own = new Int32Array(chain.lines.length);
@@ -228,6 +231,12 @@ export class Sheet {
     return behind(x[from[l]] - x[i], y[from[l]] - y[i], x[to[l]] - x[i], y[to[l]] - y[i], HALF.w, HALF.h);
   }
 
+  /** The same without room between the two, as the rules count it. */
+  isBehind(l: number, i: number): boolean {
+    const { x, y, from, to } = this;
+    return behind(x[from[l]] - x[i], y[from[l]] - y[i], x[to[l]] - x[i], y[to[l]] - y[i], CARD.width / 2 - 1, CARD.height / 2 - 1);
+  }
+
   /** Whether lines `l` and `k` share a card. */
   meet(l: number, k: number): boolean {
     const { from, to } = this;
@@ -241,19 +250,12 @@ export class Sheet {
 
   /** Every crossing and every line behind a card. */
   tangles(): Tangle[] {
-    const out: Tangle[] = [];
-    for (let l = 0; l < this.from.length; l++) {
-      if (!this.drawn(l)) continue;
-      for (let k = 0; k < l; k++) {
-        if (this.drawn(k) && !this.meet(l, k) && this.crosses(l, k)) out.push({ line: l, with: k, crossing: true });
-      }
-      for (let i = 0; i < this.size; i++) {
-        if (this.on[i] === 1 && i !== this.from[l] && i !== this.to[l] && this.hides(l, i)) {
-          out.push({ line: l, with: i, crossing: false });
-        }
-      }
-    }
-    return out;
+    return this.#faults.tangles();
+  }
+
+  /** How many crossings the lines of card `i` are in. */
+  crossingsAt(i: number): number {
+    return this.#faults.crossingsAt(i);
   }
 
   /** Whether card `i` overlaps another, or is too close to one of another chain. */
@@ -275,26 +277,12 @@ export class Sheet {
    * `cost` are stricter, as they want room between a line and a card.
    */
   faults(): number {
-    let sum = 0;
-    for (let l = 0; l < this.from.length; l++) sum += this.faultsOf(l, l);
-    return sum;
+    return this.#faults.all();
   }
 
-  /** The faults line `l` is in, but for crossings with line `most` and those after it. */
-  faultsOf(l: number, most = this.from.length): number {
-    const { x, y, on, from, to, count } = this;
-    let sum = 0;
-    if (!this.drawn(l)) return sum;
-    for (let k = 0; k < most; k++) {
-      if (k !== l && this.drawn(k) && !this.meet(l, k) && this.crosses(l, k)) sum += count[l] * count[k];
-    }
-    for (let i = 0; i < this.size; i++) {
-      if (on[i] === 0 || i === from[l] || i === to[l]) continue;
-      if (behind(x[from[l]] - x[i], y[from[l]] - y[i], x[to[l]] - x[i], y[to[l]] - y[i], CARD.width / 2 - 1, CARD.height / 2 - 1)) {
-        sum += count[l];
-      }
-    }
-    return sum;
+  /** The faults line `l` is in. */
+  faultsOf(l: number): number {
+    return this.#faults.of(l);
   }
 
   /** Where every card is, to go back to with `restore`. */
