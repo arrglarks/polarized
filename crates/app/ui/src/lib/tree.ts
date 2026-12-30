@@ -35,8 +35,9 @@ type Bare = Pick<PictureLine, "id" | "source" | "target" | "dashed"> & {
   /** How far beside the middle of its cards' sides it is drawn, in px: down
    * the map, or to the right when the tree grows top to bottom. */
   aside: number;
-  /** Whether another connection joins the same two systems. */
-  parallel: boolean;
+  /** How far out from its cards its middle is if it is drawn as an arc beside
+   * them (`isArc`), in px. `null` if no other connection joins the two. */
+  out: number | null;
 };
 
 type Cards = Picture["cards"];
@@ -85,7 +86,7 @@ export function treePicture(map: ShownMap, direction: TreeDirection): Picture {
       dashed: false,
       labelled: false,
       aside: 0,
-      parallel: false,
+      out: null,
     })),
     ...unknowns.map((u) => ({
       id: unknownCardId(u),
@@ -94,7 +95,7 @@ export function treePicture(map: ShownMap, direction: TreeDirection): Picture {
       dashed: false,
       labelled: true,
       aside: 0,
-      parallel: false,
+      out: null,
     })),
   ];
   const labels = direction === "top-to-bottom" ? labelsAbove(cards, lines) : labelsAtEnds(cards, lines);
@@ -116,7 +117,7 @@ const APART = 20;
 
 /** The lane each of `edges` is drawn in: those between the same two systems
  * side by side in the order given, around where a single one goes. */
-function lanesOf(edges: readonly LaidEdge[]): Pick<Bare, "aside" | "parallel">[] {
+function lanesOf(edges: readonly LaidEdge[]): Pick<Bare, "aside" | "out">[] {
   const pair = (e: LaidEdge) => `${e.source} ${e.target}`;
   const joining = tally(edges.map(pair));
   const before = new Map<string, number>();
@@ -124,8 +125,16 @@ function lanesOf(edges: readonly LaidEdge[]): Pick<Bare, "aside" | "parallel">[]
     const all = joining.get(pair(e))!;
     const nth = before.get(pair(e)) ?? 0;
     before.set(pair(e), nth + 1);
-    return { aside: (nth - (all - 1) / 2) * APART, parallel: all > 1 };
+    return { aside: (nth - (all - 1) / 2) * APART, out: all > 1 ? (all - nth) * APART : null };
   });
+}
+
+/** Whether `line` is one of several between two cards of one column, or of
+ * one row top to bottom. Those are arcs beside the two cards: from side to side
+ * there is no room for three (#714). */
+function isArc({ out, source, target }: Bare, cards: Cards, direction: TreeDirection): boolean {
+  const level = direction === "top-to-bottom" ? "y" : "x";
+  return out !== null && cards[source][level] === cards[target][level];
 }
 
 /** How far off its cards' edges a line starts and ends, in px. */
@@ -133,31 +142,22 @@ const OFF_CARD = 1;
 
 /** Where `line` leaves its source and arrives at its target: in the middle
  * of their sides or `aside` that, `off` px outside them. */
-function endsOf(
-  { source, target, aside }: Bare,
-  cards: Cards,
-  direction: TreeDirection,
-  off: number,
-): Ends {
-  const [from, to] = [cards[source], cards[target]];
+function endsOf(line: Bare, cards: Cards, direction: TreeDirection, off: number): Ends {
+  const { aside } = line;
+  const [from, to] = [cards[line.source], cards[line.target]];
+  // Arcs go one inside the other. The source is the upper or left card
+  // (`layout.ts`), so the first to leave it is the outermost and arrives last.
+  const out = isArc(line, cards, direction) ? line.out! - off : undefined;
   if (direction === "top-to-bottom") {
-    const across = CARD.width / 2 + aside;
-    return {
-      source: { x: from.x + across, y: from.y + CARD.height + off },
-      sourceSide: "bottom",
-      target: { x: to.x + across, y: to.y - off },
-      targetSide: "top",
-      aside,
-    };
+    const under = ({ x, y }: Point, by: number) => ({ x: x + CARD.width / 2 + by, y: y + CARD.height + off });
+    const source = { source: under(from, aside), sourceSide: "bottom" } as const;
+    if (out !== undefined) return { ...source, target: under(to, -aside), targetSide: "bottom", out };
+    return { ...source, target: { x: to.x + CARD.width / 2 + aside, y: to.y - off }, targetSide: "top", aside };
   }
-  const down = CARD.height / 2 + aside;
-  return {
-    source: { x: from.x + CARD.width + off, y: from.y + down },
-    sourceSide: "right",
-    target: { x: to.x - off, y: to.y + down },
-    targetSide: "left",
-    aside,
-  };
+  const beside = ({ x, y }: Point, by: number) => ({ x: x + CARD.width + off, y: y + CARD.height / 2 + by });
+  const source = { source: beside(from, aside), sourceSide: "right" } as const;
+  if (out !== undefined) return { ...source, target: beside(to, -aside), targetSide: "right", out };
+  return { ...source, target: { x: to.x - off, y: to.y + CARD.height / 2 + aside }, targetSide: "left", aside };
 }
 
 /**
@@ -167,7 +167,8 @@ function endsOf(
  * badge there, where siblings are far enough apart for it. Only one line of
  * the tree comes in there; any other line (a cross-link, or a second
  * connection between the same two systems) gets a spot clear of the cards
- * and of the labels already placed.
+ * and of the labels already placed. Arcs beside a row come last, so no other
+ * label gives way to theirs (#714).
  */
 function labelsAbove(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
   // Each card, with the label above it, which sticks out on both sides.
@@ -179,8 +180,7 @@ function labelsAbove(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
     y + CARD.height,
   ]);
   const above = new Set<string>();
-  return lines.map((line) => {
-    if (!line.labelled) return null;
+  const spotOf = (line: Bare): LabelSpot => {
     if (!line.dashed && !above.has(line.target)) {
       above.add(line.target);
       const to = cards[line.target];
@@ -193,7 +193,12 @@ function labelsAbove(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
     const spot = clearSpot(endsOf(line, cards, "top-to-bottom", 0), taken);
     taken.push(labelBox(spot));
     return centred(spot);
-  });
+  };
+  const labelled = lines.filter((line) => line.labelled);
+  const last = (line: Bare) => isArc(line, cards, "top-to-bottom");
+  const inTurn = [...labelled.filter((line) => !last(line)), ...labelled.filter(last)];
+  const spots = new Map(inTurn.map((line) => [line, spotOf(line)]));
+  return lines.map((line) => spots.get(line) ?? null);
 }
 
 /**
@@ -201,10 +206,9 @@ function labelsAbove(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
  * drawn at a card: connections, lines to unknown systems and to a folded
  * group card. A card's lines in meet at its left and its lines out at its
  * right, so two labels sent to the same side of a card would sit on top of
- * each other: those stay in their lines' middles. The middle of a line
- * between two cards in one column is behind a card or in the narrow gap
- * between two, with no room for a second label. So connections side by side
- * there have theirs next to the card they leave, one under the other (#688 D25).
+ * each other: those stay in their lines' middles. The middles of arcs beside
+ * a column are level with each other, with no room for a second label. So
+ * those have theirs next to the card they leave, one under the other (#688 D25).
  */
 function labelsAtEnds(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
   const linesAt = tally(lines.flatMap((l) => [l.source, l.target]));
@@ -213,7 +217,7 @@ function labelsAtEnds(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
     const target = linesAt.get(line.target)!;
     return source < target ? "source" : target < source ? "target" : null;
   };
-  const inColumn = (line: Bare) => line.parallel && cards[line.source].x === cards[line.target].x;
+  const inColumn = (line: Bare) => isArc(line, cards, "left-to-right");
   const endOf = (line: Bare): LabelEnd => (inColumn(line) ? "source" : fewer(line));
   const side = (line: Bare, end: "source" | "target") => `${line[end]} ${end}`;
   const labelsAt = tally(
