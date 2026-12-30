@@ -23,16 +23,34 @@ const AIM = 0.5;
 /** Tries between two looks at what is wrong. */
 const LOOK_AGAIN = 60;
 
+/** What a card that was there before the update costs once it moves, and more the further it goes. */
+const LEAVING = { any: 0.7, span: 0.5 };
+
+/** The cards that were there before an update, and how many of them may leave their places at once (R4). */
+export interface Held {
+  /** 1 for each card that was there. */
+  was: Uint8Array;
+  x: Float64Array;
+  y: Float64Array;
+  most: number;
+}
+
 /**
  * Tries `tries` moves of `cards`: one card, two swapped, or everything on one
  * side of a card moved, turned or mirrored. A worse picture is let through at
- * first, by up to `heat`, and less and less; the best one is kept.
+ * first, by up to `heat`, and less and less; the best one is kept. All other
+ * cards stay where they are.
  */
-export function untangle(s: Sheet, cards: readonly number[], tries: number, heat: number, seed: number): void {
+export function untangle(
+  s: Sheet, cards: readonly number[], tries: number, heat: number, seed: number, held?: Held,
+): void {
+  if (cards.length === 0) return;
   const { x, y, size } = s;
   const r = random(seed);
   const int = (n: number) => (r() * n) | 0;
   const pick = <T>(list: readonly T[]): T => list[int(list.length)];
+  const free = new Uint8Array(size);
+  for (const i of cards) free[i] = 1;
 
   // The move being tried: card `moved[u]` goes to (goalX[u], goalY[u]).
   let moved: readonly number[] = [];
@@ -80,6 +98,23 @@ export function untangle(s: Sheet, cards: readonly number[], tries: number, heat
     return found;
   };
 
+  const away = (i: number) => held!.was[i] === 1 && (x[i] !== held!.x[i] || y[i] !== held!.y[i]);
+  /** Counts in `gone` which of the cards being moved have left their places, and says what that costs. */
+  let gone = 0;
+  const leaving = (): number => {
+    gone = 0;
+    if (!held) return 0;
+    let sum = 0;
+    for (let u = 0; u < moved.length; u++) {
+      const i = moved[u];
+      if (!away(i)) continue;
+      gone++;
+      const dx = x[i] - held.x[i], dy = y[i] - held.y[i];
+      sum += LEAVING.any + (LEAVING.span * Math.sqrt(dx * dx + dy * dy)) / SPAN;
+    }
+    return sum;
+  };
+
   let tangles: Tangle[] = [];
   /** Works out a move; `false` if it came to nothing. */
   const propose = (left: number): boolean => {
@@ -96,9 +131,20 @@ export function untangle(s: Sheet, cards: readonly number[], tries: number, heat
         over = t.line;
       } else i = r() < 0.5 ? s.from[t.line] : s.to[t.line];
     }
+    if (free[i] === 0) return false;
     const nearby = s.near[i];
     const from = pick(nearby);
     if (s.on[from] === 0) return false;
+    // Back to where it was, alone or with what hangs on it.
+    if (held && held.was[i] === 1 && r() < 0.1) {
+      moved = r() < 0.6 ? [i] : side(i, from);
+      for (let u = 0; u < moved.length; u++) {
+        const j = moved[u];
+        goalX[u] = held.was[j] === 1 ? held.x[j] : x[j];
+        goalY[u] = held.was[j] === 1 ? held.y[j] : y[j];
+      }
+      return true;
+    }
     const reach = 30 + 330 * left;
     const byX = (r() - 0.5) * 2 * reach, byY = (r() - 0.5) * 1.6 * reach;
     const kind = r();
@@ -155,24 +201,38 @@ export function untangle(s: Sheet, cards: readonly number[], tries: number, heat
       y[moved[u]] = atY[u];
     }
   };
+  /** How many cards have left their places in all. */
+  let allGone = held ? cards.filter(away).length : 0;
   // What the picture costs compared to the one at the start.
   let now = 0;
   let best = 0;
   let kept = s.copy();
   let isBest = false;
   for (let t = 0; t < tries; t++) {
-    const left = 1 - t / tries;
+    const toGo = 1 - t / tries;
     if (t % LOOK_AGAIN === 0) tangles = s.tangles();
     // Moving most of a chain is the same as moving the rest the other way.
-    if (!propose(left) || (moved.length > 1 && moved.length > cards.length / 2)) continue;
+    if (!propose(toGo) || (moved.length > 1 && moved.length > cards.length / 2)) continue;
+    if (moved.some((i) => free[i] === 0)) continue;
     for (let u = 0; u < moved.length; u++) {
       oldX[u] = x[moved[u]];
       oldY[u] = y[moved[u]];
     }
-    const bar = heat * left * left;
+    const bar = heat * toGo * toGo;
+    // `price`: what more cards out of their places cost, or cards further out.
+    let [price, more] = [0, 0];
+    if (held) {
+      price -= leaving();
+      more -= gone;
+      put(goalX, goalY);
+      price += leaving();
+      more += gone;
+      put(oldX, oldY);
+      if (more > 0 && allGone + more > held.most) continue;
+    }
     const before = s.cost(moved);
     put(goalX, goalY);
-    const change = s.cost(moved, before + bar) - before;
+    const change = s.cost(moved, before + bar - price) - before + price;
     if (change > bar) {
       put(oldX, oldY);
       continue;
@@ -184,6 +244,7 @@ export function untangle(s: Sheet, cards: readonly number[], tries: number, heat
       isBest = false;
       put(goalX, goalY);
     }
+    allGone += more;
     now += change;
     if (now < best - 1e-9) {
       best = now;
@@ -194,7 +255,7 @@ export function untangle(s: Sheet, cards: readonly number[], tries: number, heat
 }
 
 /**
- * Moves cards anywhere at all as long as that leaves no more crossings, until
+ * Moves `cards` anywhere at all as long as that leaves no more crossings, until
  * there are none. Says how many tries it took.
  */
 export function unknot(s: Sheet, cards: readonly number[], tries: number, seed: number): number {
@@ -211,6 +272,8 @@ export function unknot(s: Sheet, cards: readonly number[], tries: number, seed: 
     }
     return sum;
   };
+  const free = new Uint8Array(s.size);
+  for (const i of cards) free[i] = 1;
   let left = crossings();
   let t = 0;
   for (; t < tries && left.length > 0; t++) {
@@ -220,6 +283,7 @@ export function unknot(s: Sheet, cards: readonly number[], tries: number, seed: 
       const line = r() < 0.5 ? c.line : c.with;
       i = r() < 0.5 ? s.from[line] : s.to[line];
     }
+    if (free[i] === 0) continue;
     const before = around(i);
     if (before === 0 && r() < 0.5) continue;
     const [oldX, oldY] = [x[i], y[i]];

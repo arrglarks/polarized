@@ -10,6 +10,8 @@ export interface Connection {
   collapsed: boolean;
   /** From EVE-Scout: an import-only system with one of these is a dead end. */
   imported: boolean;
+  /** The signature it claims in system `a`, if it took an unknown system's place. */
+  a_sig?: string;
 }
 
 export interface Shape {
@@ -109,7 +111,10 @@ export function applied(s: Shape, c: Change, taken: Taken | null): [Shape, Taken
   switch (c.do) {
     case "add":
       s.systems.push(c.system);
-      s.connections.push({ id: c.connection, a: c.from, b: c.system, collapsed: false, imported: false });
+      s.connections.push({
+        id: c.connection, a: c.from, b: c.system, collapsed: false, imported: false,
+        ...(c.unknown !== undefined && { a_sig: c.unknown }),
+      });
       s.unknowns = s.unknowns.filter((u) => u.system !== c.from || u.sig_id !== c.unknown);
       return [s, taken];
     case "connect":

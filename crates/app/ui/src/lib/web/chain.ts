@@ -104,8 +104,8 @@ function inLoops(s: Sheet): number[] {
   return left.flatMap((n, i) => (n > 0 ? [i] : []));
 }
 
-/** The cards that aren't on the sheet yet, those nearest to one that is first. */
-function outward(s: Sheet): number[] {
+/** The cards that aren't on the sheet yet, those nearest to one that is first. Leaves out chains with no card on it. */
+export function outward(s: Sheet): number[] {
   const there = s.near.flatMap((_, i) => (s.on[i] === 1 ? [i] : []));
   const seen = new Set(there);
   for (const i of seen) for (const next of s.near[i]) seen.add(next);
@@ -120,10 +120,10 @@ const NEAREST = [1, 1.5, 2.2, 3];
 
 /**
  * Puts card `i` where it does least harm around a neighbour, but never on
- * another card: without room there it goes further out (D5). Says how many
- * tries it took.
+ * another card or too near another chain: without room there it goes further
+ * out (D5, D8). Says how many tries it took.
  */
-function findRoom(s: Sheet, i: number): number {
+export function findRoom(s: Sheet, i: number): number {
   const from = s.near[i].find((next) => s.on[next] === 1)!;
   s.on[i] = 1;
   let [least, bestX, bestY] = [Infinity, 0, 0];

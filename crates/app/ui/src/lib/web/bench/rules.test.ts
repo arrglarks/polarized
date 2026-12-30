@@ -1,10 +1,12 @@
 import { beforeAll, describe, expect, test } from "vitest";
-import { web, type Picture } from "../web";
+import { web, type Picture, type WebMap } from "../web";
+import { mapOf } from "./handMade";
 import { RANDOM_MAPS, SLOW, TEST_MAPS } from "./maps";
-import { broken, drawingOf, inAnotherOrder, webMapOf } from "./rules";
+import { play } from "./model";
+import { broken, brokenBy, drawingOf, inAnotherOrder, webMapOf } from "./rules";
 import type { Card, Line } from "./score";
 
-describe("the rule checker", () => {
+describe("the rule checker, on one picture", () => {
   const card = (id: string, x: number, y: number): Card => ({ id, x, y, width: 168, height: 64 });
   const line = (source: string, target: string): Line => ({ id: `${source}-${target}`, source, target, points: [] });
 
@@ -25,24 +27,95 @@ describe("the rule checker", () => {
   });
 });
 
-const MAPS = [...TEST_MAPS, ...RANDOM_MAPS].map((m, i) => ({ name: `${i + 1}: ${m.name}`, map: webMapOf(m.start) }));
+describe("the rule checker, on an update", () => {
+  /** Home 1 with 2 beside it, and 3 and 4 above and below the line between those. */
+  const cards = { 1: { x: 0, y: 0 }, 2: { x: 600, y: 0 }, 3: { x: 300, y: -200 }, 4: { x: 300, y: 200 } };
+  const was = mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [2, 4]], { homes: [1] });
+  const connected = mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [2, 4], [3, 4]], { homes: [1] });
+  const pictureOf = (places: Picture["cards"], placed: Picture["cards"] = {}): Picture =>
+    ({ cards: places, placed, tries: 0, connections: [], removed: { connections: [], cards: {} } });
+  const check = (map: WebMap, places: Picture["cards"], placed: Picture["cards"] = {}, earlier: string[] = []) =>
+    brokenBy({ was, previous: pictureOf(cards), map, picture: pictureOf(places, placed), earlier: new Set(earlier) })
+      .map((what) => what.slice(0, 2));
+  const undone = { ...cards, 4: { x: 700, y: -200 } };
 
-describe.each(MAPS)("a first drawing of map $name", { timeout: SLOW }, ({ map }) => {
-  let picture: Picture;
+  test("nothing moved breaks nothing, nor does a card that undoes a crossing", () => {
+    expect(check(connected, cards)).toEqual([]);
+    expect(check(connected, undone)).toEqual([]);
+    expect(check(connected, { ...cards, 4: { x: 301, y: 200 } })).toEqual([]);
+  });
+
+  test("a home that moves breaks R1", () => {
+    expect(check(connected, { ...undone, 1: { x: 2, y: 0 } })).toEqual(["R1"]);
+  });
+
+  test("a card that moves without a new line breaks R2, and so it does if the line is back", () => {
+    expect(check(was, undone)).toEqual(["R2", "R3", "R4"]);
+    expect(check(connected, undone, {}, ["3-4"])).toEqual(["R2"]);
+  });
+
+  test("a card that moves though nothing crossed breaks R3, wherever the new cards ended up", () => {
+    const more = mapOf([1, 2, 3, 4, 5], [[1, 2], [2, 3], [2, 4], [2, 5]], { homes: [1] });
+    const five = { x: 900, y: 0 };
+    expect(check(more, { ...cards, 5: five }, { 5: five })).toEqual([]);
+    expect(check(more, { ...undone, 5: five }, { 5: five })).toEqual(["R3", "R4"]);
+  });
+
+  test("a card that moves without undoing a fault breaks R4", () => {
+    expect(check(connected, { ...cards, 4: { x: 300, y: 300 } })).toEqual(["R4"]);
+  });
+
+  test("D8 is for the cards an update placed or moved", () => {
+    const split = mapOf([1, 2, 3, 4], [[1, 2], [2, 3]], { homes: [1] });
+    const near = { ...cards, 4: { x: 600, y: 80 } };
+    const update = { was, previous: pictureOf(near), map: split, picture: pictureOf(near), earlier: new Set<string>() };
+    expect(brokenBy(update)).toEqual([]);
+    expect(brokenBy({ ...update, previous: pictureOf(cards) }).map((what) => what.slice(0, 2))).toContain("D8");
+  });
+});
+
+const MAPS = [...TEST_MAPS, ...RANDOM_MAPS].map((m, i) => ({ ...m, name: `${i + 1}: ${m.name}` }));
+
+describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
+  const maps = play(testMap).map(webMapOf);
+  const names = ["the first drawing", ...testMap.steps.map((s) => s.name)];
+  const pictures: Picture[] = [];
   beforeAll(() => {
-    picture = web(null, map);
+    for (const map of maps) pictures.push(web(pictures.at(-1) ?? null, map));
   }, SLOW);
 
-  test("keeps R7 and D8", () => {
-    expect(broken(drawingOf(map, picture))).toEqual([]);
+  test("the first drawing keeps R7 and D8", () => {
+    expect(broken(drawingOf(maps[0], pictures[0]))).toEqual([]);
   });
 
-  test("comes out the same whatever order the map is listed in (R5)", () => {
-    expect(web(null, inAnotherOrder(map))).toEqual(picture);
+  test("every update keeps R1 to R4, R7 and D8", () => {
+    const earlier = new Set<string>();
+    const found = maps.slice(1).flatMap((map, i) => {
+      for (const c of maps[i].connections) earlier.add(c.id);
+      return brokenBy({ was: maps[i], previous: pictures[i], map, picture: pictures[i + 1], earlier })
+        .map((what) => `${names[i + 1]}: ${what}`);
+    });
+    expect(found).toEqual([]);
   });
 
-  test("takes at most 250,000 tries (D3)", () => {
-    expect(picture.tries).toBeGreaterThan(0);
-    expect(picture.tries).toBeLessThanOrEqual(250_000);
+  test("every picture comes out the same whatever order the map is listed in (R5)", () => {
+    let other: Picture | null = null;
+    maps.forEach((map, i) => {
+      other = web(other, inAnotherOrder(map));
+      expect(other, names[i]).toEqual(pictures[i]);
+    });
+  });
+
+  test("takes at most 250,000 tries for a first drawing and 150,000 for an update (D3)", () => {
+    expect(pictures[0].tries).toBeGreaterThan(0);
+    expect(pictures[0].tries).toBeLessThanOrEqual(250_000);
+    for (const p of pictures.slice(1)) expect(p.tries).toBeLessThanOrEqual(150_000);
+  });
+
+  test("an undone removal puts every system back exactly where it was (D6)", () => {
+    const undone = testMap.steps.findIndex((s) => s.changes.some((c) => c.do === "undo")) + 1;
+    expect(undone).toBeGreaterThan(0);
+    const before = pictures[undone - testMap.steps[undone - 1].sameAs!];
+    expect(pictures[undone].cards).toEqual(before.cards);
   });
 });
