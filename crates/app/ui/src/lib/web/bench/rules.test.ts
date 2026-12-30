@@ -2,10 +2,11 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { unknownCardId } from "../../picture";
 import { web, type Picture, type WebMap } from "../web";
 import { mapOf } from "./handMade";
+import { labelWidthsOf } from "./labels";
 import { RANDOM_MAPS, SLOW, TEST_MAPS } from "./maps";
 import { beginningOf, play } from "./model";
 import { broken, brokenBy, drawingOf, drawnOf, inAnotherOrder, movedBy, webMapOf } from "./rules";
-import { score, type Card, type Line } from "./score";
+import { distanceTo, score, type Card, type Line } from "./score";
 
 describe("the rule checker, on one picture", () => {
   const card = (id: string, x: number, y: number): Card => ({ id, x, y, width: 168, height: 64 });
@@ -82,7 +83,7 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
   const names = ["the first drawing", ...testMap.steps.map((s) => s.name)];
   const pictures: Picture[] = [];
   beforeAll(() => {
-    for (const map of maps) pictures.push(web(pictures.at(-1) ?? null, map));
+    for (const map of maps) pictures.push(web(pictures.at(-1) ?? null, map, { labelWidths: labelWidthsOf(map) }));
   }, SLOW);
 
   test("the first drawing keeps R7 and D8", () => {
@@ -108,10 +109,20 @@ describe.each(MAPS)("map $name", { timeout: SLOW }, (testMap) => {
     expect(found).toEqual([]);
   });
 
+  test("the labels of connections between the same two systems are each on their own line (D19)", () => {
+    const found = maps.flatMap((map, i) => {
+      const { lines } = drawnOf(map, pictures[i]);
+      const spots = new Map(pictures[i].lines.map((l) => [l.id, l.label]));
+      const twins = lines.filter((l) => lines.some((o) => o !== l && o.source === l.source && o.target === l.target));
+      return twins.filter((l) => distanceTo(spots.get(l.id)!, l.points) > 0.5).map((l) => `${names[i]}: ${l.id}`);
+    });
+    expect(found).toEqual([]);
+  });
+
   test("every picture comes out the same whatever order the map is listed in (R5)", () => {
     let other: Picture | null = null;
     maps.forEach((map, i) => {
-      other = web(other, inAnotherOrder(map));
+      other = web(other, inAnotherOrder(map), { labelWidths: labelWidthsOf(map) });
       expect(other, names[i]).toEqual(pictures[i]);
     });
   });

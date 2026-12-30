@@ -8,8 +8,9 @@ import type { MapView } from "../../bindings";
 import { folded } from "../../folding";
 import { CARD, groupCardId, unknownCardId, type LineRoute, type Point } from "../../picture";
 import type { Picture, WebMap } from "../web";
+import { HEIGHT } from "./labels";
 import { deadEnds, type Shape } from "./model";
-import { score, type Card, type Drawing, type Line } from "./score";
+import { score, type Card, type Drawing, type Label, type Line } from "./score";
 
 /** What the app passes to the web for `s`. */
 export function webMapOf(s: Shape): WebMap {
@@ -84,8 +85,11 @@ export function flattened({ from, curves }: LineRoute): Point[] {
   return points;
 }
 
-/** `map` as `picture` has it, with its lines as drawn. Throws if a line is missing, or is one too many. */
-export function drawnOf(map: WebMap, picture: Picture): Drawing {
+/**
+ * `map` as `picture` has it, with its lines as drawn, and its labels if their
+ * widths are given. Throws if a line is missing, or is one too many.
+ */
+export function drawnOf(map: WebMap, picture: Picture, labelWidths: Readonly<Record<string, number>> = {}): Drawing {
   const straight = drawingOf(map, picture);
   const routes = new Map(picture.lines.map((l) => [l.id, l]));
   if (routes.size !== picture.lines.length || routes.size !== straight.lines.length) {
@@ -98,7 +102,13 @@ export function drawnOf(map: WebMap, picture: Picture): Drawing {
     }
     return { id: l.id, source: drawn.source, target: drawn.target, points: flattened(drawn.route) };
   });
-  return { ...straight, lines };
+  const labels = picture.lines.flatMap(({ id, label }): Label[] => {
+    const width = labelWidths[id];
+    if (width === undefined || label === null) return [];
+    const { x, y } = label;
+    return [{ line: id, box: [x - width / 2, y - HEIGHT / 2, x + width / 2, y + HEIGHT / 2] }];
+  });
+  return { ...straight, lines, labels };
 }
 
 /**
