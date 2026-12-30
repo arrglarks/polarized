@@ -1,7 +1,8 @@
 /**
  * How the tree routes a line: one curve that leaves its source's side
  * straight out and arrives at its target's the same way, as Svelte Flow's
- * `getBezierPath` draws it.
+ * `getBezierPath` draws it. Between the same side of two cards next to each
+ * other it is an arc (#714).
  */
 import type { LineRoute, Point } from "./picture";
 
@@ -17,9 +18,18 @@ export interface Ends {
   /** How far `source` and `target` are moved along their sides, down or to the
    * right, to draw the line beside another between the same cards. */
   aside?: number;
+  /** Makes the line an arc beside its two cards, between their right sides or
+   * their bottoms: how far out from `source` and `target` its middle is. */
+  out?: number;
 }
 
-export function bezier({ source, sourceSide, target, targetSide, aside = 0 }: Ends): LineRoute {
+export function bezier({ source, sourceSide, target, targetSide, aside = 0, out }: Ends): LineRoute {
+  if (out !== undefined) {
+    // The control points count for 3/4 of the middle.
+    const beyond = (p: Point) =>
+      sourceSide === "right" ? { x: p.x + out / 0.75, y: p.y } : { x: p.x, y: p.y + out / 0.75 };
+    return { from: source, curves: [{ c1: beyond(source), c2: beyond(target), to: target }] };
+  }
   const c1 = control(sourceSide, source, target);
   const c2 = control(targetSide, target, source);
   if (aside !== 0) {

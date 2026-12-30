@@ -1340,6 +1340,11 @@
     stroke-dasharray: 8 4;
   }
 
+  /* A click between two dashes of a line counts too (#714). */
+  .canvas :global(.svelte-flow__edge path.svelte-flow__edge-interaction) {
+    stroke-dasharray: none;
+  }
+
   /* What an update has just brought, in green for as long as `MARKED` (#688 D39): a frame
      around a card, a band under a line. */
   .canvas :global(.svelte-flow__node.marked)::after {

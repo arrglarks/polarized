@@ -1,6 +1,6 @@
 // Section 7 of #688: how an update plays. Every test sets the time itself.
 import { expect, test } from "vitest";
-import { distance, straight } from "./lineRoute";
+import { distance, pointsOn, straight } from "./lineRoute";
 import { Motion, type MapContents, type Moment, type Scene } from "./motion";
 import { CARD, unknownCardId, groupCardId, type LineRoute, type Picture, type Point } from "./picture";
 import { treePicture } from "./tree";
@@ -357,6 +357,33 @@ function jump(by: number) {
     T0,
   );
 }
+
+// The arcs beside a column or row (#714).
+test.each(["left-to-right", "top-to-bottom"] as const)("%s, two lines between neighbours bend to make room for a third", (direction) => {
+  const drawn = (ids: string[]) => {
+    const connections: [string, number, number][] = [["1:2", 1, 2], ["1:3", 1, 3]];
+    for (const id of ids) connections.push([id, 2, 3]);
+    const map = contents({ homes: [1], systems: [1, 2, 3], connections });
+    const shown = { homes: [1], systems: [...map.systems], connections: [...map.connections], unknowns: [], groups: [] };
+    return { map, picture: treePicture(shown, direction) };
+  };
+  const [before, after] = [drawn(["b", "c"]), drawn(["a", "b", "c"])];
+  const motion = Motion.still(before).update(after, T0);
+
+  for (const id of ["b", "c"]) {
+    const [old, own] = [before, after].map(({ picture }) => picture.lines.find((l) => l.id === id)!.route);
+    expect(own).not.toEqual(old);
+    expect(lineOf(motion.at(T0), id).route).toEqual(old);
+    expect(lineOf(motion.at(T0 + 500), id).route).toEqual(own);
+  }
+  for (let t = 0; t <= 500; t += 50) {
+    const [b, c] = ["b", "c"].map((id) => lineOf(motion.at(T0 + t), id));
+    // Bending, not fading over, and never into each other.
+    expect([b.opacity, c.opacity]).toEqual([1, 1]);
+    const [p, q] = [b, c].map(({ route }) => pointsOn(route, 100));
+    expect(Math.min(...p.flatMap((one) => q.map((other) => distance(one, other))))).toBeGreaterThan(17);
+  }
+});
 
 test("a line fades over if its cards stay put and it jumps more than 25 px", () => {
   const bent = jump(24);
