@@ -12,8 +12,9 @@ import type { PictureLine, Point } from "../picture";
 import { chainsOf, type Chain, type WebMap } from "./cards";
 import { placeLabels, type LabelWidths } from "./labels";
 import { drawLines } from "./lines";
-import { forgetPlaces, remember, type Memory, type Remembered } from "./memory";
+import { forgetPlaces, remember, withGone, type Memory, type Remembered } from "./memory";
 import { addToRows, isSingle, stack } from "./stack";
+import { isBetter, mirrored } from "./tidyUp";
 import { isAnother, update } from "./update";
 
 export type { WebMap } from "./cards";
@@ -39,6 +40,8 @@ export interface Picture extends Memory {
   placed: Record<string, Point>;
   /** The work it took, in tries (D3). */
   tries: number;
+  /** Whether this is the tidy up that was asked for: `false` if it found nothing better (D47), and for any other picture. */
+  tidiedUp: boolean;
 }
 
 /** Most tries for a first drawing (D3). */
@@ -58,28 +61,58 @@ export interface Occasion {
    * and still gets a spot, for when time gives it one.
    */
   labelWidths?: LabelWidths;
+  /**
+   * Draws everything from scratch, whatever `previous` looks like, unless that
+   * makes the picture worse or changes nothing (D46, D47). `Picture.tidiedUp`
+   * says which. What has changed since `previous` is in the picture either way.
+   */
+  tidyUp?: boolean;
+  /**
+   * Undoes a tidy up: the picture there was before it, whole, as `web` gave
+   * it. That is what the next picture goes on from, with all that has changed
+   * since as one update (D52). `previous` is still the current picture.
+   */
+  undoTidyUp?: Remembered;
 }
 
 /** The picture of `map` that follows `previous`, or a first drawing if there is none. */
-export function web(
-  previous: Remembered | null, map: WebMap, { away = false, labelWidths = {} }: Occasion = {},
-): Picture {
+export function web(previous: Remembered | null, map: WebMap, occasion: Occasion = {}): Picture {
+  const { away = false, labelWidths = {}, tidyUp = false, undoTidyUp } = occasion;
+  if (undoTidyUp && previous !== null) {
+    const next = web(undoTidyUp, map, { away, labelWidths });
+    return { ...next, removed: withGone(next.removed, previous, map) };
+  }
   const chains = chainsOf(map);
   const linesOf = (cards: Picture["cards"], before: Remembered | null) =>
     placeLabels(drawLines(chains, cards), cards, labelWidths, before);
-  if (previous !== null && !isAnother(previous, map, chains, away)) {
-    const next = update(previous, map, chains);
-    return { ...next, lines: linesOf(next.cards, previous), ...remember(previous, map, Object.keys(next.cards)) };
-  }
-  const next = fromScratch(chains);
-  // Places in the earlier picture mean nothing in this one.
-  const memory = remember(previous && forgetPlaces(previous), map, Object.keys(next.cards));
-  return { ...next, lines: linesOf(next.cards, null), ...memory };
+  const anew = (before: Picture["cards"] = {}): Picture => {
+    const next = fromScratch(chains, before);
+    // Places in the earlier picture mean nothing in this one.
+    const memory = remember(previous && forgetPlaces(previous), map, Object.keys(next.cards));
+    return { ...next, lines: linesOf(next.cards, null), ...memory, tidiedUp: false };
+  };
+  if (previous === null || isAnother(previous, map, chains, away)) return anew();
+
+  const next = update(previous, map, chains);
+  const kept: Picture = {
+    ...next, lines: linesOf(next.cards, previous), ...remember(previous, map, Object.keys(next.cards)), tidiedUp: false,
+  };
+  if (!tidyUp) return kept;
+  const tidy = anew(previous.cards);
+  const tries = kept.tries + tidy.tries;
+  return isBetter(tidy, kept) ? { ...tidy, tries, tidiedUp: true } : { ...kept, tries };
 }
 
-/** Chains stacked top to bottom, and single systems in rows below them (D7, D12). */
-function fromScratch(chains: readonly Chain[]): Pick<Picture, "cards" | "placed" | "tries" | "unfolded"> {
-  const { places, tries } = stack(chains.filter((c) => !isSingle(c)), 0, MOST_TRIES);
-  addToRows(chains.filter(isSingle).map((c) => c.cards[0]), [], places);
-  return { cards: places, placed: { ...places }, tries, unfolded: [] };
+/**
+ * Chains stacked top to bottom, and single systems in rows below them (D7,
+ * D12). Chains with cards that were there `before` are mirrored to suit those.
+ */
+function fromScratch(
+  chains: readonly Chain[], before: Picture["cards"],
+): Pick<Picture, "cards" | "placed" | "tries" | "unfolded"> {
+  const stacked = chains.filter((c) => !isSingle(c));
+  const { places, tries } = stack(stacked, 0, MOST_TRIES);
+  const cards = mirrored(stacked, places, before);
+  addToRows(chains.filter(isSingle).map((c) => c.cards[0]), [], cards);
+  return { cards, placed: { ...cards }, tries, unfolded: [] };
 }

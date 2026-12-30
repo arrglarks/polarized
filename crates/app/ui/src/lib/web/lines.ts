@@ -8,7 +8,7 @@ import type { LineRoute, PictureLine, Point } from "../picture";
 import { roundedOff, wayAround } from "./around";
 import { compare, type Chain, type Pair } from "./cards";
 import type { Places } from "./stack";
-import { boxOf, coincide, crossings, meet, middleOf, passes, piece, routeOf, strokeOf, type Box, type Drawn, type Stroke } from "./stroke";
+import { boxOf, coincide, crossings, drawnOf, meet, middleOf, passes, piece, routeOf, strokeOf, type Box, type Drawn, type Stroke } from "./stroke";
 import { leaving } from "./turns";
 
 /** Between the middles of two lines between the same two cards (D19), in px. */
@@ -75,6 +75,22 @@ export function drawLines(chains: readonly Chain[], places: Places): PictureLine
   return bundles.flatMap((b) => b.ids.map((id, i): PictureLine => ({
     id, source: b.a.card, target: b.b.card, route: routeOf(b.drawn[i]), label: null, dashed: false,
   })));
+}
+
+/** The faults a member sees between cards at `places`: how often `lines` as drawn cross, or pass behind a card. */
+export function faultsOf(lines: readonly PictureLine[], places: Places): number {
+  const cards = Object.entries(places).map(([id, p]) => ({ id, box: boxOf(p) }));
+  const drawn = lines.map(({ source, target, route }) => ({ ends: [source, target], stroke: drawnOf(route) }));
+  let sum = 0;
+  drawn.forEach(({ ends, stroke }, i) => {
+    for (const o of drawn.slice(0, i)) {
+      const shared = ends.filter((id) => o.ends.includes(id)).map((id) => boxOf(places[id]));
+      sum += crossings(stroke, o.stroke, shared, LEAVING);
+    }
+    // The outermost pixel of a card doesn't count, as in the rest of the rules' faults.
+    sum += cards.filter((c) => !ends.includes(c.id) && passes(stroke, c.box, -1)).length;
+  });
+  return sum;
 }
 
 function bundlesOf(pairs: readonly Pair[], places: Places): Bundle[] {
