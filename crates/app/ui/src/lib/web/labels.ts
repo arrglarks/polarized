@@ -4,7 +4,7 @@
  */
 import { groupCardId, type LineRoute, type PictureLine, type Point } from "../picture";
 import type { Places } from "./stack";
-import { boxOf, meet, mix, passes, spotOn, type Box, type Drawn } from "./stroke";
+import { boxOf, drawnOf, meet, mix, passes, type Box, type Drawn } from "./stroke";
 
 /** The width of each line's label in px, by the line's ID. A line that shows none is left out. */
 export type LabelWidths = Readonly<Record<string, number>>;
@@ -15,8 +15,6 @@ const HEIGHT = 16;
 const NO_TEXT = 40;
 /** Spots along a line are this far apart, starting from its middle. */
 const STEP = 10;
-/** Pieces a curve is cut into. */
-const PIECES = 24;
 /** Between a line and a label beside it: no more than takes it past a card. */
 const BESIDE = [5, 17, 29, 41];
 /** Labels keep this far from lines that aren't theirs, and from cards if they can. */
@@ -136,23 +134,6 @@ function sameRoute(p: LineRoute, q: LineRoute): boolean {
   const same = (a: Point, b: Point) => a.x === b.x && a.y === b.y;
   return same(p.from, q.from) && p.curves.length === q.curves.length &&
     p.curves.every((c, i) => same(c.c1, q.curves[i].c1) && same(c.c2, q.curves[i].c2) && same(c.to, q.curves[i].to));
-}
-
-/** `route` cut into straight pieces. */
-function drawnOf(route: LineRoute): Drawn {
-  const points = [route.from.x, route.from.y];
-  for (let i = 1; i <= route.curves.length * PIECES; i++) {
-    const { x, y } = spotOn(route, i / PIECES);
-    points.push(x, y);
-  }
-  const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < points.length; i += 2) {
-    box[0] = Math.min(box[0], points[i]);
-    box[1] = Math.min(box[1], points[i + 1]);
-    box[2] = Math.max(box[2], points[i]);
-    box[3] = Math.max(box[3], points[i + 1]);
-  }
-  return { points, box };
 }
 
 /** The spot for a label `width` wide with its middle at `x`, `y`. */
