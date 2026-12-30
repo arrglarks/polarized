@@ -1,21 +1,22 @@
 /**
  * Checks a picture against the rules of #688. It works out what the map shows
  * with the app's own code, and shares nothing with the web but the picture.
- * What compares two pictures (R1 to R4) comes with the updates in #694.
+ * "Before" an update is the previous picture with the new cards where they
+ * were first put (`Picture.placed`).
  */
 import type { MapView } from "../../bindings";
 import { folded } from "../../folding";
 import { CARD, groupCardId, unknownCardId } from "../../picture";
 import type { Picture, WebMap } from "../web";
 import { deadEnds, type Shape } from "./model";
-import type { Card, Drawing, Line } from "./score";
+import { score, type Card, type Drawing, type Line } from "./score";
 
 /** What the app passes to the web for `s`. */
 export function webMapOf(s: Shape): WebMap {
   return {
     homes: s.homes,
     systems: s.systems.map((id) => ({ id })),
-    connections: s.connections,
+    connections: s.connections.map((c) => ({ ...c, a_wormhole: { sig_id: c.a_sig ?? null }, b_wormhole: { sig_id: null } })),
     unknowns: s.unknowns,
     dead_ends: [...deadEnds(s)].map(([hub, systems]) => ({ hub, systems })),
     unfolded: s.unfolded,
@@ -27,7 +28,8 @@ export function inAnotherOrder(map: WebMap): WebMap {
   return {
     ...map,
     systems: [...map.systems].reverse(),
-    connections: [...map.connections].reverse().map((c) => ({ ...c, a: c.b, b: c.a })),
+    connections: [...map.connections].reverse().map((c) => (
+      { ...c, a: c.b, b: c.a, a_wormhole: c.b_wormhole, b_wormhole: c.a_wormhole })),
     unknowns: [...map.unknowns].reverse(),
     dead_ends: [...map.dead_ends].reverse().map((d) => ({ ...d, systems: [...d.systems].reverse() })),
     unfolded: [...map.unfolded].reverse(),
@@ -64,8 +66,11 @@ export function drawingOf(map: WebMap, picture: Picture): Drawing {
   };
 }
 
-/** What breaks R7 (no two cards overlap) or D8 (90 px between chains), a line each. */
-export function broken(d: Drawing): string[] {
+/**
+ * What breaks R7 (no two cards overlap) or D8 (90 px between chains), a line
+ * each. After an update, D8 is for `touched` only: the cards it placed or moved.
+ */
+export function broken(d: Drawing, touched?: ReadonlySet<string>): string[] {
   const out: string[] = [];
   const chain = chainOf(d);
   for (const [i, p] of d.cards.entries()) {
@@ -73,12 +78,64 @@ export function broken(d: Drawing): string[] {
       const dx = Math.max(p.x, q.x) - Math.min(p.x + p.width, q.x + q.width);
       const dy = Math.max(p.y, q.y) - Math.min(p.y + p.height, q.y + q.height);
       if (dx < 0 && dy < 0) out.push(`R7: ${p.id} and ${q.id} overlap`);
-      else if (chain.get(p.id) !== chain.get(q.id)) {
+      else if (chain.get(p.id) !== chain.get(q.id) && (!touched || touched.has(p.id) || touched.has(q.id))) {
         const gap = Math.hypot(Math.max(0, dx), Math.max(0, dy));
         if (gap < 90) out.push(`D8: ${p.id} and ${q.id} are ${Math.round(gap)} px apart`);
       }
     }
   }
+  return out;
+}
+
+/** One update, from the map and picture before it to those after it. */
+export interface Update {
+  was: WebMap;
+  previous: Picture;
+  map: WebMap;
+  picture: Picture;
+  /** The IDs of every connection there has been before the update: one of these is back by an undo. */
+  earlier: ReadonlySet<string>;
+}
+
+/** The cards in both pictures, and those of them that moved: by more than 1 px. */
+export function movedBy({ previous, picture }: Pick<Update, "previous" | "picture">): { both: number; moved: string[] } {
+  const both = Object.keys(picture.cards).filter((id) => id in previous.cards);
+  const moved = both.filter((id) => {
+    const [p, q] = [previous.cards[id], picture.cards[id]];
+    return Math.abs(p.x - q.x) > 1 || Math.abs(p.y - q.y) > 1;
+  });
+  return { both: both.length, moved };
+}
+
+/** What an update breaks of R1 to R4, R7 and D8, a line each. */
+export function brokenBy(u: Update): string[] {
+  const { was, previous, map, picture, earlier } = u;
+  const { both, moved } = movedBy(u);
+  const isNew = Object.keys(picture.cards).filter((id) => !(id in previous.cards));
+  const after = drawingOf(map, picture);
+  const out = broken(after, new Set([...isNew, ...moved]));
+
+  const homes = moved.filter((id) => map.homes.map(String).includes(id));
+  if (homes.length > 0) out.push(`R1: home ${homes} moved`);
+  // Folding brings the picture from before unfolding back.
+  if (moved.length === 0 || was.unfolded.some((hub) => !map.unfolded.includes(hub))) return out;
+
+  const pair = (c: { a: number; b: number }) => `${Math.min(c.a, c.b)}:${Math.max(c.a, c.b)}`;
+  const connected = new Set(was.connections.map(pair));
+  const line = map.connections.some((c) => !connected.has(pair(c)) && !earlier.has(c.id));
+  const unfolds = map.unfolded.some((hub) => !was.unfolded.includes(hub));
+  if (!line && !unfolds) out.push(`R2: ${moved} moved without a new line`);
+
+  const faults = (d: Drawing) => {
+    const { crossings, behind } = score(d);
+    return crossings + behind;
+  };
+  const places = Object.keys(picture.cards).map((id) => [id, previous.cards[id] ?? picture.placed[id]] as const);
+  const first = faults(drawingOf(map, { ...picture, cards: Object.fromEntries(places) }));
+  const left = faults(after);
+  if (first === 0) out.push(`R3: ${moved} moved though there was no fault`);
+  if (moved.length > 5 * (first - left)) out.push(`R4: ${moved.length} cards moved, for ${first} faults before and ${left} after`);
+  if (moved.length > Math.max(8, 0.15 * both)) out.push(`R4: ${moved.length} of ${both} cards moved`);
   return out;
 }
 

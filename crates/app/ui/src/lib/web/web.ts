@@ -8,64 +8,59 @@
  * or call a function of `Math` that engines round differently (D2). It knows
  * nothing of the DOM, a worker or Svelte Flow (D27).
  */
-import { CARD, type Point } from "../picture";
+import type { Point } from "../picture";
 import { chainsOf, type Chain, type WebMap } from "./cards";
-import { drawChain } from "./chain";
-import { FLAT, SPAN } from "./sheet";
+import { forgetPlaces, remember, type Memory } from "./memory";
+import { addToRows, isSingle, stack } from "./stack";
+import { isAnother, update } from "./update";
 
 export type { WebMap } from "./cards";
 
-/** Plain data, so that it can be sent to a worker and saved. */
-export interface Picture {
+/**
+ * Plain data, so that it can be sent to a worker and saved. The next picture
+ * goes on from `cards` and what `Memory` holds; the rest says how this one
+ * came about.
+ */
+export interface Picture extends Memory {
   /** Top-left corner of each card, by its ID (`Chain.cards`), in whole pixels. */
   cards: Record<string, Point>;
+  /**
+   * Where each card that is new was put before any other card moved: with
+   * those, the picture before is what the rules compare this one with (R3, R4).
+   */
+  placed: Record<string, Point>;
   /** The work it took, in tries (D3). */
   tries: number;
 }
 
 /** Most tries for a first drawing (D3). */
 const MOST_TRIES = 250_000;
-/** Between cards of different chains, single systems included (D8). */
-const CHAIN_GAP = 90;
-/** Single systems per row (D12). */
-const ROW_LENGTH = 6;
+
+/** What the map itself doesn't say about an update. */
+export interface Occasion {
+  /**
+   * The map wasn't shown as a web since `previous`: the app was closed, or
+   * showed another map or the tree. Only then may an update that brings much
+   * draw the map from scratch, homes included (D32).
+   */
+  away?: boolean;
+}
 
 /** The picture of `map` that follows `previous`, or a first drawing if there is none. */
-export function web(previous: Picture | null, map: WebMap): Picture {
-  // Updates that keep to the previous picture come with #694. Until then
-  // every map is drawn from scratch.
-  void previous;
-  return fromScratch(map);
+export function web(previous: Picture | null, map: WebMap, { away = false }: Occasion = {}): Picture {
+  const chains = chainsOf(map);
+  if (previous !== null && !isAnother(previous, map, chains, away)) {
+    const next = update(previous, map, chains);
+    return { ...next, ...remember(previous, map, Object.keys(next.cards)) };
+  }
+  const next = fromScratch(chains);
+  // Places in the earlier picture mean nothing in this one.
+  return { ...next, ...remember(previous && forgetPlaces(previous), map, Object.keys(next.cards)) };
 }
 
 /** Chains stacked top to bottom, and single systems in rows below them (D7, D12). */
-function fromScratch(map: WebMap): Picture {
-  const cards: Record<string, Point> = {};
-  const all = chainsOf(map);
-  const isSingle = (c: Chain) => c.cards.length === 1 && c.home === null;
-  const chains = all.filter((c) => !isSingle(c));
-  const size = chains.reduce((sum, c) => sum + c.cards.length, 0);
-  let tries = 0;
-  let top = 0;
-  for (const chain of chains) {
-    const drawn = drawChain(chain, Math.floor((MOST_TRIES * chain.cards.length) / size));
-    tries += drawn.tries;
-    // A home without a connection gets the room its first neighbours will want.
-    const room = chain.cards.length === 1 ? { x: SPAN, y: SPAN / FLAT } : { x: 0, y: 0 };
-    const left = Math.min(...drawn.middles.map((p) => p.x)) - room.x;
-    const high = Math.min(...drawn.middles.map((p) => p.y)) - room.y;
-    chain.cards.forEach((id, i) => {
-      cards[id] = { x: drawn.middles[i].x - left, y: drawn.middles[i].y - high + top };
-    });
-    const low = Math.max(...drawn.middles.map((p) => p.y)) + room.y;
-    top += low - high + CARD.height + CHAIN_GAP;
-  }
-  all.filter(isSingle).forEach((c, i) => {
-    const column = i % ROW_LENGTH;
-    cards[c.cards[0]] = {
-      x: column * (CARD.width + CHAIN_GAP),
-      y: top + ((i - column) / ROW_LENGTH) * (CARD.height + CHAIN_GAP),
-    };
-  });
-  return { cards, tries };
+function fromScratch(chains: readonly Chain[]): Pick<Picture, "cards" | "placed" | "tries"> {
+  const { places, tries } = stack(chains.filter((c) => !isSingle(c)), 0, MOST_TRIES);
+  addToRows(chains.filter(isSingle).map((c) => c.cards[0]), [], places);
+  return { cards: places, placed: { ...places }, tries };
 }
