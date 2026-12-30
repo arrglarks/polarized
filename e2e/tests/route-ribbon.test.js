@@ -47,6 +47,7 @@ import {
   waitForConnection,
   waitForFocus,
   waitForPanel,
+  waitForRest,
   waitForSelected,
 } from "../lib/ui.js";
 
@@ -120,6 +121,7 @@ async function scanTheWayIn(browser) {
       ),
     { timeoutMsg: "the map never showed the connection at EOL" },
   );
+  await waitForRest(browser);
 }
 
 /** Where the cards are and how the map is panned and zoomed. */

@@ -2,7 +2,7 @@
  * What a picture remembers besides its places, for the updates that follow:
  * which connections there were, and what has gone since (#688 D6, D30).
  */
-import { groupCardId, unknownCardId, type Point } from "../picture";
+import { groupCardId, unknownCardId, type PictureLine, type Point } from "../picture";
 import { compare, systemOf, type WebMap } from "./cards";
 
 export interface Memory {
@@ -21,7 +21,11 @@ export interface Memory {
 }
 
 /** What every picture has for the next one to go on from. */
-export type Remembered = Memory & { cards: Record<string, Point> };
+export type Remembered = Memory & {
+  cards: Record<string, Point>;
+  /** So that labels stay where they are. They aren't saved. */
+  lines?: readonly PictureLine[];
+};
 
 /** The memory of the picture of `map` that shows `cards` and follows `previous`. */
 export function remember(previous: Remembered | null, map: WebMap, cards: readonly string[]): Memory {
