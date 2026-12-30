@@ -8,46 +8,50 @@ export const GAP = 4;
 /** Between a menu and the edges of the window. */
 export const MARGIN = 8;
 
-/** `left` is relative to the toggle's left edge. */
+/** Where in the window a menu goes that opens under `toggle`. */
 export function placeMenu(
   toggle: { left: number; bottom: number },
   menuWidth: number,
   viewport: { width: number; height: number },
-): { left: number; maxHeight: number } {
-  const left = Math.max(MARGIN, Math.min(toggle.left, viewport.width - MARGIN - menuWidth));
+): { left: number; top: number; maxHeight: number } {
+  const top = toggle.bottom + GAP;
   return {
-    left: left - toggle.left,
-    maxHeight: Math.max(0, viewport.height - MARGIN - GAP - toggle.bottom),
+    left: Math.max(MARGIN, Math.min(toggle.left, viewport.width - MARGIN - menuWidth)),
+    top,
+    maxHeight: Math.max(0, viewport.height - MARGIN - top),
   };
 }
 
 /**
- * Keeps `menu`, absolutely positioned in its disclosure, placed under its
- * toggle while it shows: the window, the text size and what the bar holds
- * can all change meanwhile. Use it with `{@attach}`.
+ * Places `menu`, whose position is fixed, under its toggle as it opens, and
+ * again when the window or the text size changes. It stays put when only the
+ * toggle moves, as when a button before it gets wider: a click meant for
+ * something in the menu would miss it (#713). Use it with `{@attach}`.
  */
 export function underToggle(menu: HTMLElement): () => void {
   const disclosure = menu.parentElement!;
-  const bar = menu.closest("header") ?? disclosure;
+  let placedFor = "";
   const place = () => {
-    const { left, maxHeight } = placeMenu(disclosure.getBoundingClientRect(), menu.offsetWidth, {
-      width: window.innerWidth,
-      height: window.innerHeight,
+    const { innerWidth: width, innerHeight: height } = window;
+    const textSize = getComputedStyle(document.documentElement).fontSize;
+    const now = `${width} ${height} ${textSize}`;
+    if (now === placedFor) return;
+    placedFor = now;
+    const { left, top, maxHeight } = placeMenu(disclosure.getBoundingClientRect(), menu.offsetWidth, {
+      width,
+      height,
     });
     menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
     menu.style.maxHeight = `${maxHeight}px`;
   };
   place();
+  // The toggle's size changes with the text's.
   const resized = new ResizeObserver(place);
-  resized.observe(menu);
-  resized.observe(bar);
-  // A label that grows or a map that arrives moves the toggles after it.
-  const changed = new MutationObserver(place);
-  changed.observe(bar, { childList: true, characterData: true, subtree: true });
+  resized.observe(disclosure);
   window.addEventListener("resize", place);
   return () => {
     resized.disconnect();
-    changed.disconnect();
     window.removeEventListener("resize", place);
   };
 }
