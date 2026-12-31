@@ -402,8 +402,8 @@
     if (still) openPanel.openUnknown(unknown);
   }
 
-  // An Unpin, Remove home or Remove system that takes the system off the
-  // view closes its panel; focus then goes to the canvas, not to the page (rule 21).
+  // An Unpin or Remove home that takes the system off the view closes its
+  // panel; focus then goes to the canvas, not to the page (rule 21).
   const panelFallback = new FocusFallback();
   $effect(() => {
     void card;

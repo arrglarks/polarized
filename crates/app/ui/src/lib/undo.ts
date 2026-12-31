@@ -26,8 +26,6 @@ export function undoText(action: UndoAction): string {
       return `Kept ${action.sig_id} as the hole to ${action.to}`;
     case "Unpinned":
       return `Unpinned ${action.system}`;
-    case "RemovedSystem":
-      return `Removed ${action.system}`;
     case "DeletedSignatures":
       if (action.sig_ids.length === 1) return `Deleted signature ${action.sig_ids[0]}`;
       return `Deleted ${plural(action.sig_ids.length, "signature")}`;

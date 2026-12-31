@@ -42,7 +42,7 @@ pub use cascade::{
     AddedConnection, AddedFrom, AddedSystem, Cascade, CascadeError, Mark, Marked, MissingCascade,
     PasteScope, Removal, Removed, ReplacedEol, cascade_removal, cascade_removal_from, claimed_by,
     conflict_cascade, conflict_losers, founded_on, is_on_map, missing_cascade, repoint_cascade,
-    retirement_cascade, signature_cascade, sparing_signatures, stands_alone,
+    retirement_cascade, signature_cascade, sparing_signatures,
 };
 pub use chains::{Chain, Chains, Reason, anchored, chains};
 pub use connection::{
