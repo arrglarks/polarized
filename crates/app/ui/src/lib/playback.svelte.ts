@@ -29,7 +29,7 @@ export interface FollowingView {
   move(by: Point, left: Point): void;
 }
 
-const page: Stage = {
+export const page: Stage = {
   now: () => performance.now(),
   frame: (run) => requestAnimationFrame(run),
   cancelFrame: (handle) => cancelAnimationFrame(handle),

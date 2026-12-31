@@ -236,6 +236,49 @@ export function offCentre(browser, id) {
   }, id);
 }
 
+/** Waits until node `id`'s card is in the middle of the canvas, with the map
+ * at rest and at the same `zoom` as before. */
+export async function waitForCentred(browser, id, zoom) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      await waitForRest(browser);
+      last = { off: await offCentre(browser, id), zoom: (await viewport(browser)).zoom };
+      return last.off < 2 && Math.abs(last.zoom - zoom) < 1e-6;
+    },
+    () => `${id} was never in the middle at zoom ${zoom}; last: ${JSON.stringify(last)}`,
+  );
+}
+
+/** Drags the map by its top left corner, `x` and `y` px, as a user does by
+ * hand. With `hold` the mouse stays down until `releaseMap`. */
+export function dragMap(browser, x, y, { hold = false } = {}) {
+  return browser.execute(
+    (x, y, hold) => {
+      const pane = document.querySelector(".svelte-flow__pane");
+      const { left, top } = pane.getBoundingClientRect();
+      const event = (type, x, y, target = window) =>
+        target.dispatchEvent(
+          new MouseEvent(type, { bubbles: true, cancelable: true, view: window, clientX: left + x, clientY: top + y }),
+        );
+      event("mousedown", 5, 5, pane);
+      event("mousemove", 5 + x / 2, 5 + y / 2);
+      event("mousemove", 5 + x, 5 + y);
+      window.__letGo = () => event("mouseup", 5 + x, 5 + y);
+      if (!hold) window.__letGo();
+    },
+    x,
+    y,
+    hold,
+  );
+}
+
+/** Lets go of a map that `dragMap` holds. */
+export function releaseMap(browser) {
+  return browser.execute(() => window.__letGo());
+}
+
 /** The bounding box of the first element matching each selector, in order. */
 export function boxes(browser, ...selectors) {
   return browser.execute(
@@ -1036,6 +1079,7 @@ const SETTINGS = [
   "notificationCorner",
   "layout",
   "treeDirection",
+  "autoCentre",
   "destinationsOpen",
   "destinationsFolded",
 ];

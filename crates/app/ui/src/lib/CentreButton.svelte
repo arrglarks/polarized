@@ -1,32 +1,19 @@
 <script lang="ts">
-  // The map controls' "centre on my character" button (#271): pans so the
-  // followed character's card is in the middle, at the current zoom. The view
-  // goes to a character only on a click, and that changes nothing else: not
-  // the selected system, nor a hand pick. Rendered inside the flow's
-  // <Controls>, so it also centres on a card for a control outside the flow
-  // (`centreOn`).
-  import { ControlButton, useSvelteFlow } from "@xyflow/svelte";
-  import type { CentreTarget } from "./follow";
+  // The map controls' "centre on my character" button (#271), which also
+  // switches auto-centre on and off (#730). `follow.ts` says what it does when.
+  // Rendered inside the flow's <Controls>, so it also pans the flow for
+  // `centring.svelte.ts` (`pan`).
+  import { ControlButton, useSvelteFlow, type Viewport } from "@xyflow/svelte";
+  import type { CentreButtonState } from "./follow";
 
-  let { target }: { target: CentreTarget } = $props();
+  let { button, onclick }: { button: CentreButtonState; onclick: () => void } = $props();
 
   const flow = useSvelteFlow();
 
-  /** How long the pan takes, in ms: brief, so it reads as a move. */
-  const PAN_MS = 300;
-
-  function centre() {
-    if (target.node !== null) centreOn(target.node);
-  }
-
-  /** Pans so that the card with node ID `node`, one on the canvas, is in
-   * the middle. */
-  export function centreOn(node: string) {
-    const bounds = flow.getNodesBounds([node]);
-    void flow.setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, {
-      zoom: flow.getZoom(),
-      duration: PAN_MS,
-    });
+  /** Pans to `to`, as `CentredView.pan` says. */
+  export function pan(to: Viewport, { ms, level }: { ms: number; level: boolean }): Promise<boolean> {
+    // Svelte Flow's smooth way zooms out a little on a long pan.
+    return flow.setViewport(to, { duration: ms, interpolate: level ? "linear" : "smooth" });
   }
 </script>
 
@@ -34,10 +21,11 @@
      off on a disabled control, which would hide the tooltip saying why. -->
 <ControlButton
   class="centre-on-character"
-  onclick={centre}
-  title={target.title}
-  aria-label={target.title}
-  aria-disabled={target.node === null}
+  {onclick}
+  title={button.title}
+  aria-label={button.title}
+  aria-disabled={button.click === null}
+  aria-pressed={button.pressed}
 >
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="12" cy="12" r="6" fill="none" stroke="currentColor" stroke-width="2" />

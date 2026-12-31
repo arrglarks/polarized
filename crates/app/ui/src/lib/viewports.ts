@@ -1,13 +1,16 @@
 // Pan and zoom are the user's: the map is fitted to the window only the
 // first time a map is shown, and after that the view moves only by the
 // fit-view button or the "centre on my character" button (#271). It moves by
-// itself in three cases only. A change of the layout or the tree direction
+// itself in four cases only. A change of the layout or the tree direction
 // (#688 D55, #447) moves every card: the map is then fitted once, and every
 // other map when it next shows. A map that has mostly changed since it last
 // showed can be drawn from scratch as a web when it opens, and is then fitted
 // too (#688 D33). And when an update moves cards, the view moves along with one
 // of them, so that it stays where it is on screen (#688 D42, D44; `motion.ts`
-// says which). That never changes the zoom.
+// says which). That never changes the zoom. And with auto-centre on (#730), it
+// centres on the followed character when that character's system changes, when
+// its card comes back on the canvas and when a map opens (`centring.svelte.ts`).
+// Without that, a jump never moves the view to the character.
 // Each map keeps its own viewport while the app runs, so switching maps
 // doesn't carry one map's pan and zoom over to another.
 //
@@ -18,7 +21,7 @@
 // comes and goes.
 import type { FitViewOptions, Viewport } from "@xyflow/svelte";
 import type { MapId } from "./bindings";
-import type { Point } from "./picture";
+import { middleOf, type Point } from "./picture";
 
 /** How the map is fitted, first time and by the button: never past 1:1. */
 export const FIT_VIEW: FitViewOptions = { maxZoom: 1 };
@@ -83,6 +86,13 @@ export class PannedView {
   }
 }
 
+/** The viewport of a canvas of this size that has the card at `card` in its
+ * middle. */
+export function centredOn(card: Point, canvas: { width: number; height: number }, zoom: number): Viewport {
+  const { x, y } = middleOf(card);
+  return { x: canvas.width / 2 - x * zoom, y: canvas.height / 2 - y * zoom, zoom };
+}
+
 /** The pointer of a pan or pinch in progress, in px from the canvas's edge,
  * and the spot on the map it holds. */
 type Grab = [pointer: [x: number, y: number], ...rest: unknown[]];
@@ -109,6 +119,13 @@ export type PanSurface = {
 export function inHand(surface: PanSurface | null): boolean {
   const { __zooming: pan, __transition: runs } = surface ?? {};
   return !!(runs || pan?.moved || pan?.wheel || pan?.touch0);
+}
+
+/** Whether the user has the map on `surface` in hand itself: from the press of
+ * a drag or pinch until they let go, or with the wheel. */
+export function held(surface: PanSurface | null): boolean {
+  const pan = surface?.__zooming;
+  return !!(pan?.mouse || pan?.touch0 || pan?.wheel);
 }
 
 /**
