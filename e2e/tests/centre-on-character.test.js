@@ -1,7 +1,8 @@
 // #271: the map controls' "centre on my character" button pans to the
 // followed character's card at the current zoom, and changes nothing
-// else. The view doesn't go to a character by itself: after a jump the
-// selected system is still where it was on screen (#688 D42).
+// else. With auto-centre off (#730) the view doesn't go to a character by
+// itself: after a jump the selected system is still where it was on screen
+// (#688 D42).
 
 import { appTest } from "../lib/harness.js";
 import {

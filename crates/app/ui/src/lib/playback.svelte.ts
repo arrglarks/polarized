@@ -29,7 +29,7 @@ export interface FollowingView {
   move(by: Point, left: Point): void;
 }
 
-const page: Stage = {
+export const pageStage: Stage = {
   now: () => performance.now(),
   frame: (run) => requestAnimationFrame(run),
   cancelFrame: (handle) => cancelAnimationFrame(handle),
@@ -61,7 +61,7 @@ export class Playback {
   #frame: number | null = null;
   #timer: number | null = null;
 
-  constructor(view: FollowingView, stage: Stage = page) {
+  constructor(view: FollowingView, stage: Stage = pageStage) {
     this.#view = view;
     this.#stage = stage;
   }

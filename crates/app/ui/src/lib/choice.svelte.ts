@@ -1,13 +1,14 @@
 // A setting (GLOSSARY.md) with a few named options, on this installation
-// only: picked in the Settings panel, applied at once and kept across
-// restarts, as text size is (`textSize.ts`).
+// only: picked in the Settings panel, or for auto-centre with the map's own
+// button, applied at once and kept across restarts, as text size is
+// (`textSize.ts`).
 
 import { browserStorage, type UiStorage } from "./uiStorage";
 
 export interface ChoiceSetting<T extends string> {
   /** What it is saved under. */
   readonly key: string;
-  /** Its name in the Settings panel. */
+  /** Its name, in the Settings panel if it is there. */
   readonly label: string;
   readonly options: readonly { readonly value: T; readonly label: string }[];
   /** What it is until the user picks, or if what is saved isn't an option. */

@@ -198,6 +198,10 @@ _Avoid_: Current system, focused system
 The character the **selected system** follows: of your online characters switched on for the map, the one that jumped or respawned most recently. One that jumps counts as online even if ESI, whose answer can be a minute old, still says otherwise. Picking a system by hand doesn't change which character is followed.
 _Avoid_: Active character, main character
 
+**Auto-centre**:
+A setting that keeps the map view centred on the **followed character**, moving it there whenever that character's system changes.
+_Avoid_: Auto-follow (the **selected system** follows the character whether or not this is on), tracking
+
 **Jump**:
 A character travelling from one system to another, through a wormhole, a stargate or otherwise. Only one that may have gone through a wormhole is mapped.
 _Avoid_: Connection (that is the link, not the trip), move

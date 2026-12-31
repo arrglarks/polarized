@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { FIT_VIEW, inHand, keepGrab, PannedView, Viewports } from "./viewports";
+import { centredOn, FIT_VIEW, held, inHand, keepGrab, PannedView, Viewports } from "./viewports";
 
 test("each map keeps its own pan and zoom", () => {
   const viewports = new Viewports();
@@ -71,4 +71,20 @@ test("the user moves the map while they drag or pinch it, turn the wheel or a bu
   expect(inHand({ __zooming: { mouse, wheel: 12 } })).toBe(true);
   expect(inHand({ __zooming: { touch0: mouse } })).toBe(true);
   expect(inHand({ __transition: { 3: {} } })).toBe(true);
+});
+
+test("a card is centred on the canvas there is, at the zoom asked for", () => {
+  // The middle of a card at 100, 40 on the map is at 184, 72.
+  const viewport = centredOn({ x: 100, y: 40 }, { width: 1000, height: 600 }, 0.5);
+  expect(viewport).toEqual({ x: 408, y: 264, zoom: 0.5 });
+});
+
+test("the user holds the map from a press on, and while the wheel turns", () => {
+  expect(held({ __zooming: { mouse: [[1, 2]] } })).toBe(true);
+  expect(held({ __zooming: { touch0: [[1, 2]] } })).toBe(true);
+  expect(held({ __zooming: { mouse: [[1, 2]], wheel: 7 } })).toBe(true);
+  // A pan that runs by itself has no hand on it.
+  expect(held({ __transition: {} })).toBe(false);
+  expect(held({})).toBe(false);
+  expect(held(null)).toBe(false);
 });

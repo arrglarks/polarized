@@ -25,6 +25,7 @@
     type UnknownSystem,
   } from "./bindings";
   import CentreButton from "./CentreButton.svelte";
+  import { autoCentre, Centring } from "./centring.svelte";
   import { clock, useClock } from "./clock.svelte";
   import ConnectionPathLine from "./ConnectionPath.svelte";
   import ConnectionPanel from "./ConnectionPanel.svelte";
@@ -52,7 +53,7 @@
     type UnknownPath,
   } from "./flow";
   import { cardOf, folded, unfoldedHubs } from "./folding";
-  import { centreTarget } from "./follow";
+  import { centreButton, centreTarget } from "./follow";
   import GroupCard from "./GroupCard.svelte";
   import GroupPathLine from "./GroupPath.svelte";
   import { killsBySystem, warningsOf } from "./kills";
@@ -87,7 +88,7 @@
   import UnknownCard from "./UnknownCard.svelte";
   import UnknownPathLine from "./UnknownPath.svelte";
   import { expiredKeys, sameKeys, withoutExpired } from "./unknown";
-  import { FIT_VIEW, inHand, keepGrab, PannedView, viewports, type PanSurface } from "./viewports";
+  import { centredOn, FIT_VIEW, held, inHand, keepGrab, PannedView, viewports, type PanSurface } from "./viewports";
   import type { Picture as WebPicture } from "./web/web";
   import { WebDrawing } from "./webDrawing.svelte";
   import { WebLines, setWebLines } from "./webLines.svelte";
@@ -244,7 +245,7 @@
     const focused = document.activeElement;
     if (!focused?.closest(`#${CANVAS_ID} .svelte-flow`)) return;
     const id = focused.closest<HTMLElement>(".svelte-flow__node")?.dataset.id;
-    const control = focused.closest(".svelte-flow__controls-button")?.getAttribute("aria-label") ?? null;
+    const control = focused.closest(".svelte-flow__controls-button")?.className ?? null;
     focusOnceShown(() => (id !== undefined ? cardElement(id) : control !== null ? controlElement(control) : null) ?? canvas());
   }
 
@@ -259,14 +260,10 @@
     );
   }
 
-  /** One of the map's corner controls, by its label. */
-  function controlElement(label: string): HTMLElement | null {
-    return document.querySelector<HTMLElement>(
-      `#${CANVAS_ID} .svelte-flow__controls-button[aria-label="${CSS.escape(label)}"]`,
-    );
+  /** One of the map's corner controls, by its classes: a label can change. */
+  function controlElement(className: string): HTMLElement | null {
+    return document.querySelector<HTMLElement>(`#${CANVAS_ID} [class="${CSS.escape(className)}"]`);
   }
-
-  let centreButton = $state<CentreButton>();
 
   /**
    * Centres the map on `system`'s card, or the one it is folded into, and
@@ -276,7 +273,7 @@
   function centreOnSystem(system: number) {
     const id = cardOf(fold, system);
     if (id === null) return;
-    centreButton?.centreOn(id);
+    centring.centreOn(id);
     cardElement(id)?.animate(
       [
         { boxShadow: "0 0 0 3px var(--danger)", borderRadius: "8px" },
@@ -449,7 +446,7 @@
   const playback = new Playback({
     looking: () => ({
       selected,
-      middle: panned.middle({ width: mapWidth - (showing ? panelWidth : 0), height: canvasHeight }, inset),
+      middle: panned.middle(canvasSize(), inset),
     }),
     inHand: () => inHand(panSurface()),
     move(by, left) {
@@ -478,6 +475,7 @@
       lastPicture = picture;
       const rebuilds = arranged !== laidOut || opensAnew;
       if (rebuilds) {
+        fitting = true;
         viewports.forget(view.map_id);
         keepFocusOnCanvas();
         canvases++;
@@ -498,6 +496,51 @@
       laidOut = arranged;
     });
   });
+
+  // Centres the map on a card: by a click, or by itself with auto-centre on
+  // (#730). While it pans, no update moves the view along with a card.
+  let centreControl = $state<CentreButton>();
+  /** Whether the canvas has yet to fit the map, as one without a pan and zoom
+   * from before does. */
+  let fitting = untrack(() => viewports.get(view.map_id) === undefined);
+  const centring = new Centring({
+    aim: (id, zoom) => (id in picture.cards ? centredOn(picture.cards[id], canvasSize(), zoom) : null),
+    viewport: () => panned.at(inset),
+    ready: () => centreControl !== undefined && !fitting && mapWidth > 0 && canvasHeight > 0,
+    held: () => held(panSurface()),
+    busy: () => held(panSurface()) || inHand(panSurface()),
+    inset: () => inset,
+    moving: () => plays,
+    pan: async (to, how) => (await centreControl?.pan(to, how)) ?? false,
+  });
+  onDestroy(() => centring.stop());
+
+  const autoCentres = $derived(autoCentre.value === "on");
+  const target = $derived(centreTarget(view.followed, picture.cards));
+  const centre = $derived(
+    centreButton(target, {
+      autoCentre: autoCentres,
+      inMiddle: target.card !== null && centring.inMiddle(target.card),
+    }),
+  );
+
+  // After the map is drawn, which tells whether the canvas is rebuilt.
+  $effect(() => {
+    const shows = {
+      on: autoCentres,
+      followed: target.card === null ? null : target,
+      canvas: canvases,
+      empty: picture === NOTHING,
+    };
+    untrack(() => centring.shows(shows));
+  });
+
+  function clickCentre(event: MouseEvent) {
+    // A double click switches it on, wherever the card is.
+    if (centre.click === "switch off" && event.detail === 2) return;
+    if (centre.click === "centre") centring.centreOn(target.card!);
+    else if (centre.click !== null) autoCentre.pick(centre.click === "switch on" ? "on" : "off");
+  }
 
   // Hovering a signature row outlines without laying the map out again.
   $effect(() => {
@@ -591,11 +634,19 @@
     return document.querySelector<Element & PanSurface>(`#${CANVAS_ID} .svelte-flow__zoom`);
   }
 
+  /** The size of the canvas: what a panel leaves of the map area. */
+  function canvasSize() {
+    return { width: mapWidth - (showing ? panelWidth : 0), height: canvasHeight };
+  }
+
   /** Every move of the canvas's own: a pan, a zoom, a fit or a centring. */
   function setViewport(viewport: Viewport) {
+    // Svelte Flow fits the map once it has cards, also if a blank one was dragged.
+    if (nodes.length > 0) fitting = false;
     panned = new PannedView(viewport, inset);
     rememberView(panned);
     playback.viewMoved();
+    centring.viewMoved();
   }
 
   /** Keeps `seen` for when the map next shows. The view of a tree that shows
@@ -888,10 +939,7 @@
         >
           <Background gap={24} />
           <Controls showLock={false} fitViewOptions={FIT_VIEW} position={controlsCorner}>
-            <CentreButton
-              target={centreTarget(view.followed, nodes)}
-              bind:this={centreButton}
-            />
+            <CentreButton button={centre} onclick={clickCentre} bind:this={centreControl} />
             {#if showsWeb}
               <TidyUpButton off={!web.canTidyUp} onclick={() => web.tidyUp()} />
             {/if}
@@ -1136,6 +1184,10 @@
   .canvas :global(.svelte-flow__controls-button) {
     padding: 4px;
     border-radius: 0;
+  }
+
+  .canvas :global(.svelte-flow__controls-button[aria-pressed="true"]) {
+    background: color-mix(in srgb, var(--accent) 30%, var(--surface));
   }
 
   .canvas :global(.svelte-flow__edge.collapsed path) {
