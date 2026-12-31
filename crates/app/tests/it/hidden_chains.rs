@@ -309,6 +309,7 @@ async fn what_lies_beyond_a_removed_connection_shows_while_something_anchors_it(
         for shell in [ours, &pair.peer] {
             let shown = has_connections(shell, &format!("what {anchor} shows"), 2).await;
             assert_eq!(drawn(&shown), all, "{anchor}");
+            settle(shell).await;
         }
     };
 

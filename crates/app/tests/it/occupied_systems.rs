@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use crate::changes::settle;
 use crate::common::kill_world::{KillWorld, MINUTE};
 use crate::common::{
     FakeClipboard, Recorder, eventually, invite, offline_login, open_on_network, sso_login,
@@ -284,12 +285,14 @@ async fn a_disconnected_system_loses_its_card_when_its_last_character_leaves() {
     a.confirm_removal(map.clone(), RemovalChoice::Remove)
         .await
         .unwrap();
+    settle(a).await;
 
     pair.set_online(ARR, false).await;
     let shown = a.get_active_map_view().await.unwrap().map.unwrap();
     assert!(card(&shown, J105443).is_some(), "Bee is still there");
 
     pair.set_online(BEE, false).await;
+    waits_over(a).await;
     pushed(a, "the card to go", |v| card(v, J105443).is_none()).await;
     pair.shutdown().await;
 }
