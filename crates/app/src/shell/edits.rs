@@ -38,9 +38,8 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Takes `system` off the map's home list. The map's only home can't be
-    /// removed. It leaves the view unless it is pinned or connected, or an
-    /// online character keeps it there; when it leaves, the selection is
-    /// cleared if it was selected.
+    /// removed. If nothing else anchors its chain, the chain is hidden, and
+    /// the selection is cleared if it was in it.
     pub async fn remove_home(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
@@ -58,7 +57,7 @@ impl<S: Sink> Shell<S> {
         if (self.shared.chains(&model, &member, &state)).is_showing(system) {
             return Ok(());
         }
-        model.deselect(&member, &state, system);
+        (self.shared).deselect_hidden(&mut model, &member, &state, |gone| gone == system);
         self.shared.changed(&model, Change::Shown(member.map_id()));
         Ok(())
     }
@@ -71,11 +70,10 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Unpins `system`. It leaves the view unless it is a home or connected,
-    /// or an online character keeps it there. When it leaves, the selection
-    /// is cleared if it was selected, and the Unpin gets the undo toast (spec
-    /// #316 §3.1): a [`Notice::Undoable`] carries its token (see
-    /// [`Shell::undo`]).
+    /// Unpins `system`. If nothing else anchors its chain, the chain is
+    /// hidden: the selection is cleared if it was in it, and the Unpin gets
+    /// the undo toast (spec #316 §3.1): a [`Notice::Undoable`] carries its
+    /// token (see [`Shell::undo`]).
     pub async fn unpin_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
@@ -86,7 +84,7 @@ impl<S: Sink> Shell<S> {
         if (self.shared.chains(&model, &member, &state)).is_showing(system) {
             return Ok(());
         }
-        model.deselect(&member, &state, system);
+        (self.shared).deselect_hidden(&mut model, &member, &state, |gone| gone == system);
         let action = topic::UndoAction::Unpinned {
             system: map_view::system_name(system),
         };
@@ -114,10 +112,8 @@ impl<S: Sink> Shell<S> {
         let state = member.state().await.ok();
         let mut model = self.model();
         // An online character in it can keep it showing.
-        if let Some(state) = &state
-            && !(self.shared.chains(&model, &member, state)).is_showing(system)
-        {
-            model.deselect(&member, state, system);
+        if let Some(state) = &state {
+            (self.shared).deselect_hidden(&mut model, &member, state, |gone| gone == system);
         }
         let action = UndoAction::RemovedSystem { system: name };
         model.keep_for_undo(self.sink(), id, action, undo::Undoable::Removal(removed));

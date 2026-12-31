@@ -5,7 +5,7 @@ use super::*;
 
 impl<S: Sink> Shell<S> {
     /// Selects `system` in map `map_id`, or clears the selection. The
-    /// system must be in the map, removed or not, or showing. One system per
+    /// system must be showing. One system per
     /// map is selected at a time. The choice lasts until a character switched
     /// on for the map jumps; the selection then follows that character again.
     ///
@@ -22,7 +22,6 @@ impl<S: Sink> Shell<S> {
         let id = member.map_id();
         let mut model = self.model();
         if let Some(system) = system
-            && !state.systems.contains_key(&system)
             && !(self.shared.chains(&model, &member, &state)).is_showing(system)
         {
             return Err(not_on_map(system));
@@ -215,20 +214,23 @@ impl<S: Sink> Shared<S> {
                 self.keep_waiting(&mut model, member.map_id(), character, jump, text);
                 return Ok(());
             }
-            let chains = self.chains(&model, member, &state);
-            let selected = self.paste_target(&model, member, &state, &chains);
+            let placed = self.placed(&model, member, Some(&state));
+            let chains = placed.chains();
+            // A system picked by hand that has gone from view since, as
+            // another member's edit or presence can make it, doesn't count: the
+            // view shows nothing selected.
+            let is_picked = model.selected.contains_key(&member.map_id());
+            let selected = (placed.selected()).filter(|s| !is_picked || chains.is_showing(*s));
             let system = match pasted {
                 // The UI's selection counts if it was made by hand. Otherwise
                 // it can be from before the latest jump (P4 of #541).
-                Pasted::Keys(Some(shown)) if model.selected.contains_key(&member.map_id()) => {
-                    Some(shown)
-                }
+                Pasted::Keys(Some(shown)) if is_picked => Some(shown),
                 Pasted::Keys(shown) => selected.or(shown),
                 Pasted::Clipboard => selected,
             };
             if pasted == Pasted::Clipboard
                 && let Some(system) = system
-                && !model.has_character_in(member, Some(&state), system)
+                && !placed.has_character_in(system)
             {
                 self.ignore_paste(format!(
                     "no character of yours is in {}; press Ctrl+V to add it anyway",
@@ -301,23 +303,6 @@ impl<S: Sink> Shared<S> {
         });
         self.changed(&model, Change::Shown(id));
         Ok(())
-    }
-
-    /// The system of `member`'s map, now `state` with the chains `chains`, that
-    /// a paste naming none goes into: the selected one. A system picked by hand
-    /// that has gone from view since, as another member's edit can make it,
-    /// doesn't count: the view shows nothing selected.
-    fn paste_target(
-        &self,
-        model: &Model,
-        member: &Member,
-        state: &MapState,
-        chains: &Chains,
-    ) -> Option<SystemId> {
-        match model.selected.get(&member.map_id()) {
-            Some(Selection::Picked(system)) if !chains.is_showing(*system) => None,
-            _ => model.selected(member, Some(state)),
-        }
     }
 
     /// Handles a scanner paste from the clipboard: into the active map's

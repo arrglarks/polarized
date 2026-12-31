@@ -277,27 +277,34 @@ async fn a_waiting_scan_goes_in_after_a_respawn_in_thera() {
     shell.shutdown().await;
 }
 
-/// Another character in Thera gives it a card, but the scan is Arr's (#607).
+/// Another character in Thera gives it a card, so it is showing, and Arr's
+/// jump needn't be settled for the scan to go in (D6 and D32 of #745).
 #[tokio::test]
-async fn a_contradicted_scan_stays_out_of_a_system_another_character_is_in() {
+async fn a_waiting_scan_goes_in_once_another_character_shows_its_system() {
     let setup = Setup::new().await;
     let time = &setup.time;
     let (shell, home) = setup.arr_at_home().await;
     time.log(ARR, "Thera");
     time.run_to(&shell, 6).await;
     ctrl_v(&shell, &home, J123555, SCAN).await;
+    assert_eq!(sig_ids(&shell, THERA).await, None);
+
     time.start_log(BEE);
     time.log(BEE, "Thera");
     time.log_in(&shell, BEE, "Bee", THERA).await;
     time.run_to(&shell, 12).await;
-    assert_eq!(sig_ids(&shell, THERA).await, Some(vec![]), "Bee's card");
-
-    time.run_to(&shell, 36).await;
 
     let told = notices_reach(&shell, 2).await;
-    let reason = "EVE's servers say Arr isn't in Thera.";
-    assert_eq!(told[1..], [ignored(reason)]);
-    assert_eq!(sig_ids(&shell, THERA).await, Some(vec![]));
+    assert!(matches!(
+        told[1],
+        Notice::PasteAccepted {
+            system_id: THERA,
+            ..
+        }
+    ));
+    let ids = sig_ids(&shell, THERA).await.unwrap();
+    assert_eq!(ids, ["ABC-123", "DEF-456"]);
+    assert_eq!(view(&shell).await.connections, vec![], "still held");
     shell.shutdown().await;
 }
 

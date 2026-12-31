@@ -492,9 +492,10 @@ async fn logging_a_character_out_and_in_again_forgets_its_held_jump() {
 }
 
 /// M1 where the character itself would give the new system a card (#607).
-/// Another character there does, but doesn't settle the jump either.
+/// Another character there does, which moves this one but doesn't settle its
+/// jump (D6 of #745).
 #[tokio::test]
-async fn a_held_jump_to_thera_shows_nothing_there_until_it_settles() {
+async fn a_held_jump_to_thera_shows_nothing_there_until_it_settles_or_another_character_does() {
     let setup = Setup::new().await;
     let time = &setup.time;
     let (shell, home) = setup.arr_at_home().await;
@@ -512,8 +513,8 @@ async fn a_held_jump_to_thera_shows_nothing_there_until_it_settles() {
     time.run_to(&shell, 12).await;
     let shown = view(&shell).await;
     assert_eq!(drawn(&shown), (vec![THERA, J123555], vec![]), "Bee's");
-    assert_eq!(followed(&shown), (Some(J123555), Some(J123555)));
-    assert_eq!(arr_is_in(&shell), Some(J123555));
+    assert_eq!(followed(&shown), (Some(THERA), Some(THERA)));
+    assert_eq!(arr_is_in(&shell), Some(THERA));
 
     time.sso.update_character(ARR, |arr| {
         arr.solar_system_id = THERA;

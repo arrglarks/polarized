@@ -354,9 +354,10 @@ impl<S: Sink> Shared<S> {
         let Some((member, state)) = self.active_map(model) else {
             return (topic, None);
         };
-        let chains = self.chains(model, &member, state);
+        let placed = self.placed(model, &member, Some(state));
+        let chains = placed.chains();
         topic.may_edit_map_wide = member.may_edit_homes();
-        topic.start = self.route_start(model, &member, state, &chains);
+        topic.start = self.route_start(&placed, &chains);
         let start = topic.start.as_ref().map(|start| SystemId(start.system_id));
         let routes = start.map(|start| Routes::find(state, Sde::embedded(), settings, start, at));
         let to = |system| match &routes {
@@ -397,21 +398,14 @@ impl<S: Sink> Shared<S> {
         (topic, routes)
     }
 
-    /// Where routes start on `member`'s map, `state`, whose chains are
-    /// `chains` (S1).
-    fn route_start(
-        &self,
-        model: &Model,
-        member: &Member,
-        state: &MapState,
-        chains: &Chains,
-    ) -> Option<RouteStart> {
+    /// Where routes start on `placed`'s map, whose chains are `chains` (S1).
+    fn route_start(&self, placed: &Placed<'_>, chains: &Chains) -> Option<RouteStart> {
         // One picked by hand stays selected when it leaves the view.
-        let system = model.selected(member, Some(state))?;
+        let system = placed.selected()?;
         let character = if chains.is_showing(system) {
             None
         } else {
-            let followed = self.followed_character(model, member, Some(state))?;
+            let followed = self.followed_character(placed)?;
             if followed.system != system.0 {
                 return None;
             }

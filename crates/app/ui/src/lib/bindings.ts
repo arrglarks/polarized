@@ -1583,13 +1583,13 @@ export type MapView = {
 	 */
 	may_edit_homes: boolean,
 	/**
-	 *  The systems showing, ordered by ID: every home, every pinned system,
-	 *  every system with a connection, and every J-space system with an
-	 *  online character in it, whether or not the map has it (#607). A system
-	 *  that is none of these stays in the map but isn't showing.
+	 *  The systems showing, ordered by ID: those of every chain that a home,
+	 *  a pinned system or an online character anchors (#745), and every
+	 *  J-space system with an online character in it, whether or not the map
+	 *  has it (#607). Any other chain is hidden: it stays on the map.
 	 */
 	systems: SystemCard[],
-	/**  Every connection, ordered by ID, collapsed ones included. */
+	/**  Every connection between them, ordered by ID, collapsed ones included. */
 	connections: ConnectionLine[],
 	/**
 	 *  The unknown systems showing, ordered by system then sig ID: one per

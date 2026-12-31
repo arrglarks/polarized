@@ -229,12 +229,13 @@ impl<S: Sink> Shared<S> {
         // By name, so that of several as near it is always the same one.
         let mut characters = self.characters.list();
         characters.sort_by_cached_key(|c| (c.name.to_lowercase(), c.id));
-        let characters = presence::current_presence(&characters, model, &member, Some(state))
+        let placed = self.placed(model, &member, Some(state));
+        let characters = (placed.current_presence(&characters))
             .filter(|(_, presence)| presence.online)
             .filter_map(|(c, presence)| Some((c.id, SystemId(presence.solar_system_id?))));
         let mut in_range = kill_warnings::in_range(state, characters, settings.warning_range);
         // A character can be in a system that isn't showing.
-        let chains = self.chains(model, &member, state);
+        let chains = placed.chains();
         in_range.retain(|system, _| chains.is_showing(*system));
         kill_warnings::nearby(&in_range, member.kills().borrow().iter(), now)
     }
