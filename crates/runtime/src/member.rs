@@ -970,15 +970,17 @@ impl Member {
     /// Imports EVE-Scout feed entries, from a copy fetched at `now`, into
     /// the map (spec #131), and notes the fetch for the other members (ADR
     /// 0015), in one edit: see [`MapDocument::import_eve_scout`] and
-    /// [`MapDocument::note_eve_scout_fetch`]. Returns what it did with each
-    /// entry.
+    /// [`MapDocument::note_eve_scout_fetch`]. `online` are the systems with an
+    /// online character whose location isn't hidden from the map. Returns what
+    /// it did with each entry.
     pub async fn import_eve_scout(
         &self,
         entries: Arc<[Entry]>,
+        online: BTreeSet<SystemId>,
         now: Timestamp,
     ) -> Result<ImportPlan, MemberError> {
         self.edit(move |doc| {
-            let plan = doc.import_eve_scout(&entries, now)?;
+            let plan = doc.import_eve_scout(&entries, &online, now)?;
             doc.note_eve_scout_fetch(now)?;
             Ok(plan)
         })

@@ -41,10 +41,10 @@ pub use actor::ActorId;
 pub use cascade::{
     AddedConnection, AddedFrom, AddedSystem, Cascade, CascadeError, Mark, Marked, MissingCascade,
     PasteScope, Removal, Removed, ReplacedEol, cascade_removal, cascade_removal_from, claimed_by,
-    conflict_cascade, conflict_losers, founded_on, is_on_map, missing_cascade, reached_from_homes,
-    repoint_cascade, retirement_cascade, signature_cascade, sparing_signatures,
+    conflict_cascade, conflict_losers, founded_on, is_on_map, missing_cascade, repoint_cascade,
+    retirement_cascade, signature_cascade, sparing_signatures,
 };
-pub use chains::{Chain, Chains, Kept, Reason, chains};
+pub use chains::{Chain, Chains, Kept, Reason, anchored, chains};
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
     Report, SelfConnection, SourceMarkers, Wormhole,

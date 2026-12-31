@@ -195,21 +195,7 @@ impl<S: Sink> Shared<S> {
                 stays.extend(system.map(|system| (c.id, ours_in(system))));
             }
         }
-        for peer in member.presence().borrow().iter() {
-            let c = &peer.character;
-            // One of ours, also logged in elsewhere, counts where we have it.
-            if c.online && !ours.contains(&c.character_id) {
-                let stay = |system: &SystemId| Stay {
-                    system: *system,
-                    peer: Some(peer.peer.clone()),
-                };
-                stays.extend(
-                    c.system
-                        .known()
-                        .map(|system| (c.character_id, stay(system))),
-                );
-            }
-        }
+        stays.extend(peers_stays(member, &ours));
         // Those with a held jump that count, by where each may be.
         let is_online = |id: &u64| {
             let heard = model.heard.get(id);
@@ -363,6 +349,27 @@ impl Placed<'_> {
         self.stays
     }
 
+    /// The systems with an online character in them that count for imports
+    /// (D38 of #745), given our characters, `list`. One of ours whose location
+    /// is hidden from the map doesn't, not even here: the import would give it
+    /// away.
+    pub(super) fn online_for_imports(
+        &self,
+        list: &[polarized_esi::CharacterState],
+    ) -> BTreeSet<SystemId> {
+        let mut systems = BTreeSet::new();
+        let mut ours = BTreeSet::new();
+        for (c, presence) in self.current_presence(list) {
+            ours.insert(c.id);
+            if presence.online && self.member.presence_shown(c.id).location {
+                systems.extend(presence.solar_system_id.map(SystemId));
+            }
+        }
+        let peers = peers_stays(self.member, &ours);
+        systems.extend(peers.values().map(|stay| stay.system));
+        systems
+    }
+
     /// The held jump that our character `id` waits for, still shown in the
     /// system it left.
     pub(super) fn held_off(&self, id: u64) -> Option<HeldJump> {
@@ -432,6 +439,23 @@ impl Placed<'_> {
             None => self.followed().map(|(_, system)| system),
         }
     }
+}
+
+/// Where `member`'s peers have online characters, by character ID, as far as
+/// they say. One of `ours`, also logged in elsewhere, counts where we have it.
+fn peers_stays(member: &Member, ours: &BTreeSet<u64>) -> BTreeMap<u64, Stay> {
+    let mut stays = BTreeMap::new();
+    for peer in member.presence().borrow().iter() {
+        let c = &peer.character;
+        if let Some(system) = c.system.known().copied()
+            && c.online
+            && !ours.contains(&c.character_id)
+        {
+            let peer = Some(peer.peer.clone());
+            stays.insert(c.character_id, Stay { system, peer });
+        }
+    }
+    stays
 }
 
 impl Model {

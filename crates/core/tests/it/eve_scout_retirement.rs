@@ -3,6 +3,7 @@
 //! newer-generated copy, with ADR 0011's boundary, and converging between
 //! members.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use polarized_core::{
@@ -12,6 +13,8 @@ use polarized_core::{
 };
 
 const MAP: MapId = MapId([9; 16]);
+/// The systems with an online character in them, while there are none.
+static NOBODY: BTreeSet<SystemId> = BTreeSet::new();
 const HOME: SystemId = SystemId(31000123);
 const J1: SystemId = SystemId(31000200);
 const J2: SystemId = SystemId(31000300);
@@ -109,7 +112,7 @@ fn two_members() -> (MapDocument, MapDocument, Entry) {
     a.put_system(&System::new(J1, t(10))).unwrap();
     a.add_connection(HOME, J1, t(10)).unwrap();
     let e = entry(1, "THE-001", J1, "JJJ-001");
-    a.import_eve_scout(std::slice::from_ref(&e), IMPORTED)
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, IMPORTED)
         .unwrap();
     let mut b = MapDocument::empty(a.id(), actor(2));
     sync(&mut a, &mut b);
@@ -252,7 +255,7 @@ fn a_stale_copy_still_listing_a_retired_import_does_not_bring_it_back() {
         .unwrap();
     let before = a.heads();
 
-    a.import_eve_scout(std::slice::from_ref(&e), t(EXPIRES.0 - HOUR))
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, t(EXPIRES.0 - HOUR))
         .unwrap();
 
     assert_eq!(a.heads(), before);
@@ -268,7 +271,7 @@ fn what_members_mapped_beyond_an_import_goes_with_it_unless_a_home_reaches_it() 
         created_at: t(10 * HOUR),
         ..entry(2, "THE-002", J2, "JJJ-002")
     };
-    a.import_eve_scout(std::slice::from_ref(&into_j2), t(11 * HOUR))
+    a.import_eve_scout(std::slice::from_ref(&into_j2), &NOBODY, t(11 * HOUR))
         .unwrap();
     a.put_system(&System::new(J3, t(10))).unwrap();
     a.add_connection(J2, J3, t(10)).unwrap();
@@ -303,7 +306,7 @@ fn with_no_home_reached_only_the_import_and_ends_left_bare_go() {
     a.put_system(&System::new(J2, t(10))).unwrap();
     a.add_connection(J1, J2, t(10)).unwrap();
     let e = entry(1, "THE-001", J1, "JJJ-001");
-    a.import_eve_scout(std::slice::from_ref(&e), IMPORTED)
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, IMPORTED)
         .unwrap();
     a.mark_collapsed(way_in, t(3 * HOUR)).unwrap();
 
@@ -371,7 +374,7 @@ fn two_members_retiring_the_same_import_converge() {
     // Neither brings it back, and nothing is left to retire.
     let before = a.heads();
     a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
-    a.import_eve_scout(std::slice::from_ref(&e), t(6 * HOUR))
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, t(6 * HOUR))
         .unwrap();
     assert_eq!(a.heads(), before);
 }
@@ -543,7 +546,7 @@ fn a_relisting_after_retirement_brings_back_the_import_with_its_hub_signature_cl
         expires_at: t(20 * HOUR),
         ..e.clone()
     };
-    a.import_eve_scout(std::slice::from_ref(&relisted), t(5 * HOUR + 1))
+    a.import_eve_scout(std::slice::from_ref(&relisted), &NOBODY, t(5 * HOUR + 1))
         .unwrap();
 
     let state = a.state().unwrap();
@@ -586,7 +589,7 @@ fn a_collateral_import_leaves_no_signature_in_a_system_still_shown() {
     // An import from Thera into J1, beyond which a member mapped a hole
     // J1–Turnur.
     let e = entry(1, "THE-001", J1, "JJJ-001");
-    a.import_eve_scout(std::slice::from_ref(&e), IMPORTED)
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, IMPORTED)
         .unwrap();
     a.put_system(&System::new(TURNUR, t(10))).unwrap();
     a.add_connection(J1, TURNUR, t(10)).unwrap();
@@ -598,7 +601,7 @@ fn a_collateral_import_leaves_no_signature_in_a_system_still_shown() {
         expires_at: t(100 * HOUR),
         ..entry(2, "TUR-002", J2, "JJJ-002")
     };
-    a.import_eve_scout(std::slice::from_ref(&from_turnur), t(11 * HOUR))
+    a.import_eve_scout(std::slice::from_ref(&from_turnur), &NOBODY, t(11 * HOUR))
         .unwrap();
     let collateral = from_turnur.connection_id();
     a.mark_collapsed(collateral, t(12 * HOUR)).unwrap();
@@ -650,7 +653,7 @@ fn a_new_hole_to_a_system_an_expired_import_took_is_imported() {
     for scouted in [EXPIRES.0 - HOUR, EXPIRES.0 + HOUR] {
         let (mut a, _, _) = two_members();
         let old = entry(2, "THE-002", J2, "JJJ-002");
-        a.import_eve_scout(&[old], IMPORTED).unwrap();
+        a.import_eve_scout(&[old], &NOBODY, IMPORTED).unwrap();
         // A later hole from Thera into the chain keeps Thera reached.
         let into_j1 = Entry {
             created_at: t(10 * HOUR),
@@ -658,7 +661,7 @@ fn a_new_hole_to_a_system_an_expired_import_took_is_imported() {
             expires_at: t(27 * HOUR),
             ..entry(3, "THE-003", J1, "JJJ-003")
         };
-        a.import_eve_scout(std::slice::from_ref(&into_j1), t(11 * HOUR))
+        a.import_eve_scout(std::slice::from_ref(&into_j1), &NOBODY, t(11 * HOUR))
             .unwrap();
         a.retire_eve_scout(&Holes, t(EXPIRES.0 + 2 * HOUR), None)
             .unwrap();
@@ -689,7 +692,8 @@ fn a_new_hole_to_a_system_an_expired_import_took_is_imported() {
             ..entry(4, "THE-004", J2, "JJJ-004")
         };
         let feed = [into_j1, new.clone()];
-        a.import_eve_scout(&feed, t(EXPIRES.0 + 2 * HOUR)).unwrap();
+        a.import_eve_scout(&feed, &NOBODY, t(EXPIRES.0 + 2 * HOUR))
+            .unwrap();
 
         assert_eq!(system_removed_at(&a, J2), None, "scouted at {scouted}");
         assert_eq!(removed_at(&a, new.connection_id()), None);
@@ -699,7 +703,8 @@ fn a_new_hole_to_a_system_an_expired_import_took_is_imported() {
             assert_eq!(claimed_by(&state, &key), Some(new.connection_id()));
         }
         let before = a.heads();
-        a.import_eve_scout(&feed, t(EXPIRES.0 + 2 * HOUR)).unwrap();
+        a.import_eve_scout(&feed, &NOBODY, t(EXPIRES.0 + 2 * HOUR))
+            .unwrap();
         assert_eq!(a.heads(), before, "imported once");
     }
 }
