@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use crate::common::kill_world::{KillWorld, MINUTE, create, files, join, shows};
-use crate::common::{Recorder, invite, own_address};
+use crate::common::{Recorder, eventually, invite, own_address};
 use polarized_app::Shell;
 use polarized_zkillboard::fake::FIRST_NUMBER;
 
@@ -94,7 +94,18 @@ async fn kills_heard_from_a_member_change_nothing_on_disk() {
     let map = create(&a, "Chain").await;
     let b = world.other("b").await;
     join(&b, invite(&a, &map).await, &map, 1).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // B saves that A is online too, 5 seconds after it heard so (ADR 0022).
+    // It is connected to A, so that has nothing to do with kills.
+    let addr_a = own_address(&a, &map).await;
+    let record = world.dir("b").join("maps").join(map.as_str());
+    let record = record.join("map.json");
+    eventually("B to save that A is online", || async {
+        let saved = std::fs::read(&record).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        saved["known_seen"].get(addr_a.as_str()).map(|_| ())
+    })
+    .await;
+    world.settle().await;
     let before = files(&world.dir("b"));
 
     world.publish(1);
