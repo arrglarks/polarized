@@ -55,7 +55,7 @@ export function treePicture(map: ShownMap, direction: TreeDirection): Picture {
   const laid = layout(
     {
       homes: map.homes,
-      systems: [...map.systems, ...groups.map((g) => ({ id: -g.hub }))],
+      systems: [...map.systems, ...groups.map((g) => ({ id: -g.hub, folded: g.systems ?? [] }))],
       connections: [
         ...map.connections,
         ...groups.map((g) => ({ id: groupCardId(g.hub), a: g.hub, b: -g.hub, collapsed: false })),
