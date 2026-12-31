@@ -1691,7 +1691,12 @@ export type Notice =
  */
 { kind: "PasteAccepted"; map_id: MapId; system_id: number; 
 /**  Shown so a paste into the wrong system is obvious. */
-system_name: string; added: number; updated: number; 
+system_name: string; added: number; 
+/**
+ *  Known signatures whose group or name changed. A higher signal
+ *  strength alone doesn't count: the UI doesn't show it.
+ */
+updated: number; 
 /**  Known sig IDs that weren't in the scan. */
 missing: string[] } | 
 /**

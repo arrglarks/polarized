@@ -400,6 +400,7 @@ GHI-789\tCosmic Anomaly\tCombat Site\tSerpentis Hideaway\t100.0%\t2.1 AU";
         let diff = merge(&[], &pasted);
         assert_eq!(diff.added, pasted);
         assert_eq!(diff.updated, vec![]);
+        assert_eq!(diff.stronger, vec![]);
         assert_eq!(diff.missing, vec![]);
     }
 
@@ -418,6 +419,7 @@ GHI-789\tCosmic Anomaly\tCombat Site\tSerpentis Hideaway\t100.0%\t2.1 AU";
         let diff = merge(&existing, &parse_scan(EXAMPLE).sigs);
         assert_eq!(ids(&diff.added), vec!["DEF-456", "GHI-789"]);
         assert_eq!(diff.updated, vec![]);
+        assert_eq!(diff.stronger, vec![]);
         assert_eq!(
             diff.missing,
             vec![

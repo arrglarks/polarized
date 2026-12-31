@@ -1738,8 +1738,8 @@ impl Member {
                 .filter(|s| s.system_id == system)
                 .collect();
             let diff = merge(&existing, &scan.sigs);
-            let changed = diff.added.iter().chain(&diff.updated);
-            for sig in changed.chain(&diff.stronger) {
+            let known = diff.updated.iter().chain(&diff.stronger);
+            for sig in diff.added.iter().chain(known) {
                 doc.upsert_signature(&Signature {
                     system_id: system,
                     sig_id: sig.sig_id,
