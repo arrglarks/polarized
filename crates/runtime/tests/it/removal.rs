@@ -222,7 +222,7 @@ async fn import(
 }
 
 #[tokio::test]
-async fn a_member_removing_an_imports_signature_dismisses_it() {
+async fn a_member_removing_an_imports_signature_keeps_the_import_away() {
     let tmp = tempfile::tempdir().unwrap();
     let (installation, member) = member(tmp.path()).await;
     let id = import(&member, 7, "THE-001", H, "HHH-001").await;
@@ -233,9 +233,10 @@ async fn a_member_removing_an_imports_signature_dismisses_it() {
         .unwrap()
         .unwrap();
 
+    // The feed still lists it.
+    import(&member, 7, "THE-001", H, "HHH-001").await;
     let c = &member.state().await.unwrap().connections[&id];
     assert_eq!(c.removed_at, Some(Timestamp(9)));
-    assert_eq!(c.source_dismissed_at, Some(Timestamp(9)), "spec #131 §7.1");
     installation.shutdown().await.unwrap();
 }
 
@@ -254,6 +255,5 @@ async fn removing_the_connection_before_an_import_leaves_the_import() {
 
     let c = &member.state().await.unwrap().connections[&id];
     assert_eq!(c.removed_at, None);
-    assert_eq!(c.source_dismissed_at, None);
     installation.shutdown().await.unwrap();
 }

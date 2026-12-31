@@ -34,8 +34,9 @@
 //!                         "/removed_at" Int, "/restored" Counter,
 //!                         "/source" Str (an import's source:
 //!                         `eve-scout/<id>`, spec #131 §4.2),
-//!                         "/source_dismissed_at" Int (§7.1),
-//!                         "/source_off_at" Int (§9.2)
+//!                         "/source_off_at" Int (§9.2);
+//!                         "/source_dismissed_at" Int in maps from before
+//!                         #745, no longer read or written
 //! signatures   Map        "<system>:<sig>/<field>", one scalar per field:
 //!                         "/created_at" "/updated_at" Int, "/scan_group" "/group"
 //!                         "/name" Str, "/signal" F64, and what was seen of its
@@ -84,16 +85,15 @@ use crate::actor::ActorId;
 use crate::cascade::{
     AddedConnection, AddedFrom, AddedSystem, CascadeError, Mark, Marked, Removal, Removed,
     ReplacedEol, conflict_cascade, conflict_losers, founded_on, is_on_map, repoint_cascade,
-    retirement_cascade,
 };
 use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, SourceMarkers,
     Wormhole,
 };
 use crate::eve_scout::{
-    Changes, Entry, EntryAction, ImportPlan, ImportSwitch, Listings, Retire, Retirement, entry_of,
-    eve_scout_actor, import_on, plan_import, plan_retirement, plan_switch_off,
-    signatures_left_by_retirement, source_of,
+    Changes, Entry, EntryAction, ImportPlan, ImportSwitch, Listings, Retire, Retirement,
+    eve_scout_actor, import_on, left_signatures, plan_import, plan_retirement, plan_switch_off,
+    source_of,
 };
 use crate::hole::{
     founded_in, open_connections, removed_twins, same_connection, with_merged_twin,
@@ -1312,7 +1312,7 @@ impl MapDocument {
             connections: cascade.connections,
             signatures: Default::default(),
         };
-        let mut removed = self.remove_dismissing(&cascade.starts, &removal, at)?;
+        let mut removed = self.remove(&removal, at)?;
         removed.old_hole = cascade.starts.iter().copied().collect();
         self.give_up_claims(&mut removed, &state, cascade.starts, key)?;
         match repoint {
@@ -1484,7 +1484,7 @@ impl MapDocument {
             connections: gone.clone(),
             ..Removal::default()
         };
-        let mut removed = self.remove_dismissing(&gone, &removal, at)?;
+        let mut removed = self.remove(&removal, at)?;
         removed.old_hole = gone.iter().copied().collect();
         let connections = self.collection(CONNECTIONS)?;
         for &h in &gone {
@@ -1586,7 +1586,7 @@ impl MapDocument {
                     connections: cascade.connections,
                     signatures: Default::default(),
                 };
-                let mut removed = self.remove_dismissing(&cascade.starts, &removal, at)?;
+                let mut removed = self.remove(&removal, at)?;
                 removed.old_hole = cascade.starts.into_iter().collect();
                 removed
             }
@@ -2114,6 +2114,11 @@ impl MapDocument {
         for key in &plan.stale_signatures {
             self.remove_signature(key)?;
         }
+        let moved_off = plan.actions.iter().filter_map(|action| match action {
+            EntryAction::Repoint { from, .. } => Some(*from),
+            _ => None,
+        });
+        self.remove_left_signatures(&with_merged_twins(&state, moved_off))?;
         Ok(plan)
     }
 
@@ -2165,12 +2170,11 @@ impl MapDocument {
     /// feed as at `now` (spec #131 §7), in this one edit: those
     /// [`plan_retirement`] picks, by the clock or by absence from `copy` (a
     /// good copy's generation time and the [`Listings`] that have noted it;
-    /// `None` with no new copy). Each, earliest first, gets ADR 0011's
-    /// removal ([`retirement_cascade`]) at its instant, with
-    /// `/source_dismissed_at`, and the signatures it leaves in systems still
-    /// on the map that only removed imports claim, as the import wrote them
-    /// (#288). One an earlier retirement
-    /// already took is dismissed at the mark it got. Returns the plan.
+    /// `None` with no new copy). Each, earliest first, is marked removed at its
+    /// instant, with its merged twin. The signatures it claimed go at both ends
+    /// if they are still as the import wrote them and no connection still on the
+    /// map claims them (#288). Nothing else goes, not even a system left without
+    /// connections (D37 of #745). Returns the plan.
     pub fn retire_eve_scout(
         &mut self,
         hole_types: &impl HoleTypes,
@@ -2185,9 +2189,10 @@ impl MapDocument {
 
     /// Turns the EVE-Scout import on or off for everyone on the map (spec
     /// #131 §9), as at `at`: the switch and its change time, last write
-    /// wins. Turning it off also retires every live import in this one
-    /// edit ([`plan_switch_off`]), and returns those retirements. Setting
-    /// it to its current value writes nothing.
+    /// wins. Turning it off also removes every live import in this one
+    /// edit ([`plan_switch_off`]), but no system and no signature (D41 of
+    /// #745), and returns those retirements. Setting it to its current value
+    /// writes nothing.
     pub fn set_eve_scout_import(
         &mut self,
         on: bool,
@@ -2208,88 +2213,53 @@ impl MapDocument {
         Ok(plan)
     }
 
-    /// Writes each of `plan`'s retirements, in order: ADR 0011's removal
-    /// ([`retirement_cascade`]) at its instant for one still on the map, then
-    /// the deletion of the signatures it left
-    /// ([`signatures_left_by_retirement`]), except for the switch's; and
-    /// for one an earlier retirement already took, the marker at the mark
-    /// it got. The marker is `/source_dismissed_at`, or `/source_off_at`
-    /// for the switch's ([`Retire::Off`]).
+    /// Writes each of `plan`'s retirements, in order: marks the connection
+    /// removed at its instant, with its merged twin, and nothing beyond it. The
+    /// signatures it leaves at both ends go too ([`left_signatures`]), unless
+    /// the import was switched off ([`Retire::Off`]): then they stay, and
+    /// `/source_off_at` notes the instant for turning it on again.
     fn write_retirements(&mut self, plan: &[Retirement]) -> Result<(), EditError> {
-        for retirement in plan {
-            if retirement.why == Retire::Off {
-                self.write_switch_off(retirement)?;
-                continue;
-            }
+        for &Retirement {
+            connection: id,
+            at,
+            why,
+        } in plan
+        {
             let state = self.state().map_err(|_| EditError::NotInitialised)?;
-            let Some(connection) = state.connections.get(&retirement.connection) else {
-                continue;
-            };
-            if is_on_map(&state, connection) {
-                let Ok(cascade) = retirement_cascade(&state, retirement.connection) else {
-                    continue;
-                };
-                let removal = Removal {
-                    systems: cascade.systems,
-                    connections: cascade.connections,
-                    signatures: Default::default(),
-                };
-                self.remove_dismissing(&cascade.starts, &removal, retirement.at)?;
-                let state = self.state().map_err(|_| EditError::NotInitialised)?;
-                for key in signatures_left_by_retirement(&state, &removal.connections) {
-                    self.remove_signature(&key)?;
-                }
-            } else if let Some(at) = connection.removed_at {
-                self.dismiss_imports(&state, [retirement.connection], at)?;
+            let removed = with_merged_twins(&state, [id]);
+            for &entry in &removed {
+                self.mark_connection_removed(entry, at)?;
+            }
+            if why == Retire::Off {
+                let connections = self.collection(CONNECTIONS)?;
+                self.put_if_changed(&connections, &format!("{id}/source_off_at"), at.0);
+            } else {
+                self.remove_left_signatures(&removed)?;
             }
         }
         Ok(())
     }
 
-    /// Retires one live import because the switch is off (spec #131 §9.2):
-    /// ADR 0011's removal from it if it is on the map, else just its mark, at
-    /// the switch's change time; and `/source_off_at` on it, and on every
-    /// other import the removal took, unless already marked.
-    fn write_switch_off(&mut self, retirement: &Retirement) -> Result<(), EditError> {
-        let state = self.state().map_err(|_| EditError::NotInitialised)?;
-        let Some(connection) = state.connections.get(&retirement.connection) else {
+    /// Deletes the signatures that imported connections `removed`, just marked
+    /// removed with their twins, leave at both ends ([`left_signatures`]).
+    fn remove_left_signatures(
+        &mut self,
+        removed: &BTreeSet<ConnectionId>,
+    ) -> Result<(), EditError> {
+        if removed.is_empty() {
             return Ok(());
-        };
-        let at = retirement.at;
-        let mut taken = BTreeSet::from([retirement.connection]);
-        if connection.removed_at.is_some() {
-            // An earlier removal in this pass took it.
-        } else if is_on_map(&state, connection)
-            && let Ok(cascade) = retirement_cascade(&state, retirement.connection)
-        {
-            taken.extend(cascade.connections.iter().copied());
-            let removal = Removal {
-                systems: cascade.systems,
-                connections: cascade.connections,
-                signatures: Default::default(),
-            };
-            self.remove(&removal, at)?;
-        } else {
-            let connections = self.collection(CONNECTIONS)?;
-            self.put_if_changed(&connections, &removed_at_key(retirement.connection), at.0);
-            self.create_restore_counter(&connections, retirement.connection);
         }
-        let connections = self.collection(CONNECTIONS)?;
-        for id in taken {
-            let Some(c) = state.connections.get(&id) else {
-                continue;
-            };
-            if entry_of(c).is_some() && c.source_off_at.is_none() && c.removed_at.is_none() {
-                self.put_if_changed(&connections, &format!("{id}/source_off_at"), at.0);
-            }
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        for key in left_signatures(&state, removed) {
+            self.remove_signature(&key)?;
         }
         Ok(())
     }
 
     /// Restores `entry`'s imported connection, which the switch retired
     /// (spec #131 §9.3): clears its `removed_at` and `/source_off_at`, and
-    /// adds again each end the switch removed (its mark equals the
-    /// connection's `/source_off_at`). It claims its hub signature again if
+    /// adds again each end the switch removed, as it did before #745 (its mark
+    /// equals the connection's `/source_off_at`). It claims its hub signature again if
     /// a member's "Unknown" made it give that up meanwhile (#597). `state`
     /// is the map before the import.
     fn write_restore(&mut self, state: &MapState, entry: &Entry) -> Result<(), EditError> {
@@ -2352,39 +2322,6 @@ impl MapDocument {
             &format!("{id}/{side}_sig"),
             hub_key.sig_id.as_str(),
         );
-        Ok(())
-    }
-
-    /// [`MapDocument::remove`], for a removal starting from the connections
-    /// `starts`: each of them that is an imported connection also gets
-    /// `/source_dismissed_at` = `at` (spec #131 §7.1), so the import won't
-    /// add it again. Every removal trigger writes through here.
-    pub fn remove_dismissing(
-        &mut self,
-        starts: &BTreeSet<ConnectionId>,
-        removal: &Removal,
-        at: Timestamp,
-    ) -> Result<Removed, EditError> {
-        let state = self.state().map_err(|_| EditError::NotInitialised)?;
-        let removed = self.remove(removal, at)?;
-        self.dismiss_imports(&state, starts.iter().copied(), at)?;
-        Ok(removed)
-    }
-
-    /// Writes `/source_dismissed_at` = `at` on each of `ids` that `state`
-    /// shows to be an imported connection.
-    fn dismiss_imports(
-        &mut self,
-        state: &MapState,
-        ids: impl IntoIterator<Item = ConnectionId>,
-        at: Timestamp,
-    ) -> Result<(), EditError> {
-        let connections = self.collection(CONNECTIONS)?;
-        for id in ids {
-            if state.connections.get(&id).and_then(entry_of).is_some() {
-                self.put_if_changed(&connections, &format!("{id}/source_dismissed_at"), at.0);
-            }
-        }
         Ok(())
     }
 
@@ -2465,7 +2402,8 @@ impl MapDocument {
     /// re-points the hub signature onto a new hole at the far system, with
     /// re-point's usual removal, at the entry's `updated_at`, then writes
     /// the entry onto that hole as an import creates one. A re-point the
-    /// map refuses writes nothing.
+    /// map refuses writes nothing. The signature at the old far end is left
+    /// for [`MapDocument::remove_left_signatures`].
     fn write_repoint(&mut self, entry: &Entry) -> Result<(), EditError> {
         self.add_system(entry.far, entry.created_at)?;
         let target = Repoint::To {
@@ -3558,7 +3496,6 @@ fn read_connection(entity: &str, fields: &Fields) -> Option<Connection> {
         collapsed: read_report(fields, "collapsed"),
         removed_at: int(fields, REMOVED_AT).map(Timestamp),
         source: text(fields, "source").map(str::to_owned),
-        source_dismissed_at: int(fields, "source_dismissed_at").map(Timestamp),
         source_off_at: int(fields, "source_off_at").map(Timestamp),
         markers: SourceMarkers {
             updated_at: int(fields, "source_updated_at").map(Timestamp),

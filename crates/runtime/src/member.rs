@@ -1577,8 +1577,7 @@ impl Member {
 
     /// Writes the [`Removal`] that `plan` works out from the current map, in one
     /// commit. Removing a connection or signature goes through here; a `plan`
-    /// that refuses writes nothing. An imported connection among those it takes
-    /// is dismissed (see [`MapDocument::remove_dismissing`]).
+    /// that refuses writes nothing.
     async fn write_removal(
         &self,
         at: Timestamp,
@@ -1589,8 +1588,7 @@ impl Member {
                 Ok(planned) => planned,
                 Err(refused) => return Ok(Err(refused)),
             };
-            doc.remove_dismissing(&removal.connections, &removal, at)
-                .map(Ok)
+            doc.remove(&removal, at).map(Ok)
         })
         .await
     }
