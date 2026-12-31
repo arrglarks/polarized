@@ -14,7 +14,7 @@ use polarized_app::topic::{
     ActiveMapView, CharacterId, Kills, MapView, Notice, PresenceShown, RemovalChoice, ShipShown,
     SystemCard, UiMapId,
 };
-use polarized_app::{Clipboard, Shell};
+use polarized_app::{Clipboard, ErrorKind, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 use polarized_runtime::MemoryNetwork;
 
@@ -240,16 +240,42 @@ async fn an_occupied_system_keeps_its_card_when_it_is_removed_and_an_edit_restor
     // removed can be.
     let rename = a.set_signature_name(map.clone(), J105443, "DEF-456".into(), Some("Gas".into()));
     rename.await.unwrap();
-    let restored = |v: &MapView| card(v, J105443).is_some_and(|c| c.can_remove);
-    pushed(a, "the restored system in A", restored).await;
-    pushed(b, "the restored system in B", restored).await;
+    let renamed = |v: &MapView| {
+        card(v, J105443)
+            .is_some_and(|c| (c.signatures.iter()).any(|s| s.name.as_deref() == Some("Gas")))
+    };
+    pushed(a, "the restored system in A", renamed).await;
+    pushed(b, "the restored system in B", renamed).await;
+    pair.shutdown().await;
+}
 
-    // Removed by itself, it keeps its card and the selection again.
-    a.remove_system(map.clone(), J105443).await.unwrap();
-    let removed = |v: &MapView| card(v, J105443).is_some_and(|c| !c.can_remove);
-    let shown = pushed(a, "the removed system in A", removed).await;
-    assert_eq!(shown.selected, Some(J105443));
-    pushed(b, "the removed system in B", removed).await;
+#[tokio::test]
+async fn a_system_removed_before_the_update_stays_removed_until_it_is_added_again() {
+    let pair = Pair::new().await;
+    let (a, map) = (&pair.a, &pair.map);
+    let view = async || a.get_active_map_view().await.unwrap().map.unwrap();
+    pair.log_in(ARR, "Arr Glarks", J105443).await;
+    a.paste_scan(map.clone(), None, SCAN.into()).await.unwrap();
+    a.mark_system_removed(map.clone(), J105443).await.unwrap();
+
+    // Someone logging in there sees its card, but doesn't bring it back.
+    pair.set_online(ARR, false).await;
+    assert!(card(&view().await, J105443).is_none());
+    pair.set_online(ARR, true).await;
+    assert!(is_scanned(&view().await, J105443));
+    pair.set_online(ARR, false).await;
+    let label = a.set_label(map.clone(), J105443, Some("Staging".into()));
+    let refused = label.await.unwrap_err();
+    assert_eq!(
+        refused.kind,
+        ErrorKind::InvalidArgument,
+        "it isn't on the map"
+    );
+
+    a.connect(map.clone(), J123555, J105443).await.unwrap();
+    let added = view().await;
+    assert!(is_scanned(&added, J105443), "with what it had");
+    assert_eq!(added.connections.len(), 1);
     pair.shutdown().await;
 }
 

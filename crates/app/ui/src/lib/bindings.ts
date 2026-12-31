@@ -225,8 +225,6 @@ export const commands = {
 	pinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_system", { mapId, systemId }, options),
 	/**  Unpins `system_id`. */
 	unpinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("unpin_system", { mapId, systemId }, options),
-	/**  Removes `system_id`, which must stand alone (`SystemCard::can_remove`). */
-	removeSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_system", { mapId, systemId }, options),
 	/**  Sets a system's label, leaving its notes; blank or `null` clears it. */
 	setLabel: (mapId: MapId, systemId: number, label: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_label", { mapId, systemId, label }, options),
 	/**  Sets a system's notes, leaving its label; blank or `null` clears them. */
@@ -2638,12 +2636,6 @@ export type SystemCard = {
 	 *  Dimmed with the imports (spec #131 §12.2).
 	 */
 	import_only: boolean,
-	/**
-	 *  Whether `remove_system` can remove it: it is on the map, isn't a home
-	 *  or pinned, and has no connection on the map (#582). An online
-	 *  character in it keeps its card even then (#607).
-	 */
-	can_remove: boolean,
 	/**  The system's signatures, ordered by sig ID. */
 	signatures: SignatureLine[],
 	/**
@@ -2732,11 +2724,6 @@ export type UndoAction =
  *  Jita".
  */
 { kind: "Unpinned"; system: string } | 
-/**
- *  The system named `system`, which stood alone, was removed by itself
- *  (#582): "Removed Jita".
- */
-{ kind: "RemovedSystem"; system: string } | 
 /**
  *  Unclaimed signatures deleted at once, from a row or by a paste
  *  offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
