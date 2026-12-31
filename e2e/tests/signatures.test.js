@@ -232,10 +232,10 @@ appTest("an offer to remove signatures is dismissed or times out, changing nothi
   await waitForFocus(browser, "canvas");
 });
 
-// #576: with a claimed signature missing, Remove asks in the popup, which
-// then waits for the answer.
-appTest("the offer's removal question opens in the popup and holds it", "removal-offer-question", async (app, browser) => {
-  await createMap(browser, "Questions");
+// #576, #754: with a claimed signature missing, Remove takes its connection
+// too, at once.
+appTest("the offer's Remove takes a claimed signature and its connection", "removal-offer-claimed", async (app, browser) => {
+  await createMap(browser, "Claimed");
   await searchAndPick(browser, "Add a home", "Jita");
   await (await waitForCard(browser, JITA)).click();
   await waitForPanel(browser, "System Jita");
@@ -257,66 +257,26 @@ appTest("the offer's removal question opens in the popup and holds it", "removal
     ["none", "line-through"],
     "a wormhole's row doesn't show that its signature is offered for removal",
   );
-  const question = await offer.$(".ask[role=group]");
-  /** Whether the popup's time stands still. */
-  const held = () =>
-    browser.execute(
-      () => getComputedStyle(document.querySelector(".offer .time")).animationPlayState === "paused",
-    );
-  const waitForHeld = (want, why) =>
-    browser.waitUntil(async () => (await held()) === want, { timeoutMsg: why });
-  const removing = () =>
-    browser.execute(() => document.querySelector(".svelte-flow__edge.removing") !== null);
-  async function ask() {
-    await focusOn(browser, ".offer .danger");
-    await browser.keys("Enter");
-    await question.waitForDisplayed({ timeoutMsg: "Remove opened no question in the popup" });
-    await waitForFocus(browser, `${JITA}: Cancel`);
-    await browser.waitUntil(removing, { timeoutMsg: "the map never showed the preview" });
-  }
-
-  await waitForHeld(false, "its time never ran");
-  await ask();
-  await waitForText(browser, question, /Remove 1 missing signature\?/);
   await browser.pause(500); // The screenshot shows what is painted.
-  await app.shot("asking");
-  // Focus leaves the popup, and the question still holds it.
-  await focusOn(browser, "#map-canvas");
-  await waitForFocus(browser, "canvas");
-  assert.ok(await held(), "the time runs while the question is open");
-  await focusOn(browser, ".offer .ask button");
-  // Esc cancels the question alone; focus goes back to Remove.
-  await browser.keys("Escape");
-  await question.waitForExist({ reverse: true });
-  await waitForFocus(browser, `${JITA}: Remove`);
-  assert.ok(await offer.isDisplayed(), "Esc in the question dismissed the offer too");
-  await focusOn(browser, "#map-canvas");
-  await waitForHeld(false, "its time never ran on after the question");
+  await app.shot("offered");
 
-  // × takes the open question and its preview along.
-  await ask();
-  await focusOn(browser, ".offer .dismiss");
-  await browser.keys("Enter");
-  await waitForGone(browser, ".offer");
-  await waitForFocus(browser, "canvas");
-  await browser.waitUntil(async () => !(await removing()), {
-    timeoutMsg: "the preview outlived its question",
-  });
-  assert.deepEqual(await listed(browser), ["ABC-123", "DEF-456"]);
-
-  // Confirming removes what it takes, with an undo.
-  await paste(browser, wormholeScan("ABC-123"));
-  await offer.waitForDisplayed();
-  await ask();
-  await browser.keys("Tab");
-  await waitForFocus(browser, `${JITA}: Remove`);
+  await focusOn(browser, ".offer .danger");
   await browser.keys("Enter");
   await waitForCardGone(browser, J164417);
   await waitForGone(browser, ".offer");
   await waitForFocus(browser, "canvas");
   assert.deepEqual(await listed(browser), ["ABC-123"]);
-  await waitForText(browser, await browser.$(".toast"), /Removed the connection/);
+  const toast = await browser.$(".toast");
+  await waitForText(browser, toast, /^Removed the connection\. 1 system is now hidden\./);
   await app.shot("removed");
+
+  // One Undo brings back the signature and its connection.
+  await (await toast.$("button=Undo")).click();
+  await waitForCard(browser, J164417);
+  await waitForConnection(browser, JITA, J164417, { via: { system: JITA, sig: "DEF-456" } });
+  await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123,DEF-456", {
+    timeoutMsg: "Undo never brought DEF-456 back",
+  });
 });
 
 // #338, #588: the × on a signature's row, or Remove in a wormhole's opened
@@ -380,7 +340,6 @@ appTest("deleting a signature gets an undo and keeps focus in the list", "signat
     );
   }
   assert.deepEqual(await listed(browser), ["DEF-456"]);
-  assert.equal(await (await browser.$("aside .ask")).isExisting(), false, "an unclaimed signature asked");
 
   // The last row: focus goes to the heading.
   await browser.execute(() => document.activeElement.blur());

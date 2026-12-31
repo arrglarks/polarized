@@ -113,10 +113,6 @@ function everyState(map) {
     19: {}, 20: {}, 21: {},
   };
   const systems = Object.keys(states).map(Number);
-  const removal = {
-    connection: "1:20", from: 1, to: 20, sig_id: null, systems: [20], connections: ["1:20"], lone_pins: [],
-    characters: [], signatures: 0,
-  };
   const shown = standIn(map, {
     systems: [1, ...systems, 22, 23],
     connections: [
@@ -125,7 +121,6 @@ function everyState(map) {
     ],
     unknowns: [{ system: 1, sig_id: "ABC-123", expires_at: now + 9 * H, size: "M" }],
     dead_ends: [{ hub: 21, systems: [22, 23], hs: 0, ls: 0, ns: 0, wh: 2 }],
-    removal,
   });
   return { shown, cards: [1, ...systems, "group:21", "unknown:1/ABC-123"] };
 }

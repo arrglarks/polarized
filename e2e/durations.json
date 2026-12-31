@@ -26,7 +26,7 @@
   "panel-close.test.js": 8.7,
   "peer-presence.test.js": 17.6,
   "pin-toggles.test.js": 3,
-  "removal-question.test.js": 4.5,
+  "removal.test.js": 4.5,
   "seen-in-game.test.js": 2.8,
   "settings.test.js": 33.8,
   "sharing.test.js": 8.7,
