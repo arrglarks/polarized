@@ -2674,7 +2674,8 @@ fn a_signed_home_the_document_lacks_causes_no_error_and_shows_once_it_arrives() 
     assert!(!state.systems.contains_key(&THIRD));
     let taken = polarized_core::cascade_removal(&state, link, None).unwrap();
     assert_eq!(taken.systems, [OUT].into());
-    doc.import_eve_scout(&[], t(2)).unwrap();
+    doc.import_eve_scout(&[], &Default::default(), t(2))
+        .unwrap();
     doc.add_system(THIRD, t(3)).unwrap();
     let state = doc.state().unwrap();
     assert!(state.homes.unwrap().contains(THIRD) && state.systems.contains_key(&THIRD));

@@ -171,3 +171,14 @@ pub fn chains(map: &MapState, online: &BTreeSet<SystemId>) -> Chains {
         occupied,
     }
 }
+
+/// The systems of `map` that are in a chain with an anchor, given the systems
+/// `online` with an online character in them. It is what an import goes by
+/// (D38 of #745): a second, narrower question than [`chains`], as whatever
+/// else keeps a chain on one member's view doesn't count.
+///
+/// The caller leaves out of `online` whoever hides its location from the map,
+/// so that no import gives it away.
+pub fn anchored(map: &MapState, online: &BTreeSet<SystemId>) -> BTreeSet<SystemId> {
+    chains(map, online).showing().collect()
+}

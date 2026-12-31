@@ -1,6 +1,8 @@
 //! Removing a connection by hand: one cascade removal, written in one
 //! commit (#84 §3, #89).
 
+use std::collections::BTreeSet;
+
 use polarized_core::{
     CascadeError, ConnectionId, MapName, ScanGroup, SigId, SignatureGroup, SignatureKey, SystemId,
     Timestamp, Wormhole,
@@ -434,7 +436,7 @@ async fn import(
         lifetime: std::time::Duration::from_secs(16 * 3600),
     };
     member
-        .import_eve_scout(vec![entry.clone()].into(), Timestamp(3))
+        .import_eve_scout(vec![entry.clone()].into(), BTreeSet::new(), Timestamp(3))
         .await
         .unwrap();
     entry.connection_id()
