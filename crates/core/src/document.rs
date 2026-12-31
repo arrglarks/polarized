@@ -2528,6 +2528,56 @@ impl MapDocument {
         }
     }
 
+    /// Connects `a` and `b` at `at` by hand, first adding either system that
+    /// isn't on the map (or restoring it), with `at` as its `added_at`.
+    ///
+    /// This goes by the same rule as a [jump](MapDocument::map_jump) (D29 of
+    /// #745), but resolves no unknown system. If a connection between the two
+    /// isn't dead at `at`, nothing is written and that one is returned.
+    /// Otherwise it is a new hole, their bare connection first seen at `at`,
+    /// which replaces the dead ones.
+    pub fn connect(
+        &mut self,
+        a: SystemId,
+        b: SystemId,
+        at: Timestamp,
+        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    ) -> Result<ConnectionId, EditError> {
+        match self.way_through(a, b, at, data)? {
+            Some(connection) => Ok(connection),
+            None => self.add_connection(a, b, at),
+        }
+    }
+
+    /// The connection on the map between `a` and `b` that isn't dead at `at`
+    /// (the bare one if there are several). Without one, it makes room for a
+    /// new hole and returns `None`: it adds both systems, or restores them, and
+    /// removes the dead connections between them with their signatures.
+    fn way_through(
+        &mut self,
+        a: SystemId,
+        b: SystemId,
+        at: Timestamp,
+        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    ) -> Result<Option<ConnectionId>, EditError> {
+        ConnectionId::new(a, b).map_err(EditError::SelfConnection)?;
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let dead = dead_between(&state, a, b, at, data);
+        if let Some(through) = joining(&state, a, b).find(|c| !dead.contains(&c.id)) {
+            return Ok(Some(through.id));
+        }
+        self.add_system(a, at)?;
+        self.add_system(b, at)?;
+        // With both ends back, as either's mark may have kept a dead one off
+        // the map (ADR 0011).
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let replaced = dead_removal(&state, a, b, at, data);
+        if !replaced.connections.is_empty() {
+            self.remove(&replaced, at)?;
+        }
+        Ok(None)
+    }
+
     /// Maps a jump through a wormhole from `from` to `to` at `at` (spec #100
     /// §4), first adding either system that isn't on the map (or restoring
     /// it), with `at` as its `added_at`.
@@ -2557,26 +2607,13 @@ impl MapDocument {
         at: Timestamp,
         data: &(impl HoleTypes + HoleSpawns + SystemClasses),
     ) -> Result<MappedJump, EditError> {
-        ConnectionId::new(from, to).map_err(EditError::SelfConnection)?;
-        let state = self.state().map_err(|_| EditError::NotInitialised)?;
-        let dead = dead_between(&state, from, to, at, data);
-        if let Some(through) = joining(&state, from, to).find(|c| !dead.contains(&c.id)) {
+        if let Some(connection) = self.way_through(from, to, at, data)? {
             return Ok(MappedJump {
-                connection: through.id,
+                connection,
                 was_connected: true,
             });
         }
-        self.add_system(from, at)?;
-        self.add_system(to, at)?;
-        // With both ends back, as either's mark may have kept a connection off
-        // the map (ADR 0011): a dead one between the two, or one that claims
-        // one of the signatures.
-        let mut state = self.state().map_err(|_| EditError::NotInitialised)?;
-        let replaced = dead_removal(&state, from, to, at, data);
-        if !replaced.connections.is_empty() {
-            self.remove(&replaced, at)?;
-            state = self.state().map_err(|_| EditError::NotInitialised)?;
-        }
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
         let connection = if let [only] = jump_candidates(&state, from, to, at, data).as_slice() {
             self.name_unknown_system(only, to, at)?
         } else {
