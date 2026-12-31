@@ -8,8 +8,8 @@ use crate::common::{Recorder, eventually, map_history};
 use crate::hidden_chains::{A, AMARR, ARR, B, HOME, JITA, Setup, drawn, shows, view};
 use polarized_app::Shell;
 use polarized_app::topic::{
-    ActiveMapView, Destinations, KeptBy, KeptChain, MapView, MassState, Notice, OnScreen,
-    OpenPanel, Presence, RouteChoice, RouteMass, UiMapId,
+    ActiveMapView, CharacterId, Destinations, KeptBy, KeptChain, MapView, MassState, Notice,
+    OnScreen, OpenPanel, Presence, PresenceShown, RouteChoice, RouteMass, ShipShown, UiMapId,
 };
 
 /// Next to Jita, and pinned.
@@ -262,7 +262,8 @@ async fn a_route_shown_in_one_map_keeps_nothing_once_another_was_active() {
 /// D31 and D32. Arr's jump from HOME to Amarr is held, as Amarr is hidden. The
 /// route shows it, so Arr moves there and the scan goes in. The route starts
 /// there from then on, and still keeps the chain: else Arr would go back and
-/// forth until the jump is settled.
+/// forth until the jump is settled. Its location is hidden from the map, so
+/// that nothing Arr shares with peers has the scan looked at.
 #[tokio::test]
 async fn a_route_that_shows_where_a_held_jump_leads_lets_the_waiting_scan_in() {
     const SCAN: &str = "ABC-123\tCosmic Signature\tWormhole\tUnstable Wormhole\t100.0%\t1 AU\n";
@@ -272,12 +273,21 @@ async fn a_route_that_shows_where_a_held_jump_leads_lets_the_waiting_scan_in() {
     setup.time.start_log(ARR);
     setup.time.log(ARR, "J123555");
     setup.log_in(&shell, ARR, "Arr Glarks", HOME).await;
+    let hidden = PresenceShown {
+        location: false,
+        ship: ShipShown::Hidden,
+    };
+    (shell.set_presence_shown(CharacterId(ARR), map.clone(), hidden))
+        .await
+        .unwrap();
     setup.time.log(ARR, "Amarr");
     setup.pass(&shell, 1).await;
     routes_are(&shell, Some(5), None).await;
     shell.sink().clear();
     let pasted = shell.paste_scan(map.clone(), None, SCAN.into());
     pasted.await.unwrap();
+    // It is looked at once when it begins to wait.
+    settle(&shell).await;
     let told = shell.sink().all::<Notice>();
     assert!(
         matches!(told[..], [Notice::PasteWaiting { .. }]),

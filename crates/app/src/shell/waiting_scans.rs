@@ -2,9 +2,9 @@
 //! system isn't showing yet (section 7 of #541).
 //!
 //! [`Shared::paste`] has a scan wait. The jump sources' outcomes say what
-//! became of its jump, and any change to the map can put the system there:
-//! both wake [`release_waiting_scans`], which lets the scan go in or says why
-//! it doesn't.
+//! became of its jump, and a change to the map, to who is online or to what is
+//! on screen can have the system show: each wakes [`release_waiting_scans`],
+//! which lets the scan go in or says why it doesn't.
 
 use super::*;
 
