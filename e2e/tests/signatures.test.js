@@ -277,7 +277,7 @@ appTest("the offer's removal question opens in the popup and holds it", "removal
 
   await waitForHeld(false, "its time never ran");
   await ask();
-  await waitForText(browser, question, /Remove DEF-456\?/);
+  await waitForText(browser, question, /Remove 1 missing signature\?/);
   await browser.pause(500); // The screenshot shows what is painted.
   await app.shot("asking");
   // Focus leaves the popup, and the question still holds it.
