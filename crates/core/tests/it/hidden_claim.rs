@@ -6,10 +6,10 @@
 use std::time::Duration;
 
 use polarized_core::{
-    ActorId, ConnectionChoice, ConnectionId, EolStage, HoleType, HoleTypeInfo, HoleTypes, Homes,
-    LedTo, MapDocument, MapId, MapName, MassState, PeerSyncState, Removal, Removed, ScanGroup,
-    SigId, Signature, SignatureGroup, SignatureKey, SystemClasses, SystemId, TargetClass,
-    Timestamp, claimants, is_claimed, is_conflicting, unknown_systems,
+    ActorId, ConnectionChoice, ConnectionId, EolStage, HoleSpawns, HoleType, HoleTypeInfo,
+    HoleTypes, Homes, LedTo, MapDocument, MapId, MapName, MassState, PeerSyncState, Removal,
+    Removed, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SpawnClass, SystemClasses,
+    SystemId, TargetClass, Timestamp, claimants, is_claimed, is_conflicting, unknown_systems,
 };
 
 const H: SystemId = SystemId(31000001);
@@ -56,6 +56,20 @@ impl HoleTypes for NoData {
 
     fn longest_lifetime(&self) -> Duration {
         Duration::from_secs(48 * 3600)
+    }
+}
+
+impl HoleSpawns for NoData {
+    fn hole_type_codes(&self) -> Vec<HoleType> {
+        Vec::new()
+    }
+
+    fn spawn_classes(&self, _: &HoleType) -> Option<Vec<SpawnClass>> {
+        None
+    }
+
+    fn statics_of(&self, _: SystemId) -> Vec<HoleType> {
+        Vec::new()
     }
 }
 

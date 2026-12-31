@@ -83,7 +83,7 @@ use serde::{Deserialize, Serialize};
 use crate::actor::ActorId;
 use crate::cascade::{
     AddedConnection, AddedFrom, CascadeError, Mark, Removal, Removed, ReplacedEol, conflict_losers,
-    conflict_removal, founded_on, is_on_map, repoint_removal, retirement_cascade,
+    conflict_removal, dead_removal, founded_on, is_on_map, repoint_removal, retirement_cascade,
 };
 use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, SourceMarkers,
@@ -95,8 +95,8 @@ use crate::eve_scout::{
     signatures_left_by_retirement, source_of,
 };
 use crate::hole::{
-    founded_in, open_connections, removed_twins, same_connection, with_merged_twin,
-    with_merged_twins,
+    dead_between, founded_in, joining, open_connections, removed_twins, same_connection,
+    with_merged_twin, with_merged_twins,
 };
 use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
 use crate::roster::RosterEntry;
@@ -104,7 +104,7 @@ use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey
 use crate::system::{Homes, System, SystemId};
 use crate::time::Timestamp;
 use crate::unknown::{holds_claim, jump_candidates, stores_claim, taken_off_at};
-use crate::wormhole::{HoleTypes, Size, Space, SystemClasses, TargetClass, classify};
+use crate::wormhole::{HoleSpawns, HoleTypes, Size, Space, SystemClasses, TargetClass, classify};
 
 const NAME: &str = "name";
 const EVE_SCOUT_IMPORT: &str = "eve_scout_import";
@@ -258,8 +258,8 @@ impl Heads {
 pub struct MappedJump {
     /// The connection the jump went through.
     pub connection: ConnectionId,
-    /// The two systems were already connected, so nothing was written
-    /// (spec #100 §4.5).
+    /// The two systems were already connected by a hole that wasn't dead at
+    /// the time of the jump, so nothing was written (D27 of #745).
     pub was_connected: bool,
 }
 
@@ -2607,45 +2607,51 @@ impl MapDocument {
     /// §4), first adding either system that isn't on the map (or restoring
     /// it), with `at` as its `added_at`.
     ///
-    /// If the two are already joined by a connection on the map, the jump went
-    /// through it: nothing else is written and that connection (the bare
-    /// one if it is on the map) is returned. Otherwise, if exactly one unknown
-    /// system in `from` is a [`jump_candidates`] for the jump, it is
-    /// resolved: the edit is the same as [naming](MapDocument::name_unknown_system)
-    /// `to` as the system it leads to. With none or several, the plain
-    /// connection is added (see [`MapDocument::add_connection`], first seen
-    /// at `at`) and no signature is claimed.
+    /// If the two are already joined by a connection on the map that isn't
+    /// dead at `at` ([`dies_at`](crate::dies_at)), the jump went through it,
+    /// also if it is marked collapsed: nothing is written and that connection
+    /// (the bare one if there are several) is returned.
     ///
-    /// It depends only on the map's state, so members whose maps are in the
-    /// same state make the same edit. Returns the connection, and whether
-    /// the two were already connected.
+    /// Otherwise it is a new hole. It replaces the dead ones between the two,
+    /// which are removed with their signatures ([`dead_removal`]). Only then,
+    /// if exactly one unknown system in `from` is a [`jump_candidates`] for the
+    /// jump, is that one resolved: the edit is the same as
+    /// [naming](MapDocument::name_unknown_system) `to` as the system it leads
+    /// to. With none or several, the plain connection is added (see
+    /// [`MapDocument::add_connection`], first seen at `at`) and no signature is
+    /// claimed.
+    ///
+    /// It depends only on the map's state and `at`, never on what is showing
+    /// or on when it is written, so members whose maps are in the same state
+    /// make the same edit. Returns the connection, and whether the jump went
+    /// through one already on the map.
     pub fn map_jump(
         &mut self,
         from: SystemId,
         to: SystemId,
         at: Timestamp,
-        data: &(impl HoleTypes + SystemClasses),
+        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
     ) -> Result<MappedJump, EditError> {
-        let bare = ConnectionId::new(from, to).map_err(EditError::SelfConnection)?;
+        ConnectionId::new(from, to).map_err(EditError::SelfConnection)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
-        let joining = state
-            .connections
-            .values()
-            .filter(|c| c.id.same_pair(&bare))
-            .filter(|c| is_on_map(&state, c))
-            .map(|c| c.id)
-            .min_by_key(|id| id.founding_signature().is_some());
-        if let Some(connection) = joining {
+        let dead = dead_between(&state, from, to, at, data);
+        if let Some(through) = joining(&state, from, to).find(|c| !dead.contains(&c.id)) {
             return Ok(MappedJump {
-                connection,
+                connection: through.id,
                 was_connected: true,
             });
         }
         self.add_system(from, at)?;
         self.add_system(to, at)?;
         // With both ends back, as either's mark may have kept a connection off
-        // the map that claims one of the signatures (ADR 0011).
-        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        // the map (ADR 0011): a dead one between the two, or one that claims
+        // one of the signatures.
+        let mut state = self.state().map_err(|_| EditError::NotInitialised)?;
+        let replaced = dead_removal(&state, from, to, at, data);
+        if !replaced.connections.is_empty() {
+            self.remove_dismissing(&replaced.connections, &replaced, at)?;
+            state = self.state().map_err(|_| EditError::NotInitialised)?;
+        }
         let connection = if let [only] = jump_candidates(&state, from, to, at, data).as_slice() {
             self.name_unknown_system(only, to, at)?
         } else {

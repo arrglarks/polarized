@@ -7,12 +7,12 @@ use std::time::SystemTime;
 
 use polarized_core::{
     AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
-    EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, ImportPlan, Kill, LedTo, Listings,
-    MapDocument, MapId, MapName, MapState, MappedJump, MassState, PeerSyncState, Removal, Removed,
-    Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses, SystemId, TargetClass,
-    Timestamp, Unpinned, connection_removal, merge, missing_removal, parse_scan, should_map_jump,
-    signature_removal,
+    EolStage, Epoch, GateGraph, Heads, HoleSpawns, HoleType, HoleTypes, ImportPlan, Kill, LedTo,
+    Listings, MapDocument, MapId, MapName, MapState, MappedJump, MassState, PeerSyncState, Removal,
+    Removed, Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup, SigId,
+    Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses, SystemId,
+    TargetClass, Timestamp, Unpinned, connection_removal, merge, missing_removal, parse_scan,
+    should_map_jump, signature_removal,
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, KillNews, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES,
@@ -1155,17 +1155,18 @@ impl Member {
     /// neighbours in `data`), maps it in one edit with `at` as the time (see
     /// [`MapDocument::map_jump`]): adds both systems, and either resolves
     /// the jump's only candidate unknown system or adds the plain
-    /// connection. Returns the connection and whether the two were already
-    /// connected (see [`MappedJump`]). A gate jump adds nothing and
-    /// returns `None`.
+    /// connection, in place of any dead ones between the two. Returns the
+    /// connection and whether the two were already connected (see
+    /// [`MappedJump`]). A gate jump adds nothing and returns `None`.
     ///
-    /// Jumping back through a wormhole already on the map changes nothing.
+    /// Jumping back through a wormhole on the map that isn't dead changes
+    /// nothing.
     pub async fn record_jump(
         &self,
         from: SystemId,
         to: SystemId,
         at: Timestamp,
-        data: &'static (impl GateGraph + HoleTypes + SystemClasses + Sync),
+        data: &'static (impl GateGraph + HoleTypes + HoleSpawns + SystemClasses + Sync),
     ) -> Result<Option<MappedJump>, MemberError> {
         if !should_map_jump(from, to, data) {
             return Ok(None);

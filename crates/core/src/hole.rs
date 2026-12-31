@@ -11,6 +11,8 @@ use crate::cascade::is_on_map;
 use crate::connection::{Connection, ConnectionId, Report, Wormhole};
 use crate::document::MapState;
 use crate::system::SystemId;
+use crate::time::Timestamp;
+use crate::wormhole::{HoleSpawns, HoleTypes, SystemClasses, dies_at};
 
 /// The entry shown as one connection with `id`, if any: for a pair's bare
 /// connection, its only signature-keyed one on the map; for that
@@ -144,6 +146,35 @@ pub fn open_connections(state: &MapState, system: SystemId, target: SystemId) ->
                     .founding_signature()
                     .is_none_or(|f| f.system_id != system)
         })
+        .map(|c| c.id)
+        .collect()
+}
+
+/// Every entry on the map that joins `a` and `b`, in ID order, so the pair's
+/// bare one first.
+pub(crate) fn joining(
+    state: &MapState,
+    a: SystemId,
+    b: SystemId,
+) -> impl Iterator<Item = &Connection> {
+    let pair = ConnectionId::new(a, b).ok();
+    (state.connections.values())
+        .filter(move |c| pair.is_some_and(|pair| c.id.same_pair(&pair)))
+        .filter(|c| is_on_map(state, c))
+}
+
+/// The entries of every connection between `a` and `b` that is on the map and
+/// dead at `at` ([`dies_at`]), a merged hole judged as one. It goes by the map
+/// and `at` alone, in hidden chains too.
+pub fn dead_between(
+    state: &MapState,
+    a: SystemId,
+    b: SystemId,
+    at: Timestamp,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> BTreeSet<ConnectionId> {
+    joining(state, a, b)
+        .filter(|c| at >= dies_at(&hole_of(state, c), data))
         .map(|c| c.id)
         .collect()
 }

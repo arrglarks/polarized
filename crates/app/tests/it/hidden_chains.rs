@@ -10,8 +10,9 @@ use crate::common::kill_world::{KillWorld, MINUTE};
 use crate::common::timeline::Timeline;
 use crate::common::{Recorder, eventually, invite, map_history, offline_login, open_on_network};
 use polarized_app::topic::{
-    ActiveMapView, CharacterId, ConnectionPick, KeptBy, Kills, LeadsTo, MapView, Notice, Presence,
-    PresenceShown, RemovalChoice, ScanGroup, ShipShown, SignatureGroup, UiMapId, UndoAction,
+    ActiveMapView, CharacterId, ConnectionPick, KeptBy, Kills, LeadsTo, MapView, MassState, Notice,
+    Presence, PresenceShown, RemovalChoice, ScanGroup, ShipShown, SignatureGroup, UiMapId,
+    UndoAction, UtcMillis,
 };
 use polarized_app::{ErrorKind, Network, OpenOptions, Shell, TorStatus};
 use tokio::sync::watch;
@@ -449,6 +450,101 @@ async fn members_who_know_of_different_characters_correct_a_hole_the_same() {
     }
     assert_eq!(corrections[0], corrections[1]);
     pair.shutdown().await;
+}
+
+/// Which signatures systems A and B have, on `view`.
+fn signatures_of_a_and_b(view: &MapView) -> Vec<&str> {
+    let cards = view.systems.iter().filter(|s| [A, B].contains(&s.id));
+    cards
+        .flat_map(|card| &card.signatures)
+        .map(|s| s.sig_id.as_str())
+        .collect()
+}
+
+/// D28 and D16: what a jump writes doesn't depend on who is online where
+/// either. Only `ours` knows of Arr, whose location is hidden.
+#[tokio::test]
+async fn members_who_know_of_different_characters_replace_a_dead_connection_alike() {
+    const DEE: u64 = 2112625430;
+    let setup = Setup::new().await;
+    let theirs = Timeline::new().await;
+    let (ours, map) = setup.with_hidden_chain().await;
+    let peer = theirs.open_with(setup.world.options()).await;
+    peer.join_map(invite(&ours, &map).await).await.unwrap();
+    setup.log_in(&ours, ARR, "Arr Glarks", HOME).await;
+    let hidden = PresenceShown {
+        location: false,
+        ship: ShipShown::WithName,
+    };
+    (ours.set_presence_shown(CharacterId(ARR), map.clone(), hidden))
+        .await
+        .unwrap();
+    setup.log_off(&ours, ARR).await;
+    setup.time.sso.update_character(ARR, |arr| {
+        arr.online = true;
+        arr.solar_system_id = JITA;
+    });
+    setup.pass(&ours, 65).await;
+    has_connections(&ours, "the chain, for Arr", 2).await;
+    shows(&peer, "nothing of it", &[HOME]).await;
+
+    // Each has a character jump over A – B, two days after the last jump.
+    let link = format!("{A}:{B}");
+    let mut replaced = Vec::new();
+    for (jumper, time, id, days) in [(&ours, &setup.time, BEE, 3), (&peer, &theirs, DEE, 6)] {
+        for (system, sig_id) in [(A, "AAA-111"), (B, "BBB-222")] {
+            let (group, kind) = (ScanGroup::Signature, SignatureGroup::Wormhole);
+            ours.add_signature(map.clone(), system, sig_id.into(), group, kind, None)
+                .await
+                .unwrap();
+            ours.claim_signature(map.clone(), link.clone(), system, Some(sig_id.into()))
+                .await
+                .unwrap();
+        }
+        ours.report_mass(map.clone(), link.clone(), MassState::Critical)
+            .await
+            .unwrap();
+        ours.mark_collapsed(map.clone(), link.clone())
+            .await
+            .unwrap();
+
+        time.skip_to(days * 24 * 3600);
+        time.log_in(jumper, id, "Jumper", B).await;
+        time.run_to(jumper, time.secs() + 5).await;
+        for shell in [&ours, &peer] {
+            eventually("the collapsed connection", || async {
+                let pushed = shell.sink().last::<ActiveMapView>()?.map?;
+                let old = pushed.connections.iter().find(|c| c.id == link)?;
+                (old.collapsed && signatures_of_a_and_b(&pushed).len() == 2).then_some(())
+            })
+            .await;
+        }
+        let jumped_after = time.now();
+        time.sso.update_character(id, |c| c.solar_system_id = A);
+        time.run_to(jumper, time.secs() + 10).await;
+
+        for shell in [&ours, &peer] {
+            let (shown, mut hole) = eventually("the new hole", || async {
+                let pushed = shell.sink().last::<ActiveMapView>()?.map?;
+                let hole = pushed.connections.iter().find(|c| c.id == link)?.clone();
+                (!hole.collapsed).then_some((pushed, hole))
+            })
+            .await;
+            assert_eq!(shown.connections.len(), 2);
+            assert_eq!(signatures_of_a_and_b(&shown), Vec::<&str>::new());
+            assert_eq!(hole.reported.mass, None);
+            let first_seen = Duration::from_millis(hole.first_seen.0.try_into().unwrap());
+            assert!(SystemTime::UNIX_EPOCH + first_seen >= jumped_after);
+            hole.first_seen = UtcMillis(0);
+            replaced.push(hole);
+        }
+        time.sso.update_character(id, |c| c.online = false);
+        time.run_to(jumper, time.secs() + 65).await;
+    }
+    replaced.dedup();
+    assert_eq!(replaced.len(), 1, "the same everywhere: {replaced:?}");
+    ours.shutdown().await;
+    peer.shutdown().await;
 }
 
 /// D31: nothing goes into a system that isn't showing.
