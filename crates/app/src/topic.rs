@@ -821,7 +821,7 @@ pub enum Notice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind")]
 pub enum UndoAction {
-    /// A confirmed cascade removal marked these removed, the starting
+    /// A confirmed removal marked these removed, the starting
     /// connection included: "Removed 4 systems".
     Removed { systems: u32, connections: u32 },
     /// A founding signature's "Leads to", confirmed: signature `sig_id` now

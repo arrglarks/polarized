@@ -25,7 +25,7 @@ use crate::topic::UndoAction;
 /// What an undoable action wrote: what its undo needs to put it back.
 #[derive(Debug)]
 pub(super) enum Undoable {
-    /// A confirmed cascade removal (ADR 0011), a system that stood alone
+    /// A confirmed removal (ADR 0011), a system that stood alone
     /// removed by itself (#582), or unclaimed signatures deleted at once (a
     /// removal that only deletes signatures).
     Removal(Removed),

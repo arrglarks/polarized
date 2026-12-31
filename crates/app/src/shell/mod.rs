@@ -379,13 +379,13 @@ struct Model {
     offers: BTreeMap<(MapId, SystemId), Offer>,
     /// The last offer ID handed out.
     offer_ids: u32,
-    /// The cascade removal each map previews, waiting for the user to
+    /// The removal each map previews, waiting for the user to
     /// confirm or cancel it.
     removals: BTreeMap<MapId, removal::PendingRemoval>,
     /// The signature prompts each map shows on this installation, oldest
     /// first. Never part of the map.
     prompts: BTreeMap<MapId, Vec<prompts::Prompt>>,
-    /// What the latest confirmed cascade removal wrote, for its undo
+    /// What the latest confirmed removal wrote, for its undo
     /// toast. In memory only; see [`undo`].
     undo: Option<undo::UndoRecord>,
     /// The last undo token handed out.
