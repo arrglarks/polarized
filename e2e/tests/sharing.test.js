@@ -85,7 +85,6 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
     bb,
     again,
     /You're already in Shared chain\. This only adds the invite's addresses\./,
-    5000,
   );
   await b.shot("already-in");
   await (await again.$("button=Add addresses")).click();

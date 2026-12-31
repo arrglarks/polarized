@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use polarized_core::{DocumentId, MapDocument, MapName, RosterEntry, System, SystemId, Timestamp};
 use polarized_runtime::{
-    Character, CharacterPresence, GateServices, Installation, Invite, Member, MemberError,
-    MemoryNetwork, PeerState, Reported, Status,
+    Character, CharacterPresence, GateServices, Installation, Invite, JoinOutcome, Member,
+    MemberError, MemoryNetwork, OnionAddr, PeerState, Reported, Status,
 };
 use polarized_store::{DataDir, MapRecord};
 use tokio::sync::broadcast;
@@ -261,6 +261,36 @@ pub fn edit_record(dir: &Path, edit: impl FnOnce(&mut MapRecord)) {
     let dir = DataDir::open(dir).unwrap();
     let mut map = dir.maps().unwrap().pop().unwrap();
     map.update_record(edit).unwrap();
+}
+
+/// What the only map in the closed installation at `dir` has in `map.json`.
+pub fn read_record(dir: &Path) -> MapRecord {
+    let dir = DataDir::open(dir).unwrap();
+    dir.maps().unwrap().pop().unwrap().record().clone()
+}
+
+/// An invite to the map `invite` is for, with another name, that lists
+/// `addresses` instead.
+pub fn listing(invite: &Invite, addresses: &[&OnionAddr]) -> Invite {
+    let addresses = addresses.iter().map(|a| (*a).clone()).collect();
+    let (map_id, secret) = (invite.map_id(), invite.secret().clone());
+    let mut listing = Invite::new(map_id, secret, name("Another name"), addresses).unwrap();
+    if let Some(policy) = invite.policy() {
+        listing = listing.with_policy(policy.clone());
+    }
+    if let Some(owner) = invite.owner_key() {
+        listing = listing.with_owner_key(owner);
+    }
+    listing
+}
+
+/// Joins with a further `invite` to a map `installation` is in: how many
+/// addresses that added.
+pub async fn add_addresses(installation: &Installation, invite: Invite) -> usize {
+    match installation.join(invite).await.unwrap().outcome {
+        JoinOutcome::AddedAddresses(added) => added,
+        JoinOutcome::NewMap => panic!("it was in the map already"),
+    }
 }
 
 /// Changes the document of the only map in the closed installation at `dir`,

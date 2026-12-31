@@ -71,13 +71,14 @@
         aria-describedby={failed ? `join-help ${errorId}` : "join-help"}
       ></textarea>
     </label>
-    <p id="join-help">
-      Paste the invite a member of the map sent you. The map arrives with the
-      first sync with a member who is online. Cmd/Ctrl+Enter joins.
+    <p id="join-help" class:already-in={alreadyIn}>
+      {#if preview && alreadyIn}
+        {alreadyInText(preview.name)} Cmd/Ctrl+Enter adds them.
+      {:else}
+        Paste the invite a member of the map sent you. The map arrives with the
+        first sync with a member who is online. Cmd/Ctrl+Enter joins.
+      {/if}
     </p>
-    {#if preview && alreadyIn}
-      <p class="already-in">{alreadyInText(preview.name)}</p>
-    {/if}
     {#if preview && gate}
       <section class="gated" aria-label="Who can join">
         <p class="lead">

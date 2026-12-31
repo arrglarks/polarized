@@ -465,14 +465,16 @@ impl Member {
         lock(&self.net.known).clone()
     }
 
-    /// Whether `invite` is for this member's map: it has the same map ID,
-    /// secret, access policy and owner key, which all go into the handshake.
-    /// Its name doesn't count, as the map may have been renamed since.
-    pub fn matches(&self, invite: &Invite) -> bool {
-        invite.map_id() == self.map_id
+    /// Refuses `invite` with [`JoinError::Mismatch`] unless it is for this
+    /// member's map: it has the same map ID, secret, access policy and owner
+    /// key, which all go into the handshake. Its name doesn't count, as the
+    /// map may have been renamed since.
+    pub fn check_invite(&self, invite: &Invite) -> Result<(), JoinError> {
+        let matches = invite.map_id() == self.map_id
             && *invite.secret() == self.net.secret
             && invite.policy() == self.policy()
-            && invite.owner_key() == self.owner_key()
+            && invite.owner_key() == self.owner_key();
+        matches.then_some(()).ok_or(JoinError::Mismatch)
     }
 
     /// Makes the addresses of a further `invite` to this map known peers,
@@ -481,12 +483,12 @@ impl Member {
     /// Returns how many are new.
     ///
     /// This member's own address isn't one of them. If its onion service
-    /// isn't up, this waits up to [`OWN_ADDRESS_TIMEOUT`] for it, and after
-    /// that [`forget_own_addr`](Self::forget_own_addr) sees to it.
+    /// isn't up, this waits up to [`OWN_ADDRESS_TIMEOUT`] for it. After that
+    /// it can't tell, so its own address may be added and counted, until
+    /// [`forget_own_addr`](Self::forget_own_addr) removes it as the service
+    /// comes up.
     pub(crate) async fn add_addresses(&self, invite: &Invite) -> Result<usize, JoinError> {
-        if !self.matches(invite) {
-            return Err(JoinError::Mismatch);
-        }
+        self.check_invite(invite)?;
         let addresses = invite.addresses().to_vec();
         let known = self.known_peers();
         if !addresses.iter().all(|addr| known.contains(addr)) {
@@ -2079,9 +2081,11 @@ impl Member {
             let _ = self
                 .with_files(move |files| {
                     let drops = lock(&net.gate_drops).clone();
+                    // An invite may have made it a known peer again meanwhile.
+                    let known = lock(&net.known).iter().any(|a| a.as_str() == addr);
                     files.update_record(|r| {
                         r.gate_drops = drops;
-                        if forget {
+                        if forget && !known {
                             r.known_peers.retain(|a| *a != addr);
                         }
                     })

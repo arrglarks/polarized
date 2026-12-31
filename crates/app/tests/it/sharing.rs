@@ -272,6 +272,7 @@ async fn a_second_invite_to_a_map_that_has_not_arrived_keeps_what_it_is_called_h
     b.join_map(gone).await.unwrap();
     b.shutdown().await;
     drop(b);
+    released(&b_dir).await;
     let (b, _tor_b) = open(&b_dir, &network).await;
     let name = entry(&b, &map).unwrap().name;
     assert!(name.starts_with("Joined map "), "{name}");

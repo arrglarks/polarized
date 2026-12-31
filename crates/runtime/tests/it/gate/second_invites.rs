@@ -4,28 +4,13 @@
 
 use polarized_core::SigningPublicKey;
 use polarized_runtime::{JoinOutcome, OnionAddr, PresenceShown, ShipShown};
-use polarized_store::MapRecord;
 
 use super::*;
+use crate::common::add_addresses;
 
 /// An invite to `map` that lists `addresses`.
 async fn listing(map: &Member, addresses: &[&OnionAddr]) -> Invite {
-    let invite = map.invite().await.unwrap();
-    let addresses = addresses.iter().map(|a| (*a).clone()).collect();
-    let (map_id, secret) = (invite.map_id(), invite.secret().clone());
-    Invite::new(map_id, secret, name("Another name"), addresses)
-        .unwrap()
-        .with_policy(policy())
-        .with_owner_key(invite.owner_key().unwrap())
-}
-
-/// `node`, which is in the map already, joins with `invite`: how many
-/// addresses that added.
-async fn add_addresses(node: &Node, invite: Invite) -> usize {
-    match node.installation.join(invite).await.unwrap().outcome {
-        JoinOutcome::AddedAddresses(added) => added,
-        JoinOutcome::NewMap => panic!("it was in the map already"),
-    }
+    common::listing(&map.invite().await.unwrap(), addresses)
 }
 
 #[tokio::test(start_paused = true)]
@@ -41,8 +26,8 @@ async fn a_dropped_peer_in_a_second_invite_keeps_its_wait_on_both_sides() {
 
     tokio::time::sleep(10 * MINUTE).await;
     let invite = listing(&map_a, &[&addr_a, &addr_b]).await;
-    assert_eq!(add_addresses(&a, invite.clone()).await, 0);
-    assert_eq!(add_addresses(&b, invite).await, 0);
+    assert_eq!(add_addresses(&a.installation, invite.clone()).await, 0);
+    assert_eq!(add_addresses(&b.installation, invite).await, 0);
     tokio::time::sleep_until(dropped_at + HOUR - MINUTE).await;
     assert_eq!(dials(), before);
     assert_eq!(map_a.dropped_peers(), dropped);
@@ -83,7 +68,7 @@ async fn a_forgotten_peer_in_a_second_invite_keeps_its_wait() {
         let dials = || a.transport.dials_to(&addr_b) - before;
 
         assert_eq!(
-            add_addresses(&a, listing(&map_a, &[&addr_b]).await).await,
+            add_addresses(&a.installation, listing(&map_a, &[&addr_b]).await).await,
             1
         );
         assert_eq!(map_a.known_peers(), std::slice::from_ref(&addr_b));
@@ -126,9 +111,11 @@ async fn with_no_character_on_the_addresses_are_dialed_once_one_is_switched_on()
     settle().await;
 
     assert_eq!(
-        add_addresses(&b, listing(&map_a, &[&addr_a]).await).await,
+        add_addresses(&b.installation, listing(&map_a, &[&addr_a]).await).await,
         1
     );
+    // After that it dials known peers, but only to fetch signed snapshots
+    // (ADR 0018).
     tokio::time::sleep(ROLES_FETCH_INTERVAL - MINUTE).await;
     assert_eq!(b.transport.dials_to(&addr_a), 0);
     assert_eq!(map_b.known_peers(), [gone, addr_a.clone()]);
@@ -163,19 +150,15 @@ async fn an_added_address_still_has_to_pass_the_gate() {
     let theirs = join_through(&outsider, &map_a, &nobody, &[OUTSIDER]).await;
     let addr = theirs.wait_for_onion_service().await.unwrap();
 
-    assert_eq!(add_addresses(&a, listing(&map_a, &[&addr]).await).await, 1);
+    assert_eq!(
+        add_addresses(&a.installation, listing(&map_a, &[&addr]).await).await,
+        1
+    );
     let not_allowed = RefusalReason::TheirCharactersRefused(GateReason::NotAllowed);
     wait_for_refusal(&map_a, &addr, not_allowed).await;
     assert!(matches!(theirs.state().await, Err(MemberError::Read(_))));
     a.installation.shutdown().await.unwrap();
     outsider.installation.shutdown().await.unwrap();
-}
-
-/// What the closed installation `node` has in `map.json`.
-fn record(dirs: &Dirs, node: &str) -> MapRecord {
-    let mut record = None;
-    common::edit_record(&dirs.path(node), |r| record = Some(r.clone()));
-    record.unwrap()
 }
 
 #[tokio::test(start_paused = true)]
@@ -191,7 +174,7 @@ async fn the_signing_key_roles_and_switched_on_characters_stay_as_they_are() {
     };
     map_b.set_presence_shown(BEE, hidden).await.unwrap();
     b.installation.shutdown().await.unwrap();
-    let before = record(&dirs, "b");
+    let before = common::read_record(&dirs.path("b"));
     let b = Node::open_with(&network, &dirs, "b", b.esi.clone()).await;
     let map_b = b.installation.members().pop().unwrap();
     wait_for_peer(&map_b, &address(&map_a).await, Kind::Connected).await;
@@ -209,7 +192,7 @@ async fn the_signing_key_roles_and_switched_on_characters_stay_as_they_are() {
     let mut expected = before;
     assert!(expected.roles.is_some());
     expected.known_peers.push(new.as_str().to_owned());
-    assert_eq!(record(&dirs, "b"), expected);
+    assert_eq!(common::read_record(&dirs.path("b")), expected);
     a.installation.shutdown().await.unwrap();
 }
 

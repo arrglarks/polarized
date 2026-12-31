@@ -760,7 +760,7 @@ impl Installation {
     /// nothing else ([`JoinOutcome::AddedAddresses`]). They are on disk when
     /// this returns, and the member dials them as it does its other known
     /// peers (ADR 0022). An invite that has the map's ID but doesn't
-    /// [match](Member::matches) it is refused.
+    /// [match](Member::check_invite) it is refused.
     ///
     /// The member has no document until a peer accepts it: until then reads
     /// fail with [`MemberError::Read`] and edits with

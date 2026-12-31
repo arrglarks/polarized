@@ -8,28 +8,13 @@ use crate::common::*;
 use polarized_core::SigningPublicKey;
 use polarized_net::Presence;
 use polarized_runtime::{
-    AccessPolicy, Installation, Invite, JoinError, JoinOutcome, Member, MemoryNetwork, OnionAddr,
+    AccessPolicy, Installation, Invite, JoinError, Member, MemoryNetwork, OnionAddr,
     REDIAL_INTERVAL, TARGET_SESSIONS,
 };
 use tokio::sync::Barrier;
 
 fn addr(nickname: &str) -> OnionAddr {
     MemoryNetwork::address_of(nickname)
-}
-
-/// An invite to the map `invite` is for that lists `addresses` instead.
-fn listing(invite: &Invite, addresses: &[&OnionAddr]) -> Invite {
-    let addresses = addresses.iter().map(|a| (*a).clone()).collect();
-    let (map_id, secret) = (invite.map_id(), invite.secret().clone());
-    Invite::new(map_id, secret, name("Another name"), addresses).unwrap()
-}
-
-/// Joins with a second `invite`: how many addresses that added.
-async fn add_addresses(installation: &Installation, invite: Invite) -> usize {
-    match installation.join(invite).await.unwrap().outcome {
-        JoinOutcome::AddedAddresses(added) => added,
-        JoinOutcome::NewMap => panic!("it was in the map already"),
-    }
 }
 
 /// Restarts `node`, whose data is in `dir`.
@@ -142,12 +127,7 @@ async fn nothing_but_the_known_peers_changes() {
     map.set_switch(1, true).await.unwrap();
     let invite = map.invite().await.unwrap();
     a.installation.shutdown().await.unwrap();
-    let record = || {
-        let mut record = None;
-        edit_record(&dirs.path("a"), |r| record = Some(r.clone()));
-        record.unwrap()
-    };
-    let before = record();
+    let before = read_record(&dirs.path("a"));
 
     let a = Node::open(&network, &dirs, "a").await;
     let map = a.installation.members().pop().unwrap();
@@ -161,7 +141,7 @@ async fn nothing_but_the_known_peers_changes() {
     a.installation.shutdown().await.unwrap();
     let mut expected = before;
     expected.known_peers = vec![new.as_str().to_owned()];
-    assert_eq!(record(), expected);
+    assert_eq!(read_record(&dirs.path("a")), expected);
 }
 
 #[tokio::test(start_paused = true)]
@@ -216,6 +196,7 @@ async fn its_own_address_is_not_added_even_before_its_onion_service_is_up() {
             up.wait().await;
         };
         let (added, _) = tokio::join!(joining, come_up);
+        // Until its service is up it can't tell which one is its own.
         if wait.is_zero() {
             assert_eq!(added, 1);
         }

@@ -12,8 +12,8 @@ use std::time::SystemTime;
 use polarized_esi::{Poller, PublicEsiError};
 use polarized_gate::EsiAffiliations;
 use polarized_runtime::{
-    AccessPolicy, AffiliationLookup, Invite, InviteError, JoinError, LookedUp, LookupUnreachable,
-    Verdict, check_policy,
+    AccessPolicy, AffiliationLookup, Invite, InviteError, LookedUp, LookupUnreachable, Verdict,
+    check_policy,
 };
 
 use super::sharing::join_error;
@@ -116,9 +116,7 @@ impl<S: Sink> Shell<S> {
         let invite = parse_invite(&invite)?;
         let name = invite.name().to_string();
         if let Some(member) = self.shared.installation.member(invite.map_id()) {
-            if !member.matches(&invite) {
-                return Err(join_error(JoinError::Mismatch));
-            }
+            member.check_invite(&invite).map_err(join_error)?;
             let here = self.model().names.get(&invite.map_id()).cloned();
             return Ok(InvitePreview {
                 name: here.unwrap_or(name),
