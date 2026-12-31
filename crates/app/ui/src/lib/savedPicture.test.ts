@@ -11,8 +11,8 @@ import { webMapOf } from "./web/bench/rules";
 import { web, type Picture, type WebMap } from "./web/web";
 
 /**
- * A file as an app of version 1 has written it, of the test map 63-real with a hub
- * unfolded. It is never written anew: members have such files, and a change to
+ * A file as the app wrote it in version 1 of the format, of the test map 63-real
+ * with a hub unfolded. It is never written anew: members have such files, and a change to
  * the format has to go on reading them or count them as none by their version.
  */
 describe("a picture saved in the file format of version 1", () => {
@@ -153,6 +153,17 @@ describe("a chain that comes back after a restart (#745 D44, D45)", () => {
     expect(empty.cards).toEqual({});
     expect(web(empty, both).cards).toEqual(places);
     expect(restart(empty, both).cards).toEqual(places);
+  });
+
+  test("went before what goes after the restart, whatever their systems' IDs", () => {
+    const third = row(51, 54);
+    const all = web(before, mapWith(home, large, third));
+    const start = restart(web(all, mapWith(home, third)), mapWith(home, third));
+    const { cards } = web(start, mapWith(home)).removed;
+    expect(cards[51].went).toBeGreaterThan(cards[11].went);
+    const other = restart(web(all, mapWith(home, large)), mapWith(home, large));
+    const { cards: turned } = web(other, mapWith(home)).removed;
+    expect(turned[11].went).toBeGreaterThan(turned[51].went);
   });
 
   test("goes elsewhere if its connections are other holes by now", () => {
