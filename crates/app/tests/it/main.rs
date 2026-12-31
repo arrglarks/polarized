@@ -5,6 +5,7 @@ mod asked_after_logs;
 mod auto_mapping;
 mod bindings;
 mod cascade_removal;
+mod chain_waits;
 mod changes;
 mod characters;
 mod clipboard;

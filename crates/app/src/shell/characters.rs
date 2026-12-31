@@ -335,7 +335,8 @@ impl<S: Sink> Shell<S> {
             self.switch_on_in_one_map(logged_in.id).await?;
         }
         self.check_all_gated(&[logged_in.id]).await;
-        let model = self.model();
+        let mut model = self.model();
+        self.shared.renew_waits(&mut model, None);
         self.shared
             .changed(&model, Change::Characters { map: None });
         Ok(self.shared.entry(&model, logged_in))
@@ -367,6 +368,7 @@ impl<S: Sink> Shell<S> {
             model.last_jump.remove(&id);
             model.unproven.remove(&id);
             model.gate_checks.retain(|(_, c), _| *c != id);
+            self.shared.renew_waits(&mut model, None);
             self.shared
                 .changed(&model, Change::Characters { map: None });
         }
@@ -382,7 +384,7 @@ impl<S: Sink> Shell<S> {
                 message: format!("character {id}: {e}"),
             });
         }
-        self.shared.changed(&self.model(), Change::LOGINS_CHECKED);
+        self.shared.characters_changed(Change::LOGINS_CHECKED);
         self.check_all_gated(&self.character_ids()).await;
     }
 
@@ -429,7 +431,7 @@ impl<S: Sink> Shared<S> {
     ) -> Result<(), SwitchError> {
         member.set_switch(character, on).await?;
         let map = Some(member.map_id());
-        self.changed(&self.model(), Change::Characters { map });
+        self.characters_changed(Change::Characters { map });
         Ok(())
     }
 
@@ -560,7 +562,7 @@ pub(super) async fn note_proof<S: Sink>(shared: Arc<Shared<S>>) {
             shared.refresh_unproven(id).await;
         }
         // Their status may have changed even if that didn't.
-        shared.changed(&shared.model(), Change::LOGINS_CHECKED);
+        shared.characters_changed(Change::LOGINS_CHECKED);
     }
 }
 

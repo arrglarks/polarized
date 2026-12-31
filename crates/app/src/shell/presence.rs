@@ -69,6 +69,7 @@ impl<S: Sink> Shared<S> {
                 model.saw(member.map_id(), id, peer.last_heard_at);
             }
         }
+        self.renew_waits(&mut model, None);
         self.changed(&model, Change::PeersPresence);
     }
 
@@ -179,21 +180,34 @@ impl<S: Sink> Shared<S> {
             member,
             map,
             waiting: model.held_jumps(member),
-            online: BTreeSet::new(),
+            stays: BTreeMap::new(),
+            kept: Kept {
+                waits: model.waits.of(member.map_id()),
+            },
         };
-        let mut systems = BTreeSet::new();
+        let ours_in = |system| Stay { system, peer: None };
+        let mut stays = BTreeMap::new();
         let mut ours = BTreeSet::new();
         for (c, presence) in placed.current_presence(&list) {
             ours.insert(c.id);
             if !placed.waiting.contains_key(&c.id) && presence.online {
-                systems.extend(presence.solar_system_id.map(SystemId));
+                let system = presence.solar_system_id.map(SystemId);
+                stays.extend(system.map(|system| (c.id, ours_in(system))));
             }
         }
         for peer in member.presence().borrow().iter() {
             let c = &peer.character;
             // One of ours, also logged in elsewhere, counts where we have it.
             if c.online && !ours.contains(&c.character_id) {
-                systems.extend(c.system.known().copied());
+                let stay = |system: &SystemId| Stay {
+                    system: *system,
+                    peer: Some(peer.peer.clone()),
+                };
+                stays.extend(
+                    c.system
+                        .known()
+                        .map(|system| (c.character_id, stay(system))),
+                );
             }
         }
         // Those with a held jump that count, by where each may be.
@@ -204,21 +218,17 @@ impl<S: Sink> Shared<S> {
         let mut held = placed.waiting.clone();
         held.retain(|id, _| is_online(id));
 
-        placed.online = systems.clone();
-        placed.online.extend(held.values().map(|jump| jump.from));
+        placed.stays = stays;
+        let left = held.iter().map(|(id, jump)| (*id, ours_in(jump.from)));
+        placed.stays.extend(left);
         if !placed.waiting.is_empty() {
             let before = placed.chains();
             (placed.waiting).retain(|_, jump| !before.is_showing(jump.to));
-            let is_at = |(id, jump): (&u64, &HeldJump)| {
-                if placed.waiting.contains_key(id) {
-                    jump.from
-                } else {
-                    jump.to
-                }
-            };
-            systems.extend(held.iter().map(is_at));
-            placed.online = systems;
+            held.retain(|id, _| !placed.waiting.contains_key(id));
         }
+        // None of these is held off here any more.
+        let arrived = held.iter().map(|(id, jump)| (*id, ours_in(jump.to)));
+        placed.stays.extend(arrived);
         placed
     }
 
@@ -239,7 +249,8 @@ impl<S: Sink> Shared<S> {
         map_view::FromPresence {
             selected: placed.selected(),
             followed: self.followed_character(&placed),
-            online: placed.online,
+            online: placed.online(),
+            kept: placed.kept,
         }
     }
 
@@ -327,17 +338,29 @@ pub(super) struct Placed<'a> {
     /// The held jumps whose new system isn't showing, by character ID: the
     /// character is still shown in the old one (M1 to M3 of #541).
     waiting: BTreeMap<u64, HeldJump>,
-    /// The systems with an online character in them that counts (D5 of #745):
-    /// any member's, stale or not, but for ours whose login has expired. Where
-    /// a peer's is isn't known here if it hides that.
-    online: BTreeSet<SystemId>,
+    /// Where each online character is that counts (D5 of #745), by character
+    /// ID: any member's, stale or not, but for ours whose login has expired.
+    /// Where a peer's is isn't known here if it hides that.
+    stays: BTreeMap<u64, Stay>,
+    /// What keeps chains without an anchor on the map's view.
+    kept: Kept,
 }
 
 impl Placed<'_> {
     /// The map's chains, and which of them show for these characters.
     pub(super) fn chains(&self) -> Chains {
-        let map = self.map;
-        map.map_or_else(Chains::default, |map| chains(map, &self.online))
+        self.map.map_or_else(Chains::default, |map| {
+            chains(map, &self.online()).with_kept(&self.kept)
+        })
+    }
+
+    /// The systems with an online character in them that counts.
+    fn online(&self) -> BTreeSet<SystemId> {
+        self.stays.values().map(|stay| stay.system).collect()
+    }
+
+    pub(super) fn into_stays(self) -> BTreeMap<u64, Stay> {
+        self.stays
     }
 
     /// The held jump that our character `id` waits for, still shown in the

@@ -10,6 +10,7 @@ use crate::common::kill_world::{KillWorld, MINUTE};
 use crate::common::{
     FakeClipboard, Recorder, eventually, invite, offline_login, open_on_network, sso_login,
 };
+use crate::hidden_chains::waits_over;
 use polarized_app::topic::{
     ActiveMapView, CharacterId, Kills, MapView, Notice, PresenceShown, RemovalChoice, ShipShown,
     SystemCard, UiMapId,
@@ -137,6 +138,9 @@ async fn the_system_of_an_online_character_has_a_card_while_it_is_there() {
     pushed(b, "the scan in B", |v| is_scanned(v, J105443)).await;
 
     pair.set_online(ARR, false).await;
+    // The scan put the system on the map, so it is a chain by itself.
+    waits_over(a).await;
+    waits_over(b).await;
     pushed(a, "the card to go in A", |v| card(v, J105443).is_none()).await;
     pushed(b, "the card to go in B", |v| card(v, J105443).is_none()).await;
 

@@ -1520,9 +1520,10 @@ pub struct MapView {
     /// (ADR 0018).
     pub may_edit_homes: bool,
     /// The systems showing, ordered by ID: those of every chain that a home,
-    /// a pinned system or an online character anchors (#745), and every
-    /// J-space system with an online character in it, whether or not the map
-    /// has it (#607). Any other chain is hidden: it stays on the map.
+    /// a pinned system or an online character anchors (#745) or that is one of
+    /// [`MapView::kept_chains`], and every J-space system with an online
+    /// character in it, whether or not the map has it (#607). Any other chain
+    /// is hidden: it stays on the map.
     pub systems: Vec<SystemCard>,
     /// Every connection between them, ordered by ID, collapsed ones included.
     pub connections: Vec<ConnectionLine>,
@@ -1564,6 +1565,9 @@ pub struct MapView {
     /// for every member; a viewer may unfold one on their own screen only,
     /// like pan and zoom, which changes nothing in the map.
     pub dead_ends: Vec<DeadEnds>,
+    /// The chains showing that nothing anchors, ordered by lowest system ID.
+    /// This installation alone keeps them, for a while.
+    pub kept_chains: Vec<KeptChain>,
     /// The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
     /// menu's checkbox, and the Network menu reads "off" while it is off.
     pub eve_scout_import: EveScoutImport,
@@ -1575,6 +1579,24 @@ pub struct FollowedCharacter {
     /// Its system, as in [`SystemCard::id`].
     pub system: u32,
     pub name: String,
+}
+
+/// A chain that nothing anchors but that this installation keeps on its own
+/// view (D7 to D11 of #745).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KeptChain {
+    /// Its systems, as in [`SystemCard::id`], ordered by ID.
+    pub systems: Vec<u32>,
+    pub by: KeptBy,
+}
+
+/// What keeps a [`KeptChain`]. If several things do, the one to name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum KeptBy {
+    /// Its last online character left less than five minutes ago. Rust pushes
+    /// a view without it at `hides_at`.
+    Wait { hides_at: UtcMillis },
 }
 
 /// One hub's dead ends: the import-only systems (see

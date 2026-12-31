@@ -54,6 +54,7 @@ impl<S: Sink> Shell<S> {
         })?;
         let state = member.state().await?;
         let mut model = self.model();
+        (self.shared).stop_waiting_in(&mut model, member.map_id(), &state, system);
         if (self.shared.chains(&model, &member, &state)).is_showing(system) {
             return Ok(());
         }
@@ -81,6 +82,7 @@ impl<S: Sink> Shell<S> {
         let state = member.state().await?;
         let id = member.map_id();
         let mut model = self.model();
+        (self.shared).stop_waiting_in(&mut model, id, &state, system);
         if (self.shared.chains(&model, &member, &state)).is_showing(system) {
             return Ok(());
         }

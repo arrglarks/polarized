@@ -60,5 +60,6 @@
     conflict && "conflict",
     imported && "imported",
     lit && "near-selected",
+    data!.kept && "kept",
   ]}
 />

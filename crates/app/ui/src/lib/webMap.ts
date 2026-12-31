@@ -32,11 +32,12 @@ export function webMapOf({ view, unfolded }: MapAndFolds): WebMap {
   };
 }
 
-const NOTHING: Pick<MapView, "systems" | "connections" | "unknowns" | "dead_ends"> = {
+const NOTHING: Pick<MapView, "systems" | "connections" | "unknowns" | "dead_ends" | "kept_chains"> = {
   systems: [],
   connections: [],
   unknowns: [],
   dead_ends: [],
+  kept_chains: [],
 };
 
 /**
@@ -46,8 +47,13 @@ const NOTHING: Pick<MapView, "systems" | "connections" | "unknowns" | "dead_ends
  * were. Before the first picture `was` is `null`, and nothing shows.
  */
 export function stillShown(was: MapAndFolds | null, now: MapAndFolds): MapAndFolds {
-  const { systems, connections, unknowns, dead_ends } = was?.view ?? NOTHING;
+  const { systems, connections, unknowns, dead_ends, kept_chains } = was?.view ?? NOTHING;
   const sameSystems = (p: DeadEnds, q: DeadEnds) => String(p.systems) === String(q.systems);
+  // What goes out of view goes dimmed (D46 of #745).
+  const isOnMap = new Set(now.view.systems.map((s) => s.id));
+  const going = kept_chains
+    .map(({ systems, by }) => ({ systems: systems.filter((id) => !isOnMap.has(id)), by }))
+    .filter((chain) => chain.systems.length > 0);
   return {
     view: {
       ...now.view,
@@ -56,6 +62,7 @@ export function stillShown(was: MapAndFolds | null, now: MapAndFolds): MapAndFol
       unknowns: latest(unknowns, now.view.unknowns, unknownCardId),
       // One that has other systems now would say how many there are.
       dead_ends: latest(dead_ends, now.view.dead_ends, (g) => g.hub, sameSystems),
+      kept_chains: [...now.view.kept_chains, ...going],
     },
     unfolded: was?.unfolded ?? new Set(),
   };
