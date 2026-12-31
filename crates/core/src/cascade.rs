@@ -5,8 +5,9 @@
 //! shows while something anchors it ([`chains`](crate::chains())). Each
 //! trigger has a function that works out from a [`MapState`] what it takes:
 //! [`connection_removal`], [`signature_removal`], [`missing_removal`] and, for
-//! the dead connections that a new hole replaces, [`dead_removal`]. It goes by the map alone, never by what is showing or who is online, so every
-//! member writes the same.
+//! the dead connections that a new hole replaces, [`dead_removal`]. It goes by
+//! the map alone, never by what is showing or who is online, so every member
+//! writes the same.
 //!
 //! Correcting where a hole leads and retiring an import still take what lies
 //! beyond as well, as a [`Cascade`]: everything that no home reaches any more.
