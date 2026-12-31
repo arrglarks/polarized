@@ -130,11 +130,28 @@ fn listed_of<'a>(
 }
 
 /// The connections between `system` and `target` that "Leads to" from a
-/// signature in `system` can claim (spec #100 §5.2): connections on the map
-/// of that pair whose end in `system` has no sig claimed and holds no founding
-/// signature. A merged connection is listed once, by its signature-keyed
-/// ID. In ID order.
-pub fn open_connections(state: &MapState, system: SystemId, target: SystemId) -> Vec<ConnectionId> {
+/// signature in `system` can claim at `at` (spec #100 §5.2): connections on the
+/// map of that pair whose end in `system` has no sig claimed and holds no
+/// founding signature. A dead one isn't among them, as a new hole replaces it
+/// (D29 of #745); a collapsed one is. A merged connection is listed once, by
+/// its signature-keyed ID. In ID order.
+pub fn open_connections(
+    state: &MapState,
+    system: SystemId,
+    target: SystemId,
+    at: Timestamp,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Vec<ConnectionId> {
+    let mut open = open_ends(state, system, target);
+    if !open.is_empty() {
+        let dead = dead_between(state, system, target, at, data);
+        open.retain(|id| !dead.contains(id));
+    }
+    open
+}
+
+/// [`open_connections`], dead ones included.
+pub(crate) fn open_ends(state: &MapState, system: SystemId, target: SystemId) -> Vec<ConnectionId> {
     let Ok(pair) = ConnectionId::new(system, target) else {
         return Vec::new();
     };

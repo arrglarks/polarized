@@ -853,11 +853,16 @@ fn hit(id: SystemId) -> SystemHit {
 
 /// Systems that a wormhole signature in `system` can lead to ("Leads to",
 /// spec #100 §5.3), never `system` itself and never an Abyssal system.
-/// First the quick picks: its neighbours on the map whose connection's end
-/// in `system` is still open, in name order, all of them for an empty
-/// `query`. Then the other systems whose name starts with `query`, as
-/// [`search`].
-pub(crate) fn search_leads_to(state: &MapState, system: SystemId, query: &str) -> Vec<SystemHit> {
+/// First the quick picks: its neighbours on the map with a connection that isn't
+/// dead at `now` and whose end in `system` is still open ([`open_connections`]),
+/// in name order, all of them for an empty `query`. Then the other systems whose
+/// name starts with `query`, as [`search`].
+pub(crate) fn search_leads_to(
+    state: &MapState,
+    system: SystemId,
+    query: &str,
+    now: Timestamp,
+) -> Vec<SystemHit> {
     let query = query.trim().to_lowercase();
     let neighbours: BTreeSet<SystemId> = state
         .connections
@@ -867,7 +872,7 @@ pub(crate) fn search_leads_to(state: &MapState, system: SystemId, query: &str) -
         .collect();
     let mut quick: Vec<SystemHit> = neighbours
         .into_iter()
-        .filter(|&t| !open_connections(state, system, t).is_empty())
+        .filter(|&t| !open_connections(state, system, t, now, Sde::embedded()).is_empty())
         .map(hit)
         .filter(|h| h.name.to_lowercase().starts_with(&query))
         .collect();
@@ -1412,7 +1417,7 @@ mod tests {
 
         // "Unknown" clears the claim on its removed connection (spec #100
         // §8.2): the unknown system comes back.
-        doc.repoint_founding(&founding, Repoint::Unknown, T)
+        doc.repoint_founding(&founding, Repoint::Unknown, T, Sde::embedded())
             .unwrap()
             .unwrap();
         assert_eq!(unknowns(&view(&doc, None)).len(), 1);

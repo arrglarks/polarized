@@ -275,6 +275,42 @@ async fn connecting_a_hidden_system_to_one_that_shows_brings_its_whole_chain_bac
     pair.shutdown().await;
 }
 
+/// D30, for "Leads to" on an unclaimed signature and on a founding one.
+#[tokio::test]
+async fn naming_a_hidden_system_brings_its_whole_chain_back() {
+    let setup = Setup::new().await;
+    let pair = setup.pair().await;
+    let (ours, map) = (&pair.ours, &pair.map);
+    let abc = || "ABC-123".to_string();
+    let wormhole = (ScanGroup::Signature, SignatureGroup::Wormhole);
+    (ours.add_signature(map.clone(), HOME, abc(), wormhole.0, wormhole.1, None))
+        .await
+        .unwrap();
+    let lead = |target| ours.lead_to(map.clone(), HOME, abc(), target, ConnectionPick::Decide);
+
+    assert_eq!(lead(B).await.unwrap(), LeadsTo::Done);
+    pair.both_show("the chain back", &[JITA, A, B, HOME]).await;
+    (ours.lead_to_unknown(map.clone(), HOME, abc()))
+        .await
+        .unwrap();
+    confirm_removal(ours, map).await;
+    pair.both_show("the chain gone again", &[HOME]).await;
+
+    assert_eq!(lead(AMARR).await.unwrap(), LeadsTo::Done);
+    pair.both_show("another system", &[AMARR, HOME]).await;
+    assert_eq!(lead(B).await.unwrap(), LeadsTo::Previewing);
+    confirm_removal(ours, map).await;
+    pair.both_show("the chain in its place", &[JITA, A, B, HOME])
+        .await;
+    let founded = format!("{}:{}@{HOME}/ABC-123", HOME.min(B), HOME.max(B));
+    (ours.preview_connection_removal(map.clone(), founded))
+        .await
+        .unwrap();
+    confirm_removal(ours, map).await;
+    pair.both_show("the chain gone once more", &[HOME]).await;
+    pair.shutdown().await;
+}
+
 /// Removes connection `a`-`b` as the Connection panel does, and returns the
 /// undo toast's token and words.
 async fn remove_connection(

@@ -98,7 +98,9 @@ impl PendingRemoval {
             Self::Paste { system, sig_ids } => {
                 (member.remove_missing_signatures(*system, sig_ids.clone(), now())).await
             }
-            Self::Repoint { key, repoint } => member.repoint_founding(*key, *repoint, now()).await,
+            Self::Repoint { key, repoint } => {
+                (member.repoint_founding(*key, *repoint, now(), Sde::embedded())).await
+            }
             Self::Conflict { key, keep } => member.resolve_conflict(*key, *keep, now()).await,
         }
     }

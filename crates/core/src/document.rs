@@ -96,8 +96,8 @@ use crate::eve_scout::{
     source_of,
 };
 use crate::hole::{
-    dead_between, founded_in, joining, open_connections, removed_twins, same_connection,
-    with_merged_twin, with_merged_twins,
+    dead_between, founded_in, joining, open_ends, removed_twins, same_connection, with_merged_twin,
+    with_merged_twins,
 };
 use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
 use crate::roster::RosterEntry;
@@ -1228,8 +1228,10 @@ impl MapDocument {
     /// - [`Repoint::To`] then names `target` as where it leads: claimed onto
     ///   `onto`, which must be one of the open ends "Leads to" offers
     ///   ([`EditError::NotOpen`] otherwise), or with `onto` `None` written
-    ///   as a new hole founded on it ([`MapDocument::name_unknown_system`]).
-    ///   Re-pointing it to the system it already leads to writes nothing.
+    ///   as a new hole founded on it ([`MapDocument::name_unknown_system`]),
+    ///   which replaces the connections to `target` that are dead at `at`, with
+    ///   their signatures (D29 of #745). Re-pointing it to the system it
+    ///   already leads to writes nothing.
     /// - [`Repoint::Unknown`] names nothing, so its unknown system comes
     ///   back. Every connection off the map with the signature stored as
     ///   claimed gives it up too, so none claims it if it comes back.
@@ -1242,6 +1244,21 @@ impl MapDocument {
         key: &SignatureKey,
         repoint: Repoint,
         at: Timestamp,
+        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    ) -> Result<Result<Removed, CascadeError>, EditError> {
+        self.correct_founding(key, repoint, at, |state, target| {
+            dead_removal(state, key.system_id, target, at, data)
+        })
+    }
+
+    /// [`MapDocument::repoint_founding`], with `dead` working out from the map
+    /// what a new hole to a target replaces.
+    fn correct_founding(
+        &mut self,
+        key: &SignatureKey,
+        repoint: Repoint,
+        at: Timestamp,
+        dead: impl Fn(&MapState, SystemId) -> Removal,
     ) -> Result<Result<Removed, CascadeError>, EditError> {
         self.require_signature(key)?;
         let target = match repoint {
@@ -1280,11 +1297,9 @@ impl MapDocument {
             onto: Some(id),
         } = repoint
         {
+            let dead = dead(&state, target).connections;
             let listed = |o: &ConnectionId| same_connection(&state, o, &id);
-            if !open_connections(&state, key.system_id, target)
-                .iter()
-                .any(listed)
-            {
+            if dead.contains(&id) || !open_ends(&state, key.system_id, target).iter().any(listed) {
                 return Err(EditError::NotOpen {
                     connection: id,
                     system: key.system_id,
@@ -1318,6 +1333,10 @@ impl MapDocument {
             Repoint::To { target, onto: None } => {
                 let new = ConnectionId::founded(key.system_id, target, *key)
                     .expect("check_lead_to refuses the signature's own system");
+                self.add_system(target, at)?;
+                // As the map is with `target` back.
+                let back = self.state().map_err(|_| EditError::NotInitialised)?;
+                let dead = dead(&back, target);
                 // The EOL report of a hole on the map that the claim may
                 // replace, for undo to put back.
                 let mut eol_before_claim = None;
@@ -1326,6 +1345,10 @@ impl MapDocument {
                     Some(c) => match c.removed_at {
                         Some(mark) => {
                             Some((AddedFrom::Removed(mark), Some(self.connection_fields(new)?)))
+                        }
+                        // Dead, so it is started afresh.
+                        None if dead.connections.contains(&new) => {
+                            Some((AddedFrom::OnMap, Some(self.connection_fields(new)?)))
                         }
                         // Unmarked, so off the map only by a removed end: like
                         // one on it, it stays, and gives up only the claim.
@@ -1340,6 +1363,9 @@ impl MapDocument {
                         }
                     },
                 };
+                let replaced = self.replace_dead(dead, Some(key), at)?;
+                removed.marks.extend(replaced.marks);
+                removed.signatures.extend(replaced.signatures);
                 let id = self.name_unknown_system(key, target, at)?;
                 self.note_replaced_eol(&mut removed, new, eol_before_claim)?;
                 removed.new_hole = Some(id);
@@ -1610,8 +1636,9 @@ impl MapDocument {
     ///   a jump or another member's removal since stands, and so does a key
     ///   holding a conflict;
     /// - a deleted signature is written back only if it is still absent;
-    /// - the rest of a re-point is undone only if this cleared the mark on
-    ///   its old hole: if another op holds that too, all it wrote stays. The
+    /// - the rest of a re-point is undone, and the dead connections it replaced
+    ///   come back, only if this cleared the mark on its old hole: if another
+    ///   op holds that too, all it wrote stays. The
     ///   old hole's mark is left alone if the new hole's has been written
     ///   since, as its signature has been re-pointed again, maybe back
     ///   onto the same hole, or the hole removed (#569), and if another
@@ -1660,24 +1687,20 @@ impl MapDocument {
                 .iter()
                 .filter_map(|id| id.founding_signature())
                 .any(|key| claimed_since(after.as_ref(), &before, key));
-        for mark in &removed.marks {
-            let in_old_hole = removed.old_hole.contains(&mark.connection);
-            if moved_on && in_old_hole {
-                continue;
+        // The old hole's marks first: what the edit replaced comes back only
+        // with it, as the new hole stands in its place otherwise.
+        let (old_hole, others): (Vec<&Mark>, Vec<&Mark>) =
+            (removed.marks.iter()).partition(|mark| removed.old_hole.contains(&mark.connection));
+        if !moved_on {
+            for mark in old_hole {
+                old_hole_restored |= self.clear_own_mark(&connections, mark);
             }
-            let key = removed_at_key(mark.connection);
-            let held = self
-                .doc
-                .get_all(&connections, key.as_str())
-                .expect("reading an existing map can't fail");
-            if let [(_, op)] = held.as_slice()
-                && *op == mark.op.0
-            {
-                self.doc
-                    .delete(&connections, key.as_str())
-                    .expect("deleting from an existing map can't fail");
-                old_hole_restored |= in_old_hole;
-            }
+        }
+        if !old_hole_restored {
+            return Ok(());
+        }
+        for mark in others {
+            self.clear_own_mark(&connections, mark);
         }
         let present = self.state().map_err(|_| EditError::NotInitialised)?;
         let mut written_back = Vec::new();
@@ -1688,9 +1711,7 @@ impl MapDocument {
                 written_back.push(signature.key());
             }
         }
-        if old_hole_restored {
-            self.undo_claims_and_additions(removed, after.as_ref(), &before, &present)?;
-        }
+        self.undo_claims_and_additions(removed, after.as_ref(), &before, &present)?;
         // A signature written back carries the reports it had when removed.
         // If the connection claiming it has had one cleared since
         // (`clear_eol`, `clear_mass`), that copy goes too, or un-claiming the
@@ -1714,6 +1735,23 @@ impl MapDocument {
             }
         }
         Ok(())
+    }
+
+    /// Clears `mark` if its key holds exactly the op that wrote it, and nothing
+    /// else. Returns whether it did.
+    fn clear_own_mark(&mut self, connections: &ObjId, mark: &Mark) -> bool {
+        let key = removed_at_key(mark.connection);
+        let held = self
+            .doc
+            .get_all(connections, key.as_str())
+            .expect("reading an existing map can't fail");
+        let is_own = matches!(held.as_slice(), [(_, op)] if *op == mark.op.0);
+        if is_own {
+            self.doc
+                .delete(connections, key.as_str())
+                .expect("deleting from an existing map can't fail");
+        }
+        is_own
     }
 
     /// The part of [`MapDocument::undo_removal`] past marks and deleted
@@ -2322,8 +2360,11 @@ impl MapDocument {
             target: entry.far,
             onto: None,
         };
+        // An import replaces no dead connection, whether it adds an entry or
+        // follows one.
+        let none = |_: &MapState, _| Removal::default();
         if !matches!(
-            self.repoint_founding(&entry.hub_key(), target, entry.updated_at),
+            self.correct_founding(&entry.hub_key(), target, entry.updated_at, none),
             Ok(Ok(_))
         ) {
             return Ok(());
@@ -2435,6 +2476,11 @@ impl MapDocument {
     /// or written as a new hole ([`MapDocument::name_unknown_system`]). With
     /// several open ends and [`ConnectionChoice::Decide`], nothing is written.
     ///
+    /// A connection between the two that is dead at `at` has no open end
+    /// ([`open_connections`](crate::open_connections)). A new hole replaces it:
+    /// it is removed with its signatures ([`dead_removal`]), except for `key`,
+    /// whichever connection claimed that (D29 of #745).
+    ///
     /// A founding signature is refused ([`EditError::FoundingSide`]), as is
     /// a conflicting claim, which only its fix settles
     /// ([`EditError::Conflicting`]), an Abyssal `target`
@@ -2448,6 +2494,7 @@ impl MapDocument {
         target: SystemId,
         choice: ConnectionChoice,
         at: Timestamp,
+        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
     ) -> Result<LedTo, EditError> {
         self.require_signature(key)?;
         let mut state = self.state().map_err(|_| EditError::NotInitialised)?;
@@ -2461,7 +2508,10 @@ impl MapDocument {
         // Where the sig is claimed now: by at most one hole on the map, which
         // gives it up (§6.4), on both entries if the view merges them
         // (§7.3). It is cleared here as it will be before the open ends are
-        // looked for.
+        // looked for, and the dead connections are taken off. Those are judged
+        // before that, as a hole that loses the sig may be shown as one with
+        // another.
+        let dead = dead_between(&state, key.system_id, target, at, data);
         let holes = crate::unknown::claimants(&state, key);
         let claimants: Vec<ConnectionId> = with_merged_twins(&state, holes)
             .into_iter()
@@ -2480,7 +2530,12 @@ impl MapDocument {
                 w.sig_id = None;
             }
         }
-        let open = open_connections(&state, key.system_id, target);
+        for id in &dead {
+            if let Some(c) = state.connections.get_mut(id) {
+                c.removed_at = Some(at);
+            }
+        }
+        let open = open_ends(&state, key.system_id, target);
         let onto = match choice {
             ConnectionChoice::Decide => match open.as_slice() {
                 [] => None,
@@ -2511,6 +2566,13 @@ impl MapDocument {
                 signature: *key,
                 by,
             });
+        }
+        if onto.is_none() {
+            self.add_system(target, at)?;
+            // As the map is with `target` back, but before `key` is un-claimed.
+            let state = self.state().map_err(|_| EditError::NotInitialised)?;
+            let dead = dead_removal(&state, key.system_id, target, at, data);
+            self.replace_dead(dead, Some(key), at)?;
         }
         let connections = self.collection(CONNECTIONS)?;
         for id in claimants {
@@ -2571,11 +2633,28 @@ impl MapDocument {
         // With both ends back, as either's mark may have kept a dead one off
         // the map (ADR 0011).
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
-        let replaced = dead_removal(&state, a, b, at, data);
-        if !replaced.connections.is_empty() {
-            self.remove(&replaced, at)?;
-        }
+        self.replace_dead(dead_removal(&state, a, b, at, data), None, at)?;
         Ok(None)
+    }
+
+    /// Writes `dead`, the removal of the dead connections that a new hole is
+    /// about to replace ([`dead_removal`]). `named`, the signature that the new
+    /// hole is founded on, stays, and none of them keeps it stored as claimed.
+    fn replace_dead(
+        &mut self,
+        mut dead: Removal,
+        named: Option<&SignatureKey>,
+        at: Timestamp,
+    ) -> Result<Removed, EditError> {
+        if let Some(named) = named {
+            dead.signatures.remove(named);
+        }
+        let replaced = self.remove(&dead, at)?;
+        if let Some(named) = named {
+            let state = self.state().map_err(|_| EditError::NotInitialised)?;
+            self.clear_claims(&state, dead.connections, named)?;
+        }
+        Ok(replaced)
     }
 
     /// Maps a jump through a wormhole from `from` to `to` at `at` (spec #100
@@ -2709,7 +2788,21 @@ impl MapDocument {
         ids: impl IntoIterator<Item = ConnectionId>,
         key: &SignatureKey,
     ) -> Result<(), EditError> {
+        let cleared = self.clear_claims(state, ids, key)?;
+        (removed.cleared_claims).extend(cleared.into_iter().map(|id| (id, *key)));
+        Ok(())
+    }
+
+    /// Clears `key` on the end of each of `ids` that has it claimed in
+    /// `state`, and returns those.
+    fn clear_claims(
+        &mut self,
+        state: &MapState,
+        ids: impl IntoIterator<Item = ConnectionId>,
+        key: &SignatureKey,
+    ) -> Result<Vec<ConnectionId>, EditError> {
         let connections = self.collection(CONNECTIONS)?;
+        let mut cleared = Vec::new();
         for id in ids {
             let holds = state.connections[&id]
                 .wormhole_in(key.system_id)
@@ -2717,10 +2810,10 @@ impl MapDocument {
             if holds {
                 let side = side_of(id, key.system_id)?;
                 self.put_opt(&connections, &format!("{id}/{side}_sig"), None);
-                removed.cleared_claims.push((id, *key));
+                cleared.push(id);
             }
         }
-        Ok(())
+        Ok(cleared)
     }
 
     /// Notes on `removed` that a claim it wrote replaced connection `id`'s

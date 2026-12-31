@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use polarized_core::cascade::{connection_removal, is_on_map};
+
+use crate::no_data::NoData;
 use polarized_core::{
     ActorId, Connection, ConnectionId, Entry, EntryAction, EntryId, EolStage, HoleType,
     HoleTypeInfo, HoleTypes, Homes, MapDocument, MapId, MapName, MassState, PeerSyncState, Repoint,
@@ -371,7 +373,7 @@ fn an_import_shown_again_claims_the_hub_signature_it_gave_up() {
     // that they don't know where it leads.
     let (mut a, _) = hidden_by([1, 2], THERA, retire_late);
     a.name_unknown_system(&new().hub_key(), Y, NOW).unwrap();
-    a.repoint_founding(&new().hub_key(), Repoint::Unknown, NOW)
+    a.repoint_founding(&new().hub_key(), Repoint::Unknown, NOW, &NoData)
         .unwrap()
         .unwrap();
     assert_eq!(connection(&a).wormhole_in(THERA).unwrap().sig_id, None);

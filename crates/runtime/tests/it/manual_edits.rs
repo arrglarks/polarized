@@ -1,6 +1,7 @@
 //! Manual edits that add a system to the map when it isn't there yet: homes,
 //! pins and connections, plus labels and notes.
 
+use crate::common::NoGates;
 use polarized_core::{ConnectionId, EditError, LastHome, MapName, SystemId, Timestamp};
 use polarized_runtime::{Installation, Member, MemberError, Offline};
 
@@ -25,7 +26,7 @@ async fn connecting_adds_missing_systems_and_keeps_existing_ones() {
     member.set_label(A, Some("Staging".into())).await.unwrap();
     let mut status = member.status();
 
-    let id = member.connect(B, A, Timestamp(5)).await.unwrap();
+    let id = member.connect(B, A, Timestamp(5), &NoGates).await.unwrap();
 
     assert_eq!(id, ConnectionId::new(A, B).unwrap());
     assert!(status.try_recv().is_ok());
@@ -37,7 +38,10 @@ async fn connecting_adds_missing_systems_and_keeps_existing_ones() {
     assert_eq!(state.systems[&B].added_at, Timestamp(5));
     assert_eq!(state.connections[&id].first_seen, Timestamp(5));
 
-    let err = member.connect(C, C, Timestamp(6)).await.unwrap_err();
+    let err = member
+        .connect(C, C, Timestamp(6), &NoGates)
+        .await
+        .unwrap_err();
     assert!(matches!(
         err,
         MemberError::Edit(EditError::SelfConnection(_))
@@ -50,8 +54,8 @@ async fn connecting_adds_missing_systems_and_keeps_existing_ones() {
 async fn a_jump_restores_both_ends_and_their_connection() {
     let tmp = tempfile::tempdir().unwrap();
     let (installation, member) = member(tmp.path()).await;
-    member.connect(A, B, Timestamp(1)).await.unwrap();
-    let id = member.connect(B, C, Timestamp(1)).await.unwrap();
+    member.connect(A, B, Timestamp(1), &NoGates).await.unwrap();
+    let id = member.connect(B, C, Timestamp(1), &NoGates).await.unwrap();
     member.set_label(C, Some("Staging".into())).await.unwrap();
     member
         .remove_connection(id, Timestamp(2))
@@ -63,7 +67,7 @@ async fn a_jump_restores_both_ends_and_their_connection() {
         (member.mark_system_removed(system, Timestamp(2)).await).unwrap();
     }
 
-    member.connect(C, B, Timestamp(9)).await.unwrap();
+    member.connect(C, B, Timestamp(9), &NoGates).await.unwrap();
 
     let state = member.state().await.unwrap();
     assert_eq!(state.systems[&B].removed_at, None);
@@ -82,10 +86,10 @@ async fn a_jump_restores_both_ends_and_their_connection() {
 async fn a_jump_over_an_existing_unmarked_connection_writes_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let (installation, member) = member(tmp.path()).await;
-    member.connect(A, B, Timestamp(1)).await.unwrap();
+    member.connect(A, B, Timestamp(1), &NoGates).await.unwrap();
     let heads = member.heads().await.unwrap();
 
-    member.connect(B, A, Timestamp(9)).await.unwrap();
+    member.connect(B, A, Timestamp(9), &NoGates).await.unwrap();
 
     assert_eq!(member.heads().await.unwrap(), heads);
     installation.shutdown().await.unwrap();
@@ -95,7 +99,7 @@ async fn a_jump_over_an_existing_unmarked_connection_writes_nothing() {
 async fn pinning_or_homing_a_removed_system_brings_it_back() {
     let tmp = tempfile::tempdir().unwrap();
     let (installation, member) = member(tmp.path()).await;
-    member.connect(A, B, Timestamp(1)).await.unwrap();
+    member.connect(A, B, Timestamp(1), &NoGates).await.unwrap();
     // As earlier versions left them.
     for system in [A, B] {
         (member.mark_system_removed(system, Timestamp(2)).await).unwrap();

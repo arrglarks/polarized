@@ -899,9 +899,9 @@ impl<S: Sink> Shell<S> {
 
     /// Solar systems that a wormhole signature in `system` can lead to
     /// ("Leads to"), never `system` itself and never an Abyssal system:
-    /// first, as quick picks, its neighbours in map `map_id` whose
-    /// connection's end in `system` is still open (all of them for an empty
-    /// `query`), then up to 20 others whose name starts with `query`.
+    /// first, as quick picks, its neighbours in map `map_id` with a connection
+    /// that isn't dead and whose end in `system` is still open (all of them for
+    /// an empty `query`), then up to 20 others whose name starts with `query`.
     pub async fn search_leads_to(
         &self,
         map_id: UiMapId,
@@ -909,7 +909,12 @@ impl<S: Sink> Shell<S> {
         query: String,
     ) -> Result<Vec<SystemHit>, CommandError> {
         let state = self.member(&map_id)?.state().await?;
-        Ok(map_view::search_leads_to(&state, SystemId(system), &query))
+        Ok(map_view::search_leads_to(
+            &state,
+            SystemId(system),
+            &query,
+            now(),
+        ))
     }
 
     /// The hole types the hole type field at `end` of map `map_id`

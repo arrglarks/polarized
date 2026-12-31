@@ -7,10 +7,9 @@
 use std::collections::BTreeSet;
 
 use polarized_core::{
-    ActorId, CascadeError, ConnectionId, Homes,
-    MapDocument, MapId, MapName, MapState, MassState, PeerSyncState, Removal, Removed, ScanGroup,
-    SigId, Signature, SignatureGroup, SignatureKey, SystemId,
-    Timestamp, Wormhole, claimants, connection_removal, missing_removal,
+    ActorId, CascadeError, ConnectionId, Homes, MapDocument, MapId, MapName, MapState, MassState,
+    PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
+    SystemId, Timestamp, Wormhole, claimants, connection_removal, missing_removal,
     signature_removal, unknown_systems,
 };
 
