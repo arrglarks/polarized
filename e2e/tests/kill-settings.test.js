@@ -150,7 +150,11 @@ appTest(
 
     await press(less, 2);
     await waitForRange(browser, "1 jump");
-    await press(less, 1);
+    await press(more, 1);
+    // They count also when another group has shown in between (#766).
+    await openSettingsGroup(browser, "Routes");
+    await openSettingsGroup(browser, "Kills");
+    await press(less, 2);
     await waitForRange(browser, "Own system");
     assert.equal(await (await browser.$(less)).getAttribute("aria-disabled"), "true");
     await press(less, 1);

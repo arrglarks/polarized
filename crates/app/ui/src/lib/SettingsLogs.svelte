@@ -3,7 +3,7 @@
   import { switchAsAnswered } from "./atOnce";
   import { commands, type EveLogs } from "./bindings";
   import { errorMessage } from "./errors";
-  import { isLogTrouble, logStatusText, permissionText } from "./eveLogs";
+  import { logStatusText, logTrouble, permissionText } from "./eveLogs";
 
   let {
     eveLogs,
@@ -70,7 +70,7 @@
     Reads only system changes from Local chat. CCP doesn't endorse third-party tools.
   </small>
   {#if eveLogs.status}
-    <small id="eve-logs-status" class:trouble={isLogTrouble(eveLogs.status)}>
+    <small id="eve-logs-status" class:trouble={logTrouble(eveLogs.status) !== null}>
       {logStatusText(eveLogs.status)}
       {#if permission}<br />{permission}{/if}
     </small>

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mapLayout, treeDirection } from "./arrangement";
 import type { EveLogs, KillSettings, LogStatus, RouteSettings } from "./bindings";
-import { type GroupId, groupValue, type Kept, SETTINGS_GROUPS } from "./settingsGroups";
+import { type GroupId, groupValue, SETTINGS_GROUPS, type SettingsShown } from "./settingsGroups";
 import { theme } from "./theme";
 
 const kills: KillSettings = {
@@ -26,8 +26,8 @@ const eveLogs: EveLogs = {
 };
 
 /** What the list says under `group`. */
-const value = (group: GroupId, kept: Partial<Kept> = {}) =>
-  groupValue(group, { textSize: 100, kills, routes, eveLogs, ...kept });
+const value = (group: GroupId, shown: Partial<SettingsShown> = {}) =>
+  groupValue(group, { textSize: 100, kills, routes, eveLogs, ...shown });
 
 beforeEach(() => {
   // Picking a theme sets it on the root element.

@@ -11,6 +11,7 @@
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import { keepFocusAfter } from "./leavingControl.svelte";
   import MenuPanel from "./MenuPanel.svelte";
+  import { pressSteps } from "./pressSteps";
   import SettingsAppearance from "./SettingsAppearance.svelte";
   import { type GroupId, groupValue, SETTINGS_GROUPS } from "./settingsGroups";
   import SettingsKills from "./SettingsKills.svelte";
@@ -46,6 +47,14 @@
   let picked = $state<GroupId>("appearance");
   let textSize = $state(loadTextSize());
   let logRefusal = $state<string | null>(null);
+  /** The warning range's − and +. Here, as presses still being saved count
+   * also when the group or the panel has been closed since. */
+  const pressRange = pressSteps(
+    () => kills.warning_range,
+    () => kills.max_warning_range,
+    commands.setWarningRange,
+    (e) => onError(e),
+  );
 
   const groups = $derived(
     SETTINGS_GROUPS.map((group) => ({
@@ -57,7 +66,7 @@
   /** A closed group with something wrong, which the select can't show. */
   const troubled = $derived(groups.filter((g) => g.value?.trouble && g.id !== picked));
 
-  /** Whether the panel has the width for the list beside the settings.
+  /** Whether there is the width for the list beside the settings.
    * Without it, a select of the groups is above them instead. */
   let columns = $state(true);
   /** The list or the select. */
@@ -166,10 +175,10 @@
           {:else if picked === "routes"}
             <SettingsRoutes {routes} {onError} />
           {:else if picked === "kills"}
-            <SettingsKills {kills} {onError} />
+            <SettingsKills {kills} {pressRange} {onError} />
           {:else if picked === "logs"}
             <SettingsLogs {eveLogs} bind:refusal={logRefusal} />
-          {:else}
+          {:else if picked === "app"}
             <SettingSwitch
               label="Check for new versions"
               on={updateCheck}
@@ -195,10 +204,13 @@
     height: 1.2rem;
   }
 
-  /* What the panel has over the least that two columns need. */
+  /* What the window has over the least that two columns need. Not measured on
+     the panel: its scrollbar can come and go with the columns, and would then
+     have them come and go too. */
   .spare-width {
-    position: absolute;
-    width: calc(100% - 31rem);
+    position: fixed;
+    left: 0;
+    width: calc(100vw - 32rem);
   }
 
   .split {

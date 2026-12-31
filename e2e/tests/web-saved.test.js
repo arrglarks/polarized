@@ -39,14 +39,14 @@ appTest("choosing Web hides Tree direction, and a restart brings the same pictur
   await restoringSettings(app, async () => {
     await createParts(browser, "Kept");
     const layout = await settingSelect(browser, "Layout");
-    const offered = async () => Object.keys(await shownSelects(browser));
+    const offered = async () => Object.keys(await shownSelects(browser)).sort();
     /** What is said under the layout. */
     const note = () =>
       browser.execute((el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent ?? null, layout);
-    assert.deepEqual(await offered(), ["Layout", "Tree direction", "Side panel", "Notifications"]);
+    assert.deepEqual(await offered(), ["Layout", "Notifications", "Side panel", "Tree direction"]);
     assert.equal(await note(), null);
     await layout.selectByVisibleText("Web");
-    assert.deepEqual(await offered(), ["Layout", "Side panel", "Notifications"]);
+    assert.deepEqual(await offered(), ["Layout", "Notifications", "Side panel"]);
     assert.equal(await note(), "Fewer crossing lines. Other members may see the map arranged differently.");
     await app.shot("settings");
     await (await gear(browser)).click();

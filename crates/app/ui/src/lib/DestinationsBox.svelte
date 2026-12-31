@@ -15,7 +15,7 @@
   import type { PickedRoute } from "./pickedRoute.svelte";
   import { pressesInOrder } from "./pressSteps";
   import RouteRibbon from "./RouteRibbon.svelte";
-  import { nextPreference, preferenceText, PREFERENCE } from "./routeSettings";
+  import { nextPreference, preferenceText } from "./routeSettings";
   import { closesOnEsc, reportingRun } from "./sidePanel";
   import SystemSearch from "./SystemSearch.svelte";
 
@@ -160,7 +160,7 @@
           {#if !destinationsState.folded}
             <button
               class="link"
-              aria-label="{PREFERENCE.label}: {preference}"
+              aria-label="Routes: {preference}"
               title="Switch between shorter, safer and less secure routes"
               onclick={pressPreference}>{preference}</button
             >

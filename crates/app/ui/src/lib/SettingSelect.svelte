@@ -8,7 +8,9 @@
   let {
     choice,
     note = null,
-    onError = () => {},
+    onError = (e) => {
+      throw e;
+    },
   }: {
     /** A `Choice` of the UI's own, or one that Rust keeps. */
     choice: {
@@ -18,7 +20,8 @@
     };
     /** A line under the select. */
     note?: string | null;
-    /** Shows a refused pick in the notices. Only Rust refuses any. */
+    /** Shows a refused pick in the notices. A setting that Rust keeps needs
+     * it: only Rust refuses any. */
     onError?: (e: unknown) => void;
   } = $props();
 

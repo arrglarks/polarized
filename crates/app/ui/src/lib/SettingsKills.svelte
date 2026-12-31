@@ -3,26 +3,21 @@
   // (#504, #506, #508).
   import { commands, type KillSettings } from "./bindings";
   import { KILLS, rangeText } from "./kills";
-  import { pressSteps } from "./pressSteps";
   import SettingSelect from "./SettingSelect.svelte";
   import SettingStepper from "./SettingStepper.svelte";
   import SettingSwitch from "./SettingSwitch.svelte";
 
   let {
     kills,
+    pressRange,
     onError,
   }: {
     /** As last pushed. */
     kills: KillSettings;
+    /** The warning range's − or + pressed. */
+    pressRange: (by: 1 | -1) => Promise<void>;
     onError: (e: unknown) => void;
   } = $props();
-
-  const pressRange = pressSteps(
-    () => kills.warning_range,
-    () => kills.max_warning_range,
-    commands.setWarningRange,
-    (e) => onError(e),
-  );
 </script>
 
 <SettingSelect
