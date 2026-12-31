@@ -65,3 +65,9 @@ A dialer reads the listener's `Unsupported { min, max }` against its own version
 The online list ([#680](https://github.com/arrglarks/polarized/issues/680)) replaces the presence message and adds one that closes a surplus session, so it is generation 3: versions 10, 11 and 12.
 
 There is still at most one sync session per peer per map, and of two dialed at once the one dialed by the smaller address is kept. But members no longer try to have one with every known peer: each aims for about 10, and closes one that is more than it keeps. A peer closed that way is online, not lost.
+
+## Amendment: the anchor rule is generation 4
+
+With the anchor rule ([#745](https://github.com/arrglarks/polarized/issues/745)), a removal marks only what it takes off the map, and a chain that nothing anchors is hidden, not removed. What peers send stays the same, but members still have to update together: an older app would show hidden chains as detached ones, and could still mark whole chains removed for everyone, by itself when an EVE-Scout import expires. So this is generation 4: versions 13, 14 and 15.
+
+A generation therefore counts every change that all members of a map have to make together, not only changes to what they send.

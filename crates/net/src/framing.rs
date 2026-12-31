@@ -1,4 +1,4 @@
-//! Framing of peer messages after `Accept` (`proto_version` 10 to 12).
+//! Framing of peer messages after `Accept` (`proto_version` 13 to 15).
 //!
 //! Each frame is a big-endian `u32` body length, then the body: a postcard
 //! encoded [`PeerMsg`]. Every incoming frame is untrusted (security invariant
