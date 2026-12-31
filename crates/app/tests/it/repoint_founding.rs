@@ -9,6 +9,7 @@ use crate::common::{Recorder, offline_login};
 use polarized_app::Shell;
 use polarized_app::topic::{
     ConnectionPick, LeadsTo, MapView, Notice, ScanGroup, SignatureGroup, UiMapId, UndoAction,
+    UtcMillis,
 };
 
 const HOME: u32 = 31000709;
@@ -128,6 +129,41 @@ async fn what_lies_beyond_the_old_hole_shows_if_it_is_anchored() {
     let between = format!("{}:{}", B.min(C), B.max(C));
     assert!(v.connections.iter().any(|c| c.id == between));
     assert_eq!(last_told(&shell).1, 0, "nothing is hidden");
+    shell.shutdown().await;
+}
+
+/// D29 of #745.
+#[tokio::test]
+async fn re_pointing_replaces_a_dead_connection_and_undo_brings_it_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+    shell.connect(id.clone(), A, X).await.unwrap();
+    let dead = format!("{}:{}", A.min(X), A.max(X));
+    // Long before today, so it has outlived every hole type.
+    (shell.set_first_seen(id.clone(), dead.clone(), UtcMillis(0)))
+        .await
+        .unwrap();
+    let connections_of_a = |v: MapView| -> Vec<String> {
+        let of_a = v.connections.iter().filter(|c| c.a == A || c.b == A);
+        of_a.map(|c| c.id.clone()).collect()
+    };
+    let before = connections_of_a(view(&shell).await);
+    assert!(before.contains(&dead) && before.contains(&founded(B)));
+
+    assert_eq!(lead(&shell, &id, X).await, LeadsTo::Done);
+
+    let after = connections_of_a(view(&shell).await);
+    assert!(after.contains(&founded(X)));
+    assert!(!after.contains(&dead) && !after.contains(&founded(B)));
+    let pointed = UndoAction::Pointed {
+        sig_id: "ABC-123".into(),
+        to: "J160837".into(),
+    };
+    assert_eq!(last_told(&shell), (pointed, 2), "only B and C are hidden");
+
+    shell.undo(id.clone(), last_token(&shell)).await.unwrap();
+
+    assert_eq!(connections_of_a(view(&shell).await), before);
     shell.shutdown().await;
 }
 

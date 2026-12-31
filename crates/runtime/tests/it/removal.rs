@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::common::NoGates;
 use polarized_core::{
     CascadeError, ConnectionId, MapName, MapState, ScanGroup, SigId, SignatureGroup, SignatureKey,
     SystemId, Timestamp, Wormhole,
@@ -76,8 +77,8 @@ async fn unclaimed(member: &Member, system: SystemId, sig: &str) {
 
 /// H - A - B, A - B claimed at both ends. Returns H - A and A - B.
 async fn chain(member: &Member) -> (ConnectionId, ConnectionId) {
-    let way = member.connect(H, A, Timestamp(1)).await.unwrap();
-    let start = member.connect(A, B, Timestamp(1)).await.unwrap();
+    let way = member.connect(H, A, Timestamp(1), &NoGates).await.unwrap();
+    let start = member.connect(A, B, Timestamp(1), &NoGates).await.unwrap();
     claim(member, start, A, "ABC-123").await;
     claim(member, start, B, "XYZ-987").await;
     (way, start)
@@ -147,7 +148,7 @@ async fn removing_a_claimed_signature_is_one_commit() {
 async fn an_unclaimed_signature_takes_no_connection() {
     let tmp = tempfile::tempdir().unwrap();
     let (installation, member) = member(tmp.path()).await;
-    member.connect(H, A, Timestamp(1)).await.unwrap();
+    member.connect(H, A, Timestamp(1), &NoGates).await.unwrap();
     unclaimed(&member, A, "ABC-123").await;
     let before = member.heads().await.unwrap();
 
@@ -244,7 +245,7 @@ async fn a_member_removing_an_imports_signature_keeps_the_import_away() {
 async fn removing_the_connection_before_an_import_leaves_the_import() {
     let tmp = tempfile::tempdir().unwrap();
     let (installation, member) = member(tmp.path()).await;
-    let way = member.connect(H, A, Timestamp(1)).await.unwrap();
+    let way = member.connect(H, A, Timestamp(1), &NoGates).await.unwrap();
     let id = import(&member, 8, "THE-002", A, "AAA-002").await;
 
     member

@@ -947,6 +947,36 @@ async fn the_leads_to_search_lists_neighbours_with_an_open_end_first() {
     shell.shutdown().await;
 }
 
+/// D29 of #745.
+#[tokio::test]
+async fn connect_and_leads_to_map_a_new_hole_in_place_of_a_dead_connection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, map) = with_unknown(tmp.path()).await;
+    let bare = format!("{J105443}:{J123555}");
+    // First seen long before today, it has outlived every hole type.
+    let has_died = || shell.set_first_seen(map.clone(), bare.clone(), UtcMillis(0));
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+    has_died().await.unwrap();
+
+    shell.connect(map.clone(), J123555, J105443).await.unwrap();
+
+    let fresh = line(&shell).await;
+    assert_eq!(fresh.id, bare);
+    assert!(fresh.first_seen.0 > 0);
+
+    has_died().await.unwrap();
+    let quick_picks = shell.search_leads_to(map.clone(), J123555, String::new());
+    assert!(quick_picks.await.unwrap().is_empty(), "no open end");
+    let decide = ConnectionPick::Decide;
+    let led = shell.lead_to(map.clone(), J123555, "ABC-123".into(), J105443, decide);
+    assert_eq!(led.await.unwrap(), LeadsTo::Done);
+
+    let v = view(&shell).await;
+    let ids: Vec<&str> = v.connections.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, [format!("{bare}@{J123555}/ABC-123")]);
+    shell.shutdown().await;
+}
+
 #[tokio::test]
 async fn leads_to_re_points_a_sig_claimed_later_and_a_founding_one() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1617,8 +1647,9 @@ async fn merged_twins_show_what_both_entries_infer() {
     let map = shell.create_map("Home".into()).await.unwrap();
     shell.add_home(map.clone(), J135100).await.unwrap();
     add_wormhole_sig(&shell, &map, J135100, "ABC-123").await;
-    // One entry founded on the signature, one from a jump: shown as one
+    // One entry from a jump, one founded on the signature: shown as one
     // connection (ADR 0010).
+    shell.connect(map.clone(), J135100, J172943).await.unwrap();
     shell
         .lead_to(
             map.clone(),
@@ -1629,7 +1660,6 @@ async fn merged_twins_show_what_both_entries_infer() {
         )
         .await
         .unwrap();
-    shell.connect(map.clone(), J135100, J172943).await.unwrap();
     let bare = format!("{J135100}:{J172943}");
     let founded = format!("{J135100}:{J172943}@{J135100}/ABC-123");
     shell

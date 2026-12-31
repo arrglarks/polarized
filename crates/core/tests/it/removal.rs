@@ -5,15 +5,15 @@
 //! panel's Remove, removing a claimed signature, and a paste's offer.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 use polarized_core::{
-    ActorId, CascadeError, ConnectionId, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, Homes,
-    MapDocument, MapId, MapName, MapState, MassState, PeerSyncState, Removal, Removed, ScanGroup,
-    SigId, Signature, SignatureGroup, SignatureKey, SpawnClass, SystemClasses, SystemId,
-    TargetClass, Timestamp, Wormhole, claimants, connection_removal, missing_removal,
+    ActorId, CascadeError, ConnectionId, Homes, MapDocument, MapId, MapName, MapState, MassState,
+    PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
+    SystemId, Timestamp, Wormhole, claimants, connection_removal, missing_removal,
     signature_removal, unknown_systems,
 };
+
+use crate::no_data::NoData;
 
 /// The home, with H – A – B – C.
 const H: SystemId = SystemId(31000001);
@@ -100,39 +100,6 @@ fn claim(
     let key = scan(doc, system, sig_id);
     doc.claim_signature(connection, &key).unwrap();
     key
-}
-
-/// Static data that knows no hole type and no class.
-struct NoData;
-
-impl HoleTypes for NoData {
-    fn lookup(&self, _: &HoleType) -> Option<HoleTypeInfo> {
-        None
-    }
-
-    fn longest_lifetime(&self) -> Duration {
-        Duration::from_secs(48 * 3600)
-    }
-}
-
-impl HoleSpawns for NoData {
-    fn hole_type_codes(&self) -> Vec<HoleType> {
-        Vec::new()
-    }
-
-    fn spawn_classes(&self, _: &HoleType) -> Option<Vec<SpawnClass>> {
-        None
-    }
-
-    fn statics_of(&self, _: SystemId) -> Vec<HoleType> {
-        Vec::new()
-    }
-}
-
-impl SystemClasses for NoData {
-    fn class_of(&self, _: SystemId) -> Option<TargetClass> {
-        None
-    }
 }
 
 /// A second member's copy of `doc`.
