@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use polarized_core::{
     ActorId, Chains, ConnectionId, EolStage, Homes, MapDocument, MapId, MapName, Reason, SystemId,
-    Timestamp, chains,
+    Timestamp, anchored, chains,
 };
 
 // J-space, Thera included, but for K and L.
@@ -259,4 +259,34 @@ fn a_character_keeps_its_j_space_system_whatever_the_map_says_of_it() {
     assert!([A, B, C].iter().all(|s| chains.is_kept_by_character(*s)));
     assert!(!chains.is_kept_by_character(K), "K-space");
     assert!(!chains.is_kept_by_character(H), "nobody is in it");
+}
+
+// What counts for imports (D38): the anchors alone.
+
+#[test]
+fn whatever_anchors_a_chain_counts_for_imports_over_connections_in_any_state() {
+    let map = Map::new()
+        .home(H)
+        .collapsed(H, A)
+        .expired(A, K)
+        .link(B, L)
+        .link(C, THERA);
+    let counting = |map: &Map, online: &[SystemId]| {
+        let online = online.iter().copied().collect();
+        Vec::from_iter(anchored(&map.0.state().unwrap(), &online))
+    };
+    assert_eq!(counting(&map, &[]), [K, H, A], "a home");
+    assert_eq!(counting(&map, &[L]), [K, L, H, A, B], "a character");
+    let map = map.pin(C);
+    assert_eq!(counting(&map, &[]), [K, H, A, C, THERA], "a pin");
+}
+
+#[test]
+fn a_lone_character_counts_for_imports_only_in_j_space() {
+    // Neither is on the map.
+    let state = Map::new().0.state().unwrap();
+    assert_eq!(
+        anchored(&state, &BTreeSet::from([THERA, K])),
+        BTreeSet::from([THERA])
+    );
 }

@@ -1,8 +1,8 @@
 //! The EVE-Scout import (spec #131 §2.3–§5, §11): which entries of a feed
 //! copy a map takes, and what each one writes, as **imported connections**.
 //!
-//! [`plan_import`] decides, from the map's state and a copy's entries
-//! alone, what to do with each entry ([`EntryAction`]); and
+//! [`plan_import`] decides, from the map's state, a copy's entries and who is
+//! online, what to do with each entry ([`EntryAction`]); and
 //! [`MapDocument::import_eve_scout`] writes that plan in one edit. Every
 //! value written comes from the feed alone (the same keys, the same
 //! values), so members importing the same copy concurrently merge with no
@@ -40,13 +40,21 @@
 //! map without its `/source` already claims either of its signatures (or is its
 //! connection); when its own connection is removed and §8 doesn't bring it
 //! back; and, to be added, unless it **touches** the map: its hub or far system
-//! is reached from a home over open connections (the walk cascade removal
-//! uses). Imports carry reach, so touch repeats to a fixed point.
+//! is in a chain with an anchor ([`anchored`]), over connections in any state.
+//! The lone card of a character in J-space counts too, so a character in Thera
+//! brings in Thera's holes. Imports join chains, so touch repeats to a fixed
+//! point.
+//!
+//! That is the one write that who is online decides (D39 of #745). Members who
+//! know of different characters write each entry identically, so they end up
+//! with both sets. Following and retiring go by the map, the feed and the
+//! clock alone, so no import is removed because its chain hides.
 //!
 //! A removed hub or far system doesn't block an entry (#658, which replaces
 //! the spec's rule for the far system): retiring an import takes its far
 //! system too, and that says nothing about the next hole leading there.
-//! Neither counts as reached, though, so it can't make an entry touch.
+//! Neither joins a chain, though, so it makes an entry touch only if it shows
+//! by itself: as a home, or for a character in J-space.
 //!
 //! # Retirement (§7)
 //!
@@ -108,7 +116,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
-use crate::cascade::{is_on_map, reached_from_homes};
+use crate::cascade::is_on_map;
+use crate::chains::anchored;
 use crate::hole::{merged_connection, merged_twin};
 use crate::signature::{ScanGroup, Signature, SignatureGroup};
 use crate::unknown::stores_claim;
@@ -302,7 +311,8 @@ pub enum Skip {
     /// Otherwise a removed hub or far system doesn't block the entry (§8.3,
     /// #658, #660).
     Removed,
-    /// Neither its hub nor its far system is reached from a home (§2.5).
+    /// Neither its hub nor its far system is in a chain with an anchor (D38 of
+    /// #745, which replaces §2.5).
     NotTouching,
     /// It is already imported, and the copy carries no scout edit newer
     /// than the one last applied: nothing to write.
@@ -399,9 +409,15 @@ impl ImportPlan {
 }
 
 /// What importing `entries` into the map in `state` at `now` writes: each
-/// entry's [`EntryAction`]. Touch repeats to a fixed point: an entry it
-/// takes carries reach to its hub and far system, and so on.
-pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> ImportPlan {
+/// entry's [`EntryAction`]. `online` are the systems with an online character
+/// whose location isn't hidden from the map. Touch repeats to a fixed point: an
+/// entry it takes joins its hub and far system to the chain, and so on.
+pub fn plan_import(
+    state: &MapState,
+    entries: &[Entry],
+    online: &BTreeSet<SystemId>,
+    now: Timestamp,
+) -> ImportPlan {
     if !import_on(state) {
         let actions = entries
             .iter()
@@ -414,11 +430,11 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
         };
     }
     let mut actions: Vec<Option<EntryAction>> = vec![None; entries.len()];
-    // The map as it will be once the planned imports are written: reach
-    // is walked on it.
+    // The map as it will be once the planned imports are written: whether an
+    // entry touches is judged on it.
     let mut planned = state.clone();
     loop {
-        let reached = reached_from_homes(&planned);
+        let anchored = anchored(&planned, online);
         let mut grew = false;
         for (entry, action) in entries.iter().zip(&mut actions) {
             if action.is_some() {
@@ -432,7 +448,7 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
             } else {
                 decide(state, entry, now)
             };
-            let touches = || reached.contains(&entry.hub) || reached.contains(&entry.far);
+            let touches = || anchored.contains(&entry.hub) || anchored.contains(&entry.far);
             match decision {
                 Decision::Skip(skip) => *action = Some(EntryAction::Skip(entry.id, skip)),
                 Decision::Update(update) => *action = Some(update),
@@ -447,8 +463,7 @@ pub fn plan_import(state: &MapState, entries: &[Entry], now: Timestamp) -> Impor
                 }
                 Decision::Restore(id) => {
                     // As writing it does: only an end the switch removed
-                    // comes back, so reach never runs through one that
-                    // stays removed.
+                    // comes back, so one that stays removed joins no chain.
                     let off_at = planned.connections.get_mut(&id).and_then(|c| {
                         c.removed_at = None;
                         c.source_off_at
