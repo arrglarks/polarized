@@ -149,7 +149,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_signature_kind,
             commands::set_signature_name,
             commands::remove_signatures,
-            commands::preview_missing_removal,
             commands::set_hole_type,
             commands::set_connection_size,
             commands::claim_signature,

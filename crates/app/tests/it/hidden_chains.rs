@@ -10,7 +10,7 @@ use crate::common::timeline::Timeline;
 use crate::common::{Recorder, eventually, invite, map_history, offline_login, open_on_network};
 use polarized_app::topic::{
     ActiveMapView, CharacterId, Kills, MapView, Notice, Presence, PresenceShown, RemovalChoice,
-    ShipShown, UiMapId,
+    ShipShown, UiMapId, UndoAction,
 };
 use polarized_app::{ErrorKind, Network, OpenOptions, Shell, TorStatus};
 use tokio::sync::watch;
@@ -224,16 +224,117 @@ async fn connecting_a_hidden_system_to_one_that_shows_brings_its_whole_chain_bac
     ours.connect(map.clone(), HOME, B).await.unwrap();
 
     pair.both_show("the chain back", &[JITA, A, B, HOME]).await;
-    // Removing the connection takes B's side with its marks, until deleting
-    // takes only the connection.
-    let connection = format!("{B}:{HOME}");
-    (ours.preview_connection_removal(map.clone(), connection, None))
-        .await
-        .unwrap();
-    ours.confirm_removal(map.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
+    remove_connection(ours, map, HOME, B).await;
     pair.both_show("the chain gone again", &[HOME]).await;
+    pair.shutdown().await;
+}
+
+/// Removes connection `a`-`b` as the Connection panel does, and returns the
+/// undo toast's token and words.
+async fn remove_connection(
+    shell: &Shell<Recorder>,
+    map: &UiMapId,
+    a: u32,
+    b: u32,
+) -> (u32, UndoAction) {
+    let connection = format!("{}:{}", a.min(b), a.max(b));
+    let preview = shell.preview_connection_removal(map.clone(), connection);
+    preview.await.unwrap();
+    let confirm = shell.confirm_removal(map.clone(), RemovalChoice::Remove);
+    confirm.await.unwrap();
+    match shell.sink().last::<Notice>() {
+        Some(Notice::Undoable { token, action, .. }) => (token, action),
+        other => panic!("expected an Undoable notice, got {other:?}"),
+    }
+}
+
+/// D12.
+#[tokio::test]
+async fn what_lies_beyond_a_removed_connection_shows_while_something_anchors_it() {
+    let setup = Setup::new().await;
+    let pair = setup.pair().await;
+    let (ours, map) = (&pair.ours, &pair.map);
+    let all = [JITA, A, B, HOME];
+    let cut_off = async |anchor: &str| {
+        ours.connect(map.clone(), HOME, B).await.unwrap();
+        for shell in [ours, &pair.peer] {
+            has_connections(shell, &format!("the way to B, with {anchor}"), 3).await;
+        }
+        remove_connection(ours, map, HOME, B).await;
+        for shell in [ours, &pair.peer] {
+            let shown = has_connections(shell, &format!("what {anchor} shows"), 2).await;
+            assert_eq!(drawn(&shown), all, "{anchor}");
+        }
+    };
+
+    ours.pin_system(map.clone(), JITA).await.unwrap();
+    cut_off("a pin").await;
+    ours.unpin_system(map.clone(), JITA).await.unwrap();
+    pair.both_show("nothing without the pin", &[HOME]).await;
+
+    ours.add_home(map.clone(), A).await.unwrap();
+    cut_off("a home").await;
+    ours.remove_home(map.clone(), A).await.unwrap();
+    pair.both_show("nothing without the home", &[HOME]).await;
+
+    setup.log_in(ours, ARR, "Arr Glarks", A).await;
+    cut_off("a character").await;
+    setup.log_off(ours, ARR).await;
+    pair.both_show("nothing without the character", &[HOME])
+        .await;
+    pair.shutdown().await;
+}
+
+/// Waits until `shell` was pushed a view with `count` connections.
+async fn has_connections(shell: &Shell<Recorder>, what: &str, count: usize) -> MapView {
+    eventually(&format!("{what}: {count} connections"), || async {
+        let pushed = shell.sink().last::<ActiveMapView>()?.map?;
+        (pushed.connections.len() == count).then_some(pushed)
+    })
+    .await
+}
+
+/// D16: what a removal takes doesn't depend on who is online where. Only
+/// `ours` knows of Arr, whose location is hidden, in what lies beyond.
+#[tokio::test]
+async fn members_who_know_of_different_characters_remove_the_same() {
+    let setup = Setup::new().await;
+    let pair = setup.pair().await;
+    let (ours, peer, map) = (&pair.ours, &pair.peer, &pair.map);
+    ours.connect(map.clone(), HOME, B).await.unwrap();
+    setup.log_in(ours, ARR, "Arr Glarks", A).await;
+    let hidden = PresenceShown {
+        location: false,
+        ship: ShipShown::WithName,
+    };
+    (ours.set_presence_shown(CharacterId(ARR), map.clone(), hidden))
+        .await
+        .unwrap();
+    for shell in [ours, peer] {
+        has_connections(shell, "the way to B", 3).await;
+    }
+
+    // Each removes it in turn, and undoes that.
+    let mut removals = Vec::new();
+    for remover in [ours, peer] {
+        let (token, action) = remove_connection(remover, map, HOME, B).await;
+        shows(peer, "nothing beyond, for the peer", &[HOME]).await;
+        let mine = has_connections(ours, "what lies beyond, for Arr", 2).await;
+        assert_eq!(drawn(&mine), [JITA, A, B, HOME]);
+        // The pin shows the peer what is left there.
+        remover.pin_system(map.clone(), JITA).await.unwrap();
+        let mut theirs = has_connections(peer, "what is left", 2).await;
+        theirs.selected = None;
+        remover.unpin_system(map.clone(), JITA).await.unwrap();
+        shows(peer, "nothing beyond again", &[HOME]).await;
+        // The pin's own toast has not replaced the removal's undo.
+        remover.undo(map.clone(), token).await.unwrap();
+        for shell in [ours, peer] {
+            has_connections(shell, "the way to B again", 3).await;
+        }
+        removals.push((action, theirs));
+    }
+    assert_eq!(removals[0], removals[1]);
     pair.shutdown().await;
 }
 

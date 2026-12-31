@@ -211,7 +211,7 @@ async fn being_in_a_system_writes_nothing_and_any_edit_there_adds_it() {
 }
 
 #[tokio::test]
-async fn an_occupied_system_keeps_its_card_when_it_is_removed_and_an_edit_restores_it() {
+async fn an_occupied_system_keeps_its_card_when_its_connection_is_removed() {
     let pair = Pair::new().await;
     let (a, b, map) = (&pair.a, &pair.b, &pair.map);
     a.connect(map.clone(), J123555, J105443).await.unwrap();
@@ -224,7 +224,7 @@ async fn an_occupied_system_keeps_its_card_when_it_is_removed_and_an_edit_restor
     pushed(b, "the chain in B", connected).await;
     a.select_system(map.clone(), Some(J105443)).await.unwrap();
 
-    (a.preview_connection_removal(map.clone(), connection, None))
+    (a.preview_connection_removal(map.clone(), connection))
         .await
         .unwrap();
     a.confirm_removal(map.clone(), RemovalChoice::Remove)
@@ -236,32 +236,45 @@ async fn an_occupied_system_keeps_its_card_when_it_is_removed_and_an_edit_restor
     assert_eq!(shown.selected, Some(J105443), "it hasn't left the view");
     pushed(b, "the card alone in B", alone).await;
 
-    // An edit of what the removed system still has. Only a system that isn't
-    // removed can be.
-    let rename = a.set_signature_name(map.clone(), J105443, "DEF-456".into(), Some("Gas".into()));
-    rename.await.unwrap();
-    let restored = |v: &MapView| card(v, J105443).is_some_and(|c| c.can_remove);
-    pushed(a, "the restored system in A", restored).await;
-    pushed(b, "the restored system in B", restored).await;
-
-    // Removed by itself, it keeps its card and the selection again.
-    a.remove_system(map.clone(), J105443).await.unwrap();
-    let removed = |v: &MapView| card(v, J105443).is_some_and(|c| !c.can_remove);
-    let shown = pushed(a, "the removed system in A", removed).await;
-    assert_eq!(shown.selected, Some(J105443));
-    pushed(b, "the removed system in B", removed).await;
     pair.shutdown().await;
 }
 
 #[tokio::test]
-async fn a_removed_system_loses_its_card_when_its_last_character_leaves() {
+async fn an_edit_restores_an_occupied_system_removed_before_the_update() {
+    let pair = Pair::new().await;
+    let (a, b, map) = (&pair.a, &pair.b, &pair.map);
+    pair.log_in(ARR, "Arr Glarks", J105443).await;
+    a.paste_scan(map.clone(), None, SCAN.into()).await.unwrap();
+    a.mark_system_removed(map.clone(), J105443).await.unwrap();
+    for shell in [a, b] {
+        pushed(shell, "its card", |v| is_scanned(v, J105443)).await;
+    }
+
+    // An edit of what the removed system still has.
+    let rename = a.set_signature_name(map.clone(), J105443, "DEF-456".into(), Some("Gas".into()));
+    rename.await.unwrap();
+
+    let renamed = |v: &MapView| {
+        card(v, J105443)
+            .is_some_and(|c| (c.signatures.iter()).any(|s| s.name.as_deref() == Some("Gas")))
+    };
+    for shell in [a, b] {
+        pushed(shell, "the name", renamed).await;
+    }
+    // Only a system in the map can be unpinned.
+    b.unpin_system(map.clone(), J105443).await.unwrap();
+    pair.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_disconnected_system_loses_its_card_when_its_last_character_leaves() {
     let pair = Pair::new().await;
     let (a, map) = (&pair.a, &pair.map);
     a.connect(map.clone(), J123555, J105443).await.unwrap();
     pair.log_in(ARR, "Arr Glarks", J105443).await;
     pair.log_in(BEE, "Bee", J105443).await;
     let shown = a.get_active_map_view().await.unwrap().map.unwrap();
-    (a.preview_connection_removal(map.clone(), shown.connections[0].id.clone(), None))
+    (a.preview_connection_removal(map.clone(), shown.connections[0].id.clone()))
         .await
         .unwrap();
     a.confirm_removal(map.clone(), RemovalChoice::Remove)

@@ -2,7 +2,6 @@
 
 mod affiliation;
 mod auto_mapping;
-mod cascade_removal;
 mod common;
 mod feed_turns;
 mod gate;
@@ -13,6 +12,7 @@ mod manual_edits;
 mod offline;
 mod online_list;
 mod presence;
+mod removal;
 mod roster;
 mod roster_dials;
 mod session_limits;

@@ -40,11 +40,11 @@ async fn map_with_a_alone(dir: &Path) -> (Shell<Recorder>, UiMapId) {
         .await
         .unwrap();
     shell
-        .preview_connection_removal(id.clone(), format!("{A}:{B}"), Some(A))
+        .preview_connection_removal(id.clone(), format!("{A}:{B}"))
         .await
         .unwrap();
     shell
-        .confirm_removal(id.clone(), RemovalChoice::Keep(A))
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
         .await
         .unwrap();
     shell.sink().clear();

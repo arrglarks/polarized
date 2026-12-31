@@ -186,7 +186,7 @@ async fn a_system_that_comes_onto_the_map_or_back_shows_the_kills_from_before() 
     // Removed, and back.
     let connection = bare(J150625, AMARR);
     shell
-        .preview_connection_removal(map.clone(), connection, None)
+        .preview_connection_removal(map.clone(), connection)
         .await
         .unwrap();
     let choice = RemovalChoice::Remove;

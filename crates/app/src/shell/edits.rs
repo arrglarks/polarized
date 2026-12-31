@@ -196,6 +196,21 @@ impl<S: Sink> Shell<S> {
         }
     }
 
+    /// Test fixture: marks `system`, which must be on the map, removed, as
+    /// versions before #745 did. No command reaches it. Built only with the
+    /// `fixtures` feature (#115).
+    #[cfg(feature = "fixtures")]
+    pub async fn mark_system_removed(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = args::known_system(system)?;
+        member.mark_system_removed(system, now()).await?;
+        Ok(())
+    }
+
     /// Test fixture: writes the sig ID and hole type of the wormhole in
     /// `system` at one end of `connection` (its ID, as in
     /// `ConnectionLine::id`) as given, skipping the claim rules, as a merge

@@ -24,7 +24,7 @@ async fn each_edit_to_the_map_or_its_homes_brings_new_counts() {
         .await
         .unwrap();
     shows(&[("J123555", None, Some(1))]).await;
-    (shell.preview_connection_removal(map.clone(), hole, None))
+    (shell.preview_connection_removal(map.clone(), hole))
         .await
         .unwrap();
     let removed = shell.confirm_removal(map.clone(), RemovalChoice::Remove);

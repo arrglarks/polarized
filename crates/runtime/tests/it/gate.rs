@@ -4099,7 +4099,6 @@ async fn homes_written_straight_into_the_document_change_nothing_for_updated_mem
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
     map_a.add_home(HOME, Timestamp(1)).await.unwrap();
-    // HOME - SECOND - THIRD: only from HOME does the last hop lose THIRD.
     map_a.connect(HOME, SECOND, Timestamp(1)).await.unwrap();
     let last = map_a.connect(SECOND, THIRD, Timestamp(1)).await.unwrap();
     let map_b = join(&b, &map_a, &[BEE]).await;
@@ -4117,15 +4116,12 @@ async fn homes_written_straight_into_the_document_change_nothing_for_updated_mem
     assert_eq!(homes(&map_a).await, [HOME]);
     assert_eq!(homes(&map_b).await, [HOME]);
 
-    // The removal walks from HOME, and nothing fights the old client.
+    // Nothing fights the old client.
     map_a
-        .remove_connection(last, None, Timestamp(2))
+        .remove_connection(last, Timestamp(2))
         .await
         .unwrap()
         .unwrap();
-    let state = map_a.state().await.unwrap();
-    assert!(state.systems[&THIRD].removed_at.is_some());
-    assert!(state.systems[&SECOND].removed_at.is_none());
     assert_eq!(map_a.document_homes().await.unwrap(), [THIRD]);
 
     // The next signed change writes the whole list over it.

@@ -1,16 +1,14 @@
-//! The Remove in a paste's offer to remove missing signatures (#92, #84
-//! §1.1, §3, §6): one cascade removal of what the missing claimed
-//! signatures take together, with a second choice to remove only those that
-//! take no systems.
+//! The Remove in a paste's offer to remove missing signatures (#92, #752):
+//! one removal of them all, each claimed one with its connection.
 
 use std::path::Path;
 
 use crate::common::{Recorder, offline_login};
+use polarized_app::Shell;
 use polarized_app::topic::{
-    MapView, PastePreview, PasteScope, RemovalChoice, RemovalOffer, RemovalPreview, RemovalTrigger,
-    ScanGroup, SignatureGroup, UiMapId,
+    MapView, PastePreview, RemovalChoice, RemovalOffer, RemovalPreview, RemovalTrigger, ScanGroup,
+    SignatureGroup, UiMapId,
 };
-use polarized_app::{ErrorKind, Shell};
 
 const HOME: u32 = 31000709;
 const A: u32 = 31000007;
@@ -81,9 +79,8 @@ fn ids(list: &[&str]) -> Vec<String> {
 #[tokio::test]
 async fn remove_previews_what_the_missing_signatures_take_together_and_cancel_writes_nothing() {
     let tmp = tempfile::tempdir().unwrap();
-    // A's AAA-111 leads to B and BBB-222 to C, with B - C: each alone
-    // leaves its far end reached through the other, together they take
-    // both. CCC-333 is unclaimed.
+    // A's AAA-111 leads to B and BBB-222 to C, with B - C. CCC-333 is
+    // unclaimed.
     let (shell, id) = map(tmp.path(), &[(HOME, A), (A, B), (A, C), (B, C)]).await;
     claim(&shell, &id, A, B, "AAA-111").await;
     claim(&shell, &id, A, C, "BBB-222").await;
@@ -103,16 +100,11 @@ async fn remove_previews_what_the_missing_signatures_take_together_and_cancel_wr
             from: A,
             to: C,
             sig_id: None,
-            systems: vec![C, B],
-            connections: vec![link(C, A), link(C, B), link(A, B)],
+            systems: vec![],
+            connections: vec![link(C, A), link(A, B)],
             lone_pins: vec![],
-            keep: None,
             paste: Some(PastePreview {
-                missing: ids(&["AAA-111", "BBB-222", "CCC-333"]),
-                // AAA-111 alone takes nothing; BBB-222 then would take both.
-                sparing: Some(ids(&["AAA-111", "CCC-333"])),
                 going: ids(&["AAA-111", "BBB-222", "CCC-333"]),
-                scope: PasteScope::All,
             }),
             repoint: None,
             trigger: RemovalTrigger::Paste { system: A },
@@ -133,12 +125,14 @@ async fn remove_previews_what_the_missing_signatures_take_together_and_cancel_wr
 }
 
 #[tokio::test]
-async fn confirming_marks_what_they_take_and_deletes_every_missing_signature() {
+async fn confirming_takes_their_connections_and_every_missing_signature() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = map(tmp.path(), &[(HOME, A), (A, B), (B, C)]).await;
     claim(&shell, &id, A, B, "AAA-111").await;
+    claim(&shell, &id, B, A, "XYZ-987").await;
     add_signature(&shell, &id, A, "CCC-333").await;
     add_signature(&shell, &id, A, "DDD-444").await;
+    shell.pin_system(id.clone(), C).await.unwrap();
 
     shell
         .remove_signatures(id.clone(), A, ids(&["AAA-111", "CCC-333"]))
@@ -146,12 +140,7 @@ async fn confirming_marks_what_they_take_and_deletes_every_missing_signature() {
         .unwrap();
     let preview = view(&shell).await.removal.unwrap();
     assert_eq!(preview.sig_id, None, "two signatures go");
-    assert_eq!(preview.systems, vec![C, B]);
-    assert_eq!(
-        preview.paste.unwrap().sparing,
-        Some(ids(&["CCC-333"])),
-        "an unclaimed signature takes no systems"
-    );
+    assert_eq!(preview.connections, vec![link(A, B)]);
 
     shell
         .confirm_removal(id.clone(), RemovalChoice::Remove)
@@ -160,80 +149,11 @@ async fn confirming_marks_what_they_take_and_deletes_every_missing_signature() {
 
     let after = view(&shell).await;
     assert_eq!(after.removal, None);
-    assert_eq!(shown(&after), vec![A, HOME]);
+    assert_eq!(shown(&after), vec![C, A, B, HOME], "C's pin shows B");
+    let left: Vec<_> = after.connections.iter().map(|c| c.id.clone()).collect();
+    assert_eq!(left, vec![link(B, C), link(HOME, A)]);
     assert_eq!(signatures(&after, A), ids(&["DDD-444"]));
-    shell.shutdown().await;
-}
-
-#[tokio::test]
-async fn the_second_choice_removes_only_the_missing_signatures_that_take_no_systems() {
-    let tmp = tempfile::tempdir().unwrap();
-    // AAA-111 leads to B, which HOME reaches another way; BBB-222 leads to
-    // C, a dead end. CCC-333 is unclaimed.
-    let (shell, id) = map(tmp.path(), &[(HOME, A), (HOME, B), (A, B), (A, C)]).await;
-    claim(&shell, &id, A, B, "AAA-111").await;
-    claim(&shell, &id, A, C, "BBB-222").await;
-    add_signature(&shell, &id, A, "CCC-333").await;
-    let missing = ids(&["AAA-111", "BBB-222", "CCC-333"]);
-    shell
-        .remove_signatures(id.clone(), A, missing.clone())
-        .await
-        .unwrap();
-    let all = view(&shell).await.removal.unwrap();
-    assert_eq!(all.systems, vec![C]);
-    assert_eq!(
-        all.paste.unwrap().sparing,
-        Some(ids(&["AAA-111", "CCC-333"]))
-    );
-
-    shell
-        .preview_missing_removal(id.clone(), A, missing.clone(), PasteScope::OnlySparing)
-        .await
-        .unwrap();
-
-    let only = view(&shell).await.removal.unwrap();
-    assert_eq!(only.systems, Vec::<u32>::new());
-    assert_eq!(only.connections, vec![link(A, B)]);
-    assert_eq!((only.connection, only.to), (link(A, B), B));
-    assert_eq!(
-        only.paste,
-        Some(PastePreview {
-            missing,
-            sparing: Some(ids(&["AAA-111", "CCC-333"])),
-            going: ids(&["AAA-111", "CCC-333"]),
-            scope: PasteScope::OnlySparing,
-        })
-    );
-
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Paste(PasteScope::OnlySparing))
-        .await
-        .unwrap();
-
-    let after = view(&shell).await;
-    assert_eq!(after.removal, None);
-    assert!(shown(&after).contains(&C));
-    assert!(!after.connections.iter().any(|c| c.id == link(A, B)));
-    assert!(after.connections.iter().any(|c| c.id == link(A, C)));
-    assert_eq!(signatures(&after, A), ids(&["BBB-222"]));
-    shell.shutdown().await;
-}
-
-#[tokio::test]
-async fn there_is_no_second_choice_when_every_missing_signature_takes_systems() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (shell, id) = map(tmp.path(), &[(HOME, A), (A, B), (A, C)]).await;
-    claim(&shell, &id, A, B, "AAA-111").await;
-    claim(&shell, &id, A, C, "BBB-222").await;
-
-    shell
-        .remove_signatures(id.clone(), A, ids(&["AAA-111", "BBB-222"]))
-        .await
-        .unwrap();
-
-    let preview = view(&shell).await.removal.unwrap();
-    assert_eq!(preview.systems, vec![C, B]);
-    assert_eq!(preview.paste.unwrap().sparing, None);
+    assert!(signatures(&after, B).is_empty());
     shell.shutdown().await;
 }
 
@@ -321,72 +241,5 @@ async fn a_newer_scan_drops_the_preview_of_the_older_offers_removal() {
 
     assert_eq!(newer.sig_ids, ids(&["CCC-333"]));
     assert_eq!(view(&shell).await.removal, None);
-    shell.shutdown().await;
-}
-
-/// AAA-111 leads to B, which HOME reaches another way; BBB-222 leads to C,
-/// a dead end; CCC-333 is unclaimed. Remove previews all three.
-async fn split_offer(dir: &Path) -> (Shell<Recorder>, UiMapId, Vec<String>) {
-    let (shell, id) = map(dir, &[(HOME, A), (HOME, B), (A, B), (A, C)]).await;
-    claim(&shell, &id, A, B, "AAA-111").await;
-    claim(&shell, &id, A, C, "BBB-222").await;
-    add_signature(&shell, &id, A, "CCC-333").await;
-    let missing = ids(&["AAA-111", "BBB-222", "CCC-333"]);
-    shell
-        .remove_signatures(id.clone(), A, missing.clone())
-        .await
-        .unwrap();
-    (shell, id, missing)
-}
-
-#[tokio::test]
-async fn all_missing_removes_every_one_whichever_set_was_previewed() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (shell, id, missing) = split_offer(tmp.path()).await;
-    shell
-        .preview_missing_removal(id.clone(), A, missing, PasteScope::OnlySparing)
-        .await
-        .unwrap();
-
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Paste(PasteScope::All))
-        .await
-        .unwrap();
-
-    let after = view(&shell).await;
-    assert!(!shown(&after).contains(&C), "BBB-222's C goes too");
-    assert!(signatures(&after, A).is_empty());
-    shell.shutdown().await;
-}
-
-#[tokio::test]
-async fn only_those_taking_no_systems_is_confirmed_in_one_call() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (shell, id, _) = split_offer(tmp.path()).await;
-
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Paste(PasteScope::OnlySparing))
-        .await
-        .unwrap();
-
-    let after = view(&shell).await;
-    assert!(shown(&after).contains(&C));
-    assert_eq!(signatures(&after, A), ids(&["BBB-222"]));
-    shell.shutdown().await;
-}
-
-#[tokio::test]
-async fn an_alternative_the_removal_doesnt_offer_is_refused() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (shell, id, _) = split_offer(tmp.path()).await;
-    let before = view(&shell).await;
-
-    let err = shell
-        .confirm_removal(id.clone(), RemovalChoice::Keep(A))
-        .await
-        .unwrap_err();
-
-    assert_eq!(err.kind, ErrorKind::InvalidArgument);
-    assert_eq!(view(&shell).await, before, "nothing is written");
     shell.shutdown().await;
 }

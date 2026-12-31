@@ -5,7 +5,7 @@
 //! The rest is split by concern: which topics each change pushes
 //! (`changes`), map edits (`edits`), the selected system, scanner pastes and
 //! the clipboard (`paste`), the scans that wait for a held jump
-//! (`waiting_scans`), cascade removals and their preview (`removal`),
+//! (`waiting_scans`), removals and their preview (`removal`),
 //! characters, their logins and switches (`characters`), gated maps' policy
 //! picker and invite preview (`gate`), names from ESI for the Network menu
 //! (`names`), ESI polling and the `presence` topic (`presence`), reading

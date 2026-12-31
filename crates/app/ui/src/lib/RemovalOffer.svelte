@@ -56,7 +56,7 @@
   }
 
   /** With nothing it takes claimed, Rust deletes them at once with one undo;
-   * otherwise it previews the cascade removal, and its question takes the
+   * otherwise it previews the removal, and its question takes the
    * button's place. */
   function remove() {
     commands.removeSignatures(mapId, system, offer.sig_ids).catch(onError);

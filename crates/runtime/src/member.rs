@@ -8,11 +8,11 @@ use std::time::SystemTime;
 use polarized_core::{
     AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
     EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, ImportPlan, Kill, LedTo, Listings,
-    MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope, PeerSyncState,
-    Removal, Removed, Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup,
-    SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses,
-    SystemId, TargetClass, Timestamp, Unpinned, cascade_removal, merge, missing_cascade,
-    parse_scan, should_map_jump, signature_cascade, stands_alone,
+    MapDocument, MapId, MapName, MapState, MappedJump, MassState, PeerSyncState, Removal, Removed,
+    Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses, SystemId, TargetClass,
+    Timestamp, Unpinned, connection_removal, merge, missing_removal, parse_scan, should_map_jump,
+    signature_removal, stands_alone,
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, KillNews, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES,
@@ -1280,6 +1280,20 @@ impl Member {
         wormhole: polarized_core::Wormhole,
     ) -> Result<(), MemberError> {
         self.edit(move |doc| doc.force_wormhole(id, system, &wormhole))
+            .await
+    }
+
+    /// Test fixture: marks a system on the map removed, as versions before
+    /// #745 did. Nothing in the app does any more. See
+    /// [`MapDocument::mark_system_removed`]. Built only with the `fixtures`
+    /// feature (#115).
+    #[cfg(feature = "fixtures")]
+    pub async fn mark_system_removed(
+        &self,
+        system: SystemId,
+        at: Timestamp,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.mark_system_removed(system, at))
             .await
     }
 

@@ -369,7 +369,7 @@ async fn a_map_left_and_joined_again_shows_no_earlier_preview_or_prompt() {
         .await
         .unwrap();
     let link = format!("{J105443}:{J123555}");
-    b.preview_connection_removal(map.clone(), link, None)
+    b.preview_connection_removal(map.clone(), link)
         .await
         .unwrap();
     let before = b.get_active_map_view().await.unwrap().map.unwrap();

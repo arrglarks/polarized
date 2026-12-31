@@ -321,7 +321,7 @@ async fn change_what_is_shown(shell: &Shell<Recorder>, map: &UiMapId) {
     dismiss.await.unwrap();
     settle(shell).await;
     shell
-        .preview_connection_removal(map.clone(), link, None)
+        .preview_connection_removal(map.clone(), link)
         .await
         .unwrap();
     settle(shell).await;
