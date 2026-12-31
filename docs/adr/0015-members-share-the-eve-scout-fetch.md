@@ -20,3 +20,4 @@ There is no leader election and nothing new on the wire. The note is an ordinary
 - A member that doesn't fetch has no feed copy of its own, so it doesn't retire imports by absence. The fetching member does, and those retirements sync. Retirement by each map's own clock still runs on every member.
 - An installation with several maps fetches for all of them if any one of them lacks a recent note from another member, for example a personal map.
 - A re-base (#244) may leave the note out. A new epoch without it just fetches at once.
+- With the anchor rule (ADR 0024), which entries a member adds also depends on the online characters it knows of, though not what each entry writes. So one member's import can lack entries that another would have added, for example around a character only the other knows of. They come once a member that knows of the character fetches. Imports appear only after a fetch anyway, so up to about five minutes after someone arrives.
