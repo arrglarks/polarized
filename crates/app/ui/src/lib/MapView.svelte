@@ -53,6 +53,7 @@
     type UnknownNode,
     type UnknownPath,
   } from "./flow";
+  import { emptyMapHint } from "./emptyMap";
   import { cardOf, folded, unfoldedHubs } from "./folding";
   import { centreButton, centreTarget } from "./follow";
   import GroupCard from "./GroupCard.svelte";
@@ -403,8 +404,8 @@
     if (still) openPanel.openUnknown(unknown);
   }
 
-  // An Unpin, Remove home or Remove system that takes the system off the
-  // view closes its panel; focus then goes to the canvas, not to the page (rule 21).
+  // An Unpin or Remove home that takes the system off the view closes its
+  // panel; focus then goes to the canvas, not to the page (rule 21).
   const panelFallback = new FocusFallback();
   $effect(() => {
     void card;
@@ -909,14 +910,7 @@
       {/snippet}
     </MapCorners>
     {#if view.systems.length === 0 && shown.view.systems.length === 0}
-      <p class="hint">
-        {#if view.may_edit_homes}
-          Add a home to start the map, then select a system to connect it to
-          others.
-        {:else}
-          This map has no home yet. Its owner or a manager has to add one.
-        {/if}
-      </p>
+      <p class="hint">{emptyMapHint(view)}</p>
     {:else}
       {#key canvases}
         <SvelteFlow

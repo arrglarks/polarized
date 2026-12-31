@@ -55,9 +55,15 @@ impl Setup {
 
     /// An installation with a map that has HOME and the hidden chain.
     pub async fn with_hidden_chain(&self) -> (Shell<Recorder>, UiMapId) {
+        let (shell, map) = self.with_only_the_hidden_chain().await;
+        shell.add_home(map.clone(), HOME).await.unwrap();
+        (shell, map)
+    }
+
+    /// The same without HOME, so nothing shows.
+    async fn with_only_the_hidden_chain(&self) -> (Shell<Recorder>, UiMapId) {
         let shell = self.time.open_with(self.world.options()).await;
         let map = shell.create_map("Chain".into()).await.unwrap();
-        shell.add_home(map.clone(), HOME).await.unwrap();
         shell.connect(map.clone(), A, B).await.unwrap();
         shell.connect(map.clone(), B, JITA).await.unwrap();
         (shell, map)
@@ -211,6 +217,29 @@ async fn a_chain_leaves_the_view_with_its_last_character_pin_or_home() {
     setup.log_off(&shell, ARR).await;
     waits_over(&shell).await;
     shows(&shell, "the chain gone", &[HOME]).await;
+    shell.shutdown().await;
+}
+
+/// D49: doing what the hint on an empty map says shows the chain.
+#[tokio::test]
+async fn an_empty_map_says_that_it_has_hidden_chains_until_a_pin_or_a_home_shows_them() {
+    let setup = Setup::new().await;
+    let (shell, map) = setup.with_only_the_hidden_chain().await;
+    let all = [JITA, A, B];
+    let empty = shows(&shell, "an empty map", &[]).await;
+    assert!(empty.has_hidden_chains);
+
+    shell.pin_system(map.clone(), JITA).await.unwrap();
+    let shown = shows(&shell, "the pinned chain", &all).await;
+    assert!(!shown.has_hidden_chains);
+
+    shell.unpin_system(map.clone(), JITA).await.unwrap();
+    let empty = shows(&shell, "an empty map again", &[]).await;
+    assert!(empty.has_hidden_chains);
+
+    shell.add_home(map, B).await.unwrap();
+    let shown = shows(&shell, "the home's chain", &all).await;
+    assert!(!shown.has_hidden_chains);
     shell.shutdown().await;
 }
 

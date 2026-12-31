@@ -11,7 +11,7 @@ use polarized_runtime::{
     connections_on_map, entry_of, eve_scout_actor, hole_of, hole_type_matches, is_claimed,
     is_conflicting, is_on_map, missing_cascade, narrow_connection, narrow_signature,
     open_connections, repoint_cascade, signature_cascade, signature_expires_at, sparing_signatures,
-    stands_alone, unknown_systems,
+    unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -73,7 +73,6 @@ pub(crate) fn build(
                 card.pinned = s.pinned && s.removed_at.is_none();
             }
             card.home = homes.contains(&id);
-            card.can_remove = stands_alone(state, id);
             card.signatures = state
                 .signatures
                 .values()
@@ -140,6 +139,9 @@ pub(crate) fn build(
         systems,
         connections,
         unknowns,
+        has_hidden_chains: chains
+            .iter()
+            .any(|chain| !chain.is_showing() && chain.systems.len() > 1),
         selected: shown.selected.map(|id| id.0),
         picks: 0,
         followed: shown.followed.clone(),
@@ -1057,7 +1059,6 @@ fn card(id: SystemId) -> SystemCard {
         pinned: false,
         hub: false,
         import_only: false,
-        can_remove: false,
         signatures: Vec::new(),
         offered_for_removal: None,
     };
@@ -1228,27 +1229,22 @@ mod tests {
         assert_eq!(v.selected, Some(B.0));
     }
 
+    /// D49 of #745.
     #[test]
-    fn only_a_system_that_stands_alone_can_be_removed() {
-        let can_remove = |doc: &MapDocument| -> Vec<u32> {
-            // Without its connections, B shows only for its character.
-            let v = view_with(doc, None, None, &[A, B]);
-            let ids = v.systems.iter().filter(|s| s.can_remove).map(|s| s.id);
-            ids.collect()
-        };
+    fn the_view_says_whether_a_chain_of_two_or_more_systems_is_hidden() {
         let mut doc = chain();
-        assert_eq!(can_remove(&doc), [0; 0], "every system is connected");
-
-        doc.mark_connection_removed(id(A, B), T).unwrap();
+        assert!(!view(&doc, None).has_hidden_chains, "all of it shows");
         doc.mark_connection_removed(id(B, C), T).unwrap();
-        doc.mark_connection_removed(id(A, HOME), T).unwrap();
-        doc.set_pinned(A, true).unwrap();
-        assert_eq!(can_remove(&doc), [B.0], "not the home or the pin");
+        let v = view(&doc, None);
+        assert_eq!(shown(&v), [A.0, B.0, HOME.0]);
+        assert!(!v.has_hidden_chains, "C has no connections");
 
-        doc.set_pinned(A, false).unwrap();
-        doc.add_connection(B, C, Timestamp(2_000)).unwrap();
-        doc.mark_collapsed(id(B, C), Timestamp(2_000)).unwrap();
-        assert_eq!(can_remove(&doc), [A.0], "a collapsed connection counts");
+        doc.mark_connection_removed(id(HOME, A), T).unwrap();
+        let v = view(&doc, None);
+        assert_eq!(shown(&v), [HOME.0]);
+        assert!(v.has_hidden_chains, "A and B are hidden");
+        let v = view_with(&doc, None, None, &[B]);
+        assert!(!v.has_hidden_chains, "a character shows them");
     }
 
     #[test]
@@ -1276,7 +1272,7 @@ mod tests {
             assert_eq!(v.systems.len(), 5, "none for the one in K-space");
             assert_eq!(v.selected, Some(system.0));
             let card = v.systems.iter().find(|s| s.id == system.0).unwrap();
-            assert!(!card.pinned && !card.home && !card.can_remove);
+            assert!(!card.pinned && !card.home);
         }
     }
 
@@ -1302,7 +1298,6 @@ mod tests {
         let card = v.systems.iter().find(|s| s.id == B.0).unwrap();
         assert_eq!(card.label.as_deref(), Some("Staging"));
         assert!(!card.pinned, "the pin doesn't keep it");
-        assert!(!card.can_remove, "it already is removed");
     }
 
     #[test]

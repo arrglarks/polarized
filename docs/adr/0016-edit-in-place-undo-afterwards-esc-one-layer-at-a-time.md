@@ -104,7 +104,7 @@ Each is a surface that departs from a rule above, with its reason.
 
 ## Consequences
 
-- **Rust gains undo** for deleting an unclaimed signature, Collapsed, Mass reduced and Mass critical, Keep on a conflict that isn't founding, Unpin when it takes the system off the view, and Remove system ([#582](https://github.com/arrglarks/polarized/issues/582)). Each keeps an in-memory record like the cascade removal's (ADR 0011). ADR 0011's record was dropped by a newer removal; it is now dropped by any newer undoable action.
+- **Rust gains undo** for deleting an unclaimed signature, Collapsed, Mass reduced and Mass critical, Keep on a conflict that isn't founding, and Unpin when it takes the system off the view. Each keeps an in-memory record like the cascade removal's (ADR 0011). ADR 0011's record was dropped by a newer removal; it is now dropped by any newer undoable action.
 - Label and Notes are no longer saved together, and Leave stops being a dialog.
 - "Undo EOL" is renamed "Clear EOL", so *undo* only means the undo toast. `GLOSSARY.md`'s **EOL report** says the same.
 - The shared components (editable field, staged form box, action with its argument, follow-up question, undo toast, dialog shell, disclosure menu, notice, button styles, choice styles and focus ring) take their look from variant B of [Prototype: the shared edit components](https://github.com/arrglarks/polarized/issues/299). The spec says what each one does.
