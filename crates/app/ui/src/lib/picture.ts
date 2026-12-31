@@ -55,11 +55,12 @@ export function unknownCardId(u: UnknownRef): string {
 export interface ShownMap {
   /** Home systems in the map's home-list order. */
   homes: number[];
-  systems: { id: number }[];
+  systems: { id: number; pinned?: boolean }[];
   connections: { id: string; a: number; b: number; collapsed: boolean }[];
   unknowns: UnknownRef[];
-  /** The hubs whose dead ends are folded into a card. Those are not in `systems`. */
-  groups: { hub: number }[];
+  /** The hubs whose dead ends (`systems`) are folded into a card. Those are not
+   * in the map's `systems`. */
+  groups: { hub: number; systems?: readonly number[] }[];
 }
 
 /** One cubic Bézier curve, from where the one before it ended. */

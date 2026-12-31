@@ -190,6 +190,18 @@ describe("flowGraph", () => {
     expect(edges.map((e) => e.id)).toEqual([`${NEXT}:${HOME}`]);
   });
 
+  test("the tree is told of pins and of the systems in a folded group (#745 D43)", () => {
+    const [LOW, HUB, PINNED] = [31000001, 31000002, 31000003];
+    const group = { hub: HUB, systems: [JITA], hs: 1, ls: 0, ns: 0, wh: 0 };
+    const systems = [card(LOW), card(LOW + 10), card(HUB), card(PINNED, { pinned: true })];
+    const connections = [link(LOW, LOW + 10, false)];
+    const { nodes } = drawn({ ...view, homes: [], systems, connections }, null, null, 0, [group]);
+
+    const y = (id: number) => nodes.find((n) => n.id === String(id))!.position.y;
+    expect(y(PINNED)).toBeLessThan(y(HUB));
+    expect(y(HUB)).toBeLessThan(y(LOW));
+  });
+
   test("a folded group is one card past its hub, on a line nobody can click", () => {
     const group = { hub: NEXT, systems: [], hs: 1, ls: 0, ns: 0, wh: 2 };
     const { nodes, edges } = drawn(view, null, null, 0, [group]);
