@@ -93,6 +93,7 @@ In a map with an owner key only the owner and the managers rename the map ([ADR 
 `active_map_view` is no longer built from the map alone. It has the chains that a home, a pinned system or an online character **anchors** ([ADR 0024](0024-a-chain-shows-while-something-anchors-it.md)), and a J-space system with an online character in it has a card even if the map doesn't have the system or it is removed. The view leaves out **hidden chains**, with their connections, unknown systems and signature prompts.
 
 - **The view is built again for presence only if that changes it:** a chain shows or hides, a character enters or leaves a folded dead end, or the selection or the followed character is on another card. A character that moves within a chain that shows anyway, or logs in there, only has `presence` pushed.
+- **`has_hidden_chains`** says whether at least one chain of two or more systems is hidden. If nothing shows, the UI goes by it and `may_edit_homes` to say how to show the hidden chains or, without any, how to start the map (#748). A hidden system without connections doesn't count.
 - **`kills` and `destinations`** follow every member's characters, not only our own.
 - **`select_system`** accepts only a system that is showing. The edits in a system accept one that only has a card for its character too, and the first edit adds it to the map.
 
