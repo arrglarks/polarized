@@ -1087,6 +1087,8 @@ mod tests {
     const B: SystemId = SystemId(31000023);
     const C: SystemId = SystemId(30000142);
     const T: Timestamp = Timestamp(1_000);
+    /// The systems with an online character in them, while there are none.
+    static NOBODY: BTreeSet<SystemId> = BTreeSet::new();
 
     /// A map with HOME as its home and the chain HOME - A - B - C.
     fn chain() -> MapDocument {
@@ -1634,7 +1636,7 @@ mod tests {
             expires_at: Timestamp(T.0 + HOUR),
             lifetime: std::time::Duration::from_secs(16 * 3600),
         };
-        doc.import_eve_scout(&[entry], T).unwrap();
+        doc.import_eve_scout(&[entry], &NOBODY, T).unwrap();
         doc.report_eol(id(HOME, A), EolStage::Eol4h, T).unwrap();
 
         let v = view(&doc, None);
@@ -2073,6 +2075,7 @@ mod tests {
                 entry(7, THERA, "ABC-123", A, "DEF-456"),
                 entry(8, THERA, "GHI-789", D, "JKL-012"),
             ],
+            &NOBODY,
             T,
         )
         .unwrap();
@@ -2114,7 +2117,7 @@ mod tests {
         let mut doc = chain();
         doc.put_system(&System::new(THERA, T)).unwrap();
         doc.add_connection(C, THERA, T).unwrap();
-        doc.import_eve_scout(&[entry(9, TURNUR, "ABC-123", B, "DEF-456")], T)
+        doc.import_eve_scout(&[entry(9, TURNUR, "ABC-123", B, "DEF-456")], &NOBODY, T)
             .unwrap();
         let v = view(&doc, None);
         assert!(card_of(&v, TURNUR).hub);
@@ -2171,6 +2174,7 @@ mod tests {
                 entry(13, TURNUR, "AAA-400", A, "BBB-400"),
                 entry(14, TURNUR, "AAA-500", LS2, "BBB-500"),
             ],
+            &NOBODY,
             T,
         )
         .unwrap();
@@ -2221,8 +2225,8 @@ mod tests {
             entry(8, THERA, "GHI-789", D, "JKL-012"),
             entry(10, THERA, "AAA-100", LS, "BBB-100"),
         ];
-        ours.import_eve_scout(&feed, T).unwrap();
-        theirs.import_eve_scout(&feed, T).unwrap();
+        ours.import_eve_scout(&feed, &NOBODY, T).unwrap();
+        theirs.import_eve_scout(&feed, &NOBODY, T).unwrap();
         ours.load_incremental(&theirs.save()).unwrap();
         theirs.load_incremental(&ours.save()).unwrap();
         let groups = view(&ours, None).dead_ends;
@@ -2247,7 +2251,7 @@ mod tests {
 
         // A second import keeps it import-only but no dead end.
         let mut doc = fanned();
-        doc.import_eve_scout(&[entry(15, TURNUR, "AAA-600", WH, "BBB-600")], T)
+        doc.import_eve_scout(&[entry(15, TURNUR, "AAA-600", WH, "BBB-600")], &NOBODY, T)
             .unwrap();
         let v = view(&doc, None);
         assert!(card_of(&v, WH).import_only);

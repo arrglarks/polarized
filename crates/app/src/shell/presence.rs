@@ -189,13 +189,7 @@ impl<S: Sink> Shared<S> {
                 systems.extend(presence.solar_system_id.map(SystemId));
             }
         }
-        for peer in member.presence().borrow().iter() {
-            let c = &peer.character;
-            // One of ours, also logged in elsewhere, counts where we have it.
-            if c.online && !ours.contains(&c.character_id) {
-                systems.extend(c.system.known().copied());
-            }
-        }
+        systems.extend(peers_systems(member, &ours));
         // Those with a held jump that count, by where each may be.
         let is_online = |id: &u64| {
             let heard = model.heard.get(id);
@@ -340,6 +334,26 @@ impl Placed<'_> {
         map.map_or_else(Chains::default, |map| chains(map, &self.online))
     }
 
+    /// The systems with an online character in them that count for imports
+    /// (D38 of #745), given our characters, `list`. One of ours whose location
+    /// is hidden from the map doesn't, not even here: the import would give it
+    /// away.
+    pub(super) fn online_for_imports(
+        &self,
+        list: &[polarized_esi::CharacterState],
+    ) -> BTreeSet<SystemId> {
+        let mut systems = BTreeSet::new();
+        let mut ours = BTreeSet::new();
+        for (c, presence) in self.current_presence(list) {
+            ours.insert(c.id);
+            if presence.online && self.member.presence_shown(c.id).location {
+                systems.extend(presence.solar_system_id.map(SystemId));
+            }
+        }
+        systems.extend(peers_systems(self.member, &ours));
+        systems
+    }
+
     /// The held jump that our character `id` waits for, still shown in the
     /// system it left.
     pub(super) fn held_off(&self, id: u64) -> Option<HeldJump> {
@@ -409,6 +423,17 @@ impl Placed<'_> {
             None => self.followed().map(|(_, system)| system),
         }
     }
+}
+
+/// The systems that `member`'s peers have online characters in, as far as they
+/// say. One of `ours`, also logged in elsewhere, counts where we have it.
+fn peers_systems(member: &Member, ours: &BTreeSet<u64>) -> Vec<SystemId> {
+    let peers = member.presence();
+    let online = |c: &&CharacterPresence| c.online && !ours.contains(&c.character_id);
+    (peers.borrow().iter().map(|peer| &peer.character))
+        .filter(online)
+        .filter_map(|c| c.system.known().copied())
+        .collect()
 }
 
 impl Model {

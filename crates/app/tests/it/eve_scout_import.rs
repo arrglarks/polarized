@@ -7,13 +7,16 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use crate::common::sso_login;
+use crate::common::{eventually, invite, offline_login, open_on_network, sso_login};
 use polarized_app::topic::{
-    CharacterId, EveScoutImport, MapView, PolicyIds, SwitchOutcome, UiMapId, UtcMillis,
+    CharacterId, EveScoutImport, MapView, PolicyIds, PresenceShown, ShipShown, SwitchOutcome,
+    UiMapId, UtcMillis,
 };
-use polarized_app::{OpenOptions, Shell, Sink, UiEvent};
-use polarized_esi::fake::{FakeSso, MemoryKeychain};
+use polarized_app::{Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
+use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 use polarized_eve_scout::fake::{FakeAnswer, FakeEntry, FakeEveScout};
+use polarized_runtime::MemoryNetwork;
+use tokio::sync::watch;
 
 /// J150625, a C4.
 const J150625: u32 = 31_001_827;
@@ -306,4 +309,83 @@ async fn an_import_whose_entry_is_listed_but_skipped_is_not_retired_by_absence()
 
     assert_eq!(view_of(&shell, &map).await.connections.len(), 1);
     shell.shutdown().await;
+}
+
+/// D38 of #745: neither map needs a home for it.
+#[tokio::test]
+async fn a_character_in_thera_brings_in_its_connections_unless_its_location_is_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(dir.path()).await;
+    let map = shell.create_map("Chain".into()).await.unwrap();
+    let sso = &setup.sso;
+    sso.set_character(ARR, FakeCharacter::in_space(THERA));
+    sso.will_log_in(ARR, "Arr Glarks");
+    shell.login_character().await.unwrap();
+    let shown = |location| PresenceShown {
+        location,
+        ship: ShipShown::WithName,
+    };
+    (shell.set_presence_shown(CharacterId(ARR), map.clone(), shown(false)))
+        .await
+        .unwrap();
+    shell.poll_characters_at(now()).await;
+
+    setup.poll_with_entry_into(&shell, J150625).await;
+
+    let view = view_of(&shell, &map).await;
+    let cards: Vec<u32> = view.systems.iter().map(|s| s.id).collect();
+    assert_eq!(cards, [THERA], "it shows here all the same");
+    assert!(view.connections.is_empty(), "that would give it away");
+
+    (shell.set_presence_shown(CharacterId(ARR), map.clone(), shown(true)))
+        .await
+        .unwrap();
+    let later = now() + polarized_eve_scout::POLL_INTERVAL;
+    let entry = FakeEntry::new(1, J150625, now());
+    setup.eve_scout.list(&[entry], later);
+    shell.poll_eve_scout_at(later).await;
+
+    let view = view_of(&shell, &map).await;
+    assert_eq!(view.connections.len(), 1);
+    assert_eq!(view.connections[0].eve_scout_entry.as_deref(), Some("1"));
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_peers_character_in_thera_brings_in_its_connections() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let network = MemoryNetwork::new();
+    let login = sso_login(&setup.sso, setup.keychain.clone());
+    let peer = open_on_network(&dir.path().join("peer"), &network, login).await;
+    let map = peer.create_map("Chain".into()).await.unwrap();
+    let (_tor, tor) = watch::channel(TorStatus::Ready);
+    let options = OpenOptions {
+        network: Network {
+            transport: Arc::new(network.transport()),
+            tor,
+        },
+        eve_scout: setup.eve_scout.config(),
+        ..OpenOptions::default()
+    };
+    let ours = Shell::open_with(dir.path().join("ours"), Quiet, offline_login(), options);
+    let ours = ours.await.unwrap();
+    ours.join_map(invite(&peer, &map).await).await.unwrap();
+    setup.sso.set_character(ARR, FakeCharacter::in_space(THERA));
+    setup.sso.will_log_in(ARR, "Arr Glarks");
+    peer.login_character().await.unwrap();
+    peer.poll_characters_at(now()).await;
+    eventually("the peer's character to show here", || async {
+        let map = ours.get_active_map_view().await.ok()?.map?;
+        map.systems.iter().any(|s| s.id == THERA).then_some(())
+    })
+    .await;
+
+    setup.poll_with_entry_into(&ours, J150625).await;
+
+    let view = view_of(&ours, &map).await;
+    assert_eq!(view.connections.len(), 1);
+    ours.shutdown().await;
+    peer.shutdown().await;
 }
