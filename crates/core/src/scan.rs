@@ -5,14 +5,19 @@ use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup};
 
 /// How a scanner paste changes the signatures known for one system.
 ///
-/// Added and updated are applied straight away; missing sigs are only
-/// offered for removal, and the caller decides.
+/// Added, updated and stronger are applied straight away; missing sigs are
+/// only offered for removal, and the caller decides.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SigDiff {
     /// Sigs whose IDs weren't known before.
     pub added: Vec<ParsedSig>,
-    /// Known sigs that the paste improved, with their merged values.
+    /// Known sigs whose group or name the paste changed, with their merged
+    /// values.
     pub updated: Vec<ParsedSig>,
+    /// Known sigs that the paste only raised the signal strength of, with
+    /// their merged values. Users aren't shown the strength, so these are
+    /// stored but not reported to them as updated.
+    pub stronger: Vec<ParsedSig>,
     /// Known sig IDs that aren't in the paste, in the order given.
     pub missing: Vec<SigId>,
 }
@@ -45,8 +50,10 @@ pub fn merge(existing: &[Signature], pasted: &[ParsedSig]) -> SigDiff {
                     signal_strength: known.signal_strength,
                 };
                 let merged = improve(&known, &sig);
-                if merged != known {
+                if (merged.group, &merged.name) != (known.group, &known.name) {
                     diff.updated.push(merged);
+                } else if merged != known {
+                    diff.stronger.push(merged);
                 }
             }
         }
@@ -437,22 +444,23 @@ GHI-789\tCosmic Anomaly\tCombat Site\tSerpentis Hideaway\t100.0%\t2.1 AU";
         assert_eq!(diff.missing, vec![]);
         assert_eq!(
             diff.updated,
-            vec![
-                sig(
-                    "ABC-123",
-                    ScanGroup::CosmicSignature,
-                    SignatureGroup::Wormhole,
-                    Some("Unstable Wormhole"),
-                    100.0
-                ),
-                sig(
-                    "DEF-456",
-                    ScanGroup::CosmicSignature,
-                    SignatureGroup::Unknown,
-                    None,
-                    12.5
-                ),
-            ]
+            vec![sig(
+                "ABC-123",
+                ScanGroup::CosmicSignature,
+                SignatureGroup::Wormhole,
+                Some("Unstable Wormhole"),
+                100.0
+            )]
+        );
+        assert_eq!(
+            diff.stronger,
+            vec![sig(
+                "DEF-456",
+                ScanGroup::CosmicSignature,
+                SignatureGroup::Unknown,
+                None,
+                12.5
+            )]
         );
     }
 
