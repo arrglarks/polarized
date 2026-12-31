@@ -42,8 +42,10 @@ export function removalHeadline(
   if (p.systems.length > 0) {
     return `${doing} hides ${plural(p.systems.length, "system")} and ${plural(p.connections.length, "connection")}`;
   }
-  return p.connections.length > 1
-    ? `${doing} takes only ${plural(p.connections.length, "connection")}`
+  // By the two systems, as a merged hole has two entries.
+  const between = new Set(p.connections.map((id) => id.split("@")[0]));
+  return between.size > 1
+    ? `${doing} takes only ${between.size} connections`
     : `${doing} takes only the connection to ${to}`;
 }
 

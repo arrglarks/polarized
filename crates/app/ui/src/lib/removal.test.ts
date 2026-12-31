@@ -67,6 +67,13 @@ describe("removalHeadline", () => {
     );
   });
 
+  test("a merged hole is one connection", () => {
+    const merged = preview({ connections: [`${A}:${B}`, `${A}:${B}@${A}/ABC-123`] });
+    expect(removalHeadline(merged, nameOf)).toBe(
+      "Removing ABC-123 (to J150401) takes only the connection to J150401",
+    );
+  });
+
   test("a conflicted signature takes every connection that claims it", () => {
     const conflicted = preview({ connections: [`${A}:${B}`, `${A}:${C}`] });
     expect(removalHeadline(conflicted, nameOf)).toBe(
