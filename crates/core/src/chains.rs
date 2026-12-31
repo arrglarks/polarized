@@ -6,6 +6,10 @@
 //! member. Whether it is **showing** is up to who is online too, so it can
 //! differ between members. [`chains`] is the one place that decides it: whoever
 //! asks what a member sees asks there.
+//!
+//! A chain shows while something **anchors** it: a home, a pinned system or an
+//! online character. Any other is **hidden**. It stays on the map unchanged,
+//! and nothing is written when a chain is hidden or comes back.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,13 +18,13 @@ use crate::document::MapState;
 use crate::system::SystemId;
 use crate::wormhole::{Space, classify};
 
-/// A connected set of systems, joined by connections on the map in any state.
-/// A system without one is a chain of its own.
+/// A connected set of systems, joined by connections on the map in any state,
+/// collapsed and expired ones too. A system without one is a chain of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chain {
     pub systems: BTreeSet<SystemId>,
-    /// Everything it shows for. Each is enough by itself; without any, it
-    /// doesn't show.
+    /// Everything it shows for. Each is enough by itself; without any, it is
+    /// hidden.
     pub reasons: BTreeSet<Reason>,
 }
 
@@ -37,15 +41,13 @@ pub enum Reason {
     Home,
     /// One of its systems has a pin. A removed system's counts for nothing.
     Pin,
-    /// An online character is in one of its J-space systems, Thera included.
+    /// An online character is in one of its systems. One in K-space counts
+    /// only if the chain has other systems.
     Character,
-    /// One of its systems has a connection, or had one that is removed by now
-    /// (then it is an island).
-    Connection,
 }
 
-/// A map's chains, as [`chains`] works them out.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A map's chains, as [`chains`] works them out. None by default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Chains {
     /// By lowest system ID.
     chains: Vec<Chain>,
@@ -97,15 +99,15 @@ impl Chains {
 /// not depend on the answer. The one exception is whether it also adds the
 /// system it is made in ([`Chains::is_kept_by_character`]).
 ///
-/// Every chain of two or more systems shows, and one system alone shows:
+/// A home, a pin and an online character each anchor their whole chain. What
+/// differs for a system by itself:
 ///
-/// - if it is a home, even a removed one. A signed home that hasn't reached
-///   the document yet isn't on the map, so it doesn't count.
-/// - if it is on the map with a pin;
-/// - as an island, if it is on the map and has only removed connections, or
-///   connections to removed systems;
-/// - if it is in J-space, Thera included, with an online character in it, even
-///   if it is removed or was never on the map (#607).
+/// - A home shows even if it is removed. A signed home that hasn't reached the
+///   document yet isn't on the map, so it doesn't count.
+/// - A pin on a removed system counts for nothing.
+/// - A character shows its system only in J-space, Thera included, and there
+///   even if it is removed or was never on the map (#607). In K-space it needs
+///   a connection.
 pub fn chains(map: &MapState, online: &BTreeSet<SystemId>) -> Chains {
     let in_j_space = |s: &SystemId| matches!(classify(*s), Space::JSpace | Space::Thera);
     let occupied: BTreeSet<SystemId> = online.iter().copied().filter(in_j_space).collect();
@@ -116,25 +118,24 @@ pub fn chains(map: &MapState, online: &BTreeSet<SystemId>) -> Chains {
         .chain(occupied.iter().copied())
         .map(|system| (system, Vec::new()))
         .collect();
-    let mut ever_connected = BTreeSet::new();
     for c in map.connections.values() {
         let (low, high) = (c.id.low(), c.id.high());
-        ever_connected.extend([low, high]);
         let has_both = neighbours.contains_key(&low) && neighbours.contains_key(&high);
         if has_both && is_on_map(map, c) {
             neighbours.entry(low).or_default().push(high);
             neighbours.entry(high).or_default().push(low);
         }
     }
-    let reasons_at = |system: SystemId| {
+    let reasons_at = |system: SystemId, is_alone: bool| {
+        let has_character = if is_alone {
+            occupied.contains(&system)
+        } else {
+            online.contains(&system)
+        };
         [
             (Reason::Home, map.is_home(system)),
             (Reason::Pin, on_map(system) && map.systems[&system].pinned),
-            (Reason::Character, occupied.contains(&system)),
-            (
-                Reason::Connection,
-                on_map(system) && ever_connected.contains(&system),
-            ),
+            (Reason::Character, has_character),
         ]
         .into_iter()
         .filter_map(|(reason, holds)| holds.then_some(reason))
@@ -158,7 +159,10 @@ pub fn chains(map: &MapState, online: &BTreeSet<SystemId>) -> Chains {
                 }
             }
         }
-        let reasons = systems.iter().flat_map(|s| reasons_at(*s)).collect();
+        let is_alone = systems.len() == 1;
+        let reasons = (systems.iter())
+            .flat_map(|s| reasons_at(*s, is_alone))
+            .collect();
         chains.push(Chain { systems, reasons });
     }
     Chains {
