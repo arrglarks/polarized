@@ -98,6 +98,7 @@ const view: MapView = {
     link(NEXT, HOME, false),
   ],
   unknowns: [],
+  has_hidden_chains: false,
   selected: null,
   picks: 0,
   followed: null,
