@@ -440,14 +440,9 @@ fn only_the_removal_of_its_own_connection_blocks_an_entry() {
     a.import_eve_scout(&feed[..1], &NOBODY, NOW).unwrap();
     // A member removes the import itself: it is dismissed (spec #131 §8.2).
     let state = a.state().unwrap();
-    let cascade =
-        polarized_core::cascade::cascade_removal(&state, feed[0].connection_id(), None).unwrap();
-    a.remove_dismissing(
-        &cascade.starts,
-        &cascade.removing_connection(&state),
-        t(3_000),
-    )
-    .unwrap();
+    let removal = polarized_core::connection_removal(&state, feed[0].connection_id()).unwrap();
+    a.remove_dismissing(&removal.connections, &removal, t(3_000))
+        .unwrap();
     // J2 was on the map before, and was removed.
     a.put_system(&System::new(J2, t(10))).unwrap();
     a.mark_system_removed(J2, t(3_000)).unwrap();
@@ -463,7 +458,6 @@ fn only_the_removal_of_its_own_connection_blocks_an_entry() {
         state.connections[&feed[0].connection_id()].removed_at,
         Some(t(3_000))
     );
-    assert_eq!(state.systems[&J3].removed_at, Some(t(3_000)));
     assert_eq!(state.connections[&feed[1].connection_id()].removed_at, None);
     assert_eq!(state.systems[&J2].removed_at, None);
 }

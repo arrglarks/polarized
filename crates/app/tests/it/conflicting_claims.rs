@@ -331,7 +331,7 @@ async fn keeping_a_connection_that_does_not_claim_it_is_refused() {
 }
 
 #[tokio::test]
-async fn removing_a_conflicted_sig_previews_one_cascade_from_every_claimant() {
+async fn removing_a_conflicted_sig_takes_every_connection_that_claims_it() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = conflict(tmp.path()).await;
 
@@ -341,9 +341,8 @@ async fn removing_a_conflicted_sig_previews_one_cascade_from_every_claimant() {
         .unwrap();
 
     let preview = view(&shell).await.removal.unwrap();
-    assert_eq!(preview.systems, vec![C, X, B], "ordered by ID");
-    assert!(preview.connections.contains(&founded()));
-    assert!(preview.connections.contains(&bare(X)));
+    assert_eq!(preview.systems, Vec::<u32>::new());
+    assert_eq!(preview.connections, vec![bare(X), founded()]);
 
     shell
         .confirm_removal(id.clone(), RemovalChoice::Remove)
@@ -364,7 +363,7 @@ async fn removing_a_conflicted_sig_previews_one_cascade_from_every_claimant() {
 }
 
 #[tokio::test]
-async fn a_paste_removing_a_conflicted_sig_previews_one_cascade_from_every_claimant() {
+async fn a_paste_removing_a_conflicted_sig_takes_every_connection_that_claims_it() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = conflict(tmp.path()).await;
 
@@ -374,9 +373,8 @@ async fn a_paste_removing_a_conflicted_sig_previews_one_cascade_from_every_claim
         .unwrap();
 
     let preview = view(&shell).await.removal.unwrap();
-    assert_eq!(preview.systems, vec![C, X, B], "ordered by ID");
-    assert!(preview.connections.contains(&founded()));
-    assert!(preview.connections.contains(&bare(X)));
+    assert_eq!(preview.systems, Vec::<u32>::new());
+    assert_eq!(preview.connections, vec![bare(X), founded()]);
     assert_eq!(preview.sig_id, None, "it doesn't lead to one system");
     shell.shutdown().await;
 }

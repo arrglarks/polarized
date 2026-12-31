@@ -730,7 +730,7 @@
     setWidth(panelWidth + by, true);
   }
 
-  // The cascade removal question attaches to the control that started it,
+  // The removal question attaches to the control that started it,
   // wherever that is (spec #316 §13): it reads the preview from here.
   provideRemovalHost({
     get mapId() {

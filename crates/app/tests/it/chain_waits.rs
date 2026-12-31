@@ -144,10 +144,10 @@ async fn once_the_chain_is_cut_only_the_piece_with_the_system_left_stays() {
     setup.set_online(ARR, false);
     let left = setup.until_it_waits(&shell).await;
 
-    (shell.preview_connection_removal(map.clone(), format!("{A}:{B}"), Some(B)))
+    (shell.preview_connection_removal(map.clone(), format!("{A}:{B}")))
         .await
         .unwrap();
-    (shell.confirm_removal(map, RemovalChoice::Keep(B)))
+    (shell.confirm_removal(map, RemovalChoice::Remove))
         .await
         .unwrap();
 

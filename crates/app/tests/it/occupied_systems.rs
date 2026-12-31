@@ -6,6 +6,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use crate::changes::settle;
 use crate::common::kill_world::{KillWorld, MINUTE};
 use crate::common::{
     FakeClipboard, Recorder, eventually, invite, offline_login, open_on_network, sso_login,
@@ -228,7 +229,7 @@ async fn an_occupied_system_keeps_its_card_when_its_connection_is_removed() {
     pushed(b, "the chain in B", connected).await;
     a.select_system(map.clone(), Some(J105443)).await.unwrap();
 
-    (a.preview_connection_removal(map.clone(), connection, None))
+    (a.preview_connection_removal(map.clone(), connection))
         .await
         .unwrap();
     a.confirm_removal(map.clone(), RemovalChoice::Remove)
@@ -271,25 +272,27 @@ async fn a_system_removed_before_the_update_stays_removed_until_an_edit_there_ad
 }
 
 #[tokio::test]
-async fn a_removed_system_loses_its_card_when_its_last_character_leaves() {
+async fn a_disconnected_system_loses_its_card_when_its_last_character_leaves() {
     let pair = Pair::new().await;
     let (a, map) = (&pair.a, &pair.map);
     a.connect(map.clone(), J123555, J105443).await.unwrap();
     pair.log_in(ARR, "Arr Glarks", J105443).await;
     pair.log_in(BEE, "Bee", J105443).await;
     let shown = a.get_active_map_view().await.unwrap().map.unwrap();
-    (a.preview_connection_removal(map.clone(), shown.connections[0].id.clone(), None))
+    (a.preview_connection_removal(map.clone(), shown.connections[0].id.clone()))
         .await
         .unwrap();
     a.confirm_removal(map.clone(), RemovalChoice::Remove)
         .await
         .unwrap();
+    settle(a).await;
 
     pair.set_online(ARR, false).await;
     let shown = a.get_active_map_view().await.unwrap().map.unwrap();
     assert!(card(&shown, J105443).is_some(), "Bee is still there");
 
     pair.set_online(BEE, false).await;
+    waits_over(a).await;
     pushed(a, "the card to go", |v| card(v, J105443).is_none()).await;
     pair.shutdown().await;
 }

@@ -131,13 +131,13 @@ async fn a_paste_asks_for_a_system_once_a_peer_unpins_the_selected_system() {
 }
 
 #[tokio::test]
-async fn a_paste_asks_for_a_system_once_a_peers_cascade_removal_takes_the_selected_system() {
+async fn a_paste_asks_for_a_system_once_a_peers_removal_hides_the_selected_system() {
     let pair = Pair::new(&[(HOME, A), (A, B)]).await;
     pair.select(B).await;
 
     let connection = format!("{A}:{B}");
     pair.peer
-        .preview_connection_removal(pair.map.clone(), connection, None)
+        .preview_connection_removal(pair.map.clone(), connection)
         .await
         .unwrap();
     pair.peer

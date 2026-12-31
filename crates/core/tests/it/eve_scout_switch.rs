@@ -304,13 +304,9 @@ fn on_again_leaves_out_imports_removed_before_the_switch_went_off() {
     let (mut a, _, e1) = two_members();
     let id = e1.connection_id();
     let state = a.state().unwrap();
-    let cascade = polarized_core::cascade::cascade_removal(&state, id, None).unwrap();
-    a.remove_dismissing(
-        &cascade.starts,
-        &cascade.removing_connection(&state),
-        t(OFF.0 - 1_000),
-    )
-    .unwrap();
+    let removal = polarized_core::connection_removal(&state, id).unwrap();
+    a.remove_dismissing(&removal.connections, &removal, t(OFF.0 - 1_000))
+        .unwrap();
     a.set_eve_scout_import(false, OFF).unwrap();
     a.set_eve_scout_import(true, t(OFF.0 + HOUR)).unwrap();
 

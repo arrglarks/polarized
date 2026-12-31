@@ -1,13 +1,11 @@
 import { describe, expect, test, vi } from "vitest";
-import type { PastePreview, PresenceEntry, RemovalPreview } from "./bindings";
+import type { PresenceEntry, RemovalPreview } from "./bindings";
 import {
-  chosenAlternative,
   removalHeadline,
   removalNotes,
   removalQuestion,
   RemovalWatch,
   sameTrigger,
-  sparingLabel,
 } from "./removal";
 
 const A = 1;
@@ -28,10 +26,9 @@ function preview(extra: Partial<RemovalPreview> = {}): RemovalPreview {
     from: A,
     to: B,
     sig_id: "ABC-123",
-    systems: [B, C],
-    connections: [`${A}:${B}`, `${B}:${C}`],
+    systems: [],
+    connections: [`${A}:${B}`],
     lone_pins: [],
-    keep: null,
     paste: null,
     repoint: null,
     trigger: { kind: "Signature", system: A, sig_id: "ABC-123" },
@@ -54,119 +51,88 @@ function character(name: string, system_id: number | null): PresenceEntry {
   } as PresenceEntry;
 }
 
-describe("removalHeadline", () => {
-  test("counts what goes, naming the signature and where it leads", () => {
-    expect(removalHeadline(preview(), nameOf)).toBe(
-      "Removing ABC-123 (to J150401) hides 2 systems and 2 connections",
-    );
-    expect(
-      removalHeadline(preview({ systems: [B], connections: [`${A}:${B}`] }), nameOf),
-    ).toBe("Removing ABC-123 (to J150401) hides 1 system and 1 connection");
-  });
+/** Correcting where ABC-123 leads can still take systems. */
+const taken = { systems: [B, C], connections: [`${A}:${B}`, `${B}:${C}`] };
 
-  test("an empty set takes only the connection", () => {
-    expect(
-      removalHeadline(preview({ systems: [], connections: [`${A}:${B}`] }), nameOf),
-    ).toBe("Removing ABC-123 (to J150401) takes only the connection to J150401");
+describe("removalHeadline", () => {
+  test("says that only the connection goes, naming the signature and where it leads", () => {
+    expect(removalHeadline(preview(), nameOf)).toBe(
+      "Removing ABC-123 (to J150401) takes only the connection to J150401",
+    );
   });
 
   test("a connection with no signature is named by its ends", () => {
     expect(removalHeadline(preview({ sig_id: null }), nameOf)).toBe(
-      "Removing J123555 ↔ J150401 hides 2 systems and 2 connections",
+      "Removing J123555 ↔ J150401 takes only the connection to J150401",
     );
   });
 
-  test("with no home reached, it asks which end to keep until one is chosen", () => {
-    const asking = preview({
-      systems: [],
-      connections: [`${A}:${B}`],
-      keep: { ends: [A, B], kept: null },
-    });
-    expect(removalHeadline(asking, nameOf)).toBe(
-      "Neither J123555 nor J150401 reaches a home: keep which end?",
+  test("a merged hole is one connection", () => {
+    const merged = preview({ connections: [`${A}:${B}`, `${A}:${B}@${A}/ABC-123`] });
+    expect(removalHeadline(merged, nameOf)).toBe(
+      "Removing ABC-123 (to J150401) takes only the connection to J150401",
     );
-    const keepingA = preview({ keep: { ends: [A, B], kept: A } });
-    expect(removalHeadline(keepingA, nameOf)).toBe(
-      "Removing ABC-123 (to J150401) hides 2 systems and 2 connections",
+  });
+
+  test("a conflicted signature takes every connection that claims it", () => {
+    const conflicted = preview({ connections: [`${A}:${B}`, `${A}:${C}`] });
+    expect(removalHeadline(conflicted, nameOf)).toBe(
+      "Removing ABC-123 (to J150401) takes only 2 connections",
     );
   });
 });
 
 describe("correcting a founding signature", () => {
   test("re-pointing names where it will lead and counts what goes", () => {
-    expect(removalHeadline(preview({ repoint: { to: P, to_name: "J222914" } }), nameOf)).toBe(
+    const repoint = { to: P, to_name: "J222914" };
+    expect(removalHeadline(preview({ ...taken, repoint }), nameOf)).toBe(
       "Pointing ABC-123 at J222914 instead of J150401 hides 2 systems and 2 connections",
     );
-    expect(
-      removalHeadline(
-        preview({ systems: [], connections: [`${A}:${B}`], repoint: { to: P, to_name: "J222914" } }),
-        nameOf,
-      ),
-    ).toBe("Pointing ABC-123 at J222914 instead of J150401 takes only the connection to J150401");
+    const one = { systems: [B], connections: [`${A}:${B}`] };
+    expect(removalHeadline(preview({ ...one, repoint }), nameOf)).toBe(
+      "Pointing ABC-123 at J222914 instead of J150401 hides 1 system and 1 connection",
+    );
+    expect(removalHeadline(preview({ repoint }), nameOf)).toBe(
+      "Pointing ABC-123 at J222914 instead of J150401 takes only the connection to J150401",
+    );
   });
 
   test("names a new system that isn't on the map yet", () => {
     const Q = 5;
     expect(
-      removalHeadline(preview({ repoint: { to: Q, to_name: "Amarr" } }), nameOf),
+      removalHeadline(preview({ ...taken, repoint: { to: Q, to_name: "Amarr" } }), nameOf),
     ).toBe("Pointing ABC-123 at Amarr instead of J150401 hides 2 systems and 2 connections");
   });
 
   test("choosing Unknown sets it back to unknown", () => {
-    expect(removalHeadline(preview({ repoint: { to: null, to_name: null } }), nameOf)).toBe(
-      "Setting ABC-123 (to J150401) back to unknown hides 2 systems and 2 connections",
-    );
+    expect(
+      removalHeadline(preview({ ...taken, repoint: { to: null, to_name: null } }), nameOf),
+    ).toBe("Setting ABC-123 (to J150401) back to unknown hides 2 systems and 2 connections");
   });
 });
 
 describe("a paste's Remove", () => {
-  const paste: PastePreview = {
-    missing: ["AAA-111", "BBB-222", "CCC-333"],
-    sparing: ["AAA-111", "CCC-333"],
-    going: ["AAA-111", "BBB-222", "CCC-333"],
-    scope: "All",
-  };
-
   test("counts the missing signatures going and what they take together", () => {
+    const paste = { going: ["AAA-111", "BBB-222", "CCC-333"] };
     expect(removalHeadline(preview({ sig_id: null, paste }), nameOf)).toBe(
-      "Removing 3 missing signatures in J123555 hides 2 systems and 2 connections",
+      "Removing 3 missing signatures in J123555 takes only the connection to J150401",
     );
-  });
-
-  test("removing only those that take no systems takes no systems", () => {
-    const only = preview({
-      sig_id: null,
-      systems: [],
-      connections: [`${A}:${B}`],
-      paste: { ...paste, going: ["AAA-111", "CCC-333"], scope: "OnlySparing" },
-    });
-    expect(removalHeadline(only, nameOf)).toBe(
-      "Removing 2 missing signatures in J123555 takes no systems, only 1 connection",
+    const two = { connections: [`${A}:${B}`, `${A}:${C}`] };
+    expect(removalHeadline(preview({ ...two, sig_id: null, paste }), nameOf)).toBe(
+      "Removing 3 missing signatures in J123555 takes only 2 connections",
     );
   });
 
   test("one claimed signature reads as its ×", () => {
-    const one = preview({
-      paste: { missing: ["ABC-123"], sparing: null, going: ["ABC-123"], scope: "All" },
-    });
-    expect(removalHeadline(one, nameOf)).toBe(
-      "Removing ABC-123 (to J150401) hides 2 systems and 2 connections",
+    expect(removalHeadline(preview({ paste: { going: ["ABC-123"] } }), nameOf)).toBe(
+      "Removing ABC-123 (to J150401) takes only the connection to J150401",
     );
-  });
-
-  test("the second button names those that take no systems, if any", () => {
-    expect(sparingLabel(paste)).toBe("Only the 2 taking no systems");
-    expect(sparingLabel({ ...paste, sparing: ["AAA-111"] })).toBe(
-      "Only AAA-111, taking no systems",
-    );
-    expect(sparingLabel({ ...paste, sparing: null })).toBeNull();
-    expect(sparingLabel(null)).toBeNull();
   });
 });
 
 describe("removalNotes", () => {
   test("lists pins left alone and characters inside what goes", () => {
-    const notes = removalNotes(preview({ lone_pins: [P] }), nameOf, [
+    const notes = removalNotes(preview({ ...taken, lone_pins: [P] }), nameOf, [
       character("Ana", C),
       character("Bob", A),
       character("Cy", null),
@@ -180,21 +146,19 @@ describe("removalQuestion", () => {
     removalQuestion(p, nameOf, characters);
 
   test("asks with the verb what goes, and the preview is the second line", () => {
-    const q = ask(preview({ lone_pins: [P] }));
-    expect(q.message).toBe("Remove 2 systems?");
-    expect(q.detail).toBe(
-      "Removing ABC-123 (to J150401) hides 2 systems and 2 connections. J222914 stays alone, pinned.",
-    );
+    const q = ask(preview());
+    expect(q.message).toBe("Remove ABC-123?");
+    expect(q.detail).toBe("Removing ABC-123 (to J150401) takes only the connection to J150401.");
     expect(q.verb).toBe("Remove");
-    expect(q.chips).toEqual([]);
-    expect(q.chosen).toBe("Remove");
+    expect(ask(preview({ sig_id: null })).message).toBe("Remove the connection to J150401?");
+    const paste = { going: ["ABC-123", "DEF-456"] };
+    expect(ask(preview({ sig_id: null, paste })).message).toBe("Remove 2 missing signatures?");
   });
 
-  test("a removal taking no system names the signature, or else the connection", () => {
-    const only = { systems: [], connections: [`${A}:${B}`] };
-    expect(ask(preview(only)).message).toBe("Remove ABC-123?");
-    expect(ask(preview({ ...only, sig_id: null })).message).toBe(
-      "Remove the connection to J150401?",
+  test("pins left alone follow what goes", () => {
+    const repoint = { to: C, to_name: "J105443" };
+    expect(ask(preview({ ...taken, lone_pins: [P], repoint })).detail).toBe(
+      "Pointing ABC-123 at J105443 instead of J150401 hides 2 systems and 2 connections. J222914 stays alone, pinned.",
     );
   });
 
@@ -205,66 +169,6 @@ describe("removalQuestion", () => {
     const unknown = ask(preview({ repoint: { to: null, to_name: null } }));
     expect(unknown.message).toBe("Set ABC-123 back to unknown?");
     expect(unknown.verb).toBe("Set back to unknown");
-  });
-
-  test("with no home reached, Keep chips choose the end and nothing is chosen at first", () => {
-    const asked = ask(preview({ keep: { ends: [A, B], kept: null }, systems: [] }));
-    expect(asked.message).toBe("Remove J123555 ↔ J150401?");
-    expect(asked.detail).toBe("Neither end reaches a home: keep one.");
-    expect(asked.chips).toEqual([
-      { label: "Keep J123555", choice: { Keep: A } },
-      { label: "Keep J150401", choice: { Keep: B } },
-    ]);
-    expect(asked.chosen).toBeNull();
-
-    const kept = ask(preview({ keep: { ends: [A, B], kept: A } }));
-    expect(kept.chosen).toEqual({ Keep: A });
-    expect(kept.message).toBe("Remove 2 systems?");
-    expect(kept.verb).toBe("Remove");
-  });
-
-  test("a paste offer that splits has its two chips, following the previewed scope", () => {
-    const paste = (scope: PastePreview["scope"]): PastePreview => ({
-      missing: ["ABC-123", "DEF-456"],
-      sparing: ["DEF-456"],
-      going: scope === "All" ? ["ABC-123", "DEF-456"] : ["DEF-456"],
-      scope,
-    });
-    const all = ask(preview({ sig_id: null, paste: paste("All") }));
-    expect(all.chips).toEqual([
-      { label: "All missing", choice: { Paste: "All" } },
-      { label: "Only DEF-456, taking no systems", choice: { Paste: "OnlySparing" } },
-    ]);
-    expect(all.chosen).toEqual({ Paste: "All" });
-    const only = ask(
-      preview({ sig_id: null, systems: [], connections: [], paste: paste("OnlySparing") }),
-    );
-    expect(only.chosen).toEqual({ Paste: "OnlySparing" });
-    expect(only.message).toBe("Remove 1 missing signature?");
-  });
-
-  test("a paste offer with no split has no chips", () => {
-    const p = preview({
-      sig_id: null,
-      paste: { missing: ["ABC-123"], sparing: null, going: ["ABC-123"], scope: "All" },
-    });
-    expect(ask(p).chips).toEqual([]);
-    expect(ask(p).chosen).toBe("Remove");
-  });
-});
-
-describe("chosenAlternative", () => {
-  const keep = removalQuestion(preview({ keep: { ends: [A, B], kept: A } }), nameOf, []);
-
-  test("a chip picked here wins over the preview until the preview catches up", () => {
-    expect(chosenAlternative(keep, { Keep: B })).toEqual({ Keep: B });
-    expect(chosenAlternative(keep, null)).toEqual({ Keep: A });
-  });
-
-  test("a pick the question no longer offers is dropped", () => {
-    expect(chosenAlternative(keep, { Paste: "All" })).toEqual({ Keep: A });
-    const plain = removalQuestion(preview(), nameOf, []);
-    expect(chosenAlternative(plain, { Keep: B })).toBe("Remove");
   });
 });
 

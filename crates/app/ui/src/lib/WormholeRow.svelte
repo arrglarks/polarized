@@ -405,7 +405,7 @@
           {#if row.kindWarning}<FieldWarning text={row.kindWarning} />{/if}
         </div>
       {/if}
-      <!-- A claimed signature previews its cascade removal, and its question
+      <!-- A claimed signature previews its removal, and its question
            takes the button's place; an unclaimed one is deleted at once with
            an undo (Rust decides which). A connection with no signature here
            always asks. -->
@@ -421,7 +421,7 @@
               <button
                 type="button"
                 class="danger"
-                onclick={() => run(() => commands.previewConnectionRemoval(mapId, connection, null))}
+                onclick={() => run(() => commands.previewConnectionRemoval(mapId, connection))}
                 >Remove…</button
               >
             {:else if sig}

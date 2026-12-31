@@ -5,7 +5,7 @@
 //! The rest is split by concern: which topics each change pushes
 //! (`changes`), map edits (`edits`), the selected system, scanner pastes and
 //! the clipboard (`paste`), the scans that wait for a held jump
-//! (`waiting_scans`), cascade removals and their preview (`removal`),
+//! (`waiting_scans`), removals and their preview (`removal`),
 //! characters, their logins and switches (`characters`), gated maps' policy
 //! picker and invite preview (`gate`), names from ESI for the Network menu
 //! (`names`), ESI polling and the `presence` topic (`presence`), reading
@@ -384,13 +384,13 @@ struct Model {
     offers: BTreeMap<(MapId, SystemId), Offer>,
     /// The last offer ID handed out.
     offer_ids: u32,
-    /// The cascade removal each map previews, waiting for the user to
+    /// The removal each map previews, waiting for the user to
     /// confirm or cancel it.
     removals: BTreeMap<MapId, removal::PendingRemoval>,
     /// The signature prompts each map shows on this installation, oldest
     /// first. Never part of the map.
     prompts: BTreeMap<MapId, Vec<prompts::Prompt>>,
-    /// What the latest confirmed cascade removal wrote, for its undo
+    /// What the latest confirmed removal wrote, for its undo
     /// toast. In memory only; see [`undo`].
     undo: Option<undo::UndoRecord>,
     /// The last undo token handed out.

@@ -1,5 +1,5 @@
 /**
- * The cascade removal question (#84 §6, spec #316 §13), apart from its
+ * The removal question (spec #316 §13), apart from its
  * component, `RemovalQuestion`: the words while its removal is previewed
  * (Rust works out what goes; this only says it), when it opens and closes,
  * and what it needs from the map it is in.
@@ -7,9 +7,7 @@
 import { getContext, setContext } from "svelte";
 import type {
   MapId,
-  PastePreview,
   PresenceEntry,
-  RemovalChoice,
   RemovalPreview,
   RemovalTrigger,
 } from "./bindings";
@@ -19,51 +17,36 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 /**
- * "Removing ABC-123 (to J150401) hides 5 systems and 6 connections", or
- * "… takes only the connection to J150401" when no system goes. Before an
- * end is kept (no home reached), it asks which. Correcting a founding
- * signature (spec #100 §8) reads "Pointing ABC-123 at ‹new› instead of
- * ‹old› …" or "Setting ABC-123 (to ‹old›) back to unknown …".
+ * "Removing ABC-123 (to J150401) takes only the connection to J150401", or
+ * "Removing 3 missing signatures in J123555 takes only 2 connections".
+ * Correcting a founding signature (spec #100 §8) reads "Pointing ABC-123 at
+ * ‹new› instead of ‹old› hides 5 systems and 6 connections" or "Setting
+ * ABC-123 (to ‹old›) back to unknown …".
  */
 export function removalHeadline(
   p: RemovalPreview,
   nameOf: (id: number) => string,
 ): string {
-  if (p.keep && p.keep.kept === null) {
-    const [a, b] = p.keep.ends.map(nameOf);
-    return `Neither ${a} nor ${b} reaches a home: keep which end?`;
-  }
   const to = nameOf(p.to);
-  if (p.paste && !p.sig_id) {
-    const what = `${plural(p.paste.going.length, "missing signature")} in ${nameOf(p.from)}`;
-    if (p.systems.length > 0) {
-      return `Removing ${what} hides ${plural(p.systems.length, "system")} and ${plural(p.connections.length, "connection")}`;
-    }
-    const only = p.connections.length > 0 ? `, only ${plural(p.connections.length, "connection")}` : "";
-    return `Removing ${what} takes no systems${only}`;
-  }
-  const what = p.sig_id ? `${p.sig_id} (to ${to})` : `${nameOf(p.from)} ↔ ${to}`;
+  const what =
+    p.paste && !p.sig_id
+      ? `${plural(p.paste.going.length, "missing signature")} in ${nameOf(p.from)}`
+      : p.sig_id
+        ? `${p.sig_id} (to ${to})`
+        : `${nameOf(p.from)} ↔ ${to}`;
   const doing = !p.repoint
     ? `Removing ${what}`
     : p.repoint.to === null
       ? `Setting ${what} back to unknown`
       : `Pointing ${p.sig_id} at ${p.repoint.to_name ?? nameOf(p.repoint.to)} instead of ${to}`;
-  if (p.systems.length === 0) {
-    return `${doing} takes only the connection to ${to}`;
+  if (p.systems.length > 0) {
+    return `${doing} hides ${plural(p.systems.length, "system")} and ${plural(p.connections.length, "connection")}`;
   }
-  return `${doing} hides ${plural(p.systems.length, "system")} and ${plural(p.connections.length, "connection")}`;
-}
-
-/**
- * The paste offer's second button, when some missing signatures take no
- * systems and others do: "Only ABC-123, taking no systems" or "Only the 2
- * taking no systems". `null` when there is no such choice.
- */
-export function sparingLabel(paste: PastePreview | null): string | null {
-  const sparing = paste?.sparing;
-  if (!sparing || sparing.length === 0) return null;
-  const which = sparing.length === 1 ? `${sparing[0]},` : `the ${sparing.length}`;
-  return `Only ${which} taking no systems`;
+  // By the two systems, as a merged hole has two entries.
+  const between = new Set(p.connections.map((id) => id.split("@")[0]));
+  return between.size > 1
+    ? `${doing} takes only ${between.size} connections`
+    : `${doing} takes only the connection to ${to}`;
 }
 
 /** Pins the removal leaves alone, then characters inside what goes. */
@@ -81,13 +64,7 @@ export function removalNotes(
   ];
 }
 
-/** One of the question's chips: its label and the alternative it names. */
-export interface RemovalChip {
-  label: string;
-  choice: RemovalChoice;
-}
-
-/** What the cascade removal question says and offers (spec #316 §13). */
+/** What the removal question says (spec #316 §13). */
 export interface RemovalQuestionText {
   /** Asks with the verb: "Remove 4 systems?", "Point ABC-123 at X?" */
   message: string;
@@ -97,10 +74,6 @@ export interface RemovalQuestionText {
   verb: string;
   /** The verb's label while it runs. */
   busyVerb: string;
-  /** The alternatives, if there is more than one. */
-  chips: RemovalChip[];
-  /** The alternative the preview shows, or `null` before one is chosen. */
-  chosen: RemovalChoice | null;
 }
 
 export function removalQuestion(
@@ -108,25 +81,6 @@ export function removalQuestion(
   nameOf: (id: number) => string,
   characters: PresenceEntry[],
 ): RemovalQuestionText {
-  const chips = removalChips(p, nameOf);
-  const chosen: RemovalChoice | null = p.keep
-    ? p.keep.kept === null
-      ? null
-      : { Keep: p.keep.kept }
-    : chips.length > 0 && p.paste
-      ? { Paste: p.paste.scope }
-      : "Remove";
-  const asked = { chips, chosen };
-  if (p.keep && p.keep.kept === null) {
-    const [a, b] = p.keep.ends.map(nameOf);
-    return {
-      message: `Remove ${a} ↔ ${b}?`,
-      detail: "Neither end reaches a home: keep one.",
-      verb: "Remove",
-      busyVerb: "Removing…",
-      ...asked,
-    };
-  }
   const detail = [removalHeadline(p, nameOf), ...removalNotes(p, nameOf, characters)]
     .map((line) => `${line}.`)
     .join(" ");
@@ -137,7 +91,6 @@ export function removalQuestion(
       detail,
       verb: "Set back to unknown",
       busyVerb: "Setting…",
-      ...asked,
     };
   }
   if (p.repoint) {
@@ -147,48 +100,12 @@ export function removalQuestion(
       detail,
       verb: `Point at ${to}`,
       busyVerb: "Pointing…",
-      ...asked,
     };
   }
-  const what =
-    p.systems.length > 0
-      ? plural(p.systems.length, "system")
-      : p.paste
-        ? plural(p.paste.going.length, "missing signature")
-        : (p.sig_id ?? `the connection to ${nameOf(p.to)}`);
-  return { message: `Remove ${what}?`, detail, verb: "Remove", busyVerb: "Removing…", ...asked };
-}
-
-function removalChips(p: RemovalPreview, nameOf: (id: number) => string): RemovalChip[] {
-  if (p.keep) {
-    return p.keep.ends.map((end) => ({ label: `Keep ${nameOf(end)}`, choice: { Keep: end } }));
-  }
-  const sparing = sparingLabel(p.paste);
-  if (sparing) {
-    return [
-      { label: "All missing", choice: { Paste: "All" } },
-      { label: sparing, choice: { Paste: "OnlySparing" } },
-    ];
-  }
-  return [];
-}
-
-/** Whether two alternatives are the same. */
-export function sameChoice(a: RemovalChoice | null, b: RemovalChoice | null): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
-/**
- * The alternative the verb confirms: the chip picked here, while the
- * question still offers it (the preview follows it a push later), or else
- * the one the preview shows.
- */
-export function chosenAlternative(
-  q: RemovalQuestionText,
-  picked: RemovalChoice | null,
-): RemovalChoice | null {
-  if (picked !== null && q.chips.some((c) => sameChoice(c.choice, picked))) return picked;
-  return q.chosen;
+  const what = p.paste
+    ? plural(p.paste.going.length, "missing signature")
+    : (p.sig_id ?? `the connection to ${nameOf(p.to)}`);
+  return { message: `Remove ${what}?`, detail, verb: "Remove", busyVerb: "Removing…" };
 }
 
 /** Whether `b` names the same control as `a`. */
@@ -203,7 +120,7 @@ export interface QuestionState {
 }
 
 /**
- * When the cascade removal question attached to a control opens and closes
+ * When the removal question attached to a control opens and closes
  * (spec #316 §13). Rust holds the one preview per map; each push says
  * whether it is this control's (its trigger). The question opens when the
  * preview becomes this control's, and closes as a Cancel when a peer's
@@ -245,7 +162,7 @@ export class RemovalWatch {
 }
 
 /**
- * What a cascade removal question needs from the map it is in: Rust's
+ * What a removal question needs from the map it is in: Rust's
  * preview and the places focus falls back to. MapView provides it; each
  * `RemovalQuestion` reads it, wherever its control is.
  */

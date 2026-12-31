@@ -18,6 +18,7 @@ mod map_destinations;
 mod map_document;
 mod map_roles;
 mod readded_signature;
+mod removal;
 mod repoint;
 mod report_undo;
 mod role_snapshots;

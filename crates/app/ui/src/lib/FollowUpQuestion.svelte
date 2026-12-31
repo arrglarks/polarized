@@ -17,7 +17,7 @@
   only Cancel stays. Inside a closing surface (a menu), closing the
   surface cancels it. A question the app asks itself, after a command,
   opens through the exported `open()` (bind:this); an owner that must
-  read or close it (the cascade removal question, opened when Rust's
+  read or close it (the removal question, opened when Rust's
   preview arrives) passes its own `question`. Logic lives in
   `followUp.svelte.ts`.
 -->
@@ -33,14 +33,12 @@
     verb,
     busyVerb,
     danger = false,
-    canConfirm = true,
     onConfirm,
     onAnswered,
     onCancelled,
     fallback,
     question: given,
     control,
-    chips,
     answers,
   }: {
     /** Bold, ending in a question that uses the verb: "Leave Ops?" */
@@ -53,8 +51,6 @@
     busyVerb?: string;
     /** Only for a destructive action (rule 26). */
     danger?: boolean;
-    /** False while the chips have no choice the verb can act on. */
-    canConfirm?: boolean;
     /** Runs the verb; a rejection keeps the question open with why. None
      * with `answers`. */
     onConfirm?: () => Promise<unknown>;
@@ -68,8 +64,6 @@
     fallback?: Focusable | null;
     /** The control that starts it; call `ask` to open the question. */
     control: Snippet<[ask: () => void]>;
-    /** Chips between the message and the buttons, if any. */
-    chips?: Snippet;
     /** List options that each answer it, in place of the verb: an option
      * calls `answer` with what it runs, as the verb runs `onConfirm`. */
     answers?: Snippet<[answer: (run: () => Promise<unknown>) => void]>;
@@ -151,7 +145,6 @@
       {#if detail}
         <p class="detail" id="{id}-detail">{detail}</p>
       {/if}
-      {@render chips?.()}
       {@render answers?.((run) => void confirm(run))}
       {#if question.failure}
         <p class="failure" role="alert">{question.failure}</p>
@@ -168,7 +161,6 @@
             type="button"
             class:danger
             onclick={() => confirm(onConfirm)}
-            disabled={!canConfirm}
             aria-disabled={question.busy}
           >
             {question.busy && busyVerb ? busyVerb : verb}

@@ -240,7 +240,7 @@
       {#snippet control()}
         <button
           class="danger"
-          onclick={() => run(() => commands.previewConnectionRemoval(mapId, line.id, null))}
+          onclick={() => run(() => commands.previewConnectionRemoval(mapId, line.id))}
         >
           Remove…
         </button>

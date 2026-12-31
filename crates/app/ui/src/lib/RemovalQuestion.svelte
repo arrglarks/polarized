@@ -1,5 +1,5 @@
 <!--
-  The cascade removal question (spec #316 §13; rules 10b, 15, 16, 21, 29),
+  The removal question (spec #316 §13; rules 10b, 15, 16, 21, 29),
   attached to the control that started the removal:
 
     <RemovalQuestion trigger={{ kind: "Signature", system, sig_id }}>
@@ -8,28 +8,19 @@
 
   The control runs its own command. When Rust's preview for `trigger`
   arrives, the question replaces the control: Rust's preview as its
-  second line, chips for the alternatives (Keep ‹A› / Keep ‹B›, or the
-  paste offer's two), Cancel, and one danger verb that confirms the chosen
-  alternative in one call. A chip previews its alternative; hover and
-  focus preview nothing. When a peer's change, or another control's
-  removal, takes the preview away, the question closes as a Cancel.
+  second line, Cancel, and one danger verb. When a peer's change, or
+  another control's removal, takes the preview away, the question closes
+  as a Cancel.
   Afterwards focus goes to the control, or else `fallback`, the panel,
   the card, the canvas.
 -->
 <script lang="ts">
   import { onDestroy, untrack, type Snippet } from "svelte";
-  import { commands, type RemovalChoice, type RemovalPreview, type RemovalTrigger } from "./bindings";
+  import { commands, type RemovalPreview, type RemovalTrigger } from "./bindings";
   import FollowUpQuestion from "./FollowUpQuestion.svelte";
   import { FollowUp } from "./followUp.svelte";
   import { canvas, firstOf, FocusFallback, focusOnceShown, type Focusable } from "./focusFallback";
-  import {
-    chosenAlternative,
-    removalHost,
-    removalQuestion,
-    RemovalWatch,
-    sameChoice,
-    sameTrigger,
-  } from "./removal";
+  import { removalHost, removalQuestion, RemovalWatch, sameTrigger } from "./removal";
 
   let {
     trigger,
@@ -62,9 +53,6 @@
   /** The last preview of this control's, kept while the verb runs. */
   let shown = $state<RemovalPreview | null>(null);
   const text = $derived(shown && removalQuestion(shown, host.nameOf, host.characters));
-  /** The chip picked here, until the preview follows it. */
-  let picked = $state<RemovalChoice | null>(null);
-  const chosen = $derived(text && chosenAlternative(text, picked));
 
   /** Captured when the question opens. */
   let starterFallback: Focusable | null | undefined = null;
@@ -98,34 +86,19 @@
   onDestroy(() => watch.seen(false, question));
 
   function open() {
-    picked = null;
     starterFallback = fallback?.();
     ownPanel = place?.closest("aside")?.querySelector<HTMLElement>("h2[tabindex]") ?? null;
     follow?.open();
     onOpen?.();
   }
 
-  function pick(choice: RemovalChoice) {
-    const p = shown;
-    if (!p || sameChoice(choice, chosen)) return;
-    picked = choice;
-    const previewing =
-      typeof choice === "object" && choice.Keep !== undefined
-        ? commands.previewConnectionRemoval(host.mapId, p.connection, choice.Keep)
-        : typeof choice === "object" && choice.Paste !== undefined && p.paste
-          ? commands.previewMissingRemoval(host.mapId, p.from, p.paste.missing, choice.Paste)
-          : null;
-    previewing?.catch(host.onError);
-  }
-
   async function confirm() {
-    if (chosen === null) return;
     // The control comes back when the question closes, but the removal
     // may take it a moment later (its panel closes after the push): focus
     // then goes on down the fallback places.
     if (place) rest.leaving(place, { opener: after });
     try {
-      await commands.confirmRemoval(host.mapId, chosen);
+      await commands.confirmRemoval(host.mapId, "Remove");
     } catch (e) {
       rest.cancel();
       throw e;
@@ -146,7 +119,6 @@
    * removes something else: Rust drops the preview asked about, unless it is
    * already another's or gone. */
   function cancelled() {
-    picked = null;
     if (shown && sameTrigger(shown.trigger, host.removal?.trigger)) commands.cancelRemoval(host.mapId).catch(host.onError);
   }
 </script>
@@ -160,39 +132,17 @@
     verb={text?.verb ?? "Remove"}
     busyVerb={text?.busyVerb}
     danger
-    canConfirm={chosen !== null}
     onConfirm={confirm}
     {onAnswered}
     onCancelled={cancelled}
     fallback={after}
   >
     {#snippet control()}{@render starter()}{/snippet}
-    {#snippet chips()}
-      {#if text && text.chips.length > 0}
-        <div class="chips" role="radiogroup" aria-label="What to remove">
-          {#each text.chips as chip (chip.label)}
-            <button
-              type="button"
-              class="chip"
-              role="radio"
-              aria-checked={sameChoice(chip.choice, chosen)}
-              onclick={() => pick(chip.choice)}>{chip.label}</button
-            >
-          {/each}
-        </div>
-      {/if}
-    {/snippet}
   </FollowUpQuestion>
 </div>
 
 <style>
   .removal {
     display: contents;
-  }
-
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
   }
 </style>

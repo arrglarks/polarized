@@ -1,6 +1,6 @@
-//! The × on a signature's row (#90, #84 §1.1, §6): a claimed signature
-//! previews a cascade removal from the connection that claims it; an
-//! unclaimed one goes at once.
+//! The × on a signature's row (#90, #752): a claimed signature previews its
+//! removal, which takes the connection that claims it; an unclaimed one goes
+//! at once.
 
 use std::path::Path;
 
@@ -79,8 +79,6 @@ async fn the_x_on_a_claimed_signature_previews_and_cancel_leaves_the_map_untouch
     claim(&shell, &id, B, A, "XYZ-987").await;
     let before = view(&shell).await;
 
-    // The × on the far end's signature: the cascade still runs from the
-    // connection that claims it.
     shell
         .remove_signature(id.clone(), B, "XYZ-987".into())
         .await
@@ -94,10 +92,9 @@ async fn the_x_on_a_claimed_signature_previews_and_cancel_leaves_the_map_untouch
             from: B,
             to: A,
             sig_id: Some("XYZ-987".into()),
-            systems: vec![C, B],
-            connections: vec![link(B, C), link(A, B)],
+            systems: vec![],
+            connections: vec![link(A, B)],
             lone_pins: vec![],
-            keep: None,
             paste: None,
             repoint: None,
             trigger: RemovalTrigger::Signature {
@@ -121,7 +118,7 @@ async fn the_x_on_a_claimed_signature_previews_and_cancel_leaves_the_map_untouch
 }
 
 #[tokio::test]
-async fn remove_deletes_only_the_removed_signature_and_keeps_the_far_end_in_a_loop() {
+async fn remove_takes_its_connection_and_the_signature_at_the_far_end() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = map(tmp.path(), &[(HOME, A), (HOME, B), (A, B)]).await;
     claim(&shell, &id, A, B, "ABC-123").await;
@@ -133,11 +130,6 @@ async fn remove_deletes_only_the_removed_signature_and_keeps_the_far_end_in_a_lo
         .unwrap();
     let preview = view(&shell).await.removal.unwrap();
     assert_eq!((preview.from, preview.to), (A, B));
-    assert!(
-        preview.systems.is_empty(),
-        "a loop takes only the connection"
-    );
-
     shell
         .confirm_removal(id.clone(), RemovalChoice::Remove)
         .await
@@ -148,41 +140,8 @@ async fn remove_deletes_only_the_removed_signature_and_keeps_the_far_end_in_a_lo
     assert_eq!(shown(&after), vec![A, B, HOME]);
     assert!(!after.connections.iter().any(|c| c.id == link(A, B)));
     assert!(signatures(&after, A).is_empty());
-    assert_eq!(
-        signatures(&after, B),
-        vec!["XYZ-987".to_string()],
-        "the far end's signature waits for a paste in B"
-    );
-    shell.shutdown().await;
-}
-
-#[tokio::test]
-async fn with_no_home_reached_the_removed_signatures_system_is_the_anchor() {
-    let tmp = tempfile::tempdir().unwrap();
-    // B - C, cut off from HOME.
-    let (shell, id) = map(tmp.path(), &[(HOME, A), (B, C)]).await;
-    claim(&shell, &id, C, B, "XYZ-987").await;
-
-    shell
-        .remove_signature(id.clone(), C, "XYZ-987".into())
-        .await
-        .unwrap();
-
-    let preview = view(&shell).await.removal.unwrap();
-    assert_eq!(preview.keep, None, "no Keep choice");
-    assert_eq!((preview.from, preview.to), (C, B));
-    assert_eq!(preview.systems, vec![B]);
-
-    // The pin shows what is kept: nothing else anchors it.
-    shell.pin_system(id.clone(), C).await.unwrap();
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
-    let after = view(&shell).await;
-    assert!(shown(&after).contains(&C), "C stays");
-    assert!(!shown(&after).contains(&B));
-    assert!(signatures(&after, C).is_empty());
+    assert!(signatures(&after, B).is_empty());
+    assert_eq!(after.unknowns, vec![], "no unknown system is left for them");
     shell.shutdown().await;
 }
 

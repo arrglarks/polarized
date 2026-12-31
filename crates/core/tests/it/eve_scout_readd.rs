@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use polarized_core::cascade::cascade_removal;
+use polarized_core::cascade::{connection_removal, is_on_map};
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
     Listings, MapDocument, MapId, MapName, MassState, PeerSyncState, ScanGroup, SigId, Signature,
@@ -82,11 +82,6 @@ fn sync(a: &mut MapDocument, b: &mut MapDocument) {
     panic!("sync did not settle");
 }
 
-/// The way into the chain: HOME–J1, a member's hole.
-fn way_in() -> ConnectionId {
-    ConnectionId::new(HOME, J1).unwrap()
-}
-
 /// A map whose home HOME has an open hole into J1, with `entries`
 /// imported.
 fn imported(entries: &[Entry]) -> MapDocument {
@@ -99,13 +94,30 @@ fn imported(entries: &[Entry]) -> MapDocument {
     a
 }
 
-/// A member's cascade removal starting from `start` at `at`, as the
-/// Connection panel's Remove writes it.
+/// A member's removal of connection `start` at `at`, as the Connection
+/// panel's Remove writes it.
 fn remove(doc: &mut MapDocument, start: ConnectionId, at: Timestamp) {
     let state = doc.state().unwrap();
-    let cascade = cascade_removal(&state, start, None).unwrap();
-    doc.remove_dismissing(&cascade.starts, &cascade.removing_connection(&state), at)
+    let removal = connection_removal(&state, start).unwrap();
+    doc.remove_dismissing(&removal.connections, &removal, at)
         .unwrap();
+}
+
+/// Marks everything on the map but the systems `stay` and what joins them, as
+/// earlier versions did when a member removed the connection that led there.
+/// `/source_dismissed_at` is left alone, as no import was the one removed.
+fn remove_as_before(doc: &mut MapDocument, stay: &[SystemId], at: Timestamp) {
+    let state = doc.state().unwrap();
+    let stays = |system: &SystemId| stay.contains(system);
+    for c in state.connections.values().filter(|c| is_on_map(&state, c)) {
+        if !(stays(&c.id.low()) && stays(&c.id.high())) {
+            doc.mark_connection_removed(c.id, at).unwrap();
+        }
+    }
+    let on_map = state.systems.values().filter(|s| s.removed_at.is_none());
+    for system in on_map.map(|s| s.id).filter(|id| !stays(id)) {
+        doc.mark_system_removed(system, at).unwrap();
+    }
 }
 
 /// A member jumping HOME → J1 again after the way in was removed.
@@ -135,7 +147,7 @@ fn system_removed_at(doc: &MapDocument, id: SystemId) -> Option<Timestamp> {
 fn collateral_imports_come_back_once_reached_again() {
     let feed = fan();
     let mut a = imported(&feed);
-    remove(&mut a, way_in(), t(3_000));
+    remove_as_before(&mut a, &[HOME], t(3_000));
     for e in &feed {
         assert_eq!(removed_at(&a, e.connection_id()), Some(t(3_000)));
     }
@@ -179,7 +191,7 @@ fn an_import_a_member_removed_directly_or_one_retired_does_not_come_back() {
         .unwrap();
     assert_eq!(removed_at(&a, feed[2].connection_id()), Some(t(2_600)));
     // Then everything goes with the way in, and the member jumps back.
-    remove(&mut a, way_in(), t(3_000));
+    remove_as_before(&mut a, &[HOME], t(3_000));
     jump_back_in(&mut a, t(4_000));
 
     let plan = a.import_eve_scout(&feed, &NOBODY, NOW).unwrap();
@@ -321,7 +333,9 @@ fn a_relisting_comes_back_whatever_removed_its_far_system() {
 fn a_collateral_import_comes_back_whatever_removed_its_far_system() {
     let feed = fan();
     let into_j2 = feed[1].connection_id();
-    let mut a = j2_removed_after(&feed, |a| remove(a, way_in(), t(3_000)));
+    let mut a = j2_removed_after(&feed, |a| {
+        remove_as_before(a, &[HOME, J2], t(3_000));
+    });
     assert_eq!(removed_at(&a, into_j2), Some(t(3_000)));
     jump_back_in(&mut a, t(4_000));
 
@@ -390,9 +404,9 @@ fn a_far_side_touch_adds_a_removed_hub_again_and_cleans_its_stale_signatures() {
         ..as_imported("THE-008")
     })
     .unwrap();
-    // The member removes their hole into Thera: Thera and everything
-    // beyond it go. Entries 8 and 9 then leave the feed.
-    remove(&mut a, mine, t(3_000));
+    // The member's removal of their hole into Thera took Thera and everything
+    // beyond it. Entries 8 and 9 then leave the feed.
+    remove_as_before(&mut a, &[HOME, J1], t(3_000));
     assert_eq!(system_removed_at(&a, THERA), Some(t(3_000)));
 
     // A new entry into J1 touches from the far side, and brings in one
@@ -421,7 +435,7 @@ fn a_far_side_touch_adds_a_removed_hub_again_and_cleans_its_stale_signatures() {
 fn members_holding_different_stale_copies_converge_without_flapping() {
     let [into_j1, into_j2] = fan();
     let mut a = imported(&[into_j1.clone(), into_j2.clone()]);
-    remove(&mut a, way_in(), t(3_000));
+    remove_as_before(&mut a, &[HOME], t(3_000));
     jump_back_in(&mut a, t(4_000));
     let mut b = MapDocument::empty(a.id(), actor(2));
     sync(&mut a, &mut b);
@@ -461,7 +475,7 @@ fn while_the_import_is_off_nothing_comes_back() {
     let [into_j1, into_j2] = fan();
     let mut a = imported(&[into_j1.clone(), into_j2.clone()]);
     // Collateral: both imports and Thera go with the way in.
-    remove(&mut a, way_in(), t(3_000));
+    remove_as_before(&mut a, &[HOME], t(3_000));
     a.set_eve_scout_import(false, t(3_500)).unwrap();
     jump_back_in(&mut a, t(4_000));
     let before = a.heads();
@@ -496,7 +510,7 @@ fn while_the_import_is_off_nothing_comes_back() {
 fn j2_with_old_signatures() -> MapDocument {
     let mut a = imported(&[]);
     a.add_system(THERA, t(10)).unwrap();
-    let into_thera = a.add_connection(HOME, THERA, t(10)).unwrap();
+    a.add_connection(HOME, THERA, t(10)).unwrap();
     let old = [
         entry(1, "THE-001", J2, "JJJ-001"),
         entry(2, "THE-002", J2, "JJJ-002"),
@@ -513,7 +527,7 @@ fn j2_with_old_signatures() -> MapDocument {
         ..as_imported_in(J2, "JJJ-777")
     })
     .unwrap();
-    remove(&mut a, into_thera, t(3_000));
+    remove_as_before(&mut a, &[HOME], t(3_000));
     assert_eq!(system_removed_at(&a, J2), Some(t(3_000)));
     a.add_system(THERA, t(4_000)).unwrap();
     a.add_connection(HOME, THERA, t(4_000)).unwrap();

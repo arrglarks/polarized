@@ -1,7 +1,6 @@
-// #337: the cascade removal question replaces the control that started it.
-// Cancel has focus and Esc cancels it from inside; the verb confirms the
-// chosen alternative in one call; with no home reached, Keep chips choose
-// the end; afterwards focus never lands on the undo toast.
+// #337: the removal question replaces the control that started it. Cancel has
+// focus and Esc cancels it from inside; the verb removes only the connection
+// (#752); afterwards focus never lands on the undo toast.
 
 import { appTest } from "../lib/harness.js";
 import {
@@ -62,8 +61,8 @@ appTest("the removal question asks in the control's place", "removal-question", 
   // It replaces Remove…, asks with its verb and has Cancel focused.
   const question = await aside.$(".ask[role=group]");
   await question.waitForDisplayed({ timeoutMsg: "Remove… opened no question" });
-  await waitForText(browser, question, /Remove 1 system\?/);
-  assert.match(await question.getText(), /Removing Jita ↔ J164417 hides 1 system and 1 connection/);
+  await waitForText(browser, question, /Remove the connection to J164417\?/);
+  assert.match(await question.getText(), /Removing Jita ↔ J164417 takes only the connection to J164417/);
   assert.equal(await aside.$("button=Remove…").isExisting(), false, "Remove… still shows");
   assert.equal((await focused(browser)).text, "Cancel");
   await app.shot("question");
@@ -76,7 +75,8 @@ appTest("the removal question asks in the control's place", "removal-question", 
   });
   assert.ok(await aside.isDisplayed(), "Esc closed the panel too");
 
-  // Confirming removes it; focus lands in the System panel, never the toast.
+  // Confirming removes it, which hides J164417: nothing anchors it. Focus
+  // lands in the System panel, never the toast.
   await (await aside.$("button=Remove…")).click();
   const again = await aside.$(".ask[role=group]");
   await again.waitForDisplayed();
@@ -90,7 +90,7 @@ appTest("the removal question asks in the control's place", "removal-question", 
   await waitForCardGone(browser, J164417);
   await waitForConnection(browser, JITA, J164417, { gone: true });
   const toast = await browser.$(".toast");
-  await waitForText(browser, toast, /Removed 1 system/);
+  await waitForText(browser, toast, /Removed the connection/);
   // The panel it was in is gone: focus goes to the System panel's heading.
   await browser
     .waitUntil(async () => (await focused(browser)).text === "Jita", { timeout: 5000 })
@@ -102,7 +102,8 @@ appTest("the removal question asks in the control's place", "removal-question", 
   );
   await app.shot("removed");
 
-  // With no home reached, Keep chips choose the end. By mouse, as on a Mac.
+  // With no home reached, nothing asks which end to keep, and the pinned one
+  // still shows. By mouse, as on a Mac.
   await searchAndPick(browser, "Pin a system", "Amarr");
   await (await waitForCard(browser, AMARR)).click();
   await searchAndPick(browser, "Connect to a system", "Dodixie", await panel(browser));
@@ -111,17 +112,10 @@ appTest("the removal question asks in the control's place", "removal-question", 
   aside = await openConnection(browser, AMARR, DODIXIE, "Amarr to Dodixie");
   await pressesLikeMacWebKit(browser);
   await (await aside.$("button=Remove…")).click();
-  const keep = await aside.$(".ask[role=group]");
-  await keep.waitForDisplayed();
-  const verb = await keep.$("button=Remove");
-  assert.equal(await verb.isEnabled(), false, "Remove works before an end is kept");
-  const chip = await keep.$("button=Keep Amarr");
-  await chip.click();
-  await browser.waitUntil(async () => (await chip.getAttribute("aria-checked")) === "true", {
-    timeoutMsg: "the chip never showed as chosen",
-  });
-  await waitForText(browser, keep, /Remove 1 system\?/);
-  await app.shot("keep-chosen");
+  const byMouse = await aside.$(".ask[role=group]");
+  await byMouse.waitForDisplayed();
+  await waitForText(browser, byMouse, /Remove the connection to Dodixie\?/);
+  const verb = await byMouse.$("button=Remove");
   // A mouse press on the verb leaves focus on body in WebKit; the
   // removal still moves it on, to the System panel's heading.
   await verb.click();

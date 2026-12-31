@@ -299,16 +299,11 @@ export const commands = {
 	setSignatureName: (mapId: MapId, systemId: number, sigId: string, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_name", { mapId, systemId, sigId, name }, options),
 	/**
 	 *  Remove in a paste's offer to remove these missing signatures from a
-	 *  system. If any is claimed, it previews the cascade removal of what they
-	 *  take together, shown in the view's `removal` until `confirm_removal` or
-	 *  `cancel_removal`. If none is, they are removed at once.
+	 *  system. If any is claimed, it previews removing them together, each claimed
+	 *  one with its connection, shown in the view's `removal` until
+	 *  `confirm_removal` or `cancel_removal`. If none is, they are removed at once.
 	 */
 	removeSignatures: (mapId: MapId, systemId: number, sigIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signatures", { mapId, systemId, sigIds }, options),
-	/**
-	 *  Previews a paste's Remove of these missing signatures: all of them, or
-	 *  only those that take no systems, as `scope` says. Nothing is written.
-	 */
-	previewMissingRemoval: (mapId: MapId, systemId: number, sigIds: string[], scope: PasteScope, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_missing_removal", { mapId, systemId, sigIds, scope }, options),
 	/**
 	 *  Sets the hole type of the wormhole in `system_id` at one end of
 	 *  `connection` (its ID, as in `ConnectionLine::id`), leaving its sig
@@ -393,25 +388,20 @@ export const commands = {
 	setFirstSeen: (mapId: MapId, connection: string, at: UtcMillis, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_first_seen", { mapId, connection, at }, options),
 	/**
 	 *  Previews removing a connection (its ID, as in `ConnectionLine::id`) by
-	 *  hand: the view's `removal` shows what it takes. `keep` is the end to keep
-	 *  when neither end reaches a home. Nothing is written until
+	 *  hand: the view's `removal` shows what it takes. Nothing is written until
 	 *  `confirm_removal`.
 	 */
-	previewConnectionRemoval: (mapId: MapId, connection: string, keep: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_connection_removal", { mapId, connection, keep }, options),
+	previewConnectionRemoval: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_connection_removal", { mapId, connection }, options),
 	/**
-	 *  The × on signature `sig_id`'s row in `system`. A claimed signature
-	 *  previews the cascade removal from the connection that claims it, shown
-	 *  in the view's `removal` until `confirm_removal` or `cancel_removal`. An
-	 *  unclaimed one is removed at once.
+	 *  Remove in signature `sig_id`'s row in `system`. A claimed signature previews
+	 *  its removal, which takes the connection that claims it too, shown in the
+	 *  view's `removal` until `confirm_removal` or `cancel_removal`. An unclaimed
+	 *  one is removed at once.
 	 */
 	removeSignature: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signature", { mapId, systemId, sigId }, options),
 	/**  Drops the map's removal preview, writing nothing. */
 	cancelRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_removal", { mapId }, options),
-	/**
-	 *  Confirms the map's previewed removal with the alternative `choice`
-	 *  names, in one commit. Refused, writing nothing, if the map no longer
-	 *  offers that alternative.
-	 */
+	/**  Confirms the map's previewed removal, in one commit. */
 	confirmRemoval: (mapId: MapId, choice: RemovalChoice, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId, choice }, options),
 	/**
 	 *  Says that this installation has tidied up the web of `map_id`, which gets
@@ -1227,20 +1217,6 @@ export type JumpSource =
 /**  Its Local chat log. */
 { kind: "Log" } | { kind: "Esi"; reason: EsiReason };
 
-/**
- *  The ends to choose from when neither end of the connection reaches a
- *  home.
- */
-export type KeepChoice = {
-	/**  The connection's two ends. */
-	ends: [number, number],
-	/**
-	 *  The end being previewed, or `null` before one is chosen. Until then
-	 *  the preview takes nothing.
-	 */
-	kept: number | null,
-};
-
 /**  What keeps a [`KeptChain`]. If several things do, the one to name. */
 export type KeptBy = 
 /**
@@ -1641,7 +1617,7 @@ export type MapView = {
 	 */
 	followed: FollowedCharacter | null,
 	/**
-	 *  The cascade removal waiting for the user to confirm it, as the map
+	 *  The removal waiting for the user to confirm it, as the map
 	 *  previews it (#84 §6). `null` when none is. Nothing is written until
 	 *  the user confirms.
 	 */
@@ -1861,31 +1837,11 @@ export type OwnershipControls = {
 /**  The missing signatures a paste's Remove removes (#84 §6). */
 export type PastePreview = {
 	/**
-	 *  The missing signatures given to Remove that the system still has,
-	 *  ordered.
-	 */
-	missing: string[],
-	/**
-	 *  When some of `missing` take no systems and others do: the ones that
-	 *  take none, ordered, for a second button removing only those.
-	 *  Otherwise `null`.
-	 */
-	sparing: string[] | null,
-	/**
-	 *  The missing signatures the preview removes, ordered: all of
-	 *  `missing`, or only those that take no systems.
+	 *  Those of the missing signatures given to Remove that the system still
+	 *  has, ordered.
 	 */
 	going: string[],
-	/**  Which of `missing` the preview removes. */
-	scope: PasteScope,
 };
-
-/**  Which of a paste's missing signatures its Remove takes. */
-export type PasteScope = 
-/**  Every one of them (Remove). */
-"All" | 
-/**  Only those that take no systems (the second button). */
-"OnlySparing";
 
 /**  One peer in the [`ActiveMapPeers`] topic. */
 export type PeerEntry = {
@@ -2175,20 +2131,12 @@ export type PromptQuestion =
 "HoleTo";
 
 /**
- *  The alternative a confirmed cascade removal takes (spec #316 §3.5): what
- *  the question's chosen chip names. Rust confirms exactly this one, and
- *  refuses it, writing nothing, if the map no longer offers it.
+ *  The alternative a confirmed removal takes (spec #316 §3.5). There is only
+ *  one to choose.
  */
 export type RemovalChoice = 
-/**
- *  The removal as previewed when there is nothing to choose. On a
- *  paste's offer, the same as `Paste("All")`.
- */
-"Remove" | 
-/**  "Keep ‹A›": neither end reaches a home, and this end stays. */
-({ Keep: number }) & { Paste?: never } | 
-/**  A paste's offer: "All missing" or "Only the N taking no systems". */
-({ Paste: PasteScope }) & { Keep?: never };
+/**  The removal as previewed. */
+"Remove";
 
 /**  An offer to remove the signatures a scan of a system didn't contain. */
 export type RemovalOffer = {
@@ -2202,7 +2150,7 @@ export type RemovalOffer = {
 };
 
 /**
- *  What a cascade removal would take, worked out from the map as it is now.
+ *  What a removal would take, worked out from the map as it is now.
  *  It is re-worked on every push, so it stays true to the map until the
  *  user confirms or cancels.
  */
@@ -2210,9 +2158,8 @@ export type RemovalPreview = {
 	/**  The starting connection, as in [`ConnectionLine::id`]. */
 	connection: string,
 	/**
-	 *  The end of the connection that stays: the one the removal is read
-	 *  from ("Removing ABC-123 (to `to`)"). In a loop, where both ends
-	 *  stay, the connection's first end.
+	 *  The end of the connection that the removal is read from ("Removing
+	 *  ABC-123 (to `to`)").
 	 */
 	from: number,
 	/**  The other end. */
@@ -2220,22 +2167,17 @@ export type RemovalPreview = {
 	/**  The sig ID of the connection's wormhole in `from`, if known. */
 	sig_id: string | null,
 	/**
-	 *  The systems taken, ordered by ID. Empty when only the connection
-	 *  goes.
+	 *  The systems taken, ordered by ID. Only a removal that corrects where a
+	 *  signature leads (`repoint`) takes any.
 	 */
 	systems: number[],
 	/**
-	 *  The connections taken, ordered by ID: the starting one and every
-	 *  connection with an end among `systems`.
+	 *  The connections taken, ordered by ID: those that the removal starts
+	 *  from and every connection with an end among `systems`.
 	 */
 	connections: string[],
 	/**  Pinned systems the removal leaves with no connection, ordered by ID. */
 	lone_pins: number[],
-	/**
-	 *  Set when neither end reaches a home: the user keeps one of `ends`
-	 *  (Keep ‹A› / Keep ‹B› in place of Remove).
-	 */
-	keep: KeepChoice | null,
 	/**
 	 *  Set when the removal is a paste's offer to remove missing signatures:
 	 *  the starting connections are those claiming them, `connection` is the
@@ -2250,13 +2192,13 @@ export type RemovalPreview = {
 	repoint: RepointPreview | null,
 	/**
 	 *  The control that started it, where the UI asks the question (spec
-	 *  #316 §13). The chips' previews keep it.
+	 *  #316 §13).
 	 */
 	trigger: RemovalTrigger,
 };
 
 /**
- *  The control that started a cascade removal: its question is attached
+ *  The control that started a removal: its question is attached
  *  there, replacing it (spec #316 §13.1).
  */
 export type RemovalTrigger = 
@@ -2722,7 +2664,7 @@ export type UiAclEdit =
  */
 export type UndoAction = 
 /**
- *  A confirmed cascade removal marked these removed, the starting
+ *  A confirmed removal marked these removed, the starting
  *  connection included: "Removed 4 systems".
  */
 { kind: "Removed"; systems: number; connections: number } | 

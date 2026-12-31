@@ -821,7 +821,7 @@ pub enum Notice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind")]
 pub enum UndoAction {
-    /// A confirmed cascade removal marked these removed, the starting
+    /// A confirmed removal marked these removed, the starting
     /// connection included: "Removed 4 systems".
     Removed { systems: u32, connections: u32 },
     /// A founding signature's "Leads to", confirmed: signature `sig_id` now
@@ -1546,7 +1546,7 @@ pub struct MapView {
     /// hand. `null` when no character is followed or its system isn't one
     /// of [`MapView::systems`].
     pub followed: Option<FollowedCharacter>,
-    /// The cascade removal waiting for the user to confirm it, as the map
+    /// The removal waiting for the user to confirm it, as the map
     /// previews it (#84 §6). `null` when none is. Nothing is written until
     /// the user confirms.
     pub removal: Option<RemovalPreview>,
@@ -1663,32 +1663,28 @@ pub enum PromptQuestion {
     HoleTo,
 }
 
-/// What a cascade removal would take, worked out from the map as it is now.
+/// What a removal would take, worked out from the map as it is now.
 /// It is re-worked on every push, so it stays true to the map until the
 /// user confirms or cancels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct RemovalPreview {
     /// The starting connection, as in [`ConnectionLine::id`].
     pub connection: String,
-    /// The end of the connection that stays: the one the removal is read
-    /// from ("Removing ABC-123 (to `to`)"). In a loop, where both ends
-    /// stay, the connection's first end.
+    /// The end of the connection that the removal is read from ("Removing
+    /// ABC-123 (to `to`)").
     pub from: u32,
     /// The other end.
     pub to: u32,
     /// The sig ID of the connection's wormhole in `from`, if known.
     pub sig_id: Option<String>,
-    /// The systems taken, ordered by ID. Empty when only the connection
-    /// goes.
+    /// The systems taken, ordered by ID. Only a removal that corrects where a
+    /// signature leads (`repoint`) takes any.
     pub systems: Vec<u32>,
-    /// The connections taken, ordered by ID: the starting one and every
-    /// connection with an end among `systems`.
+    /// The connections taken, ordered by ID: those that the removal starts
+    /// from and every connection with an end among `systems`.
     pub connections: Vec<String>,
     /// Pinned systems the removal leaves with no connection, ordered by ID.
     pub lone_pins: Vec<u32>,
-    /// Set when neither end reaches a home: the user keeps one of `ends`
-    /// (Keep ‹A› / Keep ‹B› in place of Remove).
-    pub keep: Option<KeepChoice>,
     /// Set when the removal is a paste's offer to remove missing signatures:
     /// the starting connections are those claiming them, `connection` is the
     /// first, and `sig_id` is set only when one signature goes.
@@ -1698,11 +1694,11 @@ pub struct RemovalPreview {
     /// new system.
     pub repoint: Option<RepointPreview>,
     /// The control that started it, where the UI asks the question (spec
-    /// #316 §13). The chips' previews keep it.
+    /// #316 §13).
     pub trigger: RemovalTrigger,
 }
 
-/// The control that started a cascade removal: its question is attached
+/// The control that started a removal: its question is attached
 /// there, replacing it (spec #316 §13.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind")]
@@ -1735,70 +1731,17 @@ pub struct RepointPreview {
 /// The missing signatures a paste's Remove removes (#84 §6).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct PastePreview {
-    /// The missing signatures given to Remove that the system still has,
-    /// ordered.
-    pub missing: Vec<String>,
-    /// When some of `missing` take no systems and others do: the ones that
-    /// take none, ordered, for a second button removing only those.
-    /// Otherwise `null`.
-    pub sparing: Option<Vec<String>>,
-    /// The missing signatures the preview removes, ordered: all of
-    /// `missing`, or only those that take no systems.
+    /// Those of the missing signatures given to Remove that the system still
+    /// has, ordered.
     pub going: Vec<String>,
-    /// Which of `missing` the preview removes.
-    pub scope: PasteScope,
 }
 
-/// Which of a paste's missing signatures its Remove takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-pub enum PasteScope {
-    /// Every one of them (Remove).
-    All,
-    /// Only those that take no systems (the second button).
-    OnlySparing,
-}
-
-impl From<polarized_runtime::PasteScope> for PasteScope {
-    fn from(s: polarized_runtime::PasteScope) -> Self {
-        match s {
-            polarized_runtime::PasteScope::All => Self::All,
-            polarized_runtime::PasteScope::OnlySparing => Self::OnlySparing,
-        }
-    }
-}
-
-impl From<PasteScope> for polarized_runtime::PasteScope {
-    fn from(s: PasteScope) -> Self {
-        match s {
-            PasteScope::All => Self::All,
-            PasteScope::OnlySparing => Self::OnlySparing,
-        }
-    }
-}
-
-/// The ends to choose from when neither end of the connection reaches a
-/// home.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-pub struct KeepChoice {
-    /// The connection's two ends.
-    pub ends: [u32; 2],
-    /// The end being previewed, or `null` before one is chosen. Until then
-    /// the preview takes nothing.
-    pub kept: Option<u32>,
-}
-
-/// The alternative a confirmed cascade removal takes (spec #316 §3.5): what
-/// the question's chosen chip names. Rust confirms exactly this one, and
-/// refuses it, writing nothing, if the map no longer offers it.
+/// The alternative a confirmed removal takes (spec #316 §3.5). There is only
+/// one to choose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
 pub enum RemovalChoice {
-    /// The removal as previewed when there is nothing to choose. On a
-    /// paste's offer, the same as `Paste("All")`.
+    /// The removal as previewed.
     Remove,
-    /// "Keep ‹A›": neither end reaches a home, and this end stays.
-    Keep(u32),
-    /// A paste's offer: "All missing" or "Only the N taking no systems".
-    Paste(PasteScope),
 }
 
 /// What a system's card shows.

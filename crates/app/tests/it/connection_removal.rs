@@ -1,13 +1,12 @@
 //! Removing a connection from the Connection panel, previewed on the map
-//! (#89, #84 §6): the preview in the view, Cancel, Keep ‹A› / Keep ‹B›,
-//! and Remove.
+//! (#89, #752): the preview in the view, Cancel and Remove, which takes only
+//! that connection.
 
 use std::path::Path;
 
 use crate::common::{Recorder, offline_login};
 use polarized_app::topic::{
-    KeepChoice, MapView, RemovalChoice, RemovalPreview, RemovalTrigger, ScanGroup, SignatureGroup,
-    UiMapId,
+    MapView, RemovalChoice, RemovalPreview, RemovalTrigger, ScanGroup, SignatureGroup, UiMapId,
 };
 use polarized_app::{ErrorKind, Shell};
 
@@ -71,7 +70,7 @@ async fn the_preview_shows_what_goes_and_cancel_leaves_the_map_untouched() {
     assert_eq!(before.removal, None);
 
     shell
-        .preview_connection_removal(id.clone(), link(A, B), None)
+        .preview_connection_removal(id.clone(), link(A, B))
         .await
         .unwrap();
 
@@ -83,11 +82,9 @@ async fn the_preview_shows_what_goes_and_cancel_leaves_the_map_untouched() {
             from: A,
             to: B,
             sig_id: Some("ABC-123".into()),
-            systems: vec![C, B],
-            // Ordered by ID, as in the view.
-            connections: vec![link(B, C), link(B, D), link(A, B)],
-            lone_pins: vec![D],
-            keep: None,
+            systems: vec![],
+            connections: vec![link(A, B)],
+            lone_pins: vec![],
             paste: None,
             repoint: None,
             trigger: RemovalTrigger::Connection {
@@ -110,13 +107,13 @@ async fn the_preview_shows_what_goes_and_cancel_leaves_the_map_untouched() {
 }
 
 #[tokio::test]
-async fn remove_hides_what_the_preview_showed_and_deletes_the_kept_ends_signature() {
+async fn remove_takes_only_the_connection_and_its_signatures_at_both_ends() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = chain(tmp.path()).await;
     claim(&shell, &id, A, B, "ABC-123").await;
     claim(&shell, &id, B, A, "XYZ-987").await;
     shell
-        .preview_connection_removal(id.clone(), link(A, B), None)
+        .preview_connection_removal(id.clone(), link(A, B))
         .await
         .unwrap();
 
@@ -127,27 +124,12 @@ async fn remove_hides_what_the_preview_showed_and_deletes_the_kept_ends_signatur
 
     let after = view(&shell).await;
     assert_eq!(after.removal, None);
-    // D stays, pinned, as an island.
-    assert_eq!(shown(&after), vec![D, A, HOME]);
-    assert_eq!(
-        after
-            .connections
-            .iter()
-            .map(|c| c.id.clone())
-            .collect::<Vec<_>>(),
-        vec![link(HOME, A)]
-    );
-    let a = after.systems.iter().find(|s| s.id == A).unwrap();
-    assert!(
-        a.signatures.is_empty(),
-        "R's signature in the kept end goes"
-    );
-
-    // B's signature is kept, hidden with B: it is back when B is.
-    shell.connect(id.clone(), A, B).await.unwrap();
-    let back = view(&shell).await;
-    let b = back.systems.iter().find(|s| s.id == B).unwrap();
-    assert_eq!(b.signatures.len(), 1);
+    // D's pin shows what lies beyond.
+    assert_eq!(shown(&after), vec![C, D, A, B, HOME]);
+    let left: Vec<_> = after.connections.iter().map(|c| c.id.clone()).collect();
+    assert_eq!(left, vec![link(B, C), link(B, D), link(HOME, A)]);
+    assert!(after.systems.iter().all(|s| s.signatures.is_empty()));
+    assert_eq!(after.unknowns, vec![], "no unknown system is left for them");
     shell.shutdown().await;
 }
 
@@ -161,7 +143,7 @@ async fn remove_without_a_preview_is_refused() {
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::InvalidArgument);
     let err = shell
-        .preview_connection_removal(id.clone(), link(HOME, C), None)
+        .preview_connection_removal(id.clone(), link(HOME, C))
         .await
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::InvalidArgument, "no such connection");
@@ -169,68 +151,13 @@ async fn remove_without_a_preview_is_refused() {
 }
 
 #[tokio::test]
-async fn with_no_home_reached_each_keep_choice_previews_and_confirms() {
+async fn the_selection_is_cleared_when_its_system_is_hidden() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = chain(tmp.path()).await;
-    // A pair no home reaches.
-    let e: u32 = 31000003;
-    let f: u32 = 31000004;
-    shell.connect(id.clone(), e, f).await.unwrap();
-
-    shell
-        .preview_connection_removal(id.clone(), link(e, f), None)
-        .await
-        .unwrap();
-    let asking = view(&shell).await.removal.unwrap();
-    assert_eq!(
-        asking.keep,
-        Some(KeepChoice {
-            ends: [e, f],
-            kept: None
-        })
-    );
-    assert!(asking.systems.is_empty());
-
-    shell
-        .preview_connection_removal(id.clone(), link(e, f), Some(f))
-        .await
-        .unwrap();
-    let keep_f = view(&shell).await.removal.unwrap();
-    assert_eq!(
-        keep_f.keep,
-        Some(KeepChoice {
-            ends: [e, f],
-            kept: Some(f)
-        })
-    );
-    assert_eq!((keep_f.from, keep_f.to), (f, e));
-    assert_eq!(keep_f.systems, vec![e]);
-
-    shell
-        .preview_connection_removal(id.clone(), link(e, f), Some(e))
-        .await
-        .unwrap();
-    assert_eq!(view(&shell).await.removal.unwrap().systems, vec![f]);
-
-    // The pin shows what is kept: nothing else anchors it.
-    shell.pin_system(id.clone(), e).await.unwrap();
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Keep(e))
-        .await
-        .unwrap();
-    let after = view(&shell).await;
-    assert!(shown(&after).contains(&e), "the kept end stays");
-    assert!(!shown(&after).contains(&f));
-    shell.shutdown().await;
-}
-
-#[tokio::test]
-async fn the_selection_is_cleared_when_its_system_is_removed() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (shell, id) = chain(tmp.path()).await;
+    shell.unpin_system(id.clone(), D).await.unwrap();
     shell.select_system(id.clone(), Some(C)).await.unwrap();
     shell
-        .preview_connection_removal(id.clone(), link(A, B), None)
+        .preview_connection_removal(id.clone(), link(A, B))
         .await
         .unwrap();
 
@@ -242,19 +169,18 @@ async fn the_selection_is_cleared_when_its_system_is_removed() {
 
     // Bringing C back doesn't select it again.
     shell.connect(id.clone(), A, B).await.unwrap();
-    shell.connect(id.clone(), B, C).await.unwrap();
     assert!(shown(&view(&shell).await).contains(&C));
     assert_eq!(view(&shell).await.selected, None);
     shell.shutdown().await;
 }
 
 #[tokio::test]
-async fn the_selection_stays_when_its_system_survives() {
+async fn the_selection_stays_while_its_system_shows() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = chain(tmp.path()).await;
     shell.select_system(id.clone(), Some(A)).await.unwrap();
     shell
-        .preview_connection_removal(id.clone(), link(A, B), None)
+        .preview_connection_removal(id.clone(), link(A, B))
         .await
         .unwrap();
     shell
@@ -265,35 +191,30 @@ async fn the_selection_stays_when_its_system_survives() {
     shell.shutdown().await;
 }
 
-/// HOME - A - B - C, B - D with D pinned, and E - F, which no home reaches.
-const E: u32 = 31000003;
-const F: u32 = 31000004;
-
-async fn with_island(dir: &Path) -> (Shell<Recorder>, UiMapId) {
-    let (shell, id) = chain(dir).await;
-    shell.connect(id.clone(), E, F).await.unwrap();
-    (shell, id)
-}
-
+/// A pair that no home reaches: nothing asks which end to keep.
 #[tokio::test]
-async fn keep_confirms_the_chosen_end_in_one_call() {
+async fn removing_a_connection_no_home_reaches_keeps_both_ends() {
     let tmp = tempfile::tempdir().unwrap();
-    let (shell, id) = with_island(tmp.path()).await;
+    let (shell, id) = chain(tmp.path()).await;
+    let (e, f): (u32, u32) = (31000003, 31000004);
+    shell.connect(id.clone(), e, f).await.unwrap();
+    for system in [e, f] {
+        shell.pin_system(id.clone(), system).await.unwrap();
+    }
+
     shell
-        .preview_connection_removal(id.clone(), link(E, F), None)
+        .preview_connection_removal(id.clone(), link(e, f))
         .await
         .unwrap();
-    // The pin shows what is kept: nothing else anchors it.
-    shell.pin_system(id.clone(), F).await.unwrap();
-
+    let preview = view(&shell).await.removal.unwrap();
+    assert_eq!(preview.systems, Vec::<u32>::new());
     shell
-        .confirm_removal(id.clone(), RemovalChoice::Keep(F))
+        .confirm_removal(id.clone(), RemovalChoice::Remove)
         .await
         .unwrap();
 
     let after = view(&shell).await;
-    assert_eq!(after.removal, None);
-    assert!(shown(&after).contains(&F), "the kept end stays");
-    assert!(!shown(&after).contains(&E));
+    assert!(shown(&after).contains(&e) && shown(&after).contains(&f));
+    assert!(!after.connections.iter().any(|c| c.id == link(e, f)));
     shell.shutdown().await;
 }
