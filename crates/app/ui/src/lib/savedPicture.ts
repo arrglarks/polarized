@@ -3,24 +3,28 @@
  * text: Rust stores it without reading it (D31).
  */
 import type { Point } from "./picture";
+import { compare } from "./web/cards";
 import type { UnfoldedHub, Way } from "./web/hubs";
-import type { Memory, Remembered } from "./web/memory";
+import type { GoneCard, Memory, Remembered } from "./web/memory";
 
 /**
  * Raise it when a file of the format before would be read wrongly, or a file
- * of this one by an older app. A file with any other version counts as none.
+ * of this one by an older app. A newer file counts as none. Version 1 had
+ * nothing about what has gone from view, nor when a connection was first seen.
  */
-const VERSION = 1;
+const VERSION = 2;
+
+/** Of the cards that have gone from view, how many are saved: those that went last (#745 D44). */
+const MOST_GONE = 1000;
 
 /**
- * What the next picture goes on from after a restart. What has been removed is
- * remembered only while the app runs (D6), and so is when a connection was first
- * seen, which tells whether a removed one is back. Lines and labels follow from
- * the rest.
+ * What the next picture goes on from after a restart. Of the connections that
+ * have gone, only those that a saved card left with are in it. Lines and labels
+ * follow from the rest.
  */
-export function textToSave({ cards, connections, unfolded }: Remembered): string {
-  const pairs = connections.map(({ id, a, b }) => ({ id, a, b }));
-  return JSON.stringify({ version: VERSION, cards, connections: pairs, unfolded });
+export function textToSave({ cards, connections, unfolded, removed }: Remembered): string {
+  const last = Object.entries(removed.cards).sort(([, p], [, q]) => q.went - p.went).slice(0, MOST_GONE);
+  return JSON.stringify({ version: VERSION, cards, connections, unfolded, gone: Object.fromEntries(last) });
 }
 
 /** The picture in a file's `text`. `null` if there is none, or none that can be used: the map is drawn from scratch then. */
@@ -32,14 +36,17 @@ export function restored(text: string | null): Remembered | null {
   } catch {
     return null;
   }
-  if (!isObject(file) || file.version !== VERSION) return null;
+  if (!isObject(file) || (file.version !== VERSION && file.version !== 1)) return null;
   const { cards, connections, unfolded } = file;
+  const gone = file.version === 1 ? {} : file.gone;
   // Checked to the last field: the worker would fail on a wrong one with every
   // change of the map, and the map would show as a tree.
-  if (!isRecordOf(cards, isPoint) || !isListOf(connections, isConnection) || !isListOf(unfolded, isUnfoldedHub)) {
+  if (!isRecordOf(cards, isPoint) || !isListOf(connections, isConnection) || !isListOf(unfolded, isUnfoldedHub) ||
+    !isRecordOf(gone, isGoneCard)) {
     return null;
   }
-  return { cards, connections, unfolded, removed: { connections: [], cards: {} } };
+  const left = [...new Set(Object.values(gone).flatMap((card) => card.connections))].sort(compare);
+  return { cards, connections, unfolded, removed: { connections: left, cards: gone } };
 }
 
 type Fields = Record<string, unknown>;
@@ -60,7 +67,12 @@ const isPoint = (v: unknown): v is Point => isObject(v) && isNumber(v.x) && isNu
 const isWay = (v: unknown): v is Way => isObject(v) && isPoint(v.from) && isPoint(v.to);
 
 function isConnection(v: unknown): v is Memory["connections"][0] {
-  return isObject(v) && isString(v.id) && isNumber(v.a) && isNumber(v.b);
+  return isObject(v) && isString(v.id) && isNumber(v.a) && isNumber(v.b) &&
+    (v.first_seen === undefined || isNumber(v.first_seen));
+}
+
+function isGoneCard(v: unknown): v is GoneCard {
+  return isPoint(v) && "connections" in v && isListOf(v.connections, isString) && "went" in v && isNumber(v.went);
 }
 
 function isUnfoldedHub(v: unknown): v is UnfoldedHub {

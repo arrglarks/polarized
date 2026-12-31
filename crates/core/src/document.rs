@@ -2096,13 +2096,18 @@ impl MapDocument {
     /// (see [`crate::eve_scout`]), and a scout's newer edit is followed onto
     /// it; one shown with nothing new, or skipped, writes nothing, so
     /// importing the same copy again adds no history.
+    ///
+    /// `online` are the systems with an online character whose location isn't
+    /// hidden from the map. They decide only which entries are added, never
+    /// what one writes (D39 of #745).
     pub fn import_eve_scout(
         &mut self,
         entries: &[Entry],
+        online: &BTreeSet<SystemId>,
         now: Timestamp,
     ) -> Result<ImportPlan, EditError> {
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
-        let plan = plan_import(&state, entries, now);
+        let plan = plan_import(&state, entries, online, now);
         for action in &plan.actions {
             self.write_entry_action(&state, action)?;
         }

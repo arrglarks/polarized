@@ -3,6 +3,7 @@
 //! later. The import adds the end again, and leaves everything else on the
 //! connection as it was.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use polarized_core::cascade::{connection_removal, is_on_map};
@@ -13,6 +14,8 @@ use polarized_core::{
 };
 
 const MAP: MapId = MapId([9; 16]);
+/// The systems with an online character in them, while there are none.
+static NOBODY: BTreeSet<SystemId> = BTreeSet::new();
 const HOME: SystemId = SystemId(31000123);
 const X: SystemId = SystemId(31000300);
 const Y: SystemId = SystemId(31000400);
@@ -117,7 +120,7 @@ fn two_members(ids: [u8; 2], reached: SystemId) -> (MapDocument, MapDocument) {
     a.set_homes(&Homes::new(HOME)).unwrap();
     a.put_system(&System::new(reached, t(10))).unwrap();
     a.add_connection(HOME, reached, t(10)).unwrap();
-    a.import_eve_scout(&[old()], t(2 * HOUR)).unwrap();
+    a.import_eve_scout(&[old()], &NOBODY, t(2 * HOUR)).unwrap();
     let mut b = MapDocument::empty(a.id(), actor(ids[1]));
     sync(&mut a, &mut b);
     (a, b)
@@ -165,7 +168,8 @@ fn hidden_by(
     let (mut a, mut b) = two_members(ids, reached);
     a.retire_eve_scout(&Holes, t(EXPIRES.0 + HOUR), None)
         .unwrap();
-    a.import_eve_scout(&[new()], t(EXPIRES.0 + HOUR)).unwrap();
+    a.import_eve_scout(&[new()], &NOBODY, t(EXPIRES.0 + HOUR))
+        .unwrap();
     assert!(shown(&a), "A shows the new hole");
     b_removes(&mut b);
     sync(&mut a, &mut b);
@@ -198,7 +202,7 @@ fn an_import_a_late_removal_hides_shows_again_after_the_next_import() {
             for removal in removals {
                 let (mut a, mut b) = hidden_by(ids, reached, removal);
 
-                a.import_eve_scout(&[new()], NOW).unwrap();
+                a.import_eve_scout(&[new()], &NOBODY, NOW).unwrap();
                 sync(&mut a, &mut b);
 
                 for doc in [&a, &b] {
@@ -217,9 +221,9 @@ fn an_import_a_late_removal_hides_shows_again_after_the_next_import() {
 /// Imports `entries` into `doc`, and checks that importing the same copy
 /// again writes nothing.
 fn import_once(doc: &mut MapDocument, entries: &[Entry]) -> Vec<EntryAction> {
-    let plan = doc.import_eve_scout(entries, NOW).unwrap();
+    let plan = doc.import_eve_scout(entries, &NOBODY, NOW).unwrap();
     let before = doc.heads();
-    doc.import_eve_scout(entries, NOW).unwrap();
+    doc.import_eve_scout(entries, &NOBODY, NOW).unwrap();
     assert_eq!(doc.heads(), before, "imported once");
     plan.actions
 }
@@ -227,23 +231,23 @@ fn import_once(doc: &mut MapDocument, entries: &[Entry]) -> Vec<EntryAction> {
 /// Imports `entries` into `doc` and checks that this writes nothing.
 fn import_writes_nothing(doc: &mut MapDocument, entries: &[Entry]) -> Vec<EntryAction> {
     let before = doc.heads();
-    let plan = doc.import_eve_scout(entries, NOW).unwrap();
+    let plan = doc.import_eve_scout(entries, &NOBODY, NOW).unwrap();
     assert_eq!(doc.heads(), before, "nothing is written");
     plan.actions
 }
 
 #[test]
-fn with_neither_end_reached_a_hidden_import_stays_hidden() {
+fn with_neither_end_in_an_anchored_chain_a_hidden_import_stays_hidden() {
     let (mut a, _) = hidden_by([1, 2], THERA, retire_late);
     let way_in = ConnectionId::new(HOME, THERA).unwrap();
-    a.mark_collapsed(way_in, NOW).unwrap();
+    a.mark_connection_removed(way_in, NOW).unwrap();
 
     let actions = import_writes_nothing(&mut a, &[new()]);
 
     assert_eq!(
         actions,
         [EntryAction::Skip(new().id, Skip::NotTouching)],
-        "a removed end doesn't count as reached"
+        "a removed end joins no chain"
     );
 }
 
@@ -322,8 +326,12 @@ fn a_system_shown_again_with_an_import_loses_its_stale_signatures() {
         // expires last, so X goes with it and keeps its signature.
         let third = entry(3, "THE-003", "XXX-003", t(2_000));
         let fourth = entry(4, "THE-004", "XXX-004", t(1_000));
-        b.import_eve_scout(&[old(), third.clone(), fourth.clone()], t(2 * HOUR))
-            .unwrap();
+        b.import_eve_scout(
+            &[old(), third.clone(), fourth.clone()],
+            &NOBODY,
+            t(2 * HOUR),
+        )
+        .unwrap();
         let written = b.state().unwrap().signatures[&third.far_key()].clone();
         for id in ["XXX-004", "XXX-777"] {
             b.upsert_signature(&Signature {
@@ -433,8 +441,8 @@ fn members_showing_an_import_again_concurrently_converge() {
     for ids in [[1, 2], [2, 1]] {
         let (mut a, mut b) = hidden_by(ids, THERA, retire_late);
 
-        a.import_eve_scout(&[new()], NOW).unwrap();
-        b.import_eve_scout(&[new()], NOW).unwrap();
+        a.import_eve_scout(&[new()], &NOBODY, NOW).unwrap();
+        b.import_eve_scout(&[new()], &NOBODY, NOW).unwrap();
         sync(&mut a, &mut b);
 
         let state = a.state().unwrap();
@@ -456,7 +464,8 @@ fn a_hub_shown_again_with_an_import_loses_its_stale_signatures() {
     let (mut a, _) = hidden_by([1, 2], X, |b| {
         // An old import only B has, which expires last and takes Thera.
         let third = entry(3, "THE-003", "XXX-003", t(2_000));
-        b.import_eve_scout(&[old(), third], t(2 * HOUR)).unwrap();
+        b.import_eve_scout(&[old(), third], &NOBODY, t(2 * HOUR))
+            .unwrap();
         retire_late(b);
     });
     let in_thera = |doc: &MapDocument, e: &Entry| {

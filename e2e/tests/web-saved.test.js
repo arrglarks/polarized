@@ -10,16 +10,22 @@ import {
   assert,
   assertFitted,
   createMap,
+  fitView,
   gear,
   openSettings,
+  panel,
   restoringSettings,
+  searchAndPick,
   switchTo,
   viewport,
   waitForCard,
+  waitForCardGone,
   waitForConnection,
+  waitForPanel,
   waitForRest,
   waitForSwitcher,
   waitForSwitchSaved,
+  waitForText,
   waitUntil,
   zoomOut,
 } from "../lib/ui.js";
@@ -33,6 +39,45 @@ const J214534 = 31000100;
 
 /** Where a saved picture has its cards, as `places` says it. */
 const placesIn = ({ cards }) => Object.fromEntries(Object.entries(cards).map(([id, { x, y }]) => [id, `${x},${y}`]));
+
+/** Where the app saves the picture of its only map. */
+function pictureFile(app) {
+  const maps = join(app.dataDir, "maps");
+  return join(maps, readdirSync(maps)[0], "web.json");
+}
+
+/** Waits until the saved picture has exactly the cards `want`, as `places`
+ * says it, and returns the file. */
+async function waitForSavedPlaces(app, want) {
+  const sorted = (places) => JSON.stringify(Object.entries(places).sort());
+  let saved, last;
+  await waitUntil(
+    app.browser,
+    () => {
+      try {
+        saved = JSON.parse(readFileSync(pictureFile(app), "utf8"));
+        last = sorted(placesIn(saved));
+      } catch (e) {
+        last = e.message;
+      }
+      return last === sorted(want);
+    },
+    () => `the picture was never saved; last: ${last}`,
+    { timeout: WRITE_TIMEOUT },
+  );
+  return saved;
+}
+
+/** Quits the app and moves the saved cards whose IDs `moves` says, to places
+ * the web wouldn't choose for them. Returns what the file says then. */
+async function movePicture(app, moves) {
+  await app.quit();
+  const file = pictureFile(app);
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  for (const [id, at] of Object.entries(saved.cards)) if (moves(id)) [at.x, at.y] = [at.x + 1234, at.y - 567];
+  writeFileSync(file, JSON.stringify(saved));
+  return saved;
+}
 
 appTest("choosing Web hides Tree direction, and a restart brings the same picture back", "web-restart", async (app, browser) => {
   await restoringSettings(app, async () => {
@@ -59,33 +104,60 @@ appTest("choosing Web hides Tree direction, and a restart brings the same pictur
     const before = await places(browser);
     assert.equal(Object.keys(before).length, 3);
 
-    const maps = join(app.dataDir, "maps");
-    const file = join(maps, readdirSync(maps)[0], "web.json");
-    let last;
-    await waitUntil(
-      browser,
-      () => {
-        try {
-          last = JSON.stringify(placesIn(JSON.parse(readFileSync(file, "utf8"))));
-        } catch (e) {
-          last = e.message;
-        }
-        return last === JSON.stringify(before);
-      },
-      () => `the picture was never saved; last: ${last}`,
-      { timeout: WRITE_TIMEOUT },
-    );
-
-    // Moved, they are places the web wouldn't choose if it drew the map from
-    // scratch.
-    await app.quit();
-    const saved = JSON.parse(readFileSync(file, "utf8"));
-    for (const at of Object.values(saved.cards)) [at.x, at.y] = [at.x + 1234, at.y - 567];
-    writeFileSync(file, JSON.stringify(saved));
+    await waitForSavedPlaces(app, before);
+    const saved = await movePicture(app, () => true);
     browser = await app.open();
     await waitForLayout(browser, "Web");
     assert.deepEqual(await places(browser), placesIn(saved));
     await app.shot("after-restart");
+  });
+});
+
+appTest("a chain that was hidden before a restart is back in its old place when it is pinned again", "web-hidden-chain", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await createMap(browser, "Hidden");
+    await addHome(browser, "Jita", JITA);
+    await searchAndPick(browser, "Pin a system", "Amarr");
+    await waitForCard(browser, AMARR);
+    await fitView(browser);
+    await (await waitForCard(browser, AMARR)).click();
+    await waitForPanel(browser, "System Amarr");
+    await searchAndPick(browser, "Connect to a system", "J214534", await panel(browser));
+    await waitForConnection(browser, AMARR, J214534);
+    browser = await showWeb(app);
+    await waitForConnection(browser, AMARR, J214534);
+    await waitForLayout(browser, "Web");
+    await waitForSavedPlaces(app, await places(browser));
+
+    const moved = placesIn(await movePicture(app, (id) => id !== String(JITA)));
+    browser = await app.open();
+    await waitForLayout(browser, "Web");
+    await waitForConnection(browser, AMARR, J214534);
+    assert.deepEqual(await places(browser), moved);
+
+    await fitView(browser);
+    await (await waitForCard(browser, AMARR)).click();
+    await waitForPanel(browser, "System Amarr");
+    await (await (await panel(browser)).$("button=Unpin")).click();
+    await waitForText(browser, await browser.$(".toast"), /^Unpinned Amarr/);
+    // An open panel would keep the chain on the view (#745 D8).
+    await browser.keys("Escape");
+    await waitForCardGone(browser, AMARR);
+    await waitForCardGone(browser, J214534);
+    const home = { [JITA]: moved[JITA] };
+    const { gone } = await waitForSavedPlaces(app, home);
+    assert.deepEqual(Object.keys(gone).sort(), [String(AMARR), String(J214534)].sort());
+    await app.shot("hidden");
+
+    browser = await app.restart();
+    await waitForLayout(browser, "Web");
+    assert.deepEqual(await places(browser), home);
+    await searchAndPick(browser, "Pin a system", "Amarr");
+    await waitForConnection(browser, AMARR, J214534);
+    await waitForRest(browser);
+    assert.deepEqual(await places(browser), moved);
+    await fitView(browser);
+    await app.shot("back");
   });
 });
 

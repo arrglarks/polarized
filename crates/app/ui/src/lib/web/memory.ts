@@ -6,10 +6,18 @@ import { groupCardId, systemCardId, unknownCardId, type PictureLine, type Point 
 import { compare, systemOf, type WebMap } from "./cards";
 import type { UnfoldedHub } from "./hubs";
 
+/** A card that has gone from view: its place, and what tells when it goes back there. */
+export interface GoneCard extends Point {
+  /** The connections it left with, as `holeOf` names them. */
+  connections: string[];
+  /** Counts the updates that cards went with: of two cards, which went last. */
+  went: number;
+}
+
 export interface Memory {
-  /** The map's connections, folded away ones included, by ID: what tells a new line. `first_seen` isn't saved. */
+  /** The map's connections, folded away ones included, by ID: what tells a new line. */
   connections: { id: string; a: number; b: number; first_seen?: number }[];
-  /** What has gone from the map. It lasts while the app runs, so it isn't saved (D6). */
+  /** What has gone from view, removed or in a hidden chain: the map as shown doesn't tell the two apart (#745 D44). */
   removed: {
     /** The connections, as `holeOf` names them, sorted. One of these that comes back is no new line. */
     connections: string[];
@@ -17,7 +25,7 @@ export interface Memory {
      * Where each card was, and the connections a system left with. One of
      * those has to come back for it to go back there.
      */
-    cards: Record<string, Point & { connections: string[] }>;
+    cards: Record<string, GoneCard>;
   };
   /** The unfolded hubs that were folded when last seen so, in the order they were unfolded (D15). */
   unfolded: UnfoldedHub[];
@@ -38,7 +46,7 @@ function holeOf({ id, first_seen }: { id: string; first_seen?: number }): string
   return first_seen === undefined ? id : `${id} ${first_seen}`;
 }
 
-/** Whether `c` is one of `gone`: those removed, by `holeOf`. After a restart only the ID may be known. */
+/** Whether `c` is one of `gone`: those removed, by `holeOf`. Of a file from an older app only the ID may be known. */
 function isAmong(gone: ReadonlySet<string>, c: { id: string; first_seen?: number }): boolean {
   return gone.has(c.id) || gone.has(holeOf(c));
 }
@@ -67,12 +75,13 @@ export function remember(previous: Remembered | null, map: WebMap, cards: readon
   const isGone = (id: string) =>
     !shown.has(id) && !unknowns.has(id) && !unfolded.has(id) && !systems.has(systemOf(id) ?? NaN);
   for (const [id, was] of Object.entries(previous.removed.cards)) if (isGone(id)) removed.cards[id] = was;
+  const went = 1 + Object.values(previous.removed.cards).reduce((last, was) => Math.max(last, was.went), 0);
   for (const [id, { x, y }] of Object.entries(previous.cards)) {
     if (!isGone(id)) continue;
     const system = systemOf(id);
     const left = previous.connections.filter((c) => c.a === system || c.b === system).map(holeOf);
     // Other cards have a line of their own, which comes and goes with them.
-    if (system === null || left.length > 0) removed.cards[id] = { x, y, connections: left };
+    if (system === null || left.length > 0) removed.cards[id] = { x, y, connections: left, went };
   }
   return { connections, removed };
 }

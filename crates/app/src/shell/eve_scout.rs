@@ -1,7 +1,11 @@
 //! EVE-Scout's feed (spec #131 §1, §12.4–12.5): polled on one 5-minute
 //! tick for the whole installation, its freshness pushed in the
 //! `installation` topic for the Network menu. Each good copy is imported
-//! into every map (§2.3–§5.1, §11.2, #235), as imported connections.
+//! into every map (§2.3–§5.1, §11.2, #235), as imported connections. A map
+//! takes the entries that touch a chain with an anchor, so the online
+//! characters this installation knows of decide too which it adds, unless
+//! their location is hidden from the map (D38 of #745). Nothing else here
+//! depends on them.
 //!
 //! Imports whose entry has left the feed are retired (§7, #236), silently:
 //! by each map's own clock, on launch before the first fetch and every
@@ -21,13 +25,13 @@
 //! notes a recent fetch by another member, this installation doesn't fetch
 //! ([`PeerFetches`], [`polarized_eve_scout::Feed::peers_fetched`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use polarized_eve_scout::{Entry, FeedCopy, Polled};
 use polarized_gate::EsiAffiliations;
-use polarized_runtime::{Listings, MapId, Member, Timestamp, Verdict, import_on};
+use polarized_runtime::{Listings, MapId, Member, SystemId, Timestamp, Verdict, import_on};
 use polarized_sde::Sde;
 
 use super::{POLL_TICK, Shared, Shell, Sink, timestamp};
@@ -250,8 +254,9 @@ impl<S: Sink> Shared<S> {
                 self.retire(&member, at, None).await;
                 continue;
             }
+            let online = self.online_for_imports(&member);
             match member
-                .import_eve_scout(entries.clone(), timestamp(at))
+                .import_eve_scout(entries.clone(), online, timestamp(at))
                 .await
             {
                 Ok(plan) => {
@@ -270,6 +275,14 @@ impl<S: Sink> Shared<S> {
             self.retire(&member, at, Some((copy.generated_at, listings.clone())))
                 .await;
         }
+    }
+
+    /// The systems with an online character in them that `member`'s map takes
+    /// imports for, active or not (D38 of #745).
+    fn online_for_imports(&self, member: &Member) -> BTreeSet<SystemId> {
+        let model = self.model();
+        let placed = self.placed(&model, member, model.maps.get(&member.map_id()));
+        placed.online_for_imports(&self.characters.list())
     }
 
     /// Whether this installation imports into `member`'s map (spec #131
