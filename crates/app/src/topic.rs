@@ -1527,6 +1527,10 @@ pub struct MapView {
     /// Wormhole-group signature of a system showing that no connection has
     /// claimed (ADR 0009). Worked out here, never stored.
     pub unknowns: Vec<UnknownSystem>,
+    /// Whether at least one chain of two or more systems is hidden, for the
+    /// hint on a map where nothing shows (D49 of #745). A hidden system
+    /// without connections doesn't count.
+    pub has_hidden_chains: bool,
     /// The selected system: where a scanner paste goes. Only ever one of
     /// [`MapView::systems`], or `null`.
     pub selected: Option<u32>,

@@ -83,6 +83,7 @@ const view: MapView = {
     { system: D, sig_id: "ABC-123" } as MapView["unknowns"][number],
     { system: A, sig_id: "DEF-456" } as MapView["unknowns"][number],
   ],
+  has_hidden_chains: false,
   selected: null,
   picks: 0,
   followed: null,
