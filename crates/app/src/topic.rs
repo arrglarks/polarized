@@ -774,6 +774,9 @@ pub enum Notice {
         /// or Remove home of a system without connections says 0, as its
         /// `action` names the only one.
         hidden: u32,
+        /// Whether an open panel keeps all of them on this member's view:
+        /// "5 systems hide once you close the panel." instead.
+        until_panel_closes: bool,
     },
     /// A gated map was created. No character is switched on for it, so it
     /// can't sync until the user switches one on in Characters.
@@ -1581,7 +1584,8 @@ pub struct MapView {
     /// like pan and zoom, which changes nothing in the map.
     pub dead_ends: Vec<DeadEnds>,
     /// The chains showing that nothing anchors, ordered by lowest system ID.
-    /// This installation alone keeps them, for a while.
+    /// This installation alone keeps them, while a panel is open in them or
+    /// for a while.
     pub kept_chains: Vec<KeptChain>,
     /// The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
     /// menu's checkbox, and the Network menu reads "off" while it is off.
@@ -1609,6 +1613,8 @@ pub struct KeptChain {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind")]
 pub enum KeptBy {
+    /// A panel is open in it (see `set_on_screen`), until it is closed.
+    Panel,
     /// Its last online character left less than five minutes ago. Rust pushes
     /// a view without it at `hides_at`.
     Wait { hides_at: UtcMillis },
@@ -2263,6 +2269,26 @@ pub enum ConnectionPick {
     Existing { connection_id: String },
     /// A new connection, founded on the signature.
     New,
+}
+
+/// What the UI has on screen in a map that keeps a chain without an anchor on
+/// this member's view (D8 of #745). `set_on_screen` replaces it whole.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+pub struct OnScreen {
+    /// The side panel that shows, or `null` for none. One that lies under a
+    /// Connection panel doesn't show.
+    pub panel: Option<OpenPanel>,
+}
+
+/// A side panel that shows.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind")]
+pub enum OpenPanel {
+    /// Also one that an unfinished edit holds after the selection has moved
+    /// on.
+    System { system_id: u32 },
+    /// Its ID, as in [`ConnectionLine::id`].
+    Connection { connection_id: String },
 }
 
 /// What "Leads to" did.

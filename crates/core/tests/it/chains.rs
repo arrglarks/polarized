@@ -1,11 +1,11 @@
 //! Which chains show on a member's view, and why, worked out from the map and
 //! who is online through `chains`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use polarized_core::{
-    ActorId, Chains, ConnectionId, EolStage, Homes, Kept, MapDocument, MapId, MapName, Reason,
-    SystemId, Timestamp, anchored, chains,
+    ActorId, Chains, ConnectionId, EolStage, Homes, Kept, MapDocument, MapId, MapName, OpenPanel,
+    Reason, SystemId, Timestamp, anchored, chains,
 };
 
 // J-space, Thera included, but for K and L.
@@ -82,6 +82,12 @@ impl Map {
     fn chains(&self, online: &[SystemId]) -> Chains {
         let online = online.iter().copied().collect();
         chains(&self.0.state().unwrap(), &online)
+    }
+
+    /// The same with what `kept` keeps on the member's own view.
+    fn kept(&self, online: &[SystemId], kept: &Kept) -> Chains {
+        self.chains(online)
+            .with_kept(&self.0.state().unwrap(), kept)
     }
 }
 
@@ -263,11 +269,13 @@ fn a_character_keeps_its_j_space_system_whatever_the_map_says_of_it() {
 
 // The wait after a chain's last character left (D7).
 
-/// `chains` with a wait in each of these systems, to this time.
-fn waiting(chains: Chains, waits: &[(SystemId, i64)]) -> Chains {
+/// A wait in each of these systems, to this time.
+fn waits_in(waits: &[(SystemId, i64)]) -> Kept {
     let until = |millis| Timestamp::from_unix_millis(millis);
-    let waits: BTreeMap<_, _> = (waits.iter()).map(|(s, at)| (*s, until(*at))).collect();
-    chains.with_kept(&Kept { waits })
+    Kept {
+        waits: (waits.iter()).map(|(s, at)| (*s, until(*at))).collect(),
+        ..Kept::default()
+    }
 }
 
 fn waits(until: i64) -> Reason {
@@ -279,7 +287,7 @@ fn waits(until: i64) -> Reason {
 #[test]
 fn a_wait_keeps_the_whole_chain_of_its_system_and_the_last_to_end_counts() {
     let map = Map::new().link(A, B).link(B, K).link(C, L);
-    let chains = waiting(map.chains(&[]), &[(K, 5_000), (A, 7_000), (B, 6_000)]);
+    let chains = map.kept(&[], &waits_in(&[(K, 5_000), (A, 7_000), (B, 6_000)]));
     assert_eq!(
         all(&chains),
         [(vec![K, A, B], vec![waits(7_000)]), (vec![L, C], vec![])]
@@ -290,7 +298,7 @@ fn a_wait_keeps_the_whole_chain_of_its_system_and_the_last_to_end_counts() {
 #[test]
 fn a_wait_says_nothing_of_a_chain_with_an_anchor() {
     let map = Map::new().home(H).link(H, A).link(C, L);
-    let chains = waiting(map.chains(&[L]), &[(A, 5_000), (C, 5_000)]);
+    let chains = map.kept(&[L], &waits_in(&[(A, 5_000), (C, 5_000)]));
     assert_eq!(
         all(&chains),
         [
@@ -303,7 +311,7 @@ fn a_wait_says_nothing_of_a_chain_with_an_anchor() {
 #[test]
 fn once_the_chain_is_cut_a_wait_keeps_only_the_piece_with_its_system() {
     let map = Map::new().link(A, B).removed(B, C).link(C, K);
-    let chains = waiting(map.chains(&[]), &[(K, 5_000)]);
+    let chains = map.kept(&[], &waits_in(&[(K, 5_000)]));
     assert_eq!(
         all(&chains),
         [(vec![K, C], vec![waits(5_000)]), (vec![A, B], vec![])]
@@ -313,9 +321,94 @@ fn once_the_chain_is_cut_a_wait_keeps_only_the_piece_with_its_system() {
 #[test]
 fn a_wait_shows_no_system_that_is_not_on_the_map() {
     let map = Map::new().link(A, B).off(A);
-    let chains = waiting(map.chains(&[]), &[(A, 5_000), (C, 5_000)]);
+    let chains = map.kept(&[], &waits_in(&[(A, 5_000), (C, 5_000)]));
     assert_eq!(all(&chains), [(vec![B], vec![])]);
     assert!(!chains.is_showing(A) && !chains.is_showing(C));
+}
+
+// An open panel (D8).
+
+fn panel(panel: OpenPanel) -> Kept {
+    Kept {
+        panel: Some(panel),
+        ..Kept::default()
+    }
+}
+
+#[test]
+fn an_open_system_panel_keeps_the_whole_chain_of_its_system() {
+    let map = Map::new().link(A, B).link(B, K).link(C, L).system(H);
+    let chains = map.kept(&[], &panel(OpenPanel::System(A)));
+    assert_eq!(
+        all(&chains),
+        [
+            (vec![K, A, B], vec![Reason::Panel]),
+            (vec![L, C], vec![]),
+            (vec![H], vec![]),
+        ]
+    );
+    let alone = map.kept(&[], &panel(OpenPanel::System(H)));
+    assert!(alone.is_showing(H) && !alone.is_showing(A));
+}
+
+#[test]
+fn an_open_connection_panel_keeps_the_chain_at_both_its_ends() {
+    let map = Map::new().link(A, B).link(B, K).link(C, L);
+    let chains = map.kept(&[], &panel(OpenPanel::Connection(id(B, K))));
+    assert_eq!(
+        all(&chains),
+        [(vec![K, A, B], vec![Reason::Panel]), (vec![L, C], vec![]),]
+    );
+}
+
+#[test]
+fn a_connection_that_is_off_the_map_keeps_nothing_with_its_panel_open() {
+    let open = panel(OpenPanel::Connection(id(A, B)));
+    let nothing = [(vec![K, B], vec![]), (vec![A], vec![])];
+    let map = Map::new().removed(A, B).link(B, K);
+    assert_eq!(all(&map.kept(&[], &open)), nothing);
+    // Nor does one that the map never had, or one with a removed end.
+    let map = Map::new().system(A).link(B, K);
+    assert_eq!(all(&map.kept(&[], &open)), nothing);
+    let map = Map::new().link(A, B).link(B, K).off(A);
+    assert_eq!(all(&map.kept(&[], &open)), [(vec![K, B], vec![])]);
+}
+
+#[test]
+fn an_open_panel_says_nothing_of_a_chain_with_an_anchor() {
+    let map = Map::new().home(H).link(H, A).link(C, L);
+    let chains = map.kept(&[L], &panel(OpenPanel::System(A)));
+    assert_eq!(
+        all(&chains),
+        [
+            (vec![L, C], vec![Reason::Character]),
+            (vec![H, A], vec![Reason::Home]),
+        ]
+    );
+}
+
+#[test]
+fn an_open_panel_shows_no_system_that_is_not_on_the_map() {
+    let map = Map::new().link(A, B).off(A);
+    for system in [A, C] {
+        let chains = map.kept(&[], &panel(OpenPanel::System(system)));
+        assert_eq!(all(&chains), [(vec![B], vec![])]);
+    }
+}
+
+/// D11.
+#[test]
+fn an_open_panel_is_named_before_the_wait() {
+    let map = Map::new().link(A, B);
+    let both = Kept {
+        panel: Some(OpenPanel::System(A)),
+        ..waits_in(&[(B, 5_000)])
+    };
+    let chains = map.kept(&[], &both);
+    assert_eq!(
+        all(&chains),
+        [(vec![A, B], vec![Reason::Panel, waits(5_000)])]
+    );
 }
 
 // What an edit hides (D24): `before` it and after, for the same characters.
@@ -347,8 +440,8 @@ fn a_cut_hides_the_k_space_system_that_a_character_is_left_alone_in() {
 #[test]
 fn a_cut_hides_what_only_this_member_still_saw() {
     let map = Map::new().link(A, B).link(B, C);
-    let before = waiting(map.chains(&[]), &[(A, 5_000)]);
-    let after = waiting(map.removed(A, B).chains(&[]), &[(A, 5_000)]);
+    let before = map.kept(&[], &waits_in(&[(A, 5_000)]));
+    let after = map.removed(A, B).kept(&[], &waits_in(&[(A, 5_000)]));
     assert_eq!(after.hidden_since(&before), BTreeSet::from([B, C]));
 }
 
@@ -356,7 +449,7 @@ fn a_cut_hides_what_only_this_member_still_saw() {
 fn what_lost_its_last_anchor_counts_even_if_it_still_shows_here() {
     let map = Map::new().home(H).link(H, A).link(A, B);
     let before = map.chains(&[]);
-    let after = waiting(map.removed(H, A).chains(&[]), &[(B, 5_000)]);
+    let after = map.removed(H, A).kept(&[], &waits_in(&[(B, 5_000)]));
     assert_eq!(after.hidden_since(&before), BTreeSet::from([A, B]));
 }
 
@@ -366,6 +459,23 @@ fn a_cut_in_a_hidden_chain_hides_nothing() {
     let before = map.chains(&[]);
     let after = map.removed(A, B).chains(&[]);
     assert_eq!(after.hidden_since(&before), BTreeSet::new());
+}
+
+#[test]
+fn an_open_panel_keeps_all_of_what_an_edit_hid_or_only_some_of_it() {
+    let open = panel(OpenPanel::System(B));
+    let map = Map::new().home(H).link(H, A).link(A, B).link(H, C);
+    let before = map.kept(&[], &open);
+    let map = map.removed(H, A);
+    let after = map.kept(&[], &open);
+    let hidden = after.hidden_since(&before);
+    assert_eq!(hidden, BTreeSet::from([A, B]));
+    assert!(after.panel_keeps(&hidden));
+
+    let after = map.removed(A, B).kept(&[], &open);
+    let hidden = after.hidden_since(&before);
+    assert_eq!(hidden, BTreeSet::from([A, B]));
+    assert!(!after.panel_keeps(&hidden), "A has gone");
 }
 
 // What counts for imports (D38): the anchors alone.

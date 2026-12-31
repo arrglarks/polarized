@@ -5,6 +5,7 @@ use polarized_runtime::{Chain, ConnectionId, Repoint, ReportWritten, SignatureKe
 
 use crate::topic::{Size, UndoAction};
 
+use super::presence::Hidden;
 use super::removal::cannot_remove;
 use super::*;
 
@@ -119,7 +120,7 @@ impl<S: Sink> Shell<S> {
         let chain = left.of(system).filter(|chain| chain.systems.len() > 1);
         if chain.is_none() {
             // The toast has named the only one.
-            hidden.clear();
+            hidden = Hidden::default();
         }
         // An earlier version removed the system of such a home, so its undo
         // would do nothing.
@@ -323,7 +324,7 @@ impl<S: Sink> Shell<S> {
         let state = member.state().await?;
         if let Some(founded) = polarized_runtime::founded_in(&state, id, SystemId(system)) {
             let to = sig_id.map(|s| SigId::parse(&s)).transpose()?;
-            return self.switch_founding(&member, &state, founded, to).await;
+            return self.switch_founding(&member, &state, id, founded, to).await;
         }
         match sig_id {
             Some(sig_id) => {
@@ -341,26 +342,31 @@ impl<S: Sink> Shell<S> {
         Ok(None)
     }
 
-    /// Switches the founding signature of `founded` to `to`, or to none, on
-    /// `member`'s map, which is `state`, and keeps it for undo. Returns the ID
-    /// the connection that took its place is listed under, or `None` if `to`
-    /// is the signature it has.
+    /// Switches the founding signature of `founded`, which is shown as
+    /// connection `shown_as`, to `to`, or to none, on `member`'s map, which is
+    /// `state`, and keeps it for undo. Returns the ID the connection that took
+    /// its place is listed under, or `None` if `to` is the signature it has.
     async fn switch_founding(
         &self,
         member: &Member,
         state: &MapState,
+        shown_as: ConnectionId,
         founded: ConnectionId,
         to: Option<SigId>,
     ) -> Result<Option<String>, CommandError> {
         let Some(from) = founded.founding_signature() else {
             return Ok(None);
         };
+        // The map isn't read again before the open panel is the new one's.
+        let rereading = self.shared.rereading.lock().await;
         let (new, written) = member
             .switch_founding(founded, from.system_id, to, now())
             .await?;
         let Some(removed) = written else {
             return Ok(None);
         };
+        (self.model()).panel_follows(member.map_id(), shown_as, new);
+        drop(rereading);
         let from = from.sig_id.to_string();
         let action = match to {
             Some(to) => UndoAction::Switched {

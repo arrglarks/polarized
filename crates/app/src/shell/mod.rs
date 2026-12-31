@@ -8,7 +8,8 @@
 //! (`waiting_scans`), removals (`removal`),
 //! characters, their logins and switches (`characters`), gated maps' policy
 //! picker and invite preview (`gate`), names from ESI for the Network menu
-//! (`names`), ESI polling and the `presence` topic (`presence`), reading
+//! (`names`), what the UI has on screen, such as an open panel (`on_screen`),
+//! ESI polling and the `presence` topic (`presence`), reading
 //! EVE's logs (`logs`), what the characters' logs and ESI come to
 //! (`jump_sources`), EVE-Scout's feed (`eve_scout`), zKillboard's kills
 //! (`kills`), the alerts for kill warnings (`alerts`), the Destinations list
@@ -30,6 +31,7 @@ mod kills;
 mod log_notices;
 mod logs;
 mod names;
+mod on_screen;
 mod ownership;
 mod paste;
 mod presence;
@@ -346,6 +348,8 @@ struct Model {
     /// The chains that stay for a while as their last online character has
     /// left (see [`waits`]).
     waits: Waits,
+    /// What each map has on screen, as the UI last said (see [`on_screen`]).
+    on_screen: BTreeMap<MapId, on_screen::OnScreen>,
     /// The scans that wait for a held jump, in the order they were pasted
     /// (see [`waiting_scans`]).
     waiting_scans: Vec<waiting_scans::WaitingScan>,
@@ -532,6 +536,7 @@ impl Model {
             shown_sources: _,
             held: _,
             waits,
+            on_screen,
             waiting_scans,
             scans_waited: _,
             last_jump: _,
@@ -564,6 +569,7 @@ impl Model {
         offers.retain(|(map, _), _| *map != id);
         prompts.remove(&id);
         waits.forget(id);
+        on_screen.remove(&id);
         waiting_scans.retain(|scan| !scan.is_for(id));
         undo.take_if(|record| record.is_for(id));
         gate_checks.retain(|(map, _), _| *map != id);

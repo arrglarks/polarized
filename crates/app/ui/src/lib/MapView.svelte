@@ -62,6 +62,7 @@
   import KillWarnings from "./KillWarnings.svelte";
   import MapCorners from "./MapCorners.svelte";
   import MapMessage from "./MapMessage.svelte";
+  import { OnScreenReport } from "./onScreen";
   import { setOpenLine } from "./openLine";
   import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
   import { markHandled, shortcutFires } from "./shortcuts";
@@ -316,12 +317,32 @@
     if (to.kind === "heading") return panelBox?.querySelector<HTMLElement>("aside h2") ?? canvas();
     // The card can still be waiting for the web's next picture.
     const waits = showsWeb && !(to.id in picture.cards);
-    return cardElement(String(to.id)) ?? (waits ? canvas() : null);
+    // Closing its panel can hide the system (#757).
+    const gone = cardOf(fold, to.id) === null;
+    return cardElement(String(to.id)) ?? (waits || gone ? canvas() : null);
   }
+
+  // Focus on the card of a system that leaves the map moves to the canvas
+  // (rule 21), as when it was put there by closing the panel that kept the
+  // system's chain. Before the DOM update, while the card can still hold it.
+  $effect.pre(() => {
+    const now = fold;
+    untrack(() => {
+      const focused = document.activeElement?.closest<HTMLElement>(
+        `#${CANVAS_ID} .svelte-flow__node-system`,
+      );
+      if (focused && cardOf(now, Number(focused.dataset.id)) === null) focusOnceShown(canvas);
+    });
+  });
 
   // Before the DOM update, while a panel about to go still shows whether it
   // holds focus.
   $effect.pre(() => openPanel.viewChanged());
+
+  // Rust hears which panel is open, as that keeps its chain on the view. Not
+  // when this map goes: it stays open until the member is back.
+  const onScreen = new OnScreenReport(commands.setOnScreen, (e) => onError(e));
+  $effect.pre(() => onScreen.now(view.map_id, { panel: openPanel.onScreen }));
 
   let nodes = $state.raw<MapNode[]>([]);
   let edges = $state.raw<MapEdge[]>([]);

@@ -729,6 +729,19 @@ pub async fn select_system(
     shell.select_system(map_id, system_id).await
 }
 
+/// Says what the UI has on screen in the map now, such as the open panel,
+/// which keeps its chain on the view until it is closed (#745). It stays while
+/// another map is active.
+#[tauri::command]
+#[specta::specta]
+pub fn set_on_screen(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    on_screen: topic::OnScreen,
+) -> Result<(), CommandError> {
+    shell.set_on_screen(map_id, on_screen)
+}
+
 /// Handles text pasted with Ctrl+V while `system_id` (or nothing) is
 /// selected. Only probe-scanner pastes do anything; the outcome is a notice.
 #[tauri::command]

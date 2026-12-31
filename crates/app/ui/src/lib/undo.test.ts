@@ -3,36 +3,50 @@ import { isUndoShortcut, toastText, undoText } from "./undo";
 
 describe("toastText", () => {
   test("says how many systems the action hid", () => {
-    expect(toastText({ action: { kind: "RemovedSignature", sig_id: "ABC-123", to: ["J150401"] }, hidden: 5 })).toBe(
+    expect(toastText({ action: { kind: "RemovedSignature", sig_id: "ABC-123", to: ["J150401"] }, hidden: 5, until_panel_closes: false })).toBe(
       "Removed ABC-123 and its connection to J150401. 5 systems are now hidden.",
     );
-    expect(toastText({ action: { kind: "Removed", connections: 1 }, hidden: 1 })).toBe(
+    expect(toastText({ action: { kind: "Removed", connections: 1 }, hidden: 1, until_panel_closes: false })).toBe(
       "Removed the connection. 1 system is now hidden.",
     );
   });
 
   test("says of a chain with only online characters left when it shows", () => {
     const left = { system: "J150401", only_while_online: true };
-    expect(toastText({ action: { kind: "Unpinned", ...left }, hidden: 0 })).toBe(
+    expect(toastText({ action: { kind: "Unpinned", ...left }, hidden: 0, until_panel_closes: false })).toBe(
       "Unpinned J150401. Its chain now shows only while a character is online in it.",
     );
-    expect(toastText({ action: { kind: "RemovedHome", ...left }, hidden: 0 })).toBe(
+    expect(toastText({ action: { kind: "RemovedHome", ...left }, hidden: 0, until_panel_closes: false })).toBe(
       "Removed home J150401. Its chain now shows only while a character is online in it.",
     );
   });
 
   test("counts what an Unpin and a removed home hid the same way", () => {
     const gone = { system: "J150401", only_while_online: false };
-    expect(toastText({ action: { kind: "Unpinned", ...gone }, hidden: 12 })).toBe(
+    expect(toastText({ action: { kind: "Unpinned", ...gone }, hidden: 12, until_panel_closes: false })).toBe(
       "Unpinned J150401. 12 systems are now hidden.",
     );
-    expect(toastText({ action: { kind: "RemovedHome", ...gone }, hidden: 12 })).toBe(
+    expect(toastText({ action: { kind: "RemovedHome", ...gone }, hidden: 12, until_panel_closes: false })).toBe(
       "Removed home J150401. 12 systems are now hidden.",
     );
   });
 
+  test("says that they hide once the panel is closed if that keeps all of them", () => {
+    const kept = (hidden: number) => ({ hidden, until_panel_closes: true });
+    const gone = { system: "J150401", only_while_online: false };
+    expect(toastText({ action: { kind: "RemovedSignature", sig_id: "ABC-123", to: ["J150401"] }, ...kept(5) })).toBe(
+      "Removed ABC-123 and its connection to J150401. 5 systems hide once you close the panel.",
+    );
+    expect(toastText({ action: { kind: "Unpinned", ...gone }, ...kept(12) })).toBe(
+      "Unpinned J150401. 12 systems hide once you close the panel.",
+    );
+    expect(toastText({ action: { kind: "RemovedHome", ...gone }, ...kept(1) })).toBe(
+      "Removed home J150401. 1 system hides once you close the panel.",
+    );
+  });
+
   test("says only what was done if it hid none", () => {
-    expect(toastText({ action: { kind: "Removed", connections: 1 }, hidden: 0 })).toBe(
+    expect(toastText({ action: { kind: "Removed", connections: 1 }, hidden: 0, until_panel_closes: false })).toBe(
       "Removed the connection",
     );
   });

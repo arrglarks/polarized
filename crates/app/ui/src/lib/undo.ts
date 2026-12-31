@@ -9,12 +9,21 @@ import { plural } from "./plural";
 /** Rust's notice of an undoable action. */
 export type Undoable = Extract<Notice, { kind: "Undoable" }>;
 
-/** What the toast says: what was done, and then how many systems that hid, or
- * that only online characters still show the chain (D24 of #745). */
-export function toastText({ action, hidden }: Pick<Undoable, "action" | "hidden">): string {
+/** What the toast says: what was done, and then how many systems that hid or
+ * will hide, or that only online characters still show the chain (D24 of
+ * #745). */
+export function toastText({
+  action,
+  hidden,
+  until_panel_closes,
+}: Pick<Undoable, "action" | "hidden" | "until_panel_closes">): string {
   const done = undoText(action);
   if (hidden > 0) {
-    return `${done}. ${plural(hidden, "system")} ${hidden === 1 ? "is" : "are"} now hidden.`;
+    const systems = plural(hidden, "system");
+    if (until_panel_closes) {
+      return `${done}. ${systems} ${hidden === 1 ? "hides" : "hide"} once you close the panel.`;
+    }
+    return `${done}. ${systems} ${hidden === 1 ? "is" : "are"} now hidden.`;
   }
   if ("only_while_online" in action && action.only_while_online) {
     return `${done}. Its chain now shows only while a character is online in it.`;

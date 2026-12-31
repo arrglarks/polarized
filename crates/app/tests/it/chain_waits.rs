@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::common::{Recorder, eventually, invite, open_on_network, sso_login};
-use crate::hidden_chains::{A, ARR, B, BEE, HOME, JITA, Pair, Setup, drawn, shows, view};
+use crate::hidden_chains::{A, ARR, B, BEE, HOME, JITA, Pair, Setup, drawn, hides_at, shows, view};
 use polarized_app::Shell;
 use polarized_app::topic::{ActiveMapView, KeptBy, KeptChain, MapView, Notice, UtcMillis};
 use polarized_esi::fake::{FakeCharacter, MemoryKeychain};
@@ -173,7 +173,7 @@ async fn the_wait_starts_and_ends_while_another_map_is_active() {
 
     let shown = view(&shell).await;
     assert_eq!(drawn(&shown), ALL);
-    let KeptBy::Wait { hides_at } = shown.kept_chains[0].by;
+    let hides_at = hides_at(&shown).unwrap();
     let earliest = UtcMillis::from(setup.time.at(before + FIVE_MINUTES));
     let latest = UtcMillis::from(setup.time.at(setup.time.secs() + FIVE_MINUTES));
     assert!(earliest <= hides_at && hides_at <= latest);
