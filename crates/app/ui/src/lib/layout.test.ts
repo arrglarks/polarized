@@ -272,6 +272,123 @@ describe("top to bottom", () => {
   });
 });
 
+/** `input` with `pins` pinned. */
+const pinned = (input: LayoutInput, pins: number[]): LayoutInput => ({
+  ...input,
+  systems: input.systems.map((s) => ({ ...s, pinned: pins.includes(s.id) })),
+});
+
+describe.each(["left-to-right", "top-to-bottom"] as const)("the order of chains, %s (#745 D43)", (direction) => {
+  /** `groups` in the order the tree puts them, each apart from the next. */
+  function inOrder(input: LayoutInput, groups: Record<string, number[]>): string[] {
+    const { positions } = layout(input, direction);
+    const down = direction === "top-to-bottom";
+    const spans = Object.entries(groups).map(([name, ids]) => {
+      const starts = ids.map((id) => (down ? positions[id].x : positions[id].y));
+      return { name, from: Math.min(...starts), to: Math.max(...starts) + (down ? CARD.width : CARD.height) };
+    }).sort((p, q) => p.from - q.from);
+    for (const [i, { name, from }] of spans.entries()) {
+      if (i > 0) expect(from, `${name} after ${spans[i - 1].name}`).toBeGreaterThan(spans[i - 1].to);
+    }
+    return spans.map(({ name }) => name);
+  }
+
+  test("homes' chains, chains with a pin, single pinned systems, other chains, other single ones", () => {
+    // The later a group comes, the lower its IDs.
+    const input = map([91, 81], [91, 92, 81, 82, 71, 72, 61, 62, 51, 52, 41, 42], [[91, 92], [81, 82], [71, 72], [51, 52]]);
+
+    expect(inOrder(pinned(input, [72, 61, 62]), {
+      "other single ones": [41, 42],
+      "other chain": [51, 52],
+      "single pinned systems": [61, 62],
+      "chain with a pin": [71, 72],
+      "second home": [81, 82],
+      "first home": [91, 92],
+    })).toEqual([
+      "first home", "second home", "chain with a pin", "single pinned systems", "other chain", "other single ones",
+    ]);
+  });
+
+  test("chains go by their lowest system ID, whichever system is pinned", () => {
+    const input = map([], [11, 18, 12, 17, 21, 28, 22, 27], [[18, 11], [17, 12], [28, 21], [27, 22]]);
+
+    // The chain with the lowest ID has the pin with the highest.
+    expect(inOrder(pinned(input, [18, 12]), {
+      "other, 22": [22, 27], "other, 21": [21, 28], "pinned, 12": [12, 17], "pinned, 11": [11, 18],
+    })).toEqual(["pinned, 11", "pinned, 12", "other, 21", "other, 22"]);
+  });
+
+  test("a chain's folded dead ends count for the order, and it doesn't grow from their card", () => {
+    // Hub 21 has the dead ends 1 and 22, hub 31 has 41. -21 and -31 are their
+    // cards, as `treePicture` passes them.
+    const chains = pinned(map([], [11, 18, 21, 31], [[11, 18], [21, -21], [31, -31]]), [11, 21, 31]);
+    const folded = { ...chains, systems: [...chains.systems, { id: -21, folded: [22, 1] }, { id: -31, folded: [41] }] };
+    const order = ["with 1", "with 11", "with 31"];
+
+    expect(inOrder(folded, { "with 31": [31, -31], "with 11": [11, 18], "with 1": [21, -21] })).toEqual(order);
+    expect(layout(folded, direction).edges.map((e) => [e.source, e.target]))
+      .toEqual(expect.arrayContaining([[21, -21], [31, -31]]));
+
+    // A character in 1 takes it out of its group. No chain changes places.
+    const visited = {
+      ...folded,
+      systems: [...chains.systems, { id: 1 }, { id: -21, folded: [22] }, { id: -31, folded: [41] }],
+      connections: [...folded.connections, { id: "1:21", a: 1, b: 21, collapsed: false }],
+    };
+    expect(inOrder(visited, { "with 31": [31, -31], "with 11": [11, 18], "with 1": [1, 21, -21] })).toEqual(order);
+  });
+
+  test("single systems go by their IDs", () => {
+    const { positions } = layout(pinned(map([], [15, 11, 14, 12, 13, 16], []), [13, 11, 15]), direction);
+    const along = (id: number) => (direction === "top-to-bottom" ? positions[id].y : positions[id].x);
+
+    for (const ids of [[11, 13, 15], [12, 14, 16]]) {
+      expect(along(ids[0])).toBeLessThan(along(ids[1]));
+      expect(along(ids[1])).toBeLessThan(along(ids[2]));
+    }
+  });
+
+  test("a chain or single system without a home or pin moves no other", () => {
+    // Pinned are a chain, a system with an unknown one, and more single systems than fit in a row.
+    const singles = [61, 62, 63, 64, 65, 66, 67];
+    const pins = [72, 75, ...singles];
+    const links: [number, number][] = [[91, 92], [81, 82], [71, 72]];
+    const before = pinned(map([91, 81], [91, 92, 81, 82, 71, 72, 75, ...singles], links, [[75, "ABC-123"]]), pins);
+    // Their IDs are before, between and after those of the rest.
+    const comes: [systems: number[], links: [number, number][], unknowns: [number, string][]][] = [
+      [[1, 2, 3], [[1, 2], [2, 3]], []],
+      [[73, 99], [[73, 99]], []],
+      [[4], [], [[4, "DEF-456"]]],
+      [[5, 74, 98], [], []],
+    ];
+    const was = layout(before, direction);
+
+    for (const [systems, more, unknowns] of comes) {
+      const extra = map([], systems, more, unknowns);
+      const now = layout({
+        homes: before.homes,
+        systems: [...extra.systems, ...before.systems],
+        connections: [...extra.connections, ...before.connections],
+        unknowns: [...extra.unknowns, ...before.unknowns],
+      }, direction);
+      expect(now.positions).toMatchObject(was.positions);
+      expect(now.unknowns).toMatchObject(was.unknowns);
+      expect(Object.keys(now.positions)).toHaveLength(before.systems.length + systems.length);
+    }
+  });
+
+  test("the same systems, pins and connections give the same tree, whatever the input order", () => {
+    const input = pinned(
+      map([91, 81], [91, 92, 81, 71, 72, 73, 61, 62, 51, 52, 41, 42],
+        [[91, 92], [71, 72], [72, 73], [73, 71], [51, 52]], [[62, "ABC-123"], [51, "DEF-456"]]),
+      [73, 61, 62],
+    );
+    for (let seed = 1; seed <= 20; seed++) {
+      expect(layout(shuffled(input, seed), direction)).toEqual(layout(input, direction));
+    }
+  });
+});
+
 /** What the test maps have little or nothing of. The first home has the higher ID. */
 const ODDS_AND_ENDS = map(
   [H2, H1, A, P + 99],
