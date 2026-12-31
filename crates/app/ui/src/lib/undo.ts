@@ -3,8 +3,19 @@
  * decides whether the token still works; this words the toast and recognises
  * the shortcut that presses its Undo.
  */
-import type { UndoAction } from "./bindings";
-import { plural } from "./removal";
+import type { Notice, UndoAction } from "./bindings";
+import { plural } from "./plural";
+
+/** Rust's notice of an undoable action. */
+export type Undoable = Extract<Notice, { kind: "Undoable" }>;
+
+/** What the toast says: what was done, and how many systems that hid (D24 of
+ * #745). */
+export function toastText({ action, hidden }: Pick<Undoable, "action" | "hidden">): string {
+  const done = undoText(action);
+  if (hidden === 0) return done;
+  return `${done}. ${plural(hidden, "system")} ${hidden === 1 ? "is" : "are"} now hidden.`;
+}
 
 /**
  * What the toast says was done: past tense, verb first, naming the object
@@ -15,6 +26,10 @@ export function undoText(action: UndoAction): string {
     case "Removed":
       if (action.connections === 1) return "Removed the connection";
       return `Removed ${plural(action.connections, "connection")}`;
+    case "RemovedSignature": {
+      const connections = action.to.length === 1 ? "connection" : "connections";
+      return `Removed ${action.sig_id} and its ${connections} to ${listed(action.to)}`;
+    }
     case "Pointed":
       return `Pointed ${action.sig_id} at ${action.to}`;
     case "Switched":
@@ -39,6 +54,12 @@ export function undoText(action: UndoAction): string {
     case "TidiedUp":
       return "Tidied up the map";
   }
+}
+
+/** "J150401", "J150401 and Jita", "J150401, J123456 and Jita". */
+function listed(names: string[]): string {
+  const last = names.at(-1) ?? "";
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${last}` : last;
 }
 
 /** The keys of a keydown the shortcut reads. */

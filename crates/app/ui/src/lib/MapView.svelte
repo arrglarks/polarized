@@ -44,7 +44,6 @@
     withLeaving,
     withMarks,
     withOutline,
-    withRemoval,
     withRoute,
     type MapEdge,
     type MapNode,
@@ -74,13 +73,12 @@
   import { placePresence } from "./presence";
   import type { Committable } from "./sidePanel";
   import PresenceCounts from "./PresenceCounts.svelte";
-  import { provideRemovalHost } from "./removal";
   import UndoToast from "./UndoToast.svelte";
   import { notices } from "./noticeList.svelte";
   import Notices from "./Notices.svelte";
   import RemovalOffers from "./RemovalOffers.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
-  import { CANVAS_ID, canvas, FocusFallback, focusOnceShown } from "./focusFallback";
+  import { CANVAS_ID, canvas, FocusFallback, focusOnceShown, heldControl } from "./focusFallback";
   import { keepFocusWhenHidden } from "./leavingControl.svelte";
   import { subscribe } from "./topic";
   import { treePicture } from "./tree";
@@ -299,8 +297,8 @@
     openRow: (sigId) => void tick().then(() => panel?.openRow?.(sigId)),
     focusIn() {
       const active = document.activeElement;
-      if (active === null || active === document.body) return "nowhere";
-      return holdsFocus(panelBox) ? "panel" : "elsewhere";
+      if (panelBox && heldControl(panelBox) !== null) return "panel";
+      return active === null || active === document.body ? "nowhere" : "elsewhere";
     },
     moveFocus: (to) => focusOnceShown(() => focusTarget(to)),
     onError: (e) => onError(e),
@@ -488,8 +486,7 @@
       else if (rebuilds) playback.show(scene);
       else playback.update(scene);
       const outlined = withOutline(near.nodes, near.edges, outline);
-      const removed = withRemoval(outlined.nodes, outlined.edges, view.removal);
-      const routed = withRoute(removed.nodes, removed.edges, marks);
+      const routed = withRoute(outlined.nodes, outlined.edges, marks);
       const placedNodes = withCharacters(routed.nodes, placed.onCards);
       const next = withKills(placedNodes, systemKills);
       // A rebuilt canvas measures its cards itself. Given their old sizes it
@@ -729,24 +726,6 @@
     event.preventDefault();
     setWidth(panelWidth + by, true);
   }
-
-  // The removal question attaches to the control that started it,
-  // wherever that is (spec #316 §13): it reads the preview from here.
-  provideRemovalHost({
-    get mapId() {
-      return view.map_id;
-    },
-    get removal() {
-      return view.removal;
-    },
-    get characters() {
-      return shownPresence?.characters ?? [];
-    },
-    nameOf,
-    onError: (e) => onError(e),
-    panel: () => panelBox?.querySelector<HTMLElement>("aside h2[tabindex]") ?? null,
-    card: () => (card ? cardElement(String(card.id)) : null),
-  });
 
   function nameOf(systemId: number): string {
     const named = (map: MapView) => map.systems.find((s) => s.id === systemId)?.name;
@@ -1300,10 +1279,8 @@
 
   /* The picked route (spec #614, B7): dashes that move the way it goes, and
      a dashed ring outside the selected card's solid one. A hovered signature
-     row's line is a solid accent one, and a line a removal would take stays
-     red. */
-  .canvas
-    :global(.svelte-flow__edge.on-route:not(.outlined, .removing) .svelte-flow__edge-path) {
+     row's line is a solid accent one. */
+  .canvas :global(.svelte-flow__edge.on-route:not(.outlined) .svelte-flow__edge-path) {
     stroke: var(--accent);
     stroke-width: 5;
     stroke-dasharray: 11 6;
@@ -1311,8 +1288,7 @@
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    .canvas
-      :global(.svelte-flow__edge.on-route:not(.outlined, .removing) .svelte-flow__edge-path) {
+    .canvas :global(.svelte-flow__edge.on-route:not(.outlined) .svelte-flow__edge-path) {
       animation: route-dashes 0.8s linear infinite var(--route-way, normal);
     }
   }
@@ -1351,30 +1327,6 @@
     outline: 2px solid var(--accent);
     outline-offset: 3px;
     border-radius: 8px;
-  }
-
-  /* A previewed cascade removal: what it takes is struck out in red, and
-     a pin it leaves alone gets a dotted outline (#84 §6). */
-  .canvas :global(.svelte-flow__node.removing) {
-    opacity: calc(0.55 * var(--opacity, 1));
-    outline: 2px dashed var(--danger);
-    outline-offset: 3px;
-    border-radius: 8px;
-  }
-
-  .canvas :global(.svelte-flow__node.removing .name) {
-    text-decoration: line-through;
-  }
-
-  .canvas :global(.svelte-flow__node.lone-pin) {
-    outline: 2px dotted var(--muted);
-    outline-offset: 3px;
-    border-radius: 8px;
-  }
-
-  .canvas :global(.svelte-flow__edge.removing .svelte-flow__edge-path) {
-    stroke: var(--danger);
-    stroke-dasharray: 6 4;
   }
 
   /* The line to an unknown system: drawn like a connection but dashed. */

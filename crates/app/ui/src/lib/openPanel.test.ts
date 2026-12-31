@@ -575,6 +575,61 @@ describe("focus (ADR 0016 rules 21 and 34)", () => {
   });
 });
 
+describe("focus when the panel's item leaves the view (rule 21)", () => {
+  /** Jita's System panel, or c1's Connection panel over it, as drawn. */
+  const drawn = async (over: "c1" | null, focusIn: FocusIn) => {
+    const map = setUp({ selected: JITA });
+    if (over) await map.panel.openConnection(over);
+    map.push({});
+    map.page.focusIn = focusIn;
+    return map;
+  };
+
+  test("a removed connection's panel gives way to the System panel, focus on its heading", async () => {
+    const { push, showing, seen } = await drawn("c1", "panel");
+    push({ connections: [line("c2")] });
+    expect(showing()).toBe(JITA);
+    expect(seen.focus).toEqual([{ kind: "heading" }]);
+    // Once: later pushes leave focus alone.
+    push({ connections: [line("c2")] });
+    expect(seen.focus).toHaveLength(1);
+  });
+
+  test("a hidden system's panel goes, and focus with it to the canvas", async () => {
+    const { push, showing, seen } = await drawn(null, "panel");
+    push({ selected: null, systems: [system(AMARR)] });
+    expect(showing()).toBeNull();
+    // There is no heading left, so the canvas takes it.
+    expect(seen.focus).toEqual([{ kind: "heading" }]);
+  });
+
+  test("focus that isn't in the panel stays where it is", async () => {
+    for (const over of ["c1", null] as const) {
+      for (const focusIn of ["elsewhere", "nowhere"] as const) {
+        const { push, seen } = await drawn(over, focusIn);
+        push({ selected: null, systems: [], connections: [] });
+        expect(seen.focus).toEqual([]);
+      }
+    }
+  });
+
+  test("a panel closed by hand sends it to the card alone", async () => {
+    const { panel, push, seen } = await drawn(null, "panel");
+    await panel.close();
+    push({ selected: null, picks: 1 });
+    expect(seen.focus).toEqual([{ kind: "system", id: JITA }]);
+  });
+
+  test("a connection replaced by another keeps its panel, and focus in it", async () => {
+    const { panel, push, rust, showing, seen } = await drawn("c1", "panel");
+    rust.claim = async () => "c3";
+    await panel.claimOnOpen(JITA, "XYZ-987");
+    push({ connections: [line("c2"), line("c3")] });
+    expect(showing()).toBe("c3");
+    expect(seen.focus).toEqual([]);
+  });
+});
+
 describe("Esc on a focused card", () => {
   test("closes the card's own panel", async () => {
     const { panel, showing } = setUp({ selected: JITA });

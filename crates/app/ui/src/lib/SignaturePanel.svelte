@@ -13,7 +13,7 @@
   } from "./bindings";
   import { tick, untrack } from "svelte";
   import EditableField from "./EditableField.svelte";
-  import { FocusFallback, firstOf, focusIfLost, heldControl } from "./focusFallback";
+  import { FocusFallback, focusIfLost, heldControl } from "./focusFallback";
   import type { Outline } from "./flow";
   import { closingSurface } from "./closingSurface";
   import { inSections } from "./kindSections";
@@ -377,10 +377,6 @@
             {onSelectSystem}
             onLeadsTo={() => opened.followSignature()}
             {onError}
-            afterRemoval={() => {
-              const to = opened.after(slot);
-              return firstOf(() => placeOf(to));
-            }}
             bind:editing={() => rowsEditing[slot] ?? false, (v) => (rowsEditing[slot] = v)}
             bind:this={holes[slot]}
           />

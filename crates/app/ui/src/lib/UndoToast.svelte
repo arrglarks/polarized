@@ -10,15 +10,13 @@
   // Rust only notes a tidy up of the web (#688 D51). The picture from before
   // it is kept here while the toast shows, as what puts it back.
   import { onMount, tick, untrack } from "svelte";
-  import { commands, events, type MapId, type Notice } from "./bindings";
+  import { commands, events, type MapId } from "./bindings";
   import { Countdown, POPUP_MS } from "./countdown.svelte";
   import { errorMessage } from "./errors";
   import { FocusFallback, canvas, nearestContainer, type Places } from "./focusFallback";
   import { markHandled, shortcutFires } from "./shortcuts";
   import TimeLeft from "./TimeLeft.svelte";
-  import { isUndoShortcut, onMac, undoText } from "./undo";
-
-  type Undoable = Extract<Notice, { kind: "Undoable" }>;
+  import { isUndoShortcut, onMac, toastText, type Undoable } from "./undo";
 
   let {
     mapId,
@@ -139,7 +137,7 @@
 <svelte:window onkeydown={windowKeydown} />
 
 <!-- Present before any toast, so the message is announced when it changes. -->
-<div class="visually-hidden" aria-live="polite">{shown ? undoText(shown.action) : ""}</div>
+<div class="visually-hidden" aria-live="polite">{shown ? toastText(shown) : ""}</div>
 
 {#if shown}
   {#key shown.token}
@@ -151,7 +149,7 @@
       {@attach countdown.heldInside}
       onkeydown={keydown}
     >
-      <span>{undoText(shown.action)}</span>
+      <span>{toastText(shown)}</span>
       <button onclick={undo}>Undo</button>
       <button class="icon" onclick={dismiss} aria-label="Dismiss">×</button>
       <TimeLeft ms={POPUP_MS} held={countdown.held} />

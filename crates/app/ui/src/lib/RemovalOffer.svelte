@@ -3,18 +3,14 @@
   // (#576), as a popup that follows the undo toast's rules (ADR 0016 rule
   // 14): it goes after 15 s, held while the pointer is over it or focus is
   // inside it. It is also held while the window doesn't have focus, as scans
-  // are picked up from the clipboard while the user is in EVE, and while the
-  // removal's question is open in it, which waits for an answer (rule 15).
-  // Running out, × and Esc all dismiss it: Rust withdraws the offer and
+  // are picked up from the clipboard while the user is in EVE. Running out, ×
+  // and Esc all dismiss it: Rust withdraws the offer and
   // changes nothing on the map. A newer scan's offer starts the time again.
   import { onDestroy, untrack } from "svelte";
-  import { commands, type MapId, type RemovalOffer, type RemovalTrigger } from "./bindings";
+  import { commands, type MapId, type RemovalOffer } from "./bindings";
   import { Countdown, POPUP_MS } from "./countdown.svelte";
-  import type { Focusable } from "./focusFallback";
   import { isUnhandledEsc } from "./keys";
   import { offerText } from "./paste";
-  import { removalHost, sameTrigger } from "./removal";
-  import RemovalQuestion from "./RemovalQuestion.svelte";
   import { markHandled } from "./shortcuts";
   import TimeLeft from "./TimeLeft.svelte";
 
@@ -23,7 +19,6 @@
     system,
     name,
     offer,
-    fallback,
     onError,
   }: {
     mapId: MapId;
@@ -31,18 +26,11 @@
     /** The system's name. */
     name: string;
     offer: RemovalOffer;
-    /** Where focus goes once the popup has gone. */
-    fallback: () => Focusable | null;
     onError: (e: unknown) => void;
   } = $props();
 
-  const host = removalHost();
-  const trigger = $derived<RemovalTrigger>({ kind: "Paste", system });
-  const asking = $derived(sameTrigger(trigger, host.removal?.trigger));
-
   const countdown = new Countdown();
   countdown.hold("window", !document.hasFocus());
-  $effect(() => countdown.hold("question", asking));
   // Every push brings a new `offer`; only a newer scan's has another ID.
   const id = $derived(offer.id);
   $effect(() => {
@@ -55,14 +43,13 @@
     commands.dismissRemovalOffer(mapId, system, offerId).catch(onError);
   }
 
-  /** With nothing it takes claimed, Rust deletes them at once with one undo;
-   * otherwise it previews the removal, and its question takes the
-   * button's place. */
+  /** Removes them at once, each claimed one with its connection, with one
+   * undo. */
   function remove() {
     commands.removeSignatures(mapId, system, offer.sig_ids).catch(onError);
   }
 
-  /** Esc inside it dismisses it, unless its question took the key (rule 16). */
+  /** Esc inside it dismisses it (rule 16). */
   function keydown(event: KeyboardEvent) {
     if (!isUnhandledEsc(event)) return;
     markHandled(event);
@@ -86,11 +73,7 @@
     >
   </div>
   <p class="ids">{offer.sig_ids.join(", ")}</p>
-  <RemovalQuestion {trigger} {fallback}>
-    {#snippet control()}
-      <button class="danger" onclick={remove}>Remove</button>
-    {/snippet}
-  </RemovalQuestion>
+  <button class="danger" onclick={remove}>Remove</button>
   {#key id}
     <TimeLeft ms={POPUP_MS} held={countdown.held} />
   {/key}

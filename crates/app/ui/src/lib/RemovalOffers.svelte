@@ -6,7 +6,7 @@
   // previous one, or else the canvas (rule 21).
   import { untrack } from "svelte";
   import type { MapId, SystemCard } from "./bindings";
-  import { canvas, FocusFallback, fallbackTarget, type Places } from "./focusFallback";
+  import { canvas, FocusFallback, type Places } from "./focusFallback";
   import { offerText } from "./paste";
   import RemovalOffer from "./RemovalOffer.svelte";
 
@@ -74,15 +74,7 @@
 {#if offers.length > 0}
   <ul class="offers" aria-label="Signatures not in the scan" bind:this={list}>
     {#each offers as { system, name, offer } (system)}
-      <RemovalOffer
-        {mapId}
-        {system}
-        {name}
-        {offer}
-        fallback={() =>
-          fallbackTarget(beside(list?.querySelector(`[data-system="${system}"]`))) ?? null}
-        {onError}
-      />
+      <RemovalOffer {mapId} {system} {name} {offer} {onError} />
     {/each}
   </ul>
 {/if}

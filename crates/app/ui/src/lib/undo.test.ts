@@ -1,5 +1,22 @@
 import { describe, expect, test } from "vitest";
-import { isUndoShortcut, undoText } from "./undo";
+import { isUndoShortcut, toastText, undoText } from "./undo";
+
+describe("toastText", () => {
+  test("says how many systems the action hid", () => {
+    expect(toastText({ action: { kind: "RemovedSignature", sig_id: "ABC-123", to: ["J150401"] }, hidden: 5 })).toBe(
+      "Removed ABC-123 and its connection to J150401. 5 systems are now hidden.",
+    );
+    expect(toastText({ action: { kind: "Removed", connections: 1 }, hidden: 1 })).toBe(
+      "Removed the connection. 1 system is now hidden.",
+    );
+  });
+
+  test("says only what was done if it hid none", () => {
+    expect(toastText({ action: { kind: "Removed", connections: 1 }, hidden: 0 })).toBe(
+      "Removed the connection",
+    );
+  });
+});
 
 describe("undoText", () => {
   test("a removal names the connections it took", () => {
@@ -9,6 +26,18 @@ describe("undoText", () => {
     expect(undoText({ kind: "Removed", connections: 2 })).toBe(
       "Removed 2 connections",
     );
+  });
+
+  test("a removed signature names its connection's far end, or each one's in a conflict", () => {
+    expect(undoText({ kind: "RemovedSignature", sig_id: "ABC-123", to: ["J150401"] })).toBe(
+      "Removed ABC-123 and its connection to J150401",
+    );
+    expect(
+      undoText({ kind: "RemovedSignature", sig_id: "ABC-123", to: ["J150401", "J123456"] }),
+    ).toBe("Removed ABC-123 and its connections to J150401 and J123456");
+    expect(
+      undoText({ kind: "RemovedSignature", sig_id: "ABC-123", to: ["J150401", "J123456", "Jita"] }),
+    ).toBe("Removed ABC-123 and its connections to J150401, J123456 and Jita");
   });
 
   test("a founding signature pointed elsewhere names it and where it leads", () => {

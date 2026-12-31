@@ -12,7 +12,7 @@ import type {
 import { classColour } from "./classColour";
 import { startText } from "./destinations";
 import type { OtherRoute } from "./pickedRoute.svelte";
-import { plural } from "./removal";
+import { plural } from "./plural";
 import { connectionLabel, type LifeState, lifeState } from "./wormhole";
 
 /** What the ribbon says of the route to `line`'s destination from `start`:

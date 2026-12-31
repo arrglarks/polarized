@@ -11,7 +11,6 @@
     type EveScoutState,
     type MapId,
     type MassState,
-    type RemovalTrigger,
     type Size,
   } from "./bindings";
   import { inferredClassColour } from "./classColour";
@@ -25,12 +24,10 @@
   import { checkedText } from "./eveScout";
   import EveScoutSource from "./EveScoutSource.svelte";
   import FieldWarning from "./FieldWarning.svelte";
-  import type { Focusable } from "./focusFallback";
   import KindIcon from "./KindIcon.svelte";
   import KindPicker from "./KindPicker.svelte";
   import LeadsToField from "./LeadsToField.svelte";
   import { keepFocusAfter } from "./leavingControl.svelte";
-  import RemovalQuestion from "./RemovalQuestion.svelte";
   import { closesOnEsc } from "./sidePanel";
   import { kindOf, type SignatureKind } from "./signatureKind";
   import { missingFrom, type ListedWormhole } from "./systemWormholes";
@@ -76,7 +73,6 @@
     onSelectSystem,
     onLeadsTo,
     onError,
-    afterRemoval,
     editing = $bindable(false),
   }: {
     mapId: MapId;
@@ -110,8 +106,6 @@
     onLeadsTo: () => void;
     /** Shows a refused at-once change in the notices. */
     onError: (e: unknown) => void;
-    /** Where focus goes once its removal took the row. */
-    afterRemoval: () => Focusable;
     /** Whether a field in it is being edited, so the panel's swap waits. */
     editing?: boolean;
   } = $props();
@@ -142,13 +136,6 @@
   const missing = $derived(missingFrom(row, clock.now).join(", "));
   const toFill = $derived(missing && `Missing: ${missing}`);
   const about = $derived([warned, toFill].filter(Boolean).join(" "));
-  /** What removes it: its signature, or the connection of one with none. */
-  const removal = $derived.by((): RemovalTrigger => {
-    if (sig === null && row.onMap.kind === "connection") {
-      return { kind: "Connection", connection: row.onMap.line.id };
-    }
-    return { kind: "Signature", system, sig_id: row.sigId ?? "" };
-  });
   /** Runs an edit of where it leads. */
   function changeLeadsTo(edit: () => Promise<unknown>): Promise<boolean> {
     onLeadsTo();
@@ -405,35 +392,29 @@
           {#if row.kindWarning}<FieldWarning text={row.kindWarning} />{/if}
         </div>
       {/if}
-      <!-- A claimed signature previews its removal, and its question
-           takes the button's place; an unclaimed one is deleted at once with
-           an undo (Rust decides which). A connection with no signature here
-           always asks. -->
+      <!-- Removing a signature takes the connection that claims it too, and
+           a wormhole with no signature here is its connection. Both go at
+           once, with an undo. -->
       <div class="wide ends">
         {#if edits?.markCollapsed && !collapsed}
           {@const { markCollapsed } = edits}
           <button type="button" class="danger" onclick={() => run(markCollapsed)}>Collapsed</button>
         {/if}
-        <RemovalQuestion trigger={removal} fallback={afterRemoval}>
-          {#snippet control()}
-            {#if removal.kind === "Connection"}
-              {@const { connection } = removal}
-              <button
-                type="button"
-                class="danger"
-                onclick={() => run(() => commands.previewConnectionRemoval(mapId, connection))}
-                >Remove…</button
-              >
-            {:else if sig}
-              <button
-                type="button"
-                class="danger"
-                onclick={() => run(() => commands.removeSignature(mapId, system, sig.sig_id))}
-                aria-label="Remove {sig.sig_id}">Remove</button
-              >
-            {/if}
-          {/snippet}
-        </RemovalQuestion>
+        {#if sig}
+          <button
+            type="button"
+            class="danger"
+            onclick={() => run(() => commands.removeSignature(mapId, system, sig.sig_id))}
+            aria-label="Remove {sig.sig_id}">Remove</button
+          >
+        {:else if row.onMap.kind === "connection"}
+          {@const { id: connection } = row.onMap.line}
+          <button
+            type="button"
+            class="danger"
+            onclick={() => run(() => commands.removeConnection(mapId, connection))}>Remove</button
+          >
+        {/if}
       </div>
     </div>
   {/if}

@@ -28,8 +28,9 @@ export type Showing =
       opening: number;
     };
 
-/** Where focus is: in the side panel, on nothing or `body` (as a pointer
- * press on a button in WebKit leaves it), or somewhere else. */
+/** Where focus is: in the side panel, also if it is on nothing or `body` since
+ * a pointer press on a button there, as in WebKit; on nothing or `body`
+ * otherwise; or somewhere else. */
 export type FocusIn = "panel" | "nowhere" | "elsewhere";
 
 /** Where focus goes when a panel closes or gives way to another. */
@@ -92,6 +93,8 @@ export class OpenPanel {
   /** While `#editing`, the system whose panel the edit holds, though a jump
    * may have moved the selection (rule 6). */
   #held = $state<number | null>(null);
+  /** The panel on the page, as `viewChanged` last left it. */
+  #drawn: Showing | null = null;
 
   /** The system whose panel shows, or would with nothing over it. */
   readonly #system = $derived.by(() =>
@@ -152,8 +155,10 @@ export class OpenPanel {
    * Call before the page is updated for a changed view, or for a change
    * here. A panel whose connection left the view closes for good: if undo or
    * a peer brings the connection back, the panel stays closed until it's
-   * opened again (#297). Writes only when something changes, so an effect
-   * calling it settles.
+   * opened again (#297). Focus in a panel whose connection or system left the
+   * view moves to the heading of the System panel, or else to the canvas
+   * (rule 21). Writes only when something changes, so an effect calling it
+   * settles.
    */
   viewChanged(): void {
     const view = this.#host.view();
@@ -161,6 +166,21 @@ export class OpenPanel {
       this.#held = null;
     }
     this.#connectionsChanged(view.connections);
+    if (this.#drawnHasGone(view) && this.#host.focusIn() === "panel") {
+      this.#host.moveFocus({ kind: "heading" });
+    }
+    this.#drawn = this.showing;
+  }
+
+  /** Whether the panel on the page goes because what it shows isn't in `view`
+   * any more. A panel that follows its connection to another one stays. */
+  #drawnHasGone(view: PanelView): boolean {
+    const drawn = this.#drawn;
+    if (drawn === null) return false;
+    if (drawn.kind === "system") return !view.systems.some((s) => s.id === drawn.card.id);
+    const showing = this.showing;
+    const stays = showing?.kind === "connection" && showing.opening === drawn.opening;
+    return !stays && !view.connections.some((c) => c.id === drawn.line.id);
   }
 
   /** Closes a Connection panel whose connection isn't one of `connections`,

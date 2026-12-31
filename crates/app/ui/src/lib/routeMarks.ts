@@ -2,7 +2,7 @@
 // it goes over, and the tags where it leaves the map by gate. `withRoute`
 // (`flow.ts`) puts them on the map.
 import type { FullRoute } from "./bindings";
-import { plural } from "./removal";
+import { plural } from "./plural";
 
 /** By Svelte Flow ID. */
 export interface RouteMarks {

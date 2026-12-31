@@ -106,7 +106,8 @@ export function hops(s: Shape, from: number[], without?: string): Map<number, nu
   return seen;
 }
 
-/** The systems cutting `connection` takes, as the app's cascade removal does. */
+/** The systems cutting `connection` hides: what no home reaches then, but for
+ * the pinned ones. */
 export function cutOff(s: Shape, connection: string): Set<number> {
   const c = s.connections.find((c) => c.id === connection)!;
   const anchored = hops(s, s.homes, connection);

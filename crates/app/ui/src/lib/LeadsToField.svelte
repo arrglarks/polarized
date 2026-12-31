@@ -71,7 +71,7 @@
   // An answer, or a push, swaps the search and the system: focus on what
   // went goes to what came.
   keepFocusAfter(
-    () => searching,
+    () => [searching, changeable?.far_end?.founding],
     () => place,
     () => control,
   );
