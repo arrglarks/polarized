@@ -1,7 +1,7 @@
-//! A live import hidden only because an end is removed (#660): another
-//! member's removal of that end, made without this import on view, merged
-//! later. The import adds the end again, and leaves everything else on the
-//! connection as it was.
+//! A live import off the map only because an end is removed (#660): a member
+//! with an app from before #745 removed that end without this import on view,
+//! and it merged later. The import adds the end again, and leaves everything
+//! else on the connection as it was.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -11,6 +11,7 @@ use polarized_core::{
     ActorId, Connection, ConnectionId, Entry, EntryAction, EntryId, EolStage, HoleType,
     HoleTypeInfo, HoleTypes, Homes, MapDocument, MapId, MapName, MassState, PeerSyncState, Repoint,
     SigId, Signature, Skip, System, SystemId, Timestamp, claimed_by, eve_scout_actor,
+    plan_retirement,
 };
 
 const MAP: MapId = MapId([9; 16]);
@@ -135,26 +136,36 @@ fn beyond(reached: SystemId) -> SystemId {
 fn remove(doc: &mut MapDocument, id: ConnectionId, at: Timestamp) {
     let state = doc.state().unwrap();
     let removal = connection_removal(&state, id).unwrap();
-    doc.remove_dismissing(&removal.connections, &removal, at)
-        .unwrap();
+    doc.remove(&removal, at).unwrap();
 }
 
-/// B, who hasn't seen the new import, retiring the old one late.
+/// B, who hasn't seen the new import, retiring the old ones late, as earlier
+/// versions did: with the system beyond the last of them, whose signatures
+/// stayed in it.
 fn retire_late(b: &mut MapDocument) {
-    b.retire_eve_scout(&Holes, NOW, None).unwrap();
+    let retired = plan_retirement(&b.state().unwrap(), &Holes, NOW, None);
+    for r in &retired {
+        b.mark_connection_removed(r.connection, r.at).unwrap();
+    }
+    take_beyond(b, retired.last().unwrap().at);
 }
 
-/// B, who hasn't seen the new import, removing the old one by hand, with an app
-/// that still takes the system beyond it.
-fn remove_by_hand(b: &mut MapDocument) {
-    remove(b, old().connection_id(), NOW);
+/// Marks the system beyond the old import removed, as earlier versions did.
+fn take_beyond(b: &mut MapDocument, at: Timestamp) {
     let state = b.state().unwrap();
     let is_reached = |system: &SystemId| {
         let way_in = ConnectionId::new(HOME, *system).unwrap();
         state.connections.contains_key(&way_in)
     };
     let reached = [THERA, X].into_iter().find(is_reached).unwrap();
-    b.mark_system_removed(beyond(reached), NOW).unwrap();
+    b.mark_system_removed(beyond(reached), at).unwrap();
+}
+
+/// B, who hasn't seen the new import, removing the old one by hand, with an app
+/// that still takes the system beyond it.
+fn remove_by_hand(b: &mut MapDocument) {
+    remove(b, old().connection_id(), NOW);
+    take_beyond(b, NOW);
 }
 
 /// A retires the old import and imports the new hole, while B takes the old
@@ -322,8 +333,7 @@ fn a_scouts_changes_are_applied_in_the_import_that_shows_it_again() {
 fn a_system_shown_again_with_an_import_loses_its_stale_signatures() {
     let (mut a, _) = hidden_by([1, 2], THERA, |b| {
         // Two more old imports only B has: a member pastes over the X side
-        // of the second, and pastes a signature nothing claims. The first
-        // expires last, so X goes with it and keeps its signature.
+        // of the second, and pastes a signature nothing claims.
         let third = entry(3, "THE-003", "XXX-003", t(2_000));
         let fourth = entry(4, "THE-004", "XXX-004", t(1_000));
         b.import_eve_scout(
@@ -462,7 +472,7 @@ fn members_showing_an_import_again_concurrently_converge() {
 #[test]
 fn a_hub_shown_again_with_an_import_loses_its_stale_signatures() {
     let (mut a, _) = hidden_by([1, 2], X, |b| {
-        // An old import only B has, which expires last and takes Thera.
+        // Another old import, which only B has.
         let third = entry(3, "THE-003", "XXX-003", t(2_000));
         b.import_eve_scout(&[old(), third], &NOBODY, t(2 * HOUR))
             .unwrap();

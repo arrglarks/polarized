@@ -1,14 +1,15 @@
 //! A mapped jump S→T resolving the unknown system it most likely went
 //! through (spec #100 §4): its candidates, and the edit the jump makes.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use polarized_core::{
-    ActorId, Connection, ConnectionId, EolStage, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes,
-    MapDocument, MapId, MapName, MassState, PeerSyncState, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, SpawnClass, System, SystemClasses, SystemId, TargetClass,
-    Timestamp, Wormhole, claim_suggestions, claimants, connections_on_map, dies_at, hole_of,
-    jump_candidates,
+    ActorId, Connection, ConnectionId, Entry, EntryId, EolStage, HoleSpawns, HoleType,
+    HoleTypeInfo, HoleTypes, MapDocument, MapId, MapName, MassState, PeerSyncState, ScanGroup,
+    SigId, Signature, SignatureGroup, SignatureKey, SpawnClass, System, SystemClasses, SystemId,
+    TargetClass, Timestamp, Wormhole, claim_suggestions, claimants, connections_on_map, dies_at,
+    hole_of, jump_candidates,
 };
 
 const MAP: MapId = MapId([7; 16]);
@@ -649,6 +650,43 @@ fn a_signature_that_another_connection_claims_too_outlives_the_dead_one() {
     let state = doc.state().unwrap();
     assert!(state.signatures.contains_key(&abc));
     assert_eq!(claimants(&state, &abc), [to_hs]);
+}
+
+/// EVE-Scout lists a hole for an hour after its natural end (D40 of #745).
+#[test]
+fn a_dead_import_that_a_jump_replaces_stays_away_while_its_entry_is_the_same() {
+    let entry = Entry {
+        id: EntryId(1),
+        hub: S,
+        hub_sig: SigId::parse("ABC-123").unwrap(),
+        far: T,
+        far_sig: SigId::parse("XYZ-999").unwrap(),
+        wh_type: hole("H296"),
+        exits_outward: true,
+        created_at: t(0),
+        updated_at: t(0),
+        expires_at: t(25 * HOUR),
+        lifetime: Duration::from_secs(24 * 3600),
+    };
+    let import = entry.connection_id();
+    let mut doc = map();
+    let online = BTreeSet::from([S]);
+    doc.import_eve_scout(std::slice::from_ref(&entry), &online, t(HOUR))
+        .unwrap();
+    assert_eq!(on_map(&doc), [import]);
+
+    let mapped = doc.map_jump(S, T, t(24 * HOUR), &Data).unwrap();
+
+    assert!(!mapped.was_connected);
+    assert_eq!(on_map(&doc), [ConnectionId::new(S, T).unwrap()]);
+    assert_eq!(connection(&doc, import).removed_at, Some(t(24 * HOUR)));
+    assert!(doc.state().unwrap().signatures.is_empty());
+
+    let before = doc.heads();
+    doc.import_eve_scout(std::slice::from_ref(&entry), &online, t(24 * HOUR))
+        .unwrap();
+    doc.retire_eve_scout(&Data, t(24 * HOUR), None).unwrap();
+    assert_eq!(doc.heads(), before);
 }
 
 #[test]

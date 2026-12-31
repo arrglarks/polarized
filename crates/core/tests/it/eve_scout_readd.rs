@@ -1,6 +1,6 @@
-//! Bringing imports back (spec #131 §8, #239): collateral imports come back
-//! once reached again, a re-listing under a greater `id` is adopted or added
-//! again, a removed hub or far system is added again and loses its stale
+//! Bringing imports back (spec #131 §8, #239; D40 of #745): only a re-listing
+//! under a greater `id` adds a removed import again, and it is adopted by one
+//! on the map. A removed hub or far system is added again and loses its stale
 //! signatures (#658), and members holding different stale copies converge.
 
 use std::collections::BTreeSet;
@@ -99,13 +99,11 @@ fn imported(entries: &[Entry]) -> MapDocument {
 fn remove(doc: &mut MapDocument, start: ConnectionId, at: Timestamp) {
     let state = doc.state().unwrap();
     let removal = connection_removal(&state, start).unwrap();
-    doc.remove_dismissing(&removal.connections, &removal, at)
-        .unwrap();
+    doc.remove(&removal, at).unwrap();
 }
 
 /// Marks everything on the map but the systems `stay` and what joins them, as
 /// earlier versions did when a member removed the connection that led there.
-/// `/source_dismissed_at` is left alone, as no import was the one removed.
 fn remove_as_before(doc: &mut MapDocument, stay: &[SystemId], at: Timestamp) {
     let state = doc.state().unwrap();
     let stays = |system: &SystemId| stay.contains(system);
@@ -144,23 +142,26 @@ fn system_removed_at(doc: &MapDocument, id: SystemId) -> Option<Timestamp> {
 }
 
 #[test]
-fn collateral_imports_come_back_once_reached_again() {
+fn imports_an_earlier_version_took_along_stay_away_until_listed_again() {
     let feed = fan();
     let mut a = imported(&feed);
     remove_as_before(&mut a, &[HOME], t(3_000));
-    for e in &feed {
-        assert_eq!(removed_at(&a, e.connection_id()), Some(t(3_000)));
-    }
+    jump_back_in(&mut a, t(4_000));
+
+    let plan = a.import_eve_scout(&feed, &NOBODY, NOW).unwrap();
+
+    let stays = |e: &Entry| EntryAction::Skip(e.id, Skip::Removed);
+    assert_eq!(plan.actions, feed.each_ref().map(stays));
     assert_eq!(system_removed_at(&a, THERA), Some(t(3_000)));
 
-    jump_back_in(&mut a, t(4_000));
-    a.import_eve_scout(&feed, &NOBODY, NOW).unwrap();
+    let again = [relisted(&feed[0], 7), relisted(&feed[1], 8)];
+    a.import_eve_scout(&again, &NOBODY, NOW).unwrap();
 
     let state = a.state().unwrap();
     for system in [THERA, J2] {
         assert_eq!(state.systems[&system].removed_at, None, "{system}");
     }
-    for e in &feed {
+    for e in &again {
         let c = &state.connections[&e.connection_id()];
         assert_eq!(c.removed_at, None, "{}", e.id);
         assert_eq!(c.source, Some(format!("eve-scout/{}", e.id)));
@@ -171,18 +172,18 @@ fn collateral_imports_come_back_once_reached_again() {
     }
     // Brought back once: the next pass writes nothing.
     let before = a.heads();
-    a.import_eve_scout(&feed, &NOBODY, NOW).unwrap();
+    a.import_eve_scout(&again, &NOBODY, NOW).unwrap();
     assert_eq!(a.heads(), before);
 }
 
 #[test]
-fn an_import_a_member_removed_directly_or_one_retired_does_not_come_back() {
+fn an_import_a_member_removed_or_one_retired_does_not_come_back() {
     let into_j3 = entry(3, "THE-003", J3, "JJJ-003");
     let [into_j1, into_j2] = fan();
     let feed = [into_j1, into_j2, into_j3];
     let mut a = imported(&feed);
-    // A member removes the import into J2 itself, and the one into J3 is
-    // retired: its entry left a newer copy.
+    // A member removes the import into J2, and the one into J3 is retired:
+    // its entry left a newer copy.
     remove(&mut a, feed[1].connection_id(), t(2_500));
     let mut listings = Listings::default();
     listings.record(t(2_550), &feed);
@@ -190,22 +191,49 @@ fn an_import_a_member_removed_directly_or_one_retired_does_not_come_back() {
     a.retire_eve_scout(&NoHoles, t(2_600), Some((t(2_600), &listings)))
         .unwrap();
     assert_eq!(removed_at(&a, feed[2].connection_id()), Some(t(2_600)));
-    // Then everything goes with the way in, and the member jumps back.
-    remove_as_before(&mut a, &[HOME], t(3_000));
-    jump_back_in(&mut a, t(4_000));
 
     let plan = a.import_eve_scout(&feed, &NOBODY, NOW).unwrap();
 
     assert_eq!(
-        plan.actions[1..],
+        plan.actions,
         [
+            EntryAction::Skip(EntryId(1), Skip::Imported),
             EntryAction::Skip(EntryId(2), Skip::Removed),
             EntryAction::Skip(EntryId(3), Skip::Removed),
         ]
     );
-    assert_eq!(removed_at(&a, feed[0].connection_id()), None);
     assert_eq!(removed_at(&a, feed[1].connection_id()), Some(t(2_500)));
     assert_eq!(removed_at(&a, feed[2].connection_id()), Some(t(2_600)));
+}
+
+/// What versions before #745 wrote on an import removed by itself.
+#[test]
+fn a_dismissal_an_earlier_version_wrote_changes_nothing() {
+    use automerge::transaction::Transactable;
+    use automerge::{AutoCommit, ROOT, ReadDoc};
+    let [e, _] = fan();
+    let id = e.connection_id();
+    let mut a = imported(std::slice::from_ref(&e));
+    remove(&mut a, id, t(3_000));
+    let as_removed = a.state().unwrap();
+    let mut raw = AutoCommit::load(&a.save_incremental()).unwrap();
+    let (_, connections) = raw.get(ROOT, "connections").unwrap().unwrap();
+    raw.put(&connections, format!("{id}/source_dismissed_at"), 3_000_i64)
+        .unwrap();
+
+    a.load_incremental(&raw.save_incremental()).unwrap();
+    assert_eq!(a.state().unwrap(), as_removed);
+    let mut b = MapDocument::empty(a.id(), actor(2));
+    sync(&mut a, &mut b);
+    assert_eq!(b.state().unwrap(), as_removed);
+
+    let before = b.heads();
+    b.import_eve_scout(std::slice::from_ref(&e), &NOBODY, NOW)
+        .unwrap();
+    assert_eq!(b.heads(), before, "the same `id`");
+    b.import_eve_scout(&[relisted(&e, 7)], &NOBODY, NOW)
+        .unwrap();
+    assert_eq!(removed_at(&b, id), None);
 }
 
 /// Static data that knows no hole type: nothing expires by the clock.
@@ -304,42 +332,16 @@ fn a_removed_import_is_added_again_under_a_greater_id_as_a_new_hole() {
     assert_eq!(state.systems[&THERA].removed_at, None);
 }
 
-/// A map with the import into J2 gone in one removal and J2 itself, which a
-/// member had pinned, in a later one: its mark isn't the import's.
-fn j2_removed_after(feed: &[Entry], remove_import: impl FnOnce(&mut MapDocument)) -> MapDocument {
-    let mut a = imported(feed);
-    a.set_pinned(J2, true).unwrap();
-    remove_import(&mut a);
-    assert_eq!(system_removed_at(&a, J2), None, "pinned");
-    a.set_pinned(J2, false).unwrap();
-    a.mark_system_removed(J2, t(3_500)).unwrap();
-    a
-}
-
 #[test]
 fn a_relisting_comes_back_whatever_removed_its_far_system() {
     let feed = fan();
     let into_j2 = feed[1].connection_id();
-    let mut a = j2_removed_after(&feed, |a| remove(a, into_j2, t(3_000)));
+    let mut a = imported(&feed);
+    remove(&mut a, into_j2, t(3_000));
+    a.mark_system_removed(J2, t(3_500)).unwrap();
 
     a.import_eve_scout(&[feed[0].clone(), relisted(&feed[1], 7)], &NOBODY, NOW)
         .unwrap();
-
-    assert_eq!(removed_at(&a, into_j2), None);
-    assert_eq!(system_removed_at(&a, J2), None);
-}
-
-#[test]
-fn a_collateral_import_comes_back_whatever_removed_its_far_system() {
-    let feed = fan();
-    let into_j2 = feed[1].connection_id();
-    let mut a = j2_removed_after(&feed, |a| {
-        remove_as_before(a, &[HOME, J2], t(3_000));
-    });
-    assert_eq!(removed_at(&a, into_j2), Some(t(3_000)));
-    jump_back_in(&mut a, t(4_000));
-
-    a.import_eve_scout(&feed, &NOBODY, NOW).unwrap();
 
     assert_eq!(removed_at(&a, into_j2), None);
     assert_eq!(system_removed_at(&a, J2), None);
@@ -435,8 +437,7 @@ fn a_far_side_touch_adds_a_removed_hub_again_and_cleans_its_stale_signatures() {
 fn members_holding_different_stale_copies_converge_without_flapping() {
     let [into_j1, into_j2] = fan();
     let mut a = imported(&[into_j1.clone(), into_j2.clone()]);
-    remove_as_before(&mut a, &[HOME], t(3_000));
-    jump_back_in(&mut a, t(4_000));
+    remove(&mut a, into_j1.connection_id(), t(3_000));
     let mut b = MapDocument::empty(a.id(), actor(2));
     sync(&mut a, &mut b);
     // A holds an old copy; B a newer one, where a scout re-listed the hole
@@ -474,14 +475,14 @@ fn members_holding_different_stale_copies_converge_without_flapping() {
 fn while_the_import_is_off_nothing_comes_back() {
     let [into_j1, into_j2] = fan();
     let mut a = imported(&[into_j1.clone(), into_j2.clone()]);
-    // Collateral: both imports and Thera go with the way in.
+    // Both imports and Thera went with the way in.
     remove_as_before(&mut a, &[HOME], t(3_000));
     a.set_eve_scout_import(false, t(3_500)).unwrap();
     jump_back_in(&mut a, t(4_000));
     let before = a.heads();
 
-    // The collateral imports, a re-listing of one, and a new entry whose
-    // far side touches and would add Thera again.
+    // An entry already imported, a re-listing of the other, and a new entry
+    // whose far side touches and would add Thera again.
     let plan = a
         .import_eve_scout(
             &[
@@ -575,7 +576,6 @@ fn imports_restored_beside_a_new_one_keep_their_signatures() {
     let feed = fan();
     let mut a = imported(&feed);
     a.set_eve_scout_import(false, t(3_000)).unwrap();
-    assert_eq!(system_removed_at(&a, THERA), Some(t(3_000)));
     a.set_eve_scout_import(true, t(4_000)).unwrap();
 
     // A new hole into J2 was listed meanwhile.
