@@ -329,8 +329,8 @@
               />
             {/if}
           </div>
-          <!-- An unknown system that its report expired can't be opened on
-               the map, so this is where that is cleared (#113). -->
+          <!-- An unknown system that its report expired isn't on the map to
+               be clicked, so this is where that is cleared (#113). -->
           <span class="label" aria-hidden="true">EOL</span>
           <div class="control">
             <Toggles

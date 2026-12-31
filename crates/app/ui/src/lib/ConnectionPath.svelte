@@ -6,7 +6,7 @@
   import { clock } from "./clock.svelte";
   import { isConflicted } from "./conflict";
   import type { ConnectionPath } from "./flow";
-  import { getOpenConnection } from "./openConnection";
+  import { getOpenLine } from "./openLine";
   import LineLabel from "./LineLabel.svelte";
   import MapLine from "./MapLine.svelte";
   import { getPlayback } from "./playback.svelte";
@@ -33,7 +33,7 @@
   let hovered = $state(false);
   // The label opens the connection and lights up its line as the line
   // itself does: off the middle, it isn't over its line (#255).
-  const open = getOpenConnection();
+  const open = getOpenLine();
   const lit = $derived(hovered || data!.nearSelected === true || data!.onRoute === true);
 </script>
 

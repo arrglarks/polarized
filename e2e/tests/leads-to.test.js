@@ -1,5 +1,5 @@
 // #101, #105 and #108: "Leads to" names the system an unknown system is,
-// from a signature's row or from the unknown system's panel. It adds the
+// from its signature's row, opened there or by a click on it. It adds the
 // connection keyed by that signature and the ghost goes; the row shows the
 // far end. Naming a system already connected by a hole whose end here is
 // open claims the signature onto that hole instead of adding a line. With
@@ -15,7 +15,7 @@ import {
   connectionsBetween,
   createMap,
   fitView,
-  ghost,
+  clickGhost,
   leadToFromRow,
   panel,
   searchAndPick,
@@ -24,6 +24,7 @@ import {
   waitForGhosts,
   waitForLeadsTo,
   waitForOnlyConnection,
+  waitForOpenRow,
   waitForScanPasted,
   wormholeButton,
 } from "../lib/ui.js";
@@ -55,27 +56,19 @@ appTest("Leads to names an unknown system, or claims onto an open hole", "leads-
   await fitView(browser);
   await app.shot("named-from-row");
 
-  // From the unknown system's panel.
-  await (await ghost(browser, JITA, "GHI-789")).click();
-  const unknownPanel = await browser.$("aside[aria-label='Unknown system through GHI-789']");
-  await unknownPanel.waitForDisplayed();
-  await searchAndPick(browser, "Leads to", "J120335", unknownPanel);
+  // From a click on the unknown system.
+  const row = await clickGhost(browser, "Jita", JITA, "GHI-789");
+  await searchAndPick(browser, "Leads to", "J120335", row);
   await waitForConnection(browser, JITA, J120335, {
     via: { system: JITA, sig: "GHI-789" },
-    timeoutMsg: "naming from the panel never added the signature's connection",
+    timeoutMsg: "naming after a click on the ghost never added the signature's connection",
   });
   await waitForGhosts(browser, [`${JITA}/JKL-012`]);
-  await unknownPanel.waitForExist({ reverse: true, timeoutMsg: "the resolved ghost's panel stayed" });
-  // The claim closed the panel: focus goes to its system's card (§19.3).
-  await browser.waitUntil(
-    async () =>
-      (await browser.execute(() => document.activeElement?.closest(".svelte-flow__node")?.dataset.id)) ===
-      String(JITA),
-    { timeoutMsg: "focus didn't go to Jita's card when the claim closed the panel" },
-  );
+  // The row stays open: it is the connection's now.
+  await waitForOpenRow(browser, "GHI-789");
   await waitForLeadsTo(browser, "GHI-789", "J120335");
   await fitView(browser);
-  await app.shot("named-from-panel");
+  await app.shot("named-from-ghost");
 
   // Jita–Amarr connected by hand: naming Amarr claims JKL-012 onto that
   // hole, with no new line.

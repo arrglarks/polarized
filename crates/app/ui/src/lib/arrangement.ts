@@ -5,7 +5,7 @@ import { Choice } from "./choice.svelte";
 import type { TreeDirection } from "./layout";
 import { viewports } from "./viewports";
 
-/** The side of the map the System, Connection and Unknown panels show on. */
+/** The side of the map the System and Connection panels show on. */
 export type PanelSide = "left" | "right";
 
 /** The corner of the map area, or of the window when no map shows, that the

@@ -28,6 +28,7 @@
     onClose,
     onError,
     onOutline,
+    onOpenUnknown,
     onSelectSystem,
     editing = $bindable(false),
     fallback,
@@ -48,6 +49,8 @@
     onClose: () => void;
     onError: (e: unknown) => void;
     onOutline: (outline: Outline | null) => void;
+    /** Says which unknown system's row is open, by `unknownKey`. */
+    onOpenUnknown: (key: string | null) => void;
     /** Selects another system, showing its panel in this one's place. */
     onSelectSystem: (system: number) => void;
     /** Whether a field in the panel is being edited, so the panel's swap
@@ -58,6 +61,7 @@
   } = $props();
 
   let panel: HTMLElement;
+  let signatures: SignaturePanel;
   let homeToggle = $state<HTMLButtonElement>();
   let pinToggle = $state<HTMLButtonElement>();
   keepFocusWhenHidden(
@@ -87,6 +91,11 @@
    * swaps (rule 5). Whether nothing uncommitted is left. */
   export function commit(): Promise<boolean> {
     return commitFields();
+  }
+
+  /** Opens a wormhole's row, for a click on its unknown system. */
+  export function openRow(sigId: string): Promise<void> {
+    return signatures.openRow(sigId);
   }
 
   /**
@@ -182,9 +191,11 @@
     {run}
     {onError}
     {onOutline}
+    {onOpenUnknown}
     {onSelectSystem}
     commitPanel={commit}
     bind:editing={signaturesEditing}
+    bind:this={signatures}
   />
 
   <RecentKills system={card.id} {kills} {run} />

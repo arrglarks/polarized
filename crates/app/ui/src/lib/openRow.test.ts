@@ -92,6 +92,27 @@ describe("opening and closing", () => {
     expect(row.slot).toBe(DEF);
   });
 
+  test("a click on the map opens a row in place of another, and never closes it (#731)", async () => {
+    const { row, seen } = setUp(ABC, DEF);
+    expect(await row.open(ABC)).toBe(true);
+    expect(await row.open(DEF)).toBe(true);
+    expect(row.slot).toBe(DEF);
+    seen.commits = [];
+    expect(await row.open(DEF)).toBe(true);
+    expect(row.slot).toBe(DEF);
+    expect(seen.commits).toEqual([]);
+    expect(await row.open(GHI)).toBe(false);
+    expect(row.slot).toBe(DEF);
+  });
+
+  test("a click on the map leaves the open row when its commit fails", async () => {
+    const { row, fields } = setUp(ABC, DEF);
+    await row.press(ABC);
+    fields.commit = async () => false;
+    expect(await row.open(DEF)).toBe(false);
+    expect(row.slot).toBe(ABC);
+  });
+
   test("Esc closes the row and focuses its button", async () => {
     const { row, seen } = setUp(ABC, DEF);
     await row.press(DEF);

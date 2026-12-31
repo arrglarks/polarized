@@ -6,9 +6,9 @@
   import type { EdgeProps } from "@xyflow/svelte";
   import { clock } from "./clock.svelte";
   import type { UnknownPath } from "./flow";
-  import { getOpenConnection } from "./openConnection";
   import LineLabel from "./LineLabel.svelte";
   import MapLine from "./MapLine.svelte";
+  import { getOpenLine } from "./openLine";
   import { getPlayback } from "./playback.svelte";
   import { getWebLines } from "./webLines.svelte";
   import { lifeState } from "./wormhole";
@@ -17,14 +17,13 @@
 
   const playback = getPlayback();
   const web = getWebLines();
-  const open = getOpenConnection();
+  const open = getOpenLine();
   const drawn = $derived(playback.line(id, data!));
   const unknown = $derived(data!.unknown);
   const life = $derived(lifeState(unknown, clock.now));
   // Led by a ⚠ when facts about its wormhole can't all be true (#261).
   const label = $derived(web.label(unknown, clock.now));
   const mass = $derived(unknown.reported.mass?.mass ?? null);
-  // Only the web's can be pointed at (#688 D21).
   let hovered = $state(false);
 </script>
 
@@ -38,6 +37,6 @@
   line={drawn}
   {label}
   onclick={() => open(id)}
-  class={["connection-label", "life-" + life]}
+  class={["connection-label", "opens", "life-" + life]}
   bind:hovered
 />

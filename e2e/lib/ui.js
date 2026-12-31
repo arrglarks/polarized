@@ -415,6 +415,46 @@ export function ghost(browser, systemId, sig) {
   return browser.$(`.svelte-flow__node[data-id="unknown:${systemId}/${sig}"]`);
 }
 
+/** Clicks an unknown system's card, and waits until the row of its signature
+ * is open in the panel of the system it leads out of, `name`. Returns the row. */
+export async function clickGhost(browser, name, systemId, sig) {
+  await (await ghost(browser, systemId, sig)).click();
+  await waitForPanel(browser, `System ${name}`);
+  await waitForOpenRow(browser, sig);
+  return signatureRow(browser, sig);
+}
+
+/** Waits until the wormhole's row that is open is `sig`'s, or none for null. */
+export async function waitForOpenRow(browser, sig) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute(
+        () => document.querySelector("aside button.line[aria-expanded=true] strong")?.textContent.trim() ?? null,
+      );
+      return last === sig;
+    },
+    () => `the open row was never ${sig ?? "none"}; last: ${last}`,
+  );
+}
+
+/** Waits until focus is on the card with this Svelte Flow node ID. */
+export async function waitForFocusedCard(browser, id) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute(() => {
+        const el = document.activeElement;
+        return el?.matches(".svelte-flow__node") ? el.dataset.id : `${el?.tagName} ${el?.id}`;
+      });
+      return last === String(id);
+    },
+    () => `focus never went to the card ${id}; last: ${last}`,
+  );
+}
+
 /** The dashed line to the unknown system through `sig` in `systemId`. */
 export function ghostLine(browser, systemId, sig) {
   return browser.$(`.svelte-flow__edge[data-id="unknown:${systemId}/${sig}"]`);
@@ -727,6 +767,14 @@ export async function clickConnection(browser, a, b, via = null) {
     .down()
     .up()
     .perform();
+}
+
+/** Clicks the line to an unknown system most of the way along, clear of the
+ * system it leads out of. */
+export async function clickGhostLine(browser, systemId, sig) {
+  await waitForRest(browser);
+  const { x, y } = await spotOnLine(browser, `unknown:${systemId}/${sig}`, 3 / 4);
+  await browser.action("pointer").move({ x, y, origin: "viewport" }).down().up().perform();
 }
 
 /** The open side panel (a system's or a connection's). */

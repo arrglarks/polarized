@@ -16,7 +16,6 @@ import {
   cutOff,
   fitView,
   gear,
-  ghost,
   narrowPanel,
   networkButton,
   openCharacters,
@@ -261,7 +260,6 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
     for (const [step, open] of [
       ["system", async () => {}],
       ["connection", () => clickConnection(browser, JITA, AMARR)],
-      ["unknown", async () => (await ghost(browser, JITA, "ABC-123")).click()],
     ]) {
       await browser.setWindowSize(1200, 800);
       await setTextSize(browser, 100);

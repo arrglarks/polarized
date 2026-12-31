@@ -12,7 +12,7 @@
     type Viewport,
   } from "@xyflow/svelte";
   import "@xyflow/svelte/dist/style.css";
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { mapLayout, notificationCorner, panelSide, treeDirection } from "./arrangement";
   import {
     commands,
@@ -22,6 +22,7 @@
     type Kills,
     type MapView,
     type Presence,
+    type UnknownSystem,
   } from "./bindings";
   import CentreButton from "./CentreButton.svelte";
   import { clock, useClock } from "./clock.svelte";
@@ -48,6 +49,7 @@
     type GroupNode,
     type Outline,
     type UnknownNode,
+    type UnknownPath,
   } from "./flow";
   import { cardOf, folded, unfoldedHubs } from "./folding";
   import { centreTarget } from "./follow";
@@ -57,11 +59,11 @@
   import KillWarnings from "./KillWarnings.svelte";
   import MapCorners from "./MapCorners.svelte";
   import MapMessage from "./MapMessage.svelte";
-  import { setOpenConnection } from "./openConnection";
+  import { setOpenLine } from "./openLine";
   import { OpenPanel, type FocusTarget } from "./openPanel.svelte";
   import { markHandled, shortcutFires } from "./shortcuts";
   import { PickedRoute } from "./pickedRoute.svelte";
-  import { groupCardId, unknownCardId, unknownKey, type Picture } from "./picture";
+  import { groupCardId, unknownKey, type Picture } from "./picture";
   import { routeMarks } from "./routeMarks";
   import { MARKED } from "./motion";
   import { placeCards, Playback, setPlayback } from "./playback.svelte";
@@ -83,7 +85,6 @@
   import TidyUpButton from "./TidyUpButton.svelte";
   import SystemSearch from "./SystemSearch.svelte";
   import UnknownCard from "./UnknownCard.svelte";
-  import UnknownPanel from "./UnknownPanel.svelte";
   import UnknownPathLine from "./UnknownPath.svelte";
   import { expiredKeys, sameKeys, withoutExpired } from "./unknown";
   import { FIT_VIEW, inHand, keepGrab, PannedView, viewports, type PanSurface } from "./viewports";
@@ -295,6 +296,7 @@
     commit: async () => (await panel?.commit()) ?? true,
     selectSystem: commands.selectSystem,
     claimSignature: commands.claimSignature,
+    openRow: (sigId) => void tick().then(() => panel?.openRow?.(sigId)),
     focusIn() {
       const active = document.activeElement;
       if (active === null || active === document.body) return "nowhere";
@@ -314,15 +316,14 @@
 
   function focusTarget(to: FocusTarget): HTMLElement | null {
     if (to.kind === "heading") return panelBox?.querySelector<HTMLElement>("aside h2") ?? canvas();
-    if (to.kind === "unknown") return cardElement(unknownCardId(to.unknown));
     // The card can still be waiting for the web's next picture.
     const waits = showsWeb && !(to.id in picture.cards);
-    return cardElement(String(to.id)) ?? (to.orCanvas || waits ? canvas() : null);
+    return cardElement(String(to.id)) ?? (waits ? canvas() : null);
   }
 
   // Before the DOM update, while a panel about to go still shows whether it
   // holds focus.
-  $effect.pre(() => openPanel.viewChanged(expired));
+  $effect.pre(() => openPanel.viewChanged());
 
   let nodes = $state.raw<MapNode[]>([]);
   let edges = $state.raw<MapEdge[]>([]);
@@ -384,17 +385,24 @@
   });
 
   /** A click on a line or its label. One that has left the map, and waits for
-   * the web's next picture to go, opens nothing. One to an unknown system or a hub's
-   * folded dead ends opens nothing: it counts as a click beside it. The
-   * tree's let clicks through. */
+   * the web's next picture to go, opens nothing. One to a hub's folded dead
+   * ends counts as a click beside it. The tree's lets clicks through. */
   function clickLine(id: string) {
     const edge = edges.find((e) => e.id === id);
-    if (edge?.type !== "connection") openPanel.select(null);
+    if (edge?.type === "unknown") openUnknown((edge as UnknownPath).data!.unknown);
+    else if (edge?.type !== "connection") openPanel.select(null);
     else if (view.connections.some((c) => c.id === id)) openPanel.openConnection(id);
   }
 
-  // A connection's label opens it too, wherever on its line it sits.
-  setOpenConnection(clickLine);
+  // A label opens what its line does, wherever on the line it sits.
+  setOpenLine(clickLine);
+
+  /** What a click on an unknown system or its line does: nothing if it has
+   * left the map, and waits for the web's next picture to go. */
+  function openUnknown(unknown: UnknownSystem) {
+    const still = newest.view.unknowns.some((u) => unknownKey(u) === unknownKey(unknown));
+    if (still) openPanel.openUnknown(unknown);
+  }
 
   // An Unpin, Remove home or Remove system that takes the system off the
   // view closes its panel; focus then goes to the canvas, not to the page (rule 21).
@@ -414,9 +422,9 @@
     () => pinTool?.querySelector("input"),
   );
 
-  const openGhost = $derived(
-    showing?.kind === "unknown" ? unknownKey(showing.unknown) : null,
-  );
+  /** The unknown system whose row is open in the System panel, by
+   * `unknownKey`: its card is highlighted. */
+  let openGhost = $state<string | null>(null);
 
   // What the map draws, and the layout's picture of it. Worked out again on
   // every push, when a hub is folded or unfolded and when an unknown system
@@ -696,8 +704,7 @@
     if (node.type === "deadEnds") {
       unfold((node as GroupNode).data.group.hub);
     } else if (node.type === "unknown") {
-      const { unknown } = (node as UnknownNode).data;
-      if (newest.view.unknowns.some((u) => unknownKey(u) === unknownKey(unknown))) openPanel.openUnknown(unknown);
+      openUnknown((node as UnknownNode).data.unknown);
     } else if (view.systems.some((s) => s.id === Number(node.id))) {
       openPanel.select(Number(node.id));
     }
@@ -705,10 +712,7 @@
 
   /** Closes `node`'s own panel, if it is showing. Whether it was. */
   function closeCard(node: MapNode): boolean {
-    if (node.type === "deadEnds") return false;
-    return openPanel.closeOwn(
-      node.type === "unknown" ? (node as UnknownNode).data.unknown : Number(node.id),
-    );
+    return node.type === "system" && openPanel.closeOwn(Number(node.id));
   }
 
   /**
@@ -933,20 +937,6 @@
         bind:this={panel}
       />
     {/key}
-  {:else if showing.kind === "unknown"}
-    {#key openGhost}
-      <UnknownPanel
-        mapId={view.map_id}
-        unknown={showing.unknown}
-        classes={view.classes}
-        sizes={view.sizes}
-        systemName={nameOf(showing.unknown.system)}
-        onSelectSystem={() => openPanel.select(showing.unknown.system)}
-        onClose={() => openPanel.close()}
-        {onError}
-        bind:this={panel}
-      />
-    {/key}
   {:else if card}
     {#key card.id}
       <SystemPanel
@@ -960,6 +950,7 @@
         onClose={() => openPanel.close()}
         {onError}
         onOutline={(o) => (outline = o)}
+        onOpenUnknown={(key) => (openGhost = key)}
         onSelectSystem={(system) => openPanel.follow(system)}
         bind:editing={openPanel.editing}
         bind:this={panel}
@@ -1324,16 +1315,10 @@
     stroke-dasharray: 6 4;
   }
 
-  /* The line to an unknown system: drawn like a connection but dashed, and
-     not clickable. */
+  /* The line to an unknown system: drawn like a connection but dashed. */
   .canvas :global(.svelte-flow__edge-path.unknown-line) {
     stroke-dasharray: 2 4;
     opacity: 0.6;
-  }
-
-  .canvas :global(.svelte-flow__edge-unknown) {
-    cursor: default;
-    pointer-events: none;
   }
 
   .canvas :global(.svelte-flow__edge.cross-link path) {
@@ -1418,10 +1403,9 @@
     border-radius: 3px;
   }
 
-  /* Svelte Flow sets `pointer-events: all` on a label inline. A connection's
-     label opens the connection itself and lights its line on hover
-     (`opens`), as it needn't be over its line (#255). A label on a line to
-     an unknown system, which a click doesn't open, lets clicks through. */
+  /* Svelte Flow sets `pointer-events: all` on a label inline. One that
+     `opens` what its line does takes clicks itself, as it needn't be over the
+     line (#255). Any other lets them through. */
   .canvas :global(.connection-label) {
     pointer-events: none !important;
     color: var(--life-colour, var(--muted));

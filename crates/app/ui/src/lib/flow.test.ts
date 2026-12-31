@@ -287,12 +287,25 @@ describe("unknown systems", () => {
     expect(ghosts(drawn(ghostView, null, null, 999).nodes)).toHaveLength(1);
   });
 
-  test("an open one is outlined while the selected system stays selected", () => {
-    const { nodes } = drawn(ghostView, HOME, ghostKey);
+  test("one whose row is open is outlined beside the selected system", () => {
+    const { nodes } = drawn(ghostView, NEXT, ghostKey);
 
     const selected = nodes.filter((n) => n.selected);
     expect(selected.map((n) => n.type)).toEqual(["system", "unknown"]);
-    expect(selected[0].id).toBe(String(HOME));
+    expect(selected[0].id).toBe(String(NEXT));
+  });
+
+  test("its card takes no focus, and a click on it leaves what is selected (#731)", () => {
+    const [ghost] = ghosts(drawn(ghostView, null).nodes);
+
+    expect(ghost.focusable).toBe(false);
+    expect(ghost.selectable).toBe(false);
+  });
+
+  test("its line lies under the connections', which get the clicks where they run together", () => {
+    const { edges } = drawn(ghostView, null);
+
+    expect(edges.map((e) => e.type)).toEqual(["unknown", "connection", "connection"]);
   });
 
   test("a removal that takes its system strikes it out too", () => {
