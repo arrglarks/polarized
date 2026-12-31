@@ -34,6 +34,22 @@ impl<S: Sink> Shell<S> {
             member.inject_status(status);
         }
     }
+
+    /// Test fixture: map `map_id`'s status stream from now on, as the shell
+    /// gets it. Built only with the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub fn statuses(&self, map_id: &UiMapId) -> broadcast::Receiver<Status> {
+        self.member(map_id).expect("a map").status()
+    }
+
+    /// Test fixture: keeps the shell from reading any map again until what it
+    /// returns is dropped. A map's status stream waits meanwhile, once the
+    /// shell gets to a status that has it read the map again. Built only with
+    /// the `fixtures` feature.
+    #[cfg(feature = "fixtures")]
+    pub async fn hold_rereading(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.shared.rereading.lock().await
+    }
 }
 
 impl<S: Sink> Shared<S> {
