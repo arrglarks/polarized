@@ -1699,7 +1699,8 @@ impl Member {
     /// must be on the map.
     ///
     /// Added and updated signatures are written straight away, in one change
-    /// (a known group or name is never blanked). Known signatures that aren't
+    /// (a known group or name is never blanked). So are higher signal
+    /// strengths, which aren't reported. Known signatures that aren't
     /// in the paste are only returned in [`ScanApplied::missing`]: removing
     /// them is the caller's decision. A paste with no usable line changes
     /// nothing and comes back as [`UnusableScan`]. Any other counts as an
@@ -1737,7 +1738,8 @@ impl Member {
                 .filter(|s| s.system_id == system)
                 .collect();
             let diff = merge(&existing, &scan.sigs);
-            for sig in diff.added.iter().chain(&diff.updated) {
+            let known = diff.updated.iter().chain(&diff.stronger);
+            for sig in diff.added.iter().chain(known) {
                 doc.upsert_signature(&Signature {
                     system_id: system,
                     sig_id: sig.sig_id,
@@ -2051,7 +2053,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct ScanApplied {
     /// Signatures the system didn't have, now added.
     pub added: Vec<SigId>,
-    /// Known signatures the paste improved, now updated.
+    /// Known signatures whose group or name the paste changed. One that only
+    /// got a higher signal strength isn't listed.
     pub updated: Vec<SigId>,
     /// Known signatures that weren't in the paste. They are still there:
     /// only offer to remove them.

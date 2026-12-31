@@ -222,6 +222,44 @@ async fn a_smaller_scan_offers_the_rest_and_removing_takes_exactly_those() {
     shell.shutdown().await;
 }
 
+/// The sidebar doesn't show signal strength (#728).
+#[tokio::test]
+async fn the_paste_notice_counts_only_updates_to_a_group_or_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = with_map(tmp.path()).await;
+    let first = "DEF-456\tCosmic Signature\t\t\t12.5%\t18 AU\n\
+JKL-012\tCosmic Signature\t\t\t10.0%\t7 AU";
+    let only_stronger = "DEF-456\tCosmic Signature\t\t\t40.0%\t18 AU\n\
+JKL-012\tCosmic Signature\t\t\t20.0%\t7 AU";
+    let one_resolved = "DEF-456\tCosmic Signature\t\t\t60.0%\t18 AU\n\
+JKL-012\tCosmic Signature\tGas Site\t\t80.0%\t7 AU";
+    shell
+        .paste_scan(id.clone(), Some(J123555), first.into())
+        .await
+        .unwrap();
+
+    for (scan, updated) in [(only_stronger, 0), (one_resolved, 1)] {
+        shell.sink().clear();
+        shell
+            .paste_scan(id.clone(), Some(J123555), scan.into())
+            .await
+            .unwrap();
+        assert_eq!(
+            notices(&shell),
+            [Notice::PasteAccepted {
+                map_id: id.clone(),
+                system_id: J123555,
+                system_name: "J123555".into(),
+                added: 0,
+                updated,
+                missing: vec![],
+            }],
+            "{scan}"
+        );
+    }
+    shell.shutdown().await;
+}
+
 #[tokio::test]
 async fn an_ignored_offer_keeps_the_signatures_until_the_system_changes() {
     let tmp = tempfile::tempdir().unwrap();

@@ -129,6 +129,34 @@ DEF-456\tCosmic Signature\tRelic Site\tForgotten Frontier\t100.0%\t18 AU";
     installation.shutdown().await.unwrap();
 }
 
+/// The sidebar doesn't show signal strength, so raising it isn't reported as
+/// an update, but it is stored (#728).
+#[tokio::test]
+async fn a_scan_that_only_raises_a_signal_strength_stores_it_without_reporting_an_update() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (installation, member) = member(tmp.path()).await;
+    member
+        .apply_scan(A, FULL_SCAN.into(), Timestamp(10))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let further = FULL_SCAN.replace("12.5%", "40.0%");
+    let applied = member
+        .apply_scan(A, further, Timestamp(20))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert!(applied.added.is_empty());
+    assert!(applied.updated.is_empty(), "{:?}", applied.updated);
+    assert!(applied.missing.is_empty());
+    let def = signature(&member, A, "DEF-456").await.unwrap();
+    assert_eq!(def.signal_strength, 40.0);
+    assert_eq!(def.updated_at, Timestamp(20));
+    installation.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn the_same_scan_again_changes_nothing() {
     let tmp = tempfile::tempdir().unwrap();

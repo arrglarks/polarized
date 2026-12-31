@@ -743,6 +743,8 @@ pub enum Notice {
         /// Shown so a paste into the wrong system is obvious.
         system_name: String,
         added: u32,
+        /// Known signatures whose group or name changed. A higher signal
+        /// strength alone doesn't count: the UI doesn't show it.
         updated: u32,
         /// Known sig IDs that weren't in the scan.
         missing: Vec<String>,
