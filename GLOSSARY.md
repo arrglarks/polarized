@@ -73,12 +73,12 @@ A system that is on the map only through one imported connection to a hub, with 
 _Avoid_: Leaf, the last system of a chain
 
 **Cascade removal**:
-Taking a connection off the map together with everything beyond it that no home still reaches, as one confirmed action. It starts when a member removes a claimed signature or the connection itself.
+Taking a connection off the map together with everything beyond it that no home still reaches, as one confirmed action. Only correcting where a **founding signature** leads and the end of an **imported connection** still do this; removing a connection or a signature doesn't.
 _Avoid_: Cascade delete, prune, subtree (what it takes need not be a tree)
 
 **Removed**:
-The state of a system or connection that a cascade removal took off the map, or of a system a member removed by itself because it had no connections left and was neither a home nor pinned. It is hidden from view, comes back if it is added again, and is left out at the next re-base. A removed system in J-space still shows while an online character is in it (see **Presence**), without its removed connections.
-_Avoid_: Deleted, hidden, pruned (pruning is what the re-base does to it)
+The state of a connection that a member or the app took off the map. Only the connection itself is removed; what lies beyond it stays on the map and shows while it has an **anchor**. It comes back if it is added again, and is left out at the next re-base. Earlier versions also removed systems, and those stay removed until they are added again.
+_Avoid_: Deleted, hidden (a **hidden chain** is still on the map), pruned (pruning is what the re-base does to it)
 
 **Wormhole**:
 One end of a connection: the in-game object in one system, with its own signature and hole type (e.g. `H296` on one side, `K162` on the other).
