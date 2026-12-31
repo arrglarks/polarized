@@ -316,18 +316,18 @@ async fn members_who_know_of_different_characters_remove_the_same() {
 
     // Each removes it in turn, and undoes that.
     let mut removals = Vec::new();
-    for remover in [ours, peer] {
+    for (remover, other) in [(ours, peer), (peer, ours)] {
         let (token, action) = remove_connection(remover, map, HOME, B).await;
         shows(peer, "nothing beyond, for the peer", &[HOME]).await;
         let mine = has_connections(ours, "what lies beyond, for Arr", 2).await;
         assert_eq!(drawn(&mine), [JITA, A, B, HOME]);
-        // The pin shows the peer what is left there.
-        remover.pin_system(map.clone(), JITA).await.unwrap();
+        // A pin shows the peer what is left there. The remover has to keep
+        // the removal's undo.
+        other.pin_system(map.clone(), JITA).await.unwrap();
         let mut theirs = has_connections(peer, "what is left", 2).await;
         theirs.selected = None;
-        remover.unpin_system(map.clone(), JITA).await.unwrap();
+        other.unpin_system(map.clone(), JITA).await.unwrap();
         shows(peer, "nothing beyond again", &[HOME]).await;
-        // The pin's own toast has not replaced the removal's undo.
         remover.undo(map.clone(), token).await.unwrap();
         for shell in [ours, peer] {
             has_connections(shell, "the way to B again", 3).await;
