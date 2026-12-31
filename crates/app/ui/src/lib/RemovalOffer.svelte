@@ -4,8 +4,8 @@
   // 14): it goes after 15 s, held while the pointer is over it or focus is
   // inside it. It is also held while the window doesn't have focus, as scans
   // are picked up from the clipboard while the user is in EVE. Running out, ×
-  // and Esc all dismiss it: Rust withdraws the offer and
-  // changes nothing on the map. A newer scan's offer starts the time again.
+  // and Esc all dismiss it: Rust withdraws the offer and changes nothing on the
+  // map. A newer scan's offer starts the time again.
   import { onDestroy, untrack } from "svelte";
   import { commands, type MapId, type RemovalOffer } from "./bindings";
   import { Countdown, POPUP_MS } from "./countdown.svelte";

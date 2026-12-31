@@ -347,7 +347,7 @@ async fn leaving_a_map_removes_it_and_another_map_becomes_active() {
 }
 
 #[tokio::test]
-async fn a_map_left_and_joined_again_shows_no_earlier_preview_or_prompt() {
+async fn a_map_left_and_joined_again_shows_no_earlier_prompt() {
     let dir = tempfile::tempdir().unwrap();
     let network = MemoryNetwork::new();
     let (a, _tor_a) = open(&dir.path().join("a"), &network).await;
