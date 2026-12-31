@@ -462,7 +462,7 @@ fn no_longer(message: String) -> CommandError {
 
 pub(super) fn cannot_remove(e: CascadeError) -> CommandError {
     let message = match e {
-        CascadeError::NotShown(id) => format!("connection {id} isn't on the map"),
+        CascadeError::NotOnMap(id) => format!("connection {id} isn't on the map"),
         CascadeError::NoHomeReached { ends: [a, b] } => format!(
             "neither {} nor {} reaches a home: choose which to keep",
             map_view::system_name(a),

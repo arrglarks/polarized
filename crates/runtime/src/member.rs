@@ -1206,7 +1206,7 @@ impl Member {
     /// Removes `system`, which must be on the map, by itself: it is marked
     /// removed and keeps its signatures, as in a cascade removal (ADR 0011).
     /// `None`, writing nothing, unless it [`stands_alone`] on the map as it
-    /// is when the edit runs, so a connection a peer added is never hidden.
+    /// is when the edit runs, so a connection a peer added never goes with it.
     /// Returns what was written, for [`Member::undo_removal`].
     pub async fn remove_system(
         &self,

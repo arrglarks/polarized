@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use polarized_core::cascade::is_shown;
+use polarized_core::cascade::is_on_map;
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
     ImportSwitch, MapDocument, MapId, MapName, PeerSyncState, Repoint, Retire, SigId, Signature,
@@ -290,7 +290,7 @@ fn a_restore_carries_no_reach_through_an_end_that_stays_removed() {
 
     let state = a.state().unwrap();
     for e in [&e1, &e2] {
-        assert!(is_shown(&state, &state.connections[&e.connection_id()]));
+        assert!(is_on_map(&state, &state.connections[&e.connection_id()]));
     }
 }
 

@@ -363,13 +363,13 @@ pub use polarized_core::{
     SignatureKey, SigningPublicKey, Size, Skip, SkippedLine, Space, Step, SystemClasses, SystemId,
     TargetClass, Timestamp, Unpinned, Wormhole, cascade_removal, cascade_removal_from,
     check_lead_to, claim_suggestions, claimants, claimed_by, classify, conflict_cascade,
-    conflict_losers, connection_size, end_candidates, entry_of, estimate, eve_scout_actor,
-    founded_in, founded_on, hole_type_class, hole_type_matches, import_on, is_claimed,
-    is_conflicting, is_listed, is_shown, jump_candidates, jumps_from, listed_as,
-    looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
-    narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade, shown_as,
-    shown_connections, signature_cascade, signature_estimate, signature_expires_at,
-    sparing_signatures, stands_alone, unknown_systems,
+    conflict_losers, connection_size, connections_on_map, end_candidates, entry_of, estimate,
+    eve_scout_actor, founded_in, founded_on, hole_of, hole_type_class, hole_type_matches,
+    import_on, is_claimed, is_conflicting, is_listed, is_on_map, jump_candidates, jumps_from,
+    listed_as, looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
+    narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade,
+    signature_cascade, signature_estimate, signature_expires_at, sparing_signatures, stands_alone,
+    unknown_systems,
 };
 pub use polarized_core::{Acl, InvalidSnapshot};
 pub use polarized_net::{

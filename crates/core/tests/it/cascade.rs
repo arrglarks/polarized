@@ -228,7 +228,7 @@ fn connections_already_removed_are_ignored() {
 
     assert_eq!(
         cascade_removal(&state, id(H, C), None),
-        Err(CascadeError::NotShown(id(H, C)))
+        Err(CascadeError::NotOnMap(id(H, C)))
     );
 }
 

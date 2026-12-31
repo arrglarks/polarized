@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use polarized_core::cascade::{cascade_removal, is_shown};
+use polarized_core::cascade::{cascade_removal, is_on_map};
 use polarized_core::{
     ActorId, Connection, ConnectionId, Entry, EntryAction, EntryId, EolStage, HoleType,
     HoleTypeInfo, HoleTypes, Homes, MapDocument, MapId, MapName, MassState, PeerSyncState, Repoint,
@@ -175,7 +175,7 @@ fn connection(doc: &MapDocument) -> Connection {
 
 /// Whether `doc` shows the new import.
 fn shown(doc: &MapDocument) -> bool {
-    is_shown(&doc.state().unwrap(), &connection(doc))
+    is_on_map(&doc.state().unwrap(), &connection(doc))
 }
 
 fn removed(doc: &MapDocument, system: SystemId) -> bool {
@@ -431,7 +431,7 @@ fn members_showing_an_import_again_concurrently_converge() {
 
         let state = a.state().unwrap();
         assert_eq!(state, b.state().unwrap());
-        let into_x = state.connections.values().filter(|c| is_shown(&state, c));
+        let into_x = state.connections.values().filter(|c| is_on_map(&state, c));
         let into_x = into_x.filter(|c| c.other_end(X).is_some());
         assert_eq!(
             into_x.map(|c| c.id).collect::<Vec<_>>(),
