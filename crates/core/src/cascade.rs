@@ -4,9 +4,10 @@
 //! its wormholes ([`removal_of`]). What lies beyond it stays on the map, and
 //! shows while something anchors it ([`chains`](crate::chains())). Each
 //! trigger has a function that works out from a [`MapState`] what it takes:
-//! [`connection_removal`], [`signature_removal`] and [`missing_removal`]. It
-//! goes by the map alone, never by what is showing or who is online, so every
-//! member writes the same.
+//! [`connection_removal`], [`signature_removal`], [`missing_removal`] and, for
+//! the dead connections that a new hole replaces, [`dead_removal`]. It goes by
+//! the map alone, never by what is showing or who is online, so every member
+//! writes the same.
 //!
 //! Correcting where a hole leads and retiring an import still take what lies
 //! beyond as well, as a [`Cascade`]: everything that no home reaches any more.
@@ -19,11 +20,12 @@ use std::fmt;
 
 use crate::connection::{Connection, ConnectionId, EolStage, Report};
 use crate::document::{ConnectionFields, Heads, MapState, MarkOp};
-use crate::hole::{same_connection, with_merged_twins};
+use crate::hole::{dead_between, same_connection, with_merged_twins};
 use crate::map::Epoch;
 use crate::signature::{SigId, Signature, SignatureKey};
 use crate::system::SystemId;
 use crate::time::Timestamp;
+use crate::wormhole::{HoleSpawns, HoleTypes, SystemClasses};
 
 /// What a cascade removal starting from [`Cascade::starts`] takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -368,6 +370,22 @@ pub fn connection_removal(state: &MapState, id: ConnectionId) -> Result<Removal,
         return Err(CascadeError::NotOnMap(id));
     }
     Ok(removal_of(state, [id]))
+}
+
+/// What a new hole between `a` and `b` replaces at `at` (D28 of #745): every
+/// connection between them that is dead by then ([`dead_between`]), with its
+/// signatures as in [`removal_of`]. If they stayed, a bare and a
+/// signature-keyed entry would often be shown as one hole with the earlier
+/// first seen, and the new hole would look expired (ADR 0010). Empty if none is
+/// dead.
+pub fn dead_removal(
+    state: &MapState,
+    a: SystemId,
+    b: SystemId,
+    at: Timestamp,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Removal {
+    removal_of(state, dead_between(state, a, b, at, data))
 }
 
 /// What removing claimed signature `key` takes: the signature, and the

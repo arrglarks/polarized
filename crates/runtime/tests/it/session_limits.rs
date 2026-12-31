@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use crate::common::*;
 use polarized_core::{
-    ActorId, DocumentId, GateGraph, HoleType, HoleTypeInfo, HoleTypes, MapDocument, MapId,
-    PeerSyncState, System, SystemClasses, SystemId, TargetClass, Timestamp,
+    ActorId, DocumentId, GateGraph, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, MapDocument,
+    MapId, PeerSyncState, SpawnClass, System, SystemClasses, SystemId, TargetClass, Timestamp,
 };
 use polarized_net::PeerMsg;
 use polarized_runtime::{
@@ -494,6 +494,20 @@ impl GateGraph for NoGates {
 impl SystemClasses for NoGates {
     fn class_of(&self, _: SystemId) -> Option<TargetClass> {
         None
+    }
+}
+
+impl HoleSpawns for NoGates {
+    fn hole_type_codes(&self) -> Vec<HoleType> {
+        Vec::new()
+    }
+
+    fn spawn_classes(&self, _: &HoleType) -> Option<Vec<SpawnClass>> {
+        None
+    }
+
+    fn statics_of(&self, _: SystemId) -> Vec<HoleType> {
+        Vec::new()
     }
 }
 

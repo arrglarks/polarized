@@ -4,9 +4,11 @@
 use std::time::Duration;
 
 use polarized_core::{
-    ActorId, ConnectionId, EolStage, HoleType, HoleTypeInfo, HoleTypes, MapDocument, MapId,
-    MapName, MassState, PeerSyncState, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
-    System, SystemClasses, SystemId, TargetClass, Timestamp, claim_suggestions, jump_candidates,
+    ActorId, Connection, ConnectionId, EolStage, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes,
+    MapDocument, MapId, MapName, MassState, PeerSyncState, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, SpawnClass, System, SystemClasses, SystemId, TargetClass,
+    Timestamp, Wormhole, claim_suggestions, claimants, connections_on_map, dies_at, hole_of,
+    jump_candidates,
 };
 
 const MAP: MapId = MapId([7; 16]);
@@ -53,6 +55,21 @@ impl HoleTypes for Data {
 
     fn longest_lifetime(&self) -> Duration {
         Duration::from_secs(48 * 3600)
+    }
+}
+
+/// It says of no type where it spawns, so no hole type is ever inferred.
+impl HoleSpawns for Data {
+    fn hole_type_codes(&self) -> Vec<HoleType> {
+        ["H296", "B274", "K162", "Q003"].map(hole).to_vec()
+    }
+
+    fn spawn_classes(&self, _: &HoleType) -> Option<Vec<SpawnClass>> {
+        None
+    }
+
+    fn statics_of(&self, _: SystemId) -> Vec<HoleType> {
+        Vec::new()
     }
 }
 
@@ -415,6 +432,310 @@ fn two_members_in_the_same_state_make_identical_edits_for_the_same_jump() {
     let state = a.state().unwrap();
     assert_eq!(state, b.state().unwrap());
     assert_eq!(state.connections.len(), 1, "one hole after they sync");
+}
+
+// ----- When a connection is dead (D26 of #745) -----
+
+/// A map with the bare connection S–T, first seen at 0, on it.
+fn joined() -> (MapDocument, ConnectionId) {
+    let mut doc = map();
+    doc.put_system(&System::new(T, t(0))).unwrap();
+    let bare = doc.add_connection(S, T, t(0)).unwrap();
+    (doc, bare)
+}
+
+fn connection(doc: &MapDocument, id: ConnectionId) -> Connection {
+    doc.state().unwrap().connections[&id].clone()
+}
+
+#[test]
+fn a_connection_dies_when_its_estimate_or_its_eol_report_says() {
+    let (mut doc, bare) = joined();
+    doc.set_hole_type(bare, S, Some(&hole("H296"))).unwrap();
+    assert_eq!(dies_at(&connection(&doc, bare), &Data), t(24 * HOUR));
+
+    // The report wins over the type, whether that is earlier or later.
+    doc.report_eol(bare, EolStage::Eol4h, t(HOUR)).unwrap();
+    assert_eq!(dies_at(&connection(&doc, bare), &Data), t(5 * HOUR));
+    doc.report_eol(bare, EolStage::Eol1h, t(30 * HOUR)).unwrap();
+    assert_eq!(dies_at(&connection(&doc, bare), &Data), t(31 * HOUR));
+}
+
+#[test]
+fn a_connection_of_unknown_type_dies_once_it_has_outlived_every_type() {
+    let (mut doc, bare) = joined();
+    assert_eq!(dies_at(&connection(&doc, bare), &Data), t(48 * HOUR));
+
+    doc.report_eol(bare, EolStage::Eol4h, t(HOUR)).unwrap();
+    assert_eq!(dies_at(&connection(&doc, bare), &Data), t(5 * HOUR));
+}
+
+#[test]
+fn a_collapsed_connection_dies_when_it_would_have_without_that_report() {
+    let (mut untyped, bare) = joined();
+    untyped.mark_collapsed(bare, t(HOUR)).unwrap();
+    assert_eq!(dies_at(&connection(&untyped, bare), &Data), t(48 * HOUR));
+
+    let (mut typed, bare) = joined();
+    typed.set_hole_type(bare, S, Some(&hole("H296"))).unwrap();
+    typed.mark_collapsed(bare, t(HOUR)).unwrap();
+    assert_eq!(dies_at(&connection(&typed, bare), &Data), t(24 * HOUR));
+
+    let (mut reported, bare) = joined();
+    reported.report_eol(bare, EolStage::Eol4h, t(HOUR)).unwrap();
+    reported.mark_collapsed(bare, t(2 * HOUR)).unwrap();
+    assert_eq!(dies_at(&connection(&reported, bare), &Data), t(5 * HOUR));
+}
+
+#[test]
+fn a_merged_hole_dies_as_the_one_hole_it_is_shown_as() {
+    let (mut doc, bare) = joined();
+    let abc = add_sig(
+        &mut doc,
+        S,
+        "ABC-123",
+        SignatureGroup::Wormhole,
+        Some("H296"),
+        t(10 * HOUR),
+    );
+    let keyed = doc.name_unknown_system(&abc, T, t(10 * HOUR)).unwrap();
+    let dies = |doc: &MapDocument, id| {
+        let state = doc.state().unwrap();
+        dies_at(&hole_of(&state, &state.connections[&id]), &Data)
+    };
+
+    // The type of the one entry, from when the other was first seen.
+    assert_eq!([bare, keyed].map(|id| dies(&doc, id)), [t(24 * HOUR); 2]);
+
+    // Reported on either entry, though merging edits leave it on one.
+    doc.report_eol(bare, EolStage::Eol4h, t(23 * HOUR)).unwrap();
+    assert_eq!([bare, keyed].map(|id| dies(&doc, id)), [t(27 * HOUR); 2]);
+}
+
+// ----- A jump over a dead connection (D27 and D28 of #745) -----
+
+/// A signature in `system`, claimed for `connection`.
+fn claimed_sig(
+    doc: &mut MapDocument,
+    connection: ConnectionId,
+    system: SystemId,
+    id: &str,
+) -> SignatureKey {
+    let key = add_sig(doc, system, id, SignatureGroup::Wormhole, None, t(0));
+    doc.claim_signature(connection, &key).unwrap();
+    key
+}
+
+fn on_map(doc: &MapDocument) -> Vec<ConnectionId> {
+    let state = doc.state().unwrap();
+    connections_on_map(&state).map(|c| c.id).collect()
+}
+
+#[test]
+fn a_jump_over_a_dead_bare_connection_starts_it_afresh_without_its_signatures() {
+    let (mut doc, bare) = joined();
+    claimed_sig(&mut doc, bare, S, "ABC-123");
+    claimed_sig(&mut doc, bare, T, "XYZ-999");
+    doc.set_hole_type(bare, S, Some(&hole("H296"))).unwrap();
+    doc.set_hole_type(bare, T, Some(&hole("K162"))).unwrap();
+    doc.report_eol(bare, EolStage::Eol4h, t(20 * HOUR)).unwrap();
+    doc.report_mass(bare, MassState::Critical, t(HOUR)).unwrap();
+    doc.mark_collapsed(bare, t(21 * HOUR)).unwrap();
+
+    let mapped = doc.map_jump(S, T, t(24 * HOUR), &Data).unwrap();
+
+    assert_eq!(mapped.connection, bare, "the pair's bare ID");
+    assert!(!mapped.was_connected);
+    let state = doc.state().unwrap();
+    assert!(state.signatures.is_empty(), "gone at both ends");
+    let (mut fresh, _) = joined();
+    fresh.set_first_seen(bare, t(24 * HOUR)).unwrap();
+    assert_eq!(state.connections, fresh.state().unwrap().connections);
+}
+
+#[test]
+fn a_jump_over_only_dead_connections_leaves_one_new_hole() {
+    // A bare entry and two signature-keyed ones, which the view doesn't merge.
+    let (mut doc, bare) = joined();
+    for id in ["ABC-123", "DEF-456"] {
+        let key = wormhole_sig(&mut doc, id, None);
+        let keyed = doc.name_unknown_system(&key, T, t(0)).unwrap();
+        claimed_sig(&mut doc, keyed, T, id);
+    }
+    assert_eq!(on_map(&doc).len(), 3);
+
+    let mapped = doc.map_jump(T, S, t(48 * HOUR), &Data).unwrap();
+
+    assert!(!mapped.was_connected);
+    assert_eq!(on_map(&doc), [bare]);
+    assert_eq!(connection(&doc, bare).first_seen, t(48 * HOUR));
+    assert!(doc.state().unwrap().signatures.is_empty());
+}
+
+#[test]
+fn a_dead_merged_hole_is_replaced_whole() {
+    // The bare entry has yet to die by itself, but the hole is as old as the
+    // other one.
+    let (mut doc, bare) = joined();
+    let abc = wormhole_sig(&mut doc, "ABC-123", Some("H296"));
+    let keyed = doc.name_unknown_system(&abc, T, t(0)).unwrap();
+    doc.set_first_seen(bare, t(20 * HOUR)).unwrap();
+
+    let before = doc.state().unwrap();
+    assert!(
+        doc.map_jump(S, T, t(24 * HOUR - 1), &Data)
+            .unwrap()
+            .was_connected
+    );
+    assert_eq!(doc.state().unwrap(), before);
+
+    let mapped = doc.map_jump(S, T, t(24 * HOUR), &Data).unwrap();
+    assert_eq!((mapped.connection, mapped.was_connected), (bare, false));
+    assert_eq!(on_map(&doc), [bare]);
+    assert_eq!(
+        connection(&doc, keyed).removed_at,
+        Some(t(24 * HOUR)),
+        "removed at the jump"
+    );
+}
+
+#[test]
+fn the_jump_resolves_an_unknown_system_but_never_a_dead_connections_signature() {
+    let dead = |doc: &mut MapDocument| {
+        let abc = wormhole_sig(doc, "ABC-123", None);
+        doc.name_unknown_system(&abc, T, t(0)).unwrap()
+    };
+    // The dead one's signature is the only one: a plain connection.
+    let mut doc = map();
+    dead(&mut doc);
+    let mapped = doc.map_jump(S, T, t(48 * HOUR), &Data).unwrap();
+    assert_eq!(mapped.connection, ConnectionId::new(S, T).unwrap());
+    assert!(doc.state().unwrap().signatures.is_empty());
+
+    // Beside another one, that is the only candidate.
+    let mut doc = map();
+    dead(&mut doc);
+    let new = add_sig(
+        &mut doc,
+        S,
+        "NEW-001",
+        SignatureGroup::Wormhole,
+        None,
+        t(47 * HOUR),
+    );
+    let mapped = doc.map_jump(S, T, t(48 * HOUR), &Data).unwrap();
+    assert_eq!(mapped.connection, ConnectionId::founded(S, T, new).unwrap());
+    assert_eq!(on_map(&doc), [mapped.connection]);
+    assert_eq!(
+        doc.state().unwrap().signatures.keys().collect::<Vec<_>>(),
+        [&new]
+    );
+}
+
+#[test]
+fn a_signature_that_another_connection_claims_too_outlives_the_dead_one() {
+    let (mut doc, bare) = joined();
+    doc.put_system(&System::new(HS, t(0))).unwrap();
+    let abc = claimed_sig(&mut doc, bare, S, "ABC-123");
+    let to_hs = doc.add_connection(S, HS, t(0)).unwrap();
+    let claim = Wormhole {
+        sig_id: Some(abc.sig_id),
+        hole_type: None,
+    };
+    doc.force_wormhole(to_hs, S, &claim).unwrap();
+
+    doc.map_jump(S, T, t(48 * HOUR), &Data).unwrap();
+
+    let state = doc.state().unwrap();
+    assert!(state.signatures.contains_key(&abc));
+    assert_eq!(claimants(&state, &abc), [to_hs]);
+}
+
+#[test]
+fn a_jump_through_a_connection_that_is_not_dead_writes_nothing() {
+    // H296 beside others that are dead by then, collapsed or not. The jump
+    // could resolve NEW-001 if it were a new hole.
+    let at = t(48 * HOUR);
+    for is_collapsed in [false, true] {
+        let (mut doc, _) = joined();
+        let old = wormhole_sig(&mut doc, "OLD-001", None);
+        doc.name_unknown_system(&old, T, t(0)).unwrap();
+        let abc = add_sig(
+            &mut doc,
+            S,
+            "ABC-123",
+            SignatureGroup::Wormhole,
+            Some("H296"),
+            t(25 * HOUR),
+        );
+        let alive = doc.name_unknown_system(&abc, T, t(25 * HOUR)).unwrap();
+        if is_collapsed {
+            doc.mark_collapsed(alive, t(26 * HOUR)).unwrap();
+        }
+        add_sig(&mut doc, S, "NEW-001", SignatureGroup::Wormhole, None, at);
+        let (before, heads) = (doc.state().unwrap(), doc.heads());
+
+        for (from, to) in [(S, T), (T, S)] {
+            let mapped = doc.map_jump(from, to, at, &Data).unwrap();
+            assert_eq!((mapped.connection, mapped.was_connected), (alive, true));
+        }
+
+        assert_eq!(doc.state().unwrap(), before);
+        assert_eq!(doc.heads(), heads, "no history either");
+    }
+}
+
+/// Whether a connection is dead goes by when the jump was, not by what was
+/// reported or happened until it is written.
+#[test]
+fn a_jump_written_late_goes_by_when_it_was() {
+    let (mut doc, bare) = joined();
+    doc.set_hole_type(bare, S, Some(&hole("H296"))).unwrap();
+    // A later jump is written first.
+    doc.map_jump(S, HS, t(30 * HOUR), &Data).unwrap();
+
+    let mapped = doc.map_jump(S, T, t(24 * HOUR - 1), &Data).unwrap();
+
+    assert_eq!((mapped.connection, mapped.was_connected), (bare, true));
+    assert_eq!(connection(&doc, bare).first_seen, t(0));
+}
+
+/// An end that an earlier version marked removed keeps its connections off the
+/// map until the jump brings it back.
+#[test]
+fn a_dead_connection_that_the_jump_brings_back_is_replaced_too() {
+    let (mut doc, bare) = joined();
+    let abc = claimed_sig(&mut doc, bare, S, "ABC-123");
+    doc.mark_system_removed(T, t(HOUR)).unwrap();
+
+    let mapped = doc.map_jump(S, T, t(48 * HOUR), &Data).unwrap();
+
+    assert_eq!((mapped.connection, mapped.was_connected), (bare, false));
+    let fresh = connection(&doc, bare);
+    assert_eq!(fresh.first_seen, t(48 * HOUR));
+    assert_eq!(fresh.wormhole_in(S).unwrap().sig_id, None);
+    assert!(!doc.state().unwrap().signatures.contains_key(&abc));
+}
+
+#[test]
+fn two_members_replace_a_dead_connection_alike() {
+    let (mut a, bare) = joined();
+    let abc = wormhole_sig(&mut a, "ABC-123", None);
+    a.name_unknown_system(&abc, T, t(0)).unwrap();
+    claimed_sig(&mut a, bare, T, "XYZ-999");
+    let mut b = MapDocument::empty(a.id(), actor(2));
+    sync(&mut a, &mut b);
+
+    let from_a = a.map_jump(S, T, t(48 * HOUR), &Data).unwrap();
+    let from_b = b.map_jump(S, T, t(48 * HOUR), &Data).unwrap();
+
+    assert_eq!(from_a, from_b);
+    let written = a.state().unwrap();
+    assert_eq!(written, b.state().unwrap());
+    sync(&mut a, &mut b);
+    assert_eq!(a.state().unwrap(), written, "one hole after they sync");
+    assert_eq!(b.state().unwrap(), written);
+    assert_eq!(on_map(&a), [bare]);
 }
 
 // ----- Claim suggestions (§6.5) -----
