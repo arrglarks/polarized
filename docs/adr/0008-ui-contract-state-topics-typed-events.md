@@ -97,6 +97,7 @@ In a map with an owner key only the owner and the managers rename the map ([ADR 
 - **`has_hidden_chains`** says whether at least one chain of two or more systems is hidden. If nothing shows, the UI goes by it and `may_edit_homes` to say how to show the hidden chains or, without any, how to start the map (#748). A hidden system without connections doesn't count.
 - **`kills` and `destinations`** follow every member's characters, not only our own.
 - **An `Undoable` notice says how many systems the action hid** (#754), in `hidden`: those that lost their last anchor through it, and those that left this member's view through it, such as a system only a kept chain still showed. Rust compares what shows before and after the edit for the same characters. Unknown systems don't count. The UI words it and leaves it out at 0.
+- **`unpin_system` and `remove_home` end in that notice only if they took the chain's last home or pin** (#755). Their actions, `Unpinned` and `RemovedHome`, also say in `only_while_online` whether online characters still anchor the chain. A system without connections has 0 `hidden`, as the toast names it.
 - **A removal runs at once** and ends in that notice, whether a member removes a connection or a signature, takes a paste's offer, or corrects where a signature leads. There is no preview of it in the view, and no command that confirms or cancels one (#754).
 - **`select_system`** accepts only a system that is showing. The edits in a system accept one that only has a card for its character too, and the first edit adds it to the map.
 

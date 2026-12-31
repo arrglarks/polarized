@@ -770,7 +770,9 @@ pub enum Notice {
         token: u32,
         action: UndoAction,
         /// How many systems the action hid (D24 of #745): "5 systems are now
-        /// hidden.", said after what it did, and not at all for none.
+        /// hidden.", said after what it did, and not at all for none. An Unpin
+        /// or Remove home of a system without connections says 0, as its
+        /// `action` names the only one.
         hidden: u32,
     },
     /// A gated map was created. No character is switched on for it, so it
@@ -845,9 +847,19 @@ pub enum UndoAction {
     /// `to`: "Kept ABC-123 as the hole to J123456". Keeping none of them
     /// reads as [`SetUnknown`](Self::SetUnknown).
     Kept { sig_id: String, to: String },
-    /// An Unpin took the system named `system` off the view: "Unpinned
-    /// Jita".
-    Unpinned { system: String },
+    /// An Unpin of the system named `system` took its chain's last home or pin
+    /// (D22 of #745): "Unpinned Jita". If online characters still anchor the
+    /// chain, and it has other systems, `only_while_online` says so: "Its chain
+    /// now shows only while a character is online in it."
+    Unpinned {
+        system: String,
+        only_while_online: bool,
+    },
+    /// The same for a Remove home: "Removed home Jita".
+    RemovedHome {
+        system: String,
+        only_while_online: bool,
+    },
     /// Unclaimed signatures deleted at once, from a row or by a paste
     /// offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
     DeletedSignatures { sig_ids: Vec<String> },

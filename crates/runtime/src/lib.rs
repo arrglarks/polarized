@@ -340,7 +340,7 @@ pub use gate::{
     TokenRejected, VerifiedToken,
 };
 pub use heard_of::{HEARD_OF_FOR, MAX_FROM_ONE_PEER, MAX_HEARD_OF};
-pub use homes::HomesRefused;
+pub use homes::{HomesRefused, RemovedHome};
 pub use idle::IDLE_TIMEOUT;
 pub use kill_sharing::{KILLS_BURST, KILLS_INTERVAL, KILLS_SENT_BURST, KILLS_SENT_INTERVAL};
 use kills::OwnKills;

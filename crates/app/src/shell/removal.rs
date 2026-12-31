@@ -45,10 +45,7 @@ impl<S: Sink> Shell<S> {
         let id = member.map_id();
         let mut model = self.model();
         let hidden = after.map_or_else(BTreeSet::new, |after| {
-            let hidden = self.shared.hidden_by(&model, member, before, &after);
-            let went = |system| hidden.contains(&system);
-            (self.shared).deselect_hidden(&mut model, member, &after, went);
-            hidden
+            self.shared.hide(&mut model, member, before, &after)
         });
         if let Some(action) = action {
             let undoable = undo::Undoable::Removal(removed);

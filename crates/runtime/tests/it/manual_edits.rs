@@ -127,8 +127,8 @@ async fn homes_are_added_in_order_and_the_last_one_stays() {
     assert_eq!(state.homes.unwrap().as_slice(), [B, A]);
     assert!(state.systems.contains_key(&A));
 
-    assert_eq!(member.remove_home(B).await.unwrap(), Ok(()));
-    assert_eq!(member.remove_home(C).await.unwrap(), Ok(()));
+    assert!(matches!(member.remove_home(B).await.unwrap(), Ok(Some(_))));
+    assert_eq!(member.remove_home(C).await.unwrap(), Ok(None));
     assert_eq!(member.remove_home(A).await.unwrap(), Err(LastHome(A)));
     assert_eq!(member.state().await.unwrap().homes.unwrap().as_slice(), [A]);
     installation.shutdown().await.unwrap();

@@ -29,8 +29,8 @@
 use std::fmt;
 
 use polarized_core::{
-    EditError, HomeList, Homes, InvalidSnapshot, LastHome, MapDocument, MapRoles, SigningKey,
-    Snapshot, SystemId, Timestamp,
+    EditError, Epoch, HomeList, Homes, InvalidSnapshot, LastHome, MapDocument, MapRoles,
+    SigningKey, Snapshot, SystemId, Timestamp,
 };
 use tokio::sync::{broadcast, watch};
 
@@ -85,6 +85,14 @@ fn refused(e: SignError) -> MemberError {
             MemberError::Homes(HomesRefused::NotPermitted)
         }
     }
+}
+
+/// A home that was taken off the list, for its undo (ADR 0016 rule 13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemovedHome {
+    /// The epoch it was removed in; undo is refused in another.
+    epoch: Epoch,
+    system: SystemId,
 }
 
 /// One change to a map's homes.
@@ -177,7 +185,9 @@ impl Member {
     pub async fn set_homes(&self, homes: Homes) -> Result<(), MemberError> {
         if self.roles_shared().is_some() {
             // Only removing a home can leave none.
-            let _ = self.sign_home_edit(HomeEdit::Replace(homes), None).await?;
+            let _ = self
+                .sign_home_edit(HomeEdit::Replace(homes), |_| Ok(true), None)
+                .await?;
             return Ok(());
         }
         self.edit(move |doc| doc.set_homes(&homes)).await
@@ -194,7 +204,9 @@ impl Member {
     pub async fn add_home(&self, system: SystemId, at: Timestamp) -> Result<(), MemberError> {
         if self.roles_shared().is_some() {
             // Only removing a home can leave none.
-            let _ = self.sign_home_edit(HomeEdit::Add(system), Some(at)).await?;
+            let _ = self
+                .sign_home_edit(HomeEdit::Add(system), |_| Ok(true), Some(at))
+                .await?;
             return Ok(());
         }
         self.edit(move |doc| {
@@ -207,17 +219,61 @@ impl Member {
 
     /// Takes `system` off the home list. The system stays on the map. Does
     /// nothing if it isn't a home, and refuses to remove the only home.
+    /// Returns what [`undo_remove_home`](Self::undo_remove_home) needs if it
+    /// was one.
     ///
     /// In a map with an owner key, this signs a new home list, or is
     /// refused, as [`add_home`](Self::add_home).
-    pub async fn remove_home(&self, system: SystemId) -> Result<Result<(), LastHome>, MemberError> {
+    pub async fn remove_home(
+        &self,
+        system: SystemId,
+    ) -> Result<Result<Option<RemovedHome>, LastHome>, MemberError> {
         let edit = HomeEdit::Remove(system);
+        let edited = if self.roles_shared().is_some() {
+            self.sign_home_edit(edit, |_| Ok(true), None).await?
+        } else {
+            self.edit(move |doc| {
+                let before = document_homes(doc)?;
+                let after = match edit.on(&before) {
+                    Ok(after) => after,
+                    Err(last) => return Ok(Err(last)),
+                };
+                doc.edit_homes(&after)?;
+                Ok(Ok((after != before).then_some(doc.id().epoch)))
+            })
+            .await?
+        };
+        Ok(edited.map(|epoch| epoch.map(|epoch| RemovedHome { epoch, system })))
+    }
+
+    /// Adds the home that `removed` took off to the end of the home list as it
+    /// is now (D23 of #745). Does nothing if the system is a home again, or
+    /// isn't on the map any more. Refused with [`EditError::OtherEpoch`] once
+    /// the map has started a new epoch.
+    ///
+    /// In a map with an owner key, this signs a new home list, or is
+    /// refused, as [`add_home`](Self::add_home).
+    pub async fn undo_remove_home(&self, removed: RemovedHome) -> Result<(), MemberError> {
+        let RemovedHome { epoch, system } = removed;
+        let is_due = move |doc: &mut MapDocument| {
+            if doc.id().epoch != epoch {
+                return Err(EditError::OtherEpoch);
+            }
+            let state = doc.state().map_err(|_| EditError::NotInitialised)?;
+            Ok((state.systems.get(&system)).is_some_and(|s| s.removed_at.is_none()))
+        };
+        let edit = HomeEdit::Add(system);
         if self.roles_shared().is_some() {
-            return self.sign_home_edit(edit, None).await;
+            // Only removing a home can leave none.
+            let _ = self.sign_home_edit(edit, is_due, None).await?;
+            return Ok(());
         }
-        self.edit(move |doc| match edit.on(&document_homes(doc)?) {
-            Ok(homes) => doc.edit_homes(&homes).map(Ok),
-            Err(last) => Ok(Err(last)),
+        self.edit(move |doc| {
+            if !is_due(doc)? {
+                return Ok(());
+            }
+            let homes = edit.on(&document_homes(doc)?);
+            doc.edit_homes(&homes.expect("only removing a home can leave none"))
         })
         .await
     }
@@ -251,20 +307,25 @@ impl Member {
     /// Makes `edit` to the homes in force and signs the result, in a map
     /// with an owner key. A home added is also put on the map, as at
     /// `add_at`, in the same edit of the document. An edit that changes
-    /// nothing signs nothing.
+    /// nothing signs nothing, nor does one that by then isn't `is_due`.
+    /// Returns the epoch it signed in, if it did.
     ///
     /// The edit is remembered: if another signer's list at the same version
     /// wins the tie-break, it is made again on top of the winner.
     async fn sign_home_edit(
         &self,
         edit: HomeEdit,
+        is_due: impl FnOnce(&mut MapDocument) -> Result<bool, EditError> + Send + 'static,
         add_at: Option<Timestamp>,
-    ) -> Result<Result<(), LastHome>, MemberError> {
+    ) -> Result<Result<Option<Epoch>, LastHome>, MemberError> {
         let member = self.clone();
         let signed = self
             .edit(move |doc| {
                 if !doc.is_initialised() {
                     return Err(EditError::NotInitialised);
+                }
+                if !is_due(doc)? {
+                    return Ok(Ok((false, Ok(None))));
                 }
                 let shared = member.roles_shared().expect("checked by the caller");
                 let mut only_home = None;
@@ -299,16 +360,20 @@ impl Member {
                 {
                     doc.add_system(*system, at)?;
                 }
-                Ok(signed.map(|changed| (changed, only_home)))
+                let epoch = doc.id().epoch;
+                Ok(signed.map(|changed| {
+                    let edited = only_home.map_or(Ok(changed.then_some(epoch)), Err);
+                    (changed, edited)
+                }))
             })
             .await;
-        let (signed, only_home) = match signed {
-            Ok(Ok((changed, only_home))) => (Ok(Ok(changed)), only_home),
-            Ok(Err(e)) => (Ok(Err(e)), None),
-            Err(e) => (Err(e), None),
+        let (signed, edited) = match signed {
+            Ok(Ok((changed, edited))) => (Ok(Ok(changed)), edited),
+            Ok(Err(e)) => (Ok(Err(e)), Ok(None)),
+            Err(e) => (Err(e), Ok(None)),
         };
         self.save_signed(signed).await.map_err(refused)?;
-        Ok(only_home.map_or(Ok(()), Err))
+        Ok(edited)
     }
 
     /// Signs with `make`, given what is held and the homes in force, and

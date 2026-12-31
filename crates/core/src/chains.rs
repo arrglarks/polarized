@@ -41,6 +41,11 @@ impl Chain {
     pub fn is_anchored(&self) -> bool {
         self.reasons.iter().any(|reason| reason.is_anchor())
     }
+
+    /// Whether a home or a pin anchors it, so that it shows whoever is online.
+    pub fn has_home_or_pin(&self) -> bool {
+        self.reasons.contains(&Reason::Home) || self.reasons.contains(&Reason::Pin)
+    }
 }
 
 /// Why a [`Chain`] shows: its anchors or, only if it has none, what keeps it

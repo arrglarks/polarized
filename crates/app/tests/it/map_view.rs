@@ -179,10 +179,10 @@ async fn a_paste_after_removing_the_selected_home_off_the_view_asks_for_a_system
         .await
         .unwrap();
     assert_eq!(
-        shell.sink().all::<Notice>(),
-        [Notice::PasteIgnored {
+        shell.sink().last::<Notice>(),
+        Some(Notice::PasteIgnored {
             reason: "select a system first".into()
-        }]
+        })
     );
     shell.shutdown().await;
 }

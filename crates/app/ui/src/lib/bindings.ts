@@ -219,11 +219,17 @@ export const commands = {
 	saveWebPicture: (mapId: MapId, picture: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_web_picture", { mapId, picture }, options),
 	/**  Adds `system_id` to the end of the map's home list. */
 	addHome: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_home", { mapId, systemId }, options),
-	/**  Takes `system_id` off the map's home list (not the only home). */
+	/**
+	 *  Takes `system_id` off the map's home list (not the only home). An
+	 *  `Undoable` notice follows if that was its chain's last home or pin.
+	 */
 	removeHome: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_home", { mapId, systemId }, options),
 	/**  Pins `system_id`, adding it to the map if needed. */
 	pinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_system", { mapId, systemId }, options),
-	/**  Unpins `system_id`. */
+	/**
+	 *  Unpins `system_id`. An `Undoable` notice follows if that was its chain's
+	 *  last home or pin.
+	 */
 	unpinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("unpin_system", { mapId, systemId }, options),
 	/**  Sets a system's label, leaving its notes; blank or `null` clears it. */
 	setLabel: (mapId: MapId, systemId: number, label: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_label", { mapId, systemId, label }, options),
@@ -1709,7 +1715,9 @@ missing: string[] } |
 { kind: "Undoable"; map_id: MapId; token: number; action: UndoAction; 
 /**
  *  How many systems the action hid (D24 of #745): "5 systems are now
- *  hidden.", said after what it did, and not at all for none.
+ *  hidden.", said after what it did, and not at all for none. An Unpin
+ *  or Remove home of a system without connections says 0, as its
+ *  `action` names the only one.
  */
 hidden: number } | 
 /**
@@ -2580,10 +2588,14 @@ export type UndoAction =
  */
 { kind: "Kept"; sig_id: string; to: string } | 
 /**
- *  An Unpin took the system named `system` off the view: "Unpinned
- *  Jita".
+ *  An Unpin of the system named `system` took its chain's last home or pin
+ *  (D22 of #745): "Unpinned Jita". If online characters still anchor the
+ *  chain, and it has other systems, `only_while_online` says so: "Its chain
+ *  now shows only while a character is online in it."
  */
-{ kind: "Unpinned"; system: string } | 
+{ kind: "Unpinned"; system: string; only_while_online: boolean } | 
+/**  The same for a Remove home: "Removed home Jita". */
+{ kind: "RemovedHome"; system: string; only_while_online: boolean } | 
 /**
  *  Unclaimed signatures deleted at once, from a row or by a paste
  *  offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
