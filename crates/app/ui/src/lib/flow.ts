@@ -36,11 +36,11 @@ import type { RouteMarks } from "./routeMarks";
 /** The tags where the picked route leaves this card by gate (`withRoute`). */
 type RouteExits = { exits?: readonly string[] };
 
-/** A system card, with the characters in it (see `withCharacters`) and its kills (`withKills`). */
 /** On the topmost card of a chain that nothing anchors, what keeps the chain
  * (`withKept`): the text goes above that card. */
 type Topmost = { keptBy?: KeptBy };
 
+/** A system card, with the characters in it (see `withCharacters`) and its kills (`withKills`). */
 export type SystemNode = Node<
   { card: SystemCard; characters?: PresenceEntry[]; kills?: CardKills | null } & RouteExits & Topmost,
   "system"
