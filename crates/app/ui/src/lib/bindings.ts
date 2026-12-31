@@ -2663,10 +2663,10 @@ export type UiAclEdit =
  */
 export type UndoAction = 
 /**
- *  A confirmed removal marked these removed, the starting
- *  connection included: "Removed 4 systems".
+ *  A confirmed removal marked this many connections removed: "Removed the
+ *  connection".
  */
-{ kind: "Removed"; systems: number; connections: number } | 
+{ kind: "Removed"; connections: number } | 
 /**
  *  A founding signature's "Leads to", confirmed: signature `sig_id` now
  *  leads to the system named `to`: "Pointed ABC-123 at J123456".

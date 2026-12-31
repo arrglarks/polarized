@@ -132,13 +132,16 @@ fn updating_a_signature_that_was_never_deleted_keeps_the_stored_claim() {
     doc.claim_signature(tu, &def).unwrap();
     doc.remove(
         &Removal {
-            systems: [T, U].into(),
             connections: [ht, tu].into(),
             signatures: Default::default(),
         },
         t(3_000),
     )
     .unwrap();
+    // As earlier versions did.
+    for system in [T, U] {
+        doc.mark_system_removed(system, t(3_000)).unwrap();
+    }
 
     doc.upsert_signature(&wormhole_sig(def, 7_000)).unwrap();
 
@@ -266,15 +269,7 @@ fn a_connection_hidden_only_by_its_far_end_keeps_its_claim() {
     doc.claim_signature(st, &xyz).unwrap();
     // Only T is marked, as a concurrent edit can leave it: S – T is hidden
     // but not removed itself.
-    doc.remove(
-        &Removal {
-            systems: [T].into(),
-            connections: Default::default(),
-            signatures: Default::default(),
-        },
-        t(3_000),
-    )
-    .unwrap();
+    doc.mark_system_removed(T, t(3_000)).unwrap();
     doc.remove_signature(&xyz).unwrap();
 
     doc.upsert_signature(&wormhole_sig(xyz, 4_000)).unwrap();

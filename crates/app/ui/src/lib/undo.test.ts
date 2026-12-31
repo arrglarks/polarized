@@ -2,16 +2,11 @@ import { describe, expect, test } from "vitest";
 import { isUndoShortcut, undoText } from "./undo";
 
 describe("undoText", () => {
-  test("a cascade removal names the systems it took", () => {
-    expect(undoText({ kind: "Removed", systems: 4, connections: 5 })).toBe("Removed 4 systems");
-    expect(undoText({ kind: "Removed", systems: 1, connections: 2 })).toBe("Removed 1 system");
-  });
-
-  test("a removal that took no system names the connections", () => {
-    expect(undoText({ kind: "Removed", systems: 0, connections: 1 })).toBe(
+  test("a removal names the connections it took", () => {
+    expect(undoText({ kind: "Removed", connections: 1 })).toBe(
       "Removed the connection",
     );
-    expect(undoText({ kind: "Removed", systems: 0, connections: 2 })).toBe(
+    expect(undoText({ kind: "Removed", connections: 2 })).toBe(
       "Removed 2 connections",
     );
   });

@@ -821,9 +821,9 @@ pub enum Notice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind")]
 pub enum UndoAction {
-    /// A confirmed removal marked these removed, the starting
-    /// connection included: "Removed 4 systems".
-    Removed { systems: u32, connections: u32 },
+    /// A confirmed removal marked this many connections removed: "Removed the
+    /// connection".
+    Removed { connections: u32 },
     /// A founding signature's "Leads to", confirmed: signature `sig_id` now
     /// leads to the system named `to`: "Pointed ABC-123 at J123456".
     Pointed { sig_id: String, to: String },

@@ -266,7 +266,6 @@ fn removing_a_claimed_signature_takes_the_connections_signatures_at_both_ends() 
     // On either end's row.
     for key in [near, far] {
         let removal = signature_removal(&doc.state().unwrap(), &key).unwrap();
-        assert_eq!(removal.systems, [].into());
         assert_eq!(removal.connections, [id(A, B)].into());
         assert_eq!(removal.signatures, [near, far].into());
     }
@@ -289,7 +288,6 @@ fn a_pastes_offer_takes_what_each_missing_signature_does() {
 
     let missing = sig_ids(&["AAA-111", "AAA-222", "AAA-333", "AAA-999", "BBB-222"]);
     let removal = missing_removal(&doc.state().unwrap(), A, &missing);
-    assert_eq!(removal.systems, [].into());
     assert_eq!(removal.connections, [id(A, B), id(A, C)].into());
     // AAA-999 isn't in A, and neither is BBB-222.
     assert_eq!(removal.signatures, [to_b, to_c, unclaimed, at_b].into());
@@ -334,7 +332,6 @@ fn removing_a_disputed_signature_takes_every_claimant_but_not_the_far_signatures
     let by_paste = missing_removal(&state, A, &sig_ids(&["ABC-123", "GHI-789"]));
 
     for (removal, also) in [(by_row, vec![]), (by_paste, vec![unclaimed])] {
-        assert_eq!(removal.systems, [].into());
         assert_eq!(removal.connections, [id(A, B), id(A, C)].into());
         let deleted: BTreeSet<_> = [c.disputed].into_iter().chain(also).collect();
         assert_eq!(removal.signatures, deleted);

@@ -121,7 +121,6 @@ fn a_sig_claimed_for_two_connections_has_both_as_claimants() {
 fn only_visible_claimants_count_and_one_that_comes_back_brings_the_conflict_back() {
     let mut c = conflict();
     let removal = Removal {
-        systems: Default::default(),
         connections: [id(S, Y)].into(),
         signatures: Default::default(),
     };
@@ -140,7 +139,6 @@ fn only_visible_claimants_count_and_one_that_comes_back_brings_the_conflict_back
 fn a_sig_whose_claimants_are_all_removed_is_unknown_and_not_flagged() {
     let mut c = conflict();
     let removal = Removal {
-        systems: [T, U, Y].into(),
         connections: [c.founded, id(S, Y), id(T, U)].into(),
         signatures: Default::default(),
     };

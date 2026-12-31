@@ -82,8 +82,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
 use crate::cascade::{
-    AddedConnection, AddedFrom, CascadeError, Mark, Marked, Removal, Removed, ReplacedEol,
-    conflict_losers, conflict_removal, founded_on, is_on_map, repoint_removal, retirement_cascade,
+    AddedConnection, AddedFrom, CascadeError, Mark, Removal, Removed, ReplacedEol, conflict_losers,
+    conflict_removal, founded_on, is_on_map, repoint_removal, retirement_cascade,
 };
 use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, SourceMarkers,
@@ -1169,46 +1169,33 @@ impl MapDocument {
         Ok(())
     }
 
-    /// Writes a removal (ADR 0011): marks each system and connection in
-    /// `removal` removed at `at`, and deletes each of its signatures the map
-    /// has. Checks every system and connection first, so a removal naming one
-    /// that isn't on the map writes nothing.
+    /// Writes a removal (ADR 0011): marks each connection in `removal` removed
+    /// at `at`, and deletes each of its signatures the map has. Checks every
+    /// connection first, so a removal naming one that isn't on the map writes
+    /// nothing.
     ///
     /// Returns what it wrote, for undo: the op of each mark and a copy of
     /// each deleted signature.
     pub fn remove(&mut self, removal: &Removal, at: Timestamp) -> Result<Removed, EditError> {
-        let mut systems = None;
-        for &id in &removal.systems {
-            systems = Some(self.require_system(id)?);
-        }
-        let mut connections = None;
         for &id in &removal.connections {
-            connections = Some(self.require_connection(id)?);
+            self.require_connection(id)?;
         }
+        let connections = self.collection(CONNECTIONS)?;
         let mut current = self.state().map_err(|_| EditError::NotInitialised)?;
 
         let mut marks = Vec::new();
-        let mut mark = |this: &mut Self, obj: &ObjId, key: String, target: Marked| {
-            this.put(obj, &key, at.0);
-            let (_, op) = this
+        for &id in &removal.connections {
+            let key = removed_at_key(id);
+            self.put(&connections, &key, at.0);
+            let (_, op) = self
                 .reader()
-                .get(obj, &key)
+                .get(&connections, &key)
                 .expect("a value just written can be read");
             marks.push(Mark {
-                target,
+                connection: id,
                 op: MarkOp(op),
             });
-        };
-        if let Some(obj) = &systems {
-            for &id in &removal.systems {
-                mark(self, obj, removed_at_key(id), Marked::System(id));
-            }
-        }
-        if let Some(obj) = &connections {
-            for &id in &removal.connections {
-                mark(self, obj, removed_at_key(id), Marked::Connection(id));
-                self.create_restore_counter(obj, id);
-            }
+            self.create_restore_counter(&connections, id);
         }
         let mut signatures = Vec::new();
         for key in &removal.signatures {
@@ -1646,7 +1633,6 @@ impl MapDocument {
         if removed.epoch != self.id.epoch {
             return Err(EditError::OtherEpoch);
         }
-        let systems = self.collection(SYSTEMS)?;
         let connections = self.collection(CONNECTIONS)?;
         // Who claims a signature by now is judged before this undo writes
         // anything, so no claim it restores counts.
@@ -1674,31 +1660,22 @@ impl MapDocument {
                 .filter_map(|id| id.founding_signature())
                 .any(|key| claimed_since(after.as_ref(), &before, key));
         for mark in &removed.marks {
-            if let Marked::Connection(id) = mark.target
-                && moved_on
-                && removed.old_hole.contains(&id)
-            {
+            let in_old_hole = removed.old_hole.contains(&mark.connection);
+            if moved_on && in_old_hole {
                 continue;
             }
-            let (obj, key) = match mark.target {
-                Marked::System(id) => (&systems, removed_at_key(id)),
-                Marked::Connection(id) => (&connections, removed_at_key(id)),
-            };
+            let key = removed_at_key(mark.connection);
             let held = self
                 .doc
-                .get_all(obj, key.as_str())
+                .get_all(&connections, key.as_str())
                 .expect("reading an existing map can't fail");
             if let [(_, op)] = held.as_slice()
                 && *op == mark.op.0
             {
                 self.doc
-                    .delete(obj, key.as_str())
+                    .delete(&connections, key.as_str())
                     .expect("deleting from an existing map can't fail");
-                if let Marked::Connection(id) = mark.target
-                    && removed.old_hole.contains(&id)
-                {
-                    old_hole_restored = true;
-                }
+                old_hole_restored |= in_old_hole;
             }
         }
         let present = self.state().map_err(|_| EditError::NotInitialised)?;
@@ -1764,8 +1741,7 @@ impl MapDocument {
         // back since, it is a new hole.
         let gets_back = |id: &ConnectionId| {
             let c = &present.connections[id];
-            let marked = |m: &Mark| m.target == Marked::Connection(*id);
-            if removed.marks.iter().any(marked) {
+            if removed.marked(*id) {
                 return c.removed_at.is_none();
             }
             after.is_none_or(|then| is_on_map(then, &then.connections[id]) == is_on_map(present, c))
@@ -2165,11 +2141,11 @@ impl MapDocument {
                     continue;
                 };
                 let removal = Removal {
-                    systems: cascade.systems,
                     connections: cascade.connections,
                     signatures: Default::default(),
                 };
                 self.remove_dismissing(&cascade.starts, &removal, retirement.at)?;
+                self.mark_retired_systems(&cascade.systems, retirement.at)?;
                 let state = self.state().map_err(|_| EditError::NotInitialised)?;
                 for key in signatures_left_by_retirement(&state, &removal.connections) {
                     self.remove_signature(&key)?;
@@ -2177,6 +2153,20 @@ impl MapDocument {
             } else if let Some(at) = connection.removed_at {
                 self.dismiss_imports(&state, [retirement.connection], at)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Marks the systems that a retirement takes removed at `at`: the one
+    /// removal that still does so.
+    fn mark_retired_systems(
+        &mut self,
+        taken: &BTreeSet<SystemId>,
+        at: Timestamp,
+    ) -> Result<(), EditError> {
+        let systems = self.collection(SYSTEMS)?;
+        for &id in taken {
+            self.put(&systems, &removed_at_key(id), at.0);
         }
         Ok(())
     }
@@ -2199,11 +2189,11 @@ impl MapDocument {
         {
             taken.extend(cascade.connections.iter().copied());
             let removal = Removal {
-                systems: cascade.systems,
                 connections: cascade.connections,
                 signatures: Default::default(),
             };
             self.remove(&removal, at)?;
+            self.mark_retired_systems(&cascade.systems, at)?;
         } else {
             let connections = self.collection(CONNECTIONS)?;
             self.put_if_changed(&connections, &removed_at_key(retirement.connection), at.0);
