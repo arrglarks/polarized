@@ -11,7 +11,9 @@ Usage:
   polarized-headless run              Run every map until SIGINT or SIGTERM
   polarized-headless join <invite>    Join an ungated map
   polarized-headless join <invite> --character <character>
-                                      Join a gated map with a gate character
+                                      Join a gated map with a gate character.
+                                      For a map it is in already, join only adds
+                                      the invite's addresses; no character needed
   polarized-headless leave <map>      Leave a map
   polarized-headless list             List maps, their epochs, peers and last sync
   polarized-headless invite <map>     Print an invite listing this member first

@@ -78,6 +78,23 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   await waitForSyncedCard(bb, J214534);
   await a.shot("edits-synced");
 
+  // Joining with an invite to a map you're in only adds its addresses (#706).
+  const again = await openJoin(bb);
+  await (await again.$("textarea")).setValue(await copyInvite(a));
+  await waitForText(
+    bb,
+    again,
+    /You're already in Shared chain\. This only adds the invite's addresses\./,
+    5000,
+  );
+  await b.shot("already-in");
+  await (await again.$("button=Add addresses")).click();
+  await waitForMapSaved(again);
+  await waitForNotice(bb, "You already had every address in this invite; trying them again.");
+  await waitForSwitcher(bb, ["Shared chain"], "Shared chain");
+  await waitForSyncedCard(bb, J214534);
+  await b.shot("addresses-tried-again");
+
   // B leaves, after confirming in the question that replaces Leave map….
   const menu = await openMapMenu(bb);
   await (await menu.$("button=Leave map…")).click();

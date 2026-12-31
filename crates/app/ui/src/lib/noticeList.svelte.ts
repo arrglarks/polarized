@@ -125,7 +125,10 @@ export class NoticeList {
     }
     // A waiting scan is no problem either: another notice says what became
     // of it.
-    const info = notice.kind === "PasteAccepted" || notice.kind === "PasteWaiting";
+    const info =
+      notice.kind === "PasteAccepted" ||
+      notice.kind === "PasteWaiting" ||
+      notice.kind === "AddressesAdded";
     this.show(noticeText(notice), info);
   };
 }

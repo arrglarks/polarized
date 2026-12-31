@@ -107,3 +107,11 @@ test("the removal offer counts the signatures", () => {
     "3 signatures in J123555 weren't in this scan — remove them?",
   );
 });
+
+test("an invite to a map you're in says how many addresses it added", () => {
+  const text = (added: number) =>
+    noticeText({ kind: "AddressesAdded", map_id: "m", name: "Chain", added });
+  expect(text(3)).toBe("Added 3 addresses to Chain.");
+  expect(text(1)).toBe("Added 1 address to Chain.");
+  expect(text(0)).toBe("You already had every address in this invite; trying them again.");
+});

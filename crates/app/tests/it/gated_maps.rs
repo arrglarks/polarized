@@ -283,9 +283,42 @@ async fn an_ungated_invite_previews_as_just_its_name() {
         preview,
         InvitePreview {
             name: "Night Ops".into(),
+            already_in: false,
             gate: None,
         }
     );
+}
+
+#[tokio::test]
+async fn a_second_invite_to_a_gated_map_leaves_out_who_can_join_and_asks_for_no_character() {
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let invite = invite_from_a(&setup, dir.path(), Some(policy(&[CORP], &[]))).await;
+    let b = setup
+        .open(&dir.path().join("b"), &[(ARR, "Arr Glarks")])
+        .await;
+    let preview = b.preview_invite(invite.clone()).await.unwrap();
+    assert!(!preview.already_in);
+    let map = b.join_map(invite.clone()).await.unwrap();
+    let asked = b.sink().all::<Notice>();
+    assert!(matches!(asked[..], [Notice::GatedMapJoined { .. }]));
+
+    let preview = b.preview_invite(invite.clone()).await.unwrap();
+    let expected = InvitePreview {
+        name: "Night Ops".into(),
+        already_in: true,
+        gate: None,
+    };
+    assert_eq!(preview, expected);
+    b.join_map(invite).await.unwrap();
+    let mut notices = b.sink().all::<Notice>();
+    let told = Notice::AddressesAdded {
+        map_id: map,
+        name: "Night Ops".into(),
+        added: 0,
+    };
+    assert_eq!(notices.pop(), Some(told));
+    assert_eq!(notices, asked);
 }
 
 #[tokio::test]

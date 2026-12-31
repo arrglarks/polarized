@@ -12,10 +12,11 @@ use std::time::SystemTime;
 use polarized_esi::{Poller, PublicEsiError};
 use polarized_gate::EsiAffiliations;
 use polarized_runtime::{
-    AccessPolicy, AffiliationLookup, Invite, InviteError, LookedUp, LookupUnreachable, Verdict,
-    check_policy,
+    AccessPolicy, AffiliationLookup, Invite, InviteError, JoinError, LookedUp, LookupUnreachable,
+    Verdict, check_policy,
 };
 
+use super::sharing::join_error;
 use super::{Shell, Sink};
 use crate::error::{CommandError, ErrorKind};
 use crate::topic::{
@@ -107,13 +108,30 @@ impl<S: Sink> Shell<S> {
     /// What `invite` (as pasted) is for, without joining: its map's name
     /// and, for a gated map, its access policy by name and each of this
     /// installation's characters checked against it now. ESI being
-    /// unreachable doesn't fail the preview; it shows in the result. Fails
-    /// with `InvalidArgument` if the text isn't a usable invite.
+    /// unreachable doesn't fail the preview; it shows in the result. If this
+    /// installation is in the map already, only its name here. Fails with
+    /// `InvalidArgument` if the text isn't a usable invite, or doesn't match
+    /// the map with its ID.
     pub async fn preview_invite(&self, invite: String) -> Result<InvitePreview, CommandError> {
         let invite = parse_invite(&invite)?;
         let name = invite.name().to_string();
+        if let Some(member) = self.shared.installation.member(invite.map_id()) {
+            if !member.matches(&invite) {
+                return Err(join_error(JoinError::Mismatch));
+            }
+            let here = self.model().names.get(&invite.map_id()).cloned();
+            return Ok(InvitePreview {
+                name: here.unwrap_or(name),
+                already_in: true,
+                gate: None,
+            });
+        }
         let Some(policy) = invite.policy() else {
-            return Ok(InvitePreview { name, gate: None });
+            return Ok(InvitePreview {
+                name,
+                already_in: false,
+                gate: None,
+            });
         };
         let characters = self.shared.characters.list();
         let ids: Vec<u64> = characters.iter().map(|c| c.id).collect();
@@ -171,6 +189,7 @@ impl<S: Sink> Shell<S> {
             .collect();
         Ok(InvitePreview {
             name,
+            already_in: false,
             gate: Some(GatePreview {
                 policy: policy_names,
                 names_unreachable,

@@ -295,7 +295,8 @@ async fn a_box_with_a_passing_gate_character_carries_a_gated_map_between_members
         .installation
         .join_switched_on(invite.trim().parse().unwrap(), &[BEE])
         .await
-        .unwrap();
+        .unwrap()
+        .member;
     eventually("B to get A's system through the box", || async {
         systems(&map_b).await == [31000001]
     })
@@ -362,6 +363,47 @@ async fn joining_with_a_gate_character_outside_the_policy_is_refused_as_switch_r
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::NotAllowed);
     assert_eq!(refused.message, SCOUT_NOT_ALLOWED);
+    a.installation.shutdown().await.unwrap();
+    headless.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_a_gated_map_the_box_is_in_leaves_its_characters_as_they_are() {
+    let setup = Setup::new().await;
+    let a = setup.app("a", &Arc::new(MemoryKeychain::default())).await;
+    let map_a = setup.gated_map(&a).await;
+    let map_id = map_a.map_id();
+    let box_dir = setup.dir("box");
+    let headless = Headless::start(&setup, box_dir.clone()).await;
+    setup.box_login(&box_dir, KEEPER, "Box Keeper").await;
+    let without = Request::Join {
+        invite: map_a.invite().await.unwrap().to_string(),
+        character: None,
+    };
+
+    // Not in it yet, it needs a character.
+    let refused = headless.try_ask(without.clone()).await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::InvalidArgument);
+    assert!(refused.message.contains("--character"), "{refused}");
+    let listed = headless.ask(Request::List).await;
+    assert!(listed.contains("no maps"), "{listed}");
+
+    headless.join(&map_a, "Box Keeper").await;
+    eventually("the box to have the map", || async {
+        headless.ask(Request::List).await.contains("Night Ops")
+    })
+    .await;
+    let had = format!(
+        "you already had every address in this invite to {map_id} (Night Ops); trying them again\n"
+    );
+    assert_eq!(headless.ask(without).await, had);
+
+    // Scout isn't even logged in here.
+    let said = headless.join(&map_a, "Scout").await;
+    assert!(said.starts_with(&had), "{said}");
+    assert!(said.contains("polarized-headless switch"), "{said}");
+    let characters = headless.ask(Request::Characters).await;
+    assert!(characters.contains(&map_id.to_string()), "{characters}");
     a.installation.shutdown().await.unwrap();
     headless.stop().await;
 }

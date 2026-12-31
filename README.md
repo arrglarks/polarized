@@ -145,6 +145,8 @@ pzh leave 'Home chain'
 
 A map is named by its ID or, when no other map has it, its name. `join` of an invite to a gated map needs `--character` (see below).
 
+If the box can't reach anyone on a map, get a new invite to it from a member who is online and `join` with that: it adds the invite's addresses to those the box knows and changes nothing else. The app does the same.
+
 Hand out invites made by the box with `invite`, or have members paste one into the app: each lists the box's onion address first, so a new member reaches the box even when nobody else is online.
 
 **While the service runs**, the subcommands go to it over a Unix socket in the data directory (`control.sock`, readable only by its user and root), and take effect at once: no restart is needed. **When it doesn't run**, they open the data directory themselves (with Tor off) and close it again; `list` then can't show peers' states or syncs, which are only known while it runs.
@@ -174,7 +176,7 @@ pzh switch 'Night Ops' 'Box Keeper' off            # or on
 pzh logout 'Box Keeper'                            # deletes its gate login and switches it off everywhere
 ```
 
-A character is named by its ID or its name. `join` of a gated invite needs `--character`, naming a character with a gate login on the box that passes the invite's access policy, and is refused without writing anything otherwise, in the same words as `switch` (including when ESI can't be reached to check it). The map's ACL can't be checked at `join`: it only arrives with the map, after the first sync, so the map's peers check it, and the box switches the character off and logs why if the ACL doesn't list it. `--character` is refused for an ungated invite. The character is switched on for that map only. `switch` refuses as the app does: a character not on the map's ACL, one outside its access policy (or that ESI can't check right now), or one without a gate login on the box. It refuses any character on an ungated map. Switching off the last character on a gated map disconnects the box from it until one is switched on again.
+A character is named by its ID or its name. `join` of a gated invite needs `--character`, naming a character with a gate login on the box that passes the invite's access policy, and is refused without writing anything otherwise, in the same words as `switch` (including when ESI can't be reached to check it). The map's ACL can't be checked at `join`: it only arrives with the map, after the first sync, so the map's peers check it, and the box switches the character off and logs why if the ACL doesn't list it. `--character` is refused for an ungated invite. A second invite to a gated map the box is in needs no `--character`; if you give one, it isn't switched on (use `switch`). The character is switched on for that map only. `switch` refuses as the app does: a character not on the map's ACL, one outside its access policy (or that ESI can't check right now), or one without a gate login on the box. It refuses any character on an ungated map. Switching off the last character on a gated map disconnects the box from it until one is switched on again.
 
 Use a character in a corporation or alliance the map allows, and ask a manager to add it to the map's ACL if it has one. If the character leaves the policy or the ACL, the box switches it off for that map and logs why.
 

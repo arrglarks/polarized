@@ -47,13 +47,17 @@ impl NeverMet {
         add_system(&map_a, 31000001).await;
         join_roster(&a, &map_a, 1).await;
         let b = Node::open(network, dirs, "b").await;
-        let map_b = (b.installation.join(invite_to(&map_a).await).await).unwrap();
+        let map_b = (b.installation.join(invite_to(&map_a).await).await)
+            .unwrap()
+            .member;
         converge(&[&map_a, &map_b]).await;
         let addr_a = address(&map_a).await;
         a.installation.shutdown().await.unwrap();
 
         let c = Node::open(network, dirs, "c").await;
-        let map_c = (c.installation.join(invite_to(&map_b).await).await).unwrap();
+        let map_c = (c.installation.join(invite_to(&map_b).await).await)
+            .unwrap()
+            .member;
         converge(&[&map_b, &map_c]).await;
         join_roster(&c, &map_c, 3).await;
         converge(&[&map_b, &map_c]).await;

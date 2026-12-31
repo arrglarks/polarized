@@ -69,7 +69,8 @@ pub async fn shared_map(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member, 
         .installation
         .join(map_a.invite().await.unwrap())
         .await
-        .unwrap();
+        .unwrap()
+        .member;
     converge(&[&map_a, &map_b]).await;
     (a, map_a, b, map_b)
 }

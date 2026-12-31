@@ -4,7 +4,7 @@
   import type { Focusable } from "./focusFallback";
   import { ANONYMITY_WARNING, checkText, kindLabel, policyNameText } from "./gated";
   import { isSubmitChord } from "./keys";
-  import { canJoin } from "./sharing";
+  import { alreadyInText, canJoin } from "./sharing";
   import { markHandled } from "./shortcuts";
 
   /** How long after the last keystroke a pasted invite is previewed. */
@@ -16,9 +16,11 @@
   let preview = $state.raw<InvitePreview | null>(null);
 
   const gate = $derived(preview?.gate ?? null);
+  const alreadyIn = $derived(preview?.already_in ?? false);
 
   // What the invite is for, once it reads as one. A gated map shows what it
-  // allows and how your characters fare; joining is never blocked by it.
+  // allows and how your characters fare; joining is never blocked by it. An
+  // invite to a map you're in only adds its addresses.
   $effect(() => {
     const text = invite;
     preview = null;
@@ -47,8 +49,8 @@
 
 <Dialog
   title="Join a map"
-  verb="Join"
-  busyVerb="Joining…"
+  verb={alreadyIn ? "Add addresses" : "Join"}
+  busyVerb={alreadyIn ? "Adding…" : "Joining…"}
   canSubmit={canJoin(invite)}
   submit={() => commands.joinMap(invite)}
   {opener}
@@ -73,6 +75,9 @@
       Paste the invite a member of the map sent you. The map arrives with the
       first sync with a member who is online. Cmd/Ctrl+Enter joins.
     </p>
+    {#if preview && alreadyIn}
+      <p class="already-in">{alreadyInText(preview.name)}</p>
+    {/if}
     {#if preview && gate}
       <section class="gated" aria-label="Who can join">
         <p class="lead">
@@ -137,7 +142,8 @@
   }
 
   .gated .lead,
-  .gated .warning {
+  .gated .warning,
+  .already-in {
     color: var(--text);
   }
 

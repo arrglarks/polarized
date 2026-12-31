@@ -40,23 +40,25 @@ pub async fn request(config: &Config, request: &Request) -> Result<String, Comma
             ));
         }
     }
-    // Nothing runs: a join's gate character is checked before the
+    // Nothing runs: the gate character for a new map is checked before the
     // installation is opened, so a refused one leaves it as it was.
-    if let Request::Join {
-        invite,
-        character: Some(query),
-    } = request
-    {
-        let invite = command::check_join(invite, Some(query))?;
-        let known = Installation::characters_at(data_dir).map_err(|e| {
+    if let Request::Join { invite, character } = request {
+        let character = character.as_deref();
+        let invite = command::check_join(invite, character)?;
+        let unreadable = |e: &dyn std::fmt::Display| {
             CommandError::new(
                 ErrorKind::Storage,
                 format!("couldn't read {}: {e}", data_dir.display()),
             )
-        })?;
-        if let Some(policy) = invite.policy() {
-            let services = gate::unopened(config, &known);
-            command::check_join_character(&known, &services, policy, query).await?;
+        };
+        let already_in = Installation::is_in_map_at(data_dir, invite.map_id());
+        if !already_in.map_err(|e| unreadable(&e))? {
+            command::needs_character(&invite, character)?;
+            if let (Some(policy), Some(query)) = (invite.policy(), character) {
+                let known = Installation::characters_at(data_dir).map_err(|e| unreadable(&e))?;
+                let services = gate::unopened(config, &known);
+                command::check_join_character(&known, &services, policy, query).await?;
+            }
         }
     }
     login::create_data_dir(data_dir)?;

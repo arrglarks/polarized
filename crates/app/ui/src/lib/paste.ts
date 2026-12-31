@@ -30,6 +30,8 @@ export function noticeText(notice: Notice): string {
       return `Switch on a character for ${notice.name} in Characters to start syncing.`;
     case "GatedMapJoined":
       return `Switch on a character for ${notice.name} in Characters: the map can't arrive until one passes.`;
+    case "AddressesAdded":
+      return addressesAddedText(notice.name, notice.added);
     case "PeerDropped":
       return `Dropped ${notice.peer} from ${notice.map}: ${droppedWhy(notice.gate)}.`;
     case "CharacterSwitchedOff":
@@ -43,6 +45,12 @@ export function noticeText(notice: Notice): string {
     case "EsiUnreachableInGrace":
       return `EVE servers unreachable: members of ${notice.map} checked in the last 24 h keep syncing; new ones wait.`;
   }
+}
+
+/** What an invite to `map`, which this installation was in, added to it. */
+function addressesAddedText(map: string, added: number): string {
+  if (added === 0) return "You already had every address in this invite; trying them again.";
+  return `Added ${added} ${added === 1 ? "address" : "addresses"} to ${map}.`;
 }
 
 /** Why a re-check dropped a peer. */

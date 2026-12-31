@@ -74,7 +74,8 @@ async fn a_peer_sees_a_members_characters_on_connecting_and_within_a_second_of_a
         .installation
         .join(map_a.invite().await.unwrap())
         .await
-        .unwrap();
+        .unwrap()
+        .member;
     let addr_a = address(&map_a).await;
     wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
     let connected = Instant::now();

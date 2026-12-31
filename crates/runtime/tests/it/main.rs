@@ -15,6 +15,7 @@ mod online_list;
 mod presence;
 mod roster;
 mod roster_dials;
+mod second_invite;
 mod session_limits;
 mod signatures;
 mod sync;
