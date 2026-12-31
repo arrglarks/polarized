@@ -88,8 +88,9 @@ pub(super) enum Change {
     /// The time that a chain on the map stays after its last character left is
     /// over, so it is hidden, or a part of it (D7 of #745).
     WaitOver(MapId),
-    /// What the UI has on screen in the map changed, and with it which chains
-    /// without an anchor show, or why (D8 of #745).
+    /// What the UI has on screen in the map changed, an open panel or a route,
+    /// and with it which chains without an anchor show, or why (D8 and D9 of
+    /// #745).
     OnScreen(MapId),
     /// Our characters were polled, their Local chat logs told something, or
     /// their logins were checked, at start-up or for a gated map.
@@ -265,6 +266,7 @@ impl<S: Sink> Shared<S> {
             }
             Change::WaitOver(map) | Change::OnScreen(map) => {
                 self.held_jumps_may_show(model);
+                self.wake_waiting_scans(model);
                 self.wake_view_of(model, map);
                 self.wake_destinations_of(model, map);
                 if model.active == Some(map) {
@@ -431,7 +433,8 @@ impl<S: Sink> Shared<S> {
         }
     }
 
-    /// Which systems show may have changed, or whether a jump is held: a scan that waits for one may go (P2 of #541).
+    /// Which systems show may have changed, or whether a jump is held: a scan
+    /// that waits for one may go (P2 of #541).
     fn wake_waiting_scans(&self, model: &Model) {
         if !model.waiting_scans.is_empty() {
             self.wakes.waiting_scans.notify_one();

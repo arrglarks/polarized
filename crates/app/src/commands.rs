@@ -729,9 +729,10 @@ pub async fn select_system(
     shell.select_system(map_id, system_id).await
 }
 
-/// Says what the UI has on screen in the map now, such as the open panel,
-/// which keeps its chain on the view until it is closed (#745). It stays while
-/// another map is active.
+/// Says what the UI has on screen in the map now: the open panel, which keeps
+/// its chain on the view until it is closed, and whether and which of the
+/// picked destination's routes shows, which keeps the hidden chains it goes
+/// through (#745). It stays while another map is active.
 #[tauri::command]
 #[specta::specta]
 pub fn set_on_screen(

@@ -7,6 +7,8 @@ export function keptText(by: KeptBy, now: number): string {
   switch (by.kind) {
     case "Panel":
       return "Nobody here, hides once you close the panel";
+    case "Route":
+      return "Nobody here, shown for the route";
     case "Wait":
       return `Nobody here, hides in ${leftText(by.hides_at - now)}`;
   }

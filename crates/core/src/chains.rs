@@ -63,6 +63,8 @@ pub enum Reason {
     Character,
     /// The member has a panel open in it. It hides once that is closed.
     Panel,
+    /// The route that the member picked goes through it, and is shown.
+    Route,
     /// Its last anchor was an online character, which left not long ago. It
     /// hides at `until`.
     Wait { until: Timestamp },
@@ -72,17 +74,21 @@ impl Reason {
     fn is_anchor(self) -> bool {
         match self {
             Self::Home | Self::Pin | Self::Character => true,
-            Self::Panel | Self::Wait { .. } => false,
+            Self::Panel | Self::Route | Self::Wait { .. } => false,
         }
     }
 }
 
-/// What keeps chains without an anchor on one member's view (D7 and D8 of
+/// What keeps chains without an anchor on one member's view (D7 to D9 of
 /// #745). It is never written, and decides nothing that is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Kept {
     /// The panel the member has open.
     pub panel: Option<OpenPanel>,
+    /// The systems whose chains the picked route goes through, while it is
+    /// shown ([`Route::goes_through`](crate::Route::goes_through)). One
+    /// without connections isn't kept, as the member has none to check there.
+    pub route: BTreeSet<SystemId>,
     /// The systems that a chain's last online character left, and until when
     /// each keeps its chain.
     pub waits: BTreeMap<SystemId, Timestamp>,
@@ -123,6 +129,11 @@ impl Chains {
         };
         if let Some(system) = open {
             self.keep(system, Reason::Panel);
+        }
+        for &system in &kept.route {
+            if self.of(system).is_some_and(|c| c.systems.len() > 1) {
+                self.keep(system, Reason::Route);
+            }
         }
         let mut waits: BTreeMap<usize, (SystemId, Timestamp)> = BTreeMap::new();
         for (&system, &until) in &kept.waits {

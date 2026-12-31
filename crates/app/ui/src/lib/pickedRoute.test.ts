@@ -116,6 +116,27 @@ describe("the picked route", () => {
     expect(picked.shown).toBe(MAIN);
   });
 
+  // Of a destination with one route left Rust shows that too, so what Rust
+  // hears doesn't change with it (D9 of #745).
+  test("Rust hears the route switched to, until the next pick", async () => {
+    const { picked, push } = setUp();
+    expect(picked.choice).toBe("Main");
+    push(AMARR);
+    expect(picked.choice).toBe("Main");
+    push(AMARR, null, DOUBTFUL);
+    expect([picked.shown, picked.choice]).toEqual([DOUBTFUL, "Main"]);
+    push(AMARR);
+    picked.switch();
+    expect(picked.choice).toBe("Doubtful");
+    push(AMARR, MAIN, null);
+    expect([picked.shown, picked.choice]).toEqual([MAIN, "Doubtful"]);
+    push(PERIMETER);
+    expect(picked.choice).toBe("Main");
+    push(AMARR);
+    await picked.press(PERIMETER);
+    expect(picked.choice).toBe("Main");
+  });
+
   test("a refused pick is reported", async () => {
     const { picked, seen, rust } = setUp();
     rust.pick = async () => Promise.reject("gone");

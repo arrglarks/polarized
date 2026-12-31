@@ -339,11 +339,6 @@
   // holds focus.
   $effect.pre(() => openPanel.viewChanged());
 
-  // Rust hears which panel is open, as that keeps its chain on the view. Not
-  // when this map goes: it stays open until the member is back.
-  const onScreen = new OnScreenReport(commands.setOnScreen, (e) => onError(e));
-  $effect.pre(() => onScreen.now(view.map_id, { panel: openPanel.onScreen }));
-
   let nodes = $state.raw<MapNode[]>([]);
   let edges = $state.raw<MapEdge[]>([]);
 
@@ -381,11 +376,24 @@
     onError: (e) => onError(e),
   });
 
-  /** The marks of the route the ribbon shows: none while the box is closed or
-   * folded. */
+  /** Whether the ribbon can show: not while the box is closed or folded. */
+  const showsRoute = $derived(destinationsState.open && !destinationsState.folded);
+
+  // Rust hears which panel is open and which route shows, as those keep their
+  // chains on the view. Not when this map goes: a panel stays open until the
+  // member is back.
+  const onScreen = new OnScreenReport(commands.setOnScreen, (e) => onError(e));
+  $effect.pre(() =>
+    onScreen.now(view.map_id, {
+      panel: openPanel.onScreen,
+      route: showsRoute ? route.choice : null,
+    }),
+  );
+
+  /** The marks of the route the ribbon shows. */
   const marks = $derived(
     routeMarks(
-      destinationsState.open && !destinationsState.folded ? route.shown : null,
+      showsRoute ? route.shown : null,
       route.pointed?.system_id ?? null,
       (system) => cardOf(fold, system),
     ),

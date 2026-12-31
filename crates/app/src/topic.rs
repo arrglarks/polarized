@@ -1584,8 +1584,8 @@ pub struct MapView {
     /// like pan and zoom, which changes nothing in the map.
     pub dead_ends: Vec<DeadEnds>,
     /// The chains showing that nothing anchors, ordered by lowest system ID.
-    /// This installation alone keeps them, while a panel is open in them or
-    /// for a while.
+    /// This installation alone keeps them: while a panel is open in them, for
+    /// the picked route or for a while.
     pub kept_chains: Vec<KeptChain>,
     /// The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
     /// menu's checkbox, and the Network menu reads "off" while it is off.
@@ -1615,6 +1615,9 @@ pub struct KeptChain {
 pub enum KeptBy {
     /// A panel is open in it (see `set_on_screen`), until it is closed.
     Panel,
+    /// The picked destination's route goes through it, and the UI shows that
+    /// (see `set_on_screen`).
+    Route,
     /// Its last online character left less than five minutes ago. Rust pushes
     /// a view without it at `hides_at`.
     Wait { hides_at: UtcMillis },
@@ -2272,12 +2275,23 @@ pub enum ConnectionPick {
 }
 
 /// What the UI has on screen in a map that keeps a chain without an anchor on
-/// this member's view (D8 of #745). `set_on_screen` replaces it whole.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+/// this member's view (D8 and D9 of #745). `set_on_screen` replaces it whole.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Type)]
 pub struct OnScreen {
     /// The side panel that shows, or `null` for none. One that lies under a
     /// Connection panel doesn't show.
     pub panel: Option<OpenPanel>,
+    /// Which route of the picked destination shows, or `null` while neither
+    /// can, as the Destinations box is closed or folded. If the destination
+    /// has only the other one, that shows.
+    pub route: Option<RouteChoice>,
+}
+
+/// One of a [`PickedDestination`]'s two routes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+pub enum RouteChoice {
+    Main,
+    Doubtful,
 }
 
 /// A side panel that shows.

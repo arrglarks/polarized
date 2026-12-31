@@ -2,7 +2,14 @@
 // which of its two routes, and the system pointed at. Rust keeps the pick and
 // pushes its routes; the rest is this screen's own. The ribbon and the map both
 // draw it.
-import type { Destination, Destinations, FullRoute, RouteCounts, RouteSystem } from "./bindings";
+import type {
+  Destination,
+  Destinations,
+  FullRoute,
+  RouteChoice,
+  RouteCounts,
+  RouteSystem,
+} from "./bindings";
 
 export interface RouteHost {
   /** The Destinations list of the map shown. */
@@ -38,11 +45,19 @@ export class PickedRoute {
     return topic.list.find((d) => d.system_id === picked.system_id) ?? null;
   }
 
+  /** Which of two routes shows. With only one left that shows, whichever it is.
+   * Rust hears of the choice and goes by the same rule, as the route shown
+   * keeps the hidden chains it goes through on the view (D9 of #745). */
+  get choice(): RouteChoice {
+    const picked = this.#host.topic()?.picked ?? null;
+    return picked !== null && this.#switched === picked.system_id ? "Doubtful" : "Main";
+  }
+
   /** Whether the route shown is the one through a doubtful connection. */
   get doubtful(): boolean {
     const picked = this.#host.topic()?.picked ?? null;
     if (picked === null || picked.doubtful === null) return false;
-    return picked.main === null || this.#switched === picked.system_id;
+    return picked.main === null || this.choice === "Doubtful";
   }
 
   /** The route shown, or `null` with none picked or none left. */

@@ -11,9 +11,9 @@
 
 use super::*;
 use crate::topic::{
-    Destination, Destinations, FullRoute, PickedDestination, RouteCounts, RouteEntry, RouteEol,
-    RouteMass, RouteNote, RoutePreference, RouteSpace, RouteStart, RouteSystem, SmallestHole,
-    UndoAction,
+    Destination, Destinations, FullRoute, PickedDestination, RouteChoice, RouteCounts, RouteEntry,
+    RouteEol, RouteMass, RouteNote, RoutePreference, RouteSpace, RouteStart, RouteSystem,
+    SmallestHole, UndoAction,
 };
 
 use polarized_runtime::{
@@ -45,7 +45,16 @@ pub(super) struct Kept {
     /// took away.
     checked_at: Option<Timestamp>,
     /// The destination whose route is shown (T5), on the active map.
-    pub(super) picked: Option<SystemId>,
+    picked: Option<SystemId>,
+}
+
+impl Kept {
+    /// Another map is active: nothing is picked there yet, and no routes were
+    /// searched.
+    pub(super) fn end_pick(&mut self) {
+        self.picked = None;
+        self.routes = None;
+    }
 }
 
 /// Why a system is on the list (D1): for one reason or for several.
@@ -96,7 +105,9 @@ impl<S: Sink> Shell<S> {
                 ));
             }
         }
-        model.destinations.picked = picked;
+        if let Some(member) = self.shared.active_member(&model) {
+            (self.shared).change_on_screen(&mut model, &member, |model| model.pick(picked));
+        }
         self.shared.changed(&model, Change::Destinations);
         Ok(())
     }
@@ -271,6 +282,74 @@ impl Model {
         self.destinations.settings = settings.route_settings();
         self.route_settings = settings.into();
     }
+
+    /// Picks `system`, or nothing. The main route shows first at each pick
+    /// (B2), which the UI says only once it has picked.
+    fn pick(&mut self, system: Option<SystemId>) {
+        self.destinations.picked = system;
+        let on_screen = self.active.and_then(|map| self.on_screen.get_mut(&map));
+        if let Some(route) = on_screen.and_then(|on_screen| on_screen.route.as_mut()) {
+            *route = RouteChoice::Main;
+        }
+    }
+
+    /// The systems whose chains the route goes through that the UI shows in
+    /// `map` (D9 of #745). None without one.
+    pub(super) fn route_goes_through(&self, map: MapId) -> BTreeSet<SystemId> {
+        let Some((choice, picked, routes)) = self.route_shown(map) else {
+            return BTreeSet::new();
+        };
+        goes_through(routes.to(picked), choice)
+    }
+
+    /// The same with `map` as it is in `state`, before or after an edit, for
+    /// which the routes are searched anew.
+    pub(super) fn route_would_go_through(
+        &self,
+        map: MapId,
+        state: &MapState,
+    ) -> BTreeSet<SystemId> {
+        let Some((choice, picked, routes)) = self.route_shown(map) else {
+            return BTreeSet::new();
+        };
+        if !listed(self, state).contains_key(&picked) {
+            return BTreeSet::new();
+        }
+        let routes = self.find_routes(state, routes.start());
+        goes_through(routes.to(picked), choice)
+    }
+
+    /// Which route the UI shows in `map`, where that leads, and the routes
+    /// last searched. `None` if it shows none.
+    fn route_shown(&self, map: MapId) -> Option<(RouteChoice, SystemId, &Routes)> {
+        let choice = self.on_screen.get(&map)?.route?;
+        let Kept { picked, routes, .. } = &self.destinations;
+        let is_active = self.active == Some(map);
+        Some((choice, (*picked).filter(|_| is_active)?, routes.as_ref()?))
+    }
+
+    /// The routes from `start` on the map `state` as of now, by the settings.
+    fn find_routes(&self, state: &MapState, start: SystemId) -> Routes {
+        let now = now();
+        let Kept {
+            settings,
+            checked_at,
+            ..
+        } = &self.destinations;
+        let at = checked_at.map_or(now, |checked_at| checked_at.max(now));
+        Routes::find(state, Sde::embedded(), settings, start, at)
+    }
+}
+
+/// The systems whose chains the one of `routes` goes through that shows for
+/// `choice`: the only one, if there aren't two.
+fn goes_through(routes: RoutesTo<'_>, choice: RouteChoice) -> BTreeSet<SystemId> {
+    let RoutesTo { main, doubtful } = routes;
+    let shown = match choice {
+        RouteChoice::Main => main.or(doubtful),
+        RouteChoice::Doubtful => doubtful.or(main),
+    };
+    shown.map(|route| route.goes_through()).unwrap_or_default()
 }
 
 impl<S: Sink> Shared<S> {
@@ -318,17 +397,26 @@ impl<S: Sink> Shared<S> {
 
     /// Works out the `destinations` topic for the next push and keeps it in
     /// `model`, with its routes. Gives it if it differs from the last push.
+    /// A hidden chain that the route on screen goes through now shows, and one
+    /// that it no longer does hides.
     pub(super) fn renew_destinations<'a>(&self, model: &'a mut Model) -> Option<&'a Destinations> {
         let (topic, routes) = self.destinations_topic(model);
-        let kept = &mut model.destinations;
-        // Even if the topic is the same, or every check from now on would
-        // find that they differ.
-        kept.routes = routes;
-        if topic.picked.is_none() {
-            // The picked one has left the list, and stays unpicked if it
-            // comes back (T5).
-            kept.picked = None;
+        let keep = |model: &mut Model| {
+            let kept = &mut model.destinations;
+            // Even if the topic is the same, or every check from now on would
+            // find that they differ.
+            kept.routes = routes;
+            if topic.picked.is_none() {
+                // The picked one has left the list, and stays unpicked if it
+                // comes back (T5).
+                kept.picked = None;
+            }
+        };
+        match self.active_member(model) {
+            Some(member) => self.change_on_screen(model, &member, keep),
+            None => keep(model),
         }
+        let kept = &mut model.destinations;
         if kept.pushed.as_ref() == Some(&topic) {
             return None;
         }
@@ -338,14 +426,10 @@ impl<S: Sink> Shared<S> {
     /// The `destinations` topic for `model`'s active map as of now, and the
     /// routes it was made from if there is a start.
     fn destinations_topic(&self, model: &Model) -> (Destinations, Option<Routes>) {
-        let now = now();
-        let checked_at = model.destinations.checked_at;
-        let at = checked_at.map_or(now, |checked_at| checked_at.max(now));
-        let settings = &model.destinations.settings;
         let mut topic = Destinations {
             map_id: model.active.map(UiMapId::from),
             start: None,
-            preference: settings.preference.into(),
+            preference: model.destinations.settings.preference.into(),
             may_edit_map_wide: false,
             list: Vec::new(),
             picked: None,
@@ -359,7 +443,7 @@ impl<S: Sink> Shared<S> {
         topic.may_edit_map_wide = member.may_edit_homes();
         topic.start = self.route_start(&placed, &chains);
         let start = topic.start.as_ref().map(|start| SystemId(start.system_id));
-        let routes = start.map(|start| Routes::find(state, Sde::embedded(), settings, start, at));
+        let routes = start.map(|start| model.find_routes(state, start));
         let to = |system| match &routes {
             Some(routes) => routes.to(system),
             None => RoutesTo::default(),

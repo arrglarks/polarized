@@ -1,6 +1,6 @@
 // Tells Rust what a map has on screen that keeps a chain on the view which
-// nothing anchors any more: the open panel (D8 of #745). Rust keeps what it
-// heard last of each map while another map is active.
+// nothing anchors: the open panel and the picked route (D8 and D9 of #745).
+// Rust keeps what it heard last of each map while another map is active.
 import type { MapId, OnScreen } from "./bindings";
 
 export class OnScreenReport {
