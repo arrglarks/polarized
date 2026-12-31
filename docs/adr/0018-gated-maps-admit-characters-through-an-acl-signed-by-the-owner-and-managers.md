@@ -49,7 +49,7 @@ Corp/alliance gating (ADR 0014) lets in everyone in the corp or alliance. Groups
 
 ## Amendment: the owner and the managers also control the homes
 
-Every chain is laid out from a home, and a cascade removal takes whatever no home still reaches. So one member who changes the homes, by mistake or on purpose, changes the whole map for everyone, and what the next removal takes with it. In a map with an owner key, only the owner and the managers can now add or remove homes ([#465](https://github.com/arrglarks/polarized/issues/465)). Maps without an owner key work as before: any member edits the homes.
+A home anchors its whole chain ([ADR 0024](0024-a-chain-shows-while-something-anchors-it.md)). So one member who changes the homes, by mistake or on purpose, can hide whole chains for everyone. In a map with an owner key, only the owner and the managers can now add or remove homes ([#465](https://github.com/arrglarks/polarized/issues/465)). Maps without an owner key work as before: any member edits the homes.
 
 **Every peer enforces it, by not taking the homes from the document.** ADR 0004 rules out rejecting a change to the document, and that still holds: any member can still write the document's homes. Updated peers just don't use them. The homes are a snapshot like the ACL:
 
@@ -78,7 +78,7 @@ We accept these limits:
 
 In a map with an owner key, only the owner and the managers can now rename the map ([#511](https://github.com/arrglarks/polarized/issues/511)): whoever may sign an ACL now. While ownership is forked, that is the managers in force and the key the chain forked at. Maps without an owner key work as before: any member renames them.
 
-**Only the member's own app enforces it.** It refuses the rename and writes nothing. The name stays in the shared document, unsigned, and a name that comes from a peer is taken whoever wrote it. The homes needed a signed snapshot because changing them changes the whole map and what the next removal takes with it. A wrong name is only cosmetic, and the owner or a manager can put it right with one edit. That doesn't justify another kind of snapshot, with its own first version, handovers and removed signers. The signed snapshots, the invite and `proto_version` stay as they are.
+**Only the member's own app enforces it.** It refuses the rename and writes nothing. The name stays in the shared document, unsigned, and a name that comes from a peer is taken whoever wrote it. The homes needed a signed snapshot because changing them can hide whole chains for everyone. A wrong name is only cosmetic, and the owner or a manager can put it right with one edit. That doesn't justify another kind of snapshot, with its own first version, handovers and removed signers. The signed snapshots, the invite and `proto_version` stay as they are.
 
 We accept this limit:
 

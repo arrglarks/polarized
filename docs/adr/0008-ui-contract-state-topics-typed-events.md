@@ -88,9 +88,13 @@ The commands are `set_log_reading(on)`, `choose_log_folder`, `use_default_log_fo
 
 In a map with an owner key only the owner and the managers rename the map ([ADR 0018](0018-gated-maps-admit-characters-through-an-acl-signed-by-the-owner-and-managers.md)). So each map in `maps` carries `may_rename`. The Map menu shows the name as a field if it is true, and as text if not. It is in `maps` rather than `active_map_view` because the name is, and because the menu is there before the map has arrived. Every change to a map's signed snapshots already pushes `maps`, so a role that changes shows at once. `rename_map` is refused with `InvalidArgument` when `may_rename` is false.
 
-## Amendment: an online character can put a system on the view (#607)
+## Amendment: presence decides what the view shows (#607, #745)
 
-`active_map_view` is no longer built from the map alone. A J-space system with an online character in it has a card even if the map doesn't have the system or it is removed ([ADR 0011](0011-cascade-removal-hides-its-subtree.md)). So the view is pushed again when such a character comes or goes, and `kills` follows every member's characters, not only our own. `select_system` and the edits in a system accept one that only has such a card, and the first edit adds it to the map.
+`active_map_view` is no longer built from the map alone. It has the chains that a home, a pinned system or an online character **anchors** ([ADR 0024](0024-a-chain-shows-while-something-anchors-it.md)), and a J-space system with an online character in it has a card even if the map doesn't have the system or it is removed. The view leaves out **hidden chains**, with their connections, unknown systems and signature prompts.
+
+- **The view is built again for presence only if that changes it:** a chain shows or hides, a character enters or leaves a folded dead end, or the selection or the followed character is on another card. A character that moves within a chain that shows anyway, or logs in there, only has `presence` pushed.
+- **`kills` and `destinations`** follow every member's characters, not only our own.
+- **`select_system`** accepts only a system that is showing. The edits in a system accept one that only has a card for its character too, and the first edit adds it to the map.
 
 ## Amendment: the `destinations` topic (#614)
 
