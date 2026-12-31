@@ -796,8 +796,13 @@ fn wormhole_line(
         no_type_fits,
         overridden_class: end.overridden_class.map(TargetClass::short_name),
         details,
-        claimable: unknown_systems(state)
-            .filter(|sig| sig.system_id == system)
+        // The system first: asking of every signature on the map whether it
+        // is claimed took most of the time of building the view (#743).
+        claimable: state
+            .signatures
+            .values()
+            .filter(|sig| sig.system_id == system && sig.group == SignatureGroup::Wormhole)
+            .filter(|sig| !is_claimed(state, &sig.key()))
             .map(|sig| sig.sig_id.to_string())
             .collect(),
         conflict: w.sig_id.is_some_and(|sig_id| {
