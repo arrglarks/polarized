@@ -9,7 +9,7 @@ use crate::common::kill_world::{J150625, KillWorld, MINUTE, SECOND, files};
 use crate::common::{Recorder, eventually, offline_login};
 use polarized_app::topic::{
     ActiveMapView, ConnectionPick, Isk, KillFeedState, KillLine, KillmailId, Kills, LeadsTo,
-    RemovalChoice, ScanGroup, SignatureGroup, SystemKills, UiMapId, UtcMillis,
+    ScanGroup, SignatureGroup, SystemKills, UiMapId, UtcMillis,
 };
 use polarized_app::{OpenOptions, Shell};
 use polarized_eve_scout::fake::{FakeEntry, FakeEveScout};
@@ -186,11 +186,9 @@ async fn a_system_that_comes_onto_the_map_or_back_shows_the_kills_from_before() 
     // Removed, and back.
     let connection = bare(J150625, AMARR);
     shell
-        .preview_connection_removal(map.clone(), connection)
+        .remove_connection(map.clone(), connection)
         .await
         .unwrap();
-    let choice = RemovalChoice::Remove;
-    shell.confirm_removal(map.clone(), choice).await.unwrap();
     setup.shows(&[(J105443, 1, at_j105443)]).await;
     shell.connect(map.clone(), J150625, AMARR).await.unwrap();
     setup.shows(&both).await;

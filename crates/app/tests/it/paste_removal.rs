@@ -1,14 +1,12 @@
-//! The Remove in a paste's offer to remove missing signatures (#92, #752):
-//! one removal of them all, each claimed one with its connection.
+//! The Remove in a paste's offer to remove missing signatures (#92, #752,
+//! #754): one removal of them all at once, each claimed one with its
+//! connection.
 
 use std::path::Path;
 
 use crate::common::{Recorder, offline_login};
 use polarized_app::Shell;
-use polarized_app::topic::{
-    MapView, PastePreview, RemovalChoice, RemovalOffer, RemovalPreview, RemovalTrigger, ScanGroup,
-    SignatureGroup, UiMapId,
-};
+use polarized_app::topic::{MapView, Notice, ScanGroup, SignatureGroup, UiMapId, UndoAction};
 
 const HOME: u32 = 31000709;
 const A: u32 = 31000007;
@@ -76,8 +74,20 @@ fn ids(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
 }
 
+/// What each undo toast said, in order: its action, and how many systems it
+/// hid.
+fn told(shell: &Shell<Recorder>) -> Vec<(UndoAction, u32)> {
+    let toasts = shell.sink().all::<Notice>().into_iter();
+    toasts
+        .filter_map(|notice| match notice {
+            Notice::Undoable { action, hidden, .. } => Some((action, hidden)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[tokio::test]
-async fn remove_previews_what_the_missing_signatures_take_together_and_cancel_writes_nothing() {
+async fn the_toast_counts_the_connections_and_the_systems_they_hid() {
     let tmp = tempfile::tempdir().unwrap();
     // A's AAA-111 leads to B and BBB-222 to C, with B - C. CCC-333 is
     // unclaimed.
@@ -85,47 +95,23 @@ async fn remove_previews_what_the_missing_signatures_take_together_and_cancel_wr
     claim(&shell, &id, A, B, "AAA-111").await;
     claim(&shell, &id, A, C, "BBB-222").await;
     add_signature(&shell, &id, A, "CCC-333").await;
-    let before = view(&shell).await;
 
     shell
         .remove_signatures(id.clone(), A, ids(&["AAA-111", "BBB-222", "CCC-333"]))
         .await
         .unwrap();
 
-    let previewed = view(&shell).await;
+    assert_eq!(shown(&view(&shell).await), [A, HOME]);
     assert_eq!(
-        previewed.removal,
-        Some(RemovalPreview {
-            connection: link(A, C),
-            from: A,
-            to: C,
-            sig_id: None,
-            systems: vec![],
-            connections: vec![link(C, A), link(A, B)],
-            lone_pins: vec![],
-            paste: Some(PastePreview {
-                going: ids(&["AAA-111", "BBB-222", "CCC-333"]),
-            }),
-            repoint: None,
-            trigger: RemovalTrigger::Paste { system: A },
-        })
+        told(&shell),
+        [(UndoAction::Removed { connections: 2 }, 2)],
+        "Removed 2 connections. 2 systems are now hidden."
     );
-    assert_eq!(
-        MapView {
-            removal: None,
-            ..previewed
-        },
-        before,
-        "nothing written by a preview"
-    );
-
-    shell.cancel_removal(id.clone()).await.unwrap();
-    assert_eq!(view(&shell).await, before);
     shell.shutdown().await;
 }
 
 #[tokio::test]
-async fn confirming_takes_their_connections_and_every_missing_signature() {
+async fn remove_takes_their_connections_and_every_missing_signature() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = map(tmp.path(), &[(HOME, A), (A, B), (B, C)]).await;
     claim(&shell, &id, A, B, "AAA-111").await;
@@ -138,17 +124,7 @@ async fn confirming_takes_their_connections_and_every_missing_signature() {
         .remove_signatures(id.clone(), A, ids(&["AAA-111", "CCC-333"]))
         .await
         .unwrap();
-    let preview = view(&shell).await.removal.unwrap();
-    assert_eq!(preview.sig_id, None, "two signatures go");
-    assert_eq!(preview.connections, vec![link(A, B)]);
-
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
-
     let after = view(&shell).await;
-    assert_eq!(after.removal, None);
     assert_eq!(shown(&after), vec![C, A, B, HOME], "C's pin shows B");
     let left: Vec<_> = after.connections.iter().map(|c| c.id.clone()).collect();
     assert_eq!(left, vec![link(B, C), link(HOME, A)]);
@@ -158,7 +134,7 @@ async fn confirming_takes_their_connections_and_every_missing_signature() {
 }
 
 #[tokio::test]
-async fn with_no_missing_signature_claimed_remove_deletes_them_at_once() {
+async fn with_no_missing_signature_claimed_only_they_go() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = map(tmp.path(), &[(HOME, A)]).await;
     add_signature(&shell, &id, A, "CCC-333").await;
@@ -169,77 +145,6 @@ async fn with_no_missing_signature_claimed_remove_deletes_them_at_once() {
         .unwrap();
 
     let after = view(&shell).await;
-    assert_eq!(after.removal, None, "no preview");
     assert!(signatures(&after, A).is_empty());
-    shell.shutdown().await;
-}
-
-/// Pastes a scan of A with wormhole signatures `present`, and returns the
-/// offer to remove those it didn't contain.
-async fn scan(shell: &Shell<Recorder>, id: &UiMapId, present: &[&str]) -> RemovalOffer {
-    let line = |sig| format!("{sig}\tCosmic Signature\tWormhole\tUnstable Wormhole\t100.0%\t4 AU");
-    let text = present.iter().map(line).collect::<Vec<_>>().join("\n");
-    shell.paste_scan(id.clone(), Some(A), text).await.unwrap();
-    let systems = view(shell).await.systems;
-    let card = systems.into_iter().find(|s| s.id == A).unwrap();
-    card.offered_for_removal.unwrap()
-}
-
-/// The question about an offer sits in the offer's popup, so it goes with it.
-#[tokio::test]
-async fn dismissing_the_offer_drops_its_removals_preview_but_no_other() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (shell, id) = map(tmp.path(), &[(HOME, A), (A, B)]).await;
-    claim(&shell, &id, A, B, "AAA-111").await;
-    let offer = scan(&shell, &id, &["CCC-333"]).await;
-    assert_eq!(offer.sig_ids, ids(&["AAA-111"]));
-    let before = view(&shell).await;
-    shell
-        .remove_signatures(id.clone(), A, offer.sig_ids)
-        .await
-        .unwrap();
-    assert!(view(&shell).await.removal.is_some());
-
-    shell
-        .dismiss_removal_offer(id.clone(), A, offer.id)
-        .await
-        .unwrap();
-
-    let after = view(&shell).await;
-    assert_eq!(after.removal, None);
-    assert_eq!(shown(&after), shown(&before));
-    assert_eq!(signatures(&after, A), ids(&["AAA-111", "CCC-333"]));
-
-    // The same removal, asked from the signature's own row, stays.
-    let offer = scan(&shell, &id, &["CCC-333"]).await;
-    shell
-        .remove_signature(id.clone(), A, "AAA-111".into())
-        .await
-        .unwrap();
-    shell
-        .dismiss_removal_offer(id.clone(), A, offer.id)
-        .await
-        .unwrap();
-    assert!(view(&shell).await.removal.is_some());
-    shell.shutdown().await;
-}
-
-/// Confirming it would remove a signature the latest scan did contain.
-#[tokio::test]
-async fn a_newer_scan_drops_the_preview_of_the_older_offers_removal() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (shell, id) = map(tmp.path(), &[(HOME, A), (A, B)]).await;
-    claim(&shell, &id, A, B, "AAA-111").await;
-    let older = scan(&shell, &id, &["CCC-333"]).await;
-    shell
-        .remove_signatures(id.clone(), A, older.sig_ids)
-        .await
-        .unwrap();
-    assert!(view(&shell).await.removal.is_some());
-
-    let newer = scan(&shell, &id, &["AAA-111"]).await;
-
-    assert_eq!(newer.sig_ids, ids(&["CCC-333"]));
-    assert_eq!(view(&shell).await.removal, None);
     shell.shutdown().await;
 }

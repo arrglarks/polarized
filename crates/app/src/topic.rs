@@ -769,6 +769,9 @@ pub enum Notice {
         map_id: UiMapId,
         token: u32,
         action: UndoAction,
+        /// How many systems the action hid (D24 of #745): "5 systems are now
+        /// hidden.", said after what it did, and not at all for none.
+        hidden: u32,
     },
     /// A gated map was created. No character is switched on for it, so it
     /// can't sync until the user switches one on in Characters.
@@ -821,18 +824,21 @@ pub enum Notice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind")]
 pub enum UndoAction {
-    /// A confirmed removal marked this many connections removed: "Removed the
-    /// connection".
+    /// This many connections were removed, one recorded as two entries counting
+    /// once: "Removed the connection", "Removed 2 connections".
     Removed { connections: u32 },
-    /// A founding signature's "Leads to", confirmed: signature `sig_id` now
-    /// leads to the system named `to`: "Pointed ABC-123 at J123456".
+    /// Claimed signature `sig_id` was removed from its row, with its connection
+    /// to the system named in `to`, or with several if its claim was in
+    /// conflict: "Removed ABC-123 and its connection to J150401".
+    RemovedSignature { sig_id: String, to: Vec<String> },
+    /// "Leads to" on founding signature `sig_id`, which now leads to the system
+    /// named `to`: "Pointed ABC-123 at J123456".
     Pointed { sig_id: String, to: String },
     /// A connection's founding signature switched from `from` to `to`
     /// (#397): "Switched ABC-123 to XYZ-987". Switching it to none reads as
     /// [`SetUnknown`](Self::SetUnknown).
     Switched { from: String, to: String },
-    /// A founding signature's "Unknown", confirmed: "Set ABC-123 back to
-    /// unknown".
+    /// "Unknown" on a founding signature: "Set ABC-123 back to unknown".
     SetUnknown { sig_id: String },
     /// A conflict's Keep that un-claimed only plain claims (no founding
     /// one lost): signature `sig_id` is now the hole to the system named
@@ -1546,10 +1552,6 @@ pub struct MapView {
     /// hand. `null` when no character is followed or its system isn't one
     /// of [`MapView::systems`].
     pub followed: Option<FollowedCharacter>,
-    /// The removal waiting for the user to confirm it, as the map
-    /// previews it (#84 §6). `null` when none is. Nothing is written until
-    /// the user confirms.
-    pub removal: Option<RemovalPreview>,
     /// The signature prompts this installation shows, oldest first (spec
     /// #100 §4.3, §6.5). They are this installation's own, never part of
     /// the map, and none of them blocks anything.
@@ -1661,87 +1663,6 @@ pub enum PromptQuestion {
     /// "Which signature is the hole to ‹far system›?": after a paste into
     /// the system, or a jump between systems already connected.
     HoleTo,
-}
-
-/// What a removal would take, worked out from the map as it is now.
-/// It is re-worked on every push, so it stays true to the map until the
-/// user confirms or cancels.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-pub struct RemovalPreview {
-    /// The starting connection, as in [`ConnectionLine::id`].
-    pub connection: String,
-    /// The end of the connection that the removal is read from ("Removing
-    /// ABC-123 (to `to`)").
-    pub from: u32,
-    /// The other end.
-    pub to: u32,
-    /// The sig ID of the connection's wormhole in `from`, if known.
-    pub sig_id: Option<String>,
-    /// The systems taken, ordered by ID. Only a removal that corrects where a
-    /// signature leads (`repoint`) takes any.
-    pub systems: Vec<u32>,
-    /// The connections taken, ordered by ID: those that the removal starts
-    /// from and every connection with an end among `systems`.
-    pub connections: Vec<String>,
-    /// Pinned systems the removal leaves with no connection, ordered by ID.
-    pub lone_pins: Vec<u32>,
-    /// Set when the removal is a paste's offer to remove missing signatures:
-    /// the starting connections are those claiming them, `connection` is the
-    /// first, and `sig_id` is set only when one signature goes.
-    pub paste: Option<PastePreview>,
-    /// Set when the removal corrects founding signature `sig_id` in `from`
-    /// (spec #100 §8): the signature is kept, and Remove points it at the
-    /// new system.
-    pub repoint: Option<RepointPreview>,
-    /// The control that started it, where the UI asks the question (spec
-    /// #316 §13).
-    pub trigger: RemovalTrigger,
-}
-
-/// The control that started a removal: its question is attached
-/// there, replacing it (spec #316 §13.1).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-#[serde(tag = "kind")]
-pub enum RemovalTrigger {
-    /// Remove… in the Connection panel of `connection` (as in
-    /// [`ConnectionLine::id`]).
-    Connection { connection: String },
-    /// Remove in claimed signature `sig_id`'s row in `system`.
-    Signature { system: u32, sig_id: String },
-    /// Remove in the paste offer of `system`.
-    Paste { system: u32 },
-    /// "Leads to" on founding signature `sig_id`'s row in `system`: another
-    /// system, or Unknown.
-    LeadsTo { system: u32, sig_id: String },
-    /// Keep on conflicted signature `sig_id`'s row in `system`.
-    Conflict { system: u32, sig_id: String },
-}
-
-/// Where a founding signature leads once its removal is confirmed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-pub struct RepointPreview {
-    /// The system it will lead to, or `null` for "Unknown": its unknown
-    /// system comes back.
-    pub to: Option<u32>,
-    /// `to`'s name: it may not be on the map yet, so the UI can't look it
-    /// up there.
-    pub to_name: Option<String>,
-}
-
-/// The missing signatures a paste's Remove removes (#84 §6).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-pub struct PastePreview {
-    /// Those of the missing signatures given to Remove that the system still
-    /// has, ordered.
-    pub going: Vec<String>,
-}
-
-/// The alternative a confirmed removal takes (spec #316 §3.5). There is only
-/// one to choose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
-pub enum RemovalChoice {
-    /// The removal as previewed.
-    Remove,
 }
 
 /// What a system's card shows.
@@ -2336,12 +2257,9 @@ pub enum ConnectionPick {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind")]
 pub enum LeadsTo {
-    /// The signature was claimed onto a connection, or a new one added.
+    /// The signature was claimed onto a connection, or a new one added. If it
+    /// had founded another connection, that was removed for it (spec #100 §8).
     Done,
-    /// Nothing yet: the signature founded its connection, so pointing it
-    /// elsewhere removes that connection (spec #100 §8). The map previews
-    /// the removal in [`MapView::removal`]; Remove writes it all.
-    Previewing,
     /// Nothing yet: several connections to the named system have their end
     /// open. Ask again with one of them, or a new connection.
     Choose { connections: Vec<OpenConnection> },

@@ -15,7 +15,6 @@
     disabled = false,
     control,
     current,
-    action,
   }: {
     /** The group's label, as "Add a corp or alliance". */
     label: string;
@@ -35,11 +34,6 @@
     control: Snippet<[{ failed: boolean; errorId: string }]>;
     /** The current value, shown beside the action. */
     current?: Snippet;
-    /**
-     * The action's button, for a caller that wraps it, as a conflict's
-     * Keep in its removal question. Render `button`, the plain button.
-     */
-    action?: Snippet<[Snippet]>;
   } = $props();
 
   const id = $props.id();
@@ -47,21 +41,13 @@
   const errorId = `${id}-error`;
 </script>
 
-{#snippet button()}
-  <button type="button" onclick={() => arg.press()} disabled={disabled || arg.busy || arg.empty}>
-    {arg.busy ? busyVerb : verb}
-  </button>
-{/snippet}
-
 <div class="argument" role="group" aria-labelledby={labelId}>
   <span class="label" id={labelId}>{label}</span>
   <div class="row">
     {@render control({ failed: arg.failure !== null, errorId })}
-    {#if action}
-      {@render action(button)}
-    {:else}
-      {@render button()}
-    {/if}
+    <button type="button" onclick={() => arg.press()} disabled={disabled || arg.busy || arg.empty}>
+      {arg.busy ? busyVerb : verb}
+    </button>
   </div>
   {#if arg.failure}
     <p class="error" role="alert" id={errorId}>{arg.failure}</p>

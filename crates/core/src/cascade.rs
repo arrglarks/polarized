@@ -89,8 +89,8 @@ pub fn conflict_losers(
 /// ([`repoint_removal`]). The other losers only give the sig up, as a plain
 /// edit.
 ///
-/// [`CascadeError::NotClaimed`] if no loser was founded on `key`: there is
-/// nothing to preview. [`CascadeError::NotOnMap`] with `keep` if it isn't
+/// [`CascadeError::NotClaimed`] if no loser was founded on `key`: no
+/// connection goes. [`CascadeError::NotOnMap`] with `keep` if it isn't
 /// one of `key`'s claimants.
 pub fn conflict_removal(
     state: &MapState,

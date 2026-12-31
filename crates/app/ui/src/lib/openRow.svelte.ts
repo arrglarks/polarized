@@ -157,13 +157,8 @@ export class OpenRow {
     this.#before = rows;
   }
 
-  /** Where focus goes once the row in `slot` has gone: the next row, the
-   * previous one, or the section's heading (rule 21). Ask while it is there. */
-  after(slot: string): RowFocus {
-    const row = this.#in(slot, this.#before);
-    return row ? this.#beside(row.key, this.#host.rows()) : { kind: "heading" };
-  }
-
+  /** Where focus goes once the row `key` has gone and `left` are there: the
+   * next row, the previous one, or the section's heading (rule 21). */
   #beside(key: string, left: readonly ListedWormhole[]): RowFocus {
     const before = this.#before.map((r) => r.key);
     const at = before.indexOf(key);

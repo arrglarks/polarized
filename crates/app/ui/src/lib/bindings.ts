@@ -254,21 +254,20 @@ export const commands = {
 	 *  later, then claims it onto the connection to `target` whose end is
 	 *  open, or adds a new hole founded on it, as `pick` says. With several
 	 *  open ends and `Decide`, nothing is written and they come back to pick
-	 *  from. On a founding signature nothing is written yet: the map previews
-	 *  removing its connection, and `confirm_removal` writes it.
+	 *  from. Re-pointing a founding signature also removes the connection founded
+	 *  on it, with an undo.
 	 */
 	leadTo: (mapId: MapId, systemId: number, sigId: string, target: number, pick: ConnectionPick, options?: InvokeOptions) => __TAURI_INVOKE<LeadsTo>("lead_to", { mapId, systemId, sigId, target, pick }, options),
 	/**
 	 *  "Unknown" on wormhole signature `sig_id`'s row in `system_id`. A
-	 *  founding signature previews removing only its connection, which keeps the
-	 *  signature, written by `confirm_removal`; a sig claimed later is
-	 *  un-claimed at once.
+	 *  founding signature's connection is removed for it, with an undo, and the
+	 *  signature stays; a sig claimed later is only un-claimed.
 	 */
 	leadToUnknown: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("lead_to_unknown", { mapId, systemId, sigId }, options),
 	/**
 	 *  The fix on conflicted signature `sig_id`'s row in `system_id` (spec #100
-	 *  §9.5): keeps connection `keep`'s claim, or none with `null`. Previews
-	 *  removing a claimant founded on the signature if one loses; otherwise un-claims the losers at once.
+	 *  §9.5): keeps connection `keep`'s claim, or none with `null`, with an undo.
+	 *  The losers are un-claimed, and one founded on the signature is removed.
 	 */
 	resolveConflict: (mapId: MapId, systemId: number, sigId: string, keep: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("resolve_conflict", { mapId, systemId, sigId, keep }, options),
 	/**
@@ -298,9 +297,8 @@ export const commands = {
 	setSignatureName: (mapId: MapId, systemId: number, sigId: string, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_name", { mapId, systemId, sigId, name }, options),
 	/**
 	 *  Remove in a paste's offer to remove these missing signatures from a
-	 *  system. If any is claimed, it previews removing them together, each claimed
-	 *  one with its connection, shown in the view's `removal` until
-	 *  `confirm_removal` or `cancel_removal`. If none is, they are removed at once.
+	 *  system: removes them together, each claimed one with its connection, with
+	 *  one undo.
 	 */
 	removeSignatures: (mapId: MapId, systemId: number, sigIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signatures", { mapId, systemId, sigIds }, options),
 	/**
@@ -386,22 +384,15 @@ export const commands = {
 	/**  Overrides when a connection was first seen. */
 	setFirstSeen: (mapId: MapId, connection: string, at: UtcMillis, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_first_seen", { mapId, connection, at }, options),
 	/**
-	 *  Previews removing a connection (its ID, as in `ConnectionLine::id`) by
-	 *  hand: the view's `removal` shows what it takes. Nothing is written until
-	 *  `confirm_removal`.
+	 *  Removes a connection (its ID, as in `ConnectionLine::id`) by hand, with the
+	 *  signatures at both its ends, with an undo.
 	 */
-	previewConnectionRemoval: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_connection_removal", { mapId, connection }, options),
+	removeConnection: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_connection", { mapId, connection }, options),
 	/**
-	 *  Remove in signature `sig_id`'s row in `system`. A claimed signature previews
-	 *  its removal, which takes the connection that claims it too, shown in the
-	 *  view's `removal` until `confirm_removal` or `cancel_removal`. An unclaimed
-	 *  one is removed at once.
+	 *  Remove in signature `sig_id`'s row in `system_id`: removes it, with the
+	 *  connection that claims it if one does, with an undo.
 	 */
 	removeSignature: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signature", { mapId, systemId, sigId }, options),
-	/**  Drops the map's removal preview, writing nothing. */
-	cancelRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_removal", { mapId }, options),
-	/**  Confirms the map's previewed removal, in one commit. */
-	confirmRemoval: (mapId: MapId, choice: RemovalChoice, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId, choice }, options),
 	/**
 	 *  Says that this installation has tidied up the web of `map_id`, which gets
 	 *  the undo toast. The UI keeps the picture from before it, and shows that
@@ -1419,14 +1410,11 @@ export type Kilograms = number;
 
 /**  What "Leads to" did. */
 export type LeadsTo = 
-/**  The signature was claimed onto a connection, or a new one added. */
-{ kind: "Done" } | 
 /**
- *  Nothing yet: the signature founded its connection, so pointing it
- *  elsewhere removes that connection (spec #100 §8). The map previews
- *  the removal in [`MapView::removal`]; Remove writes it all.
+ *  The signature was claimed onto a connection, or a new one added. If it
+ *  had founded another connection, that was removed for it (spec #100 §8).
  */
-{ kind: "Previewing" } | 
+{ kind: "Done" } | 
 /**
  *  Nothing yet: several connections to the named system have their end
  *  open. Ask again with one of them, or a new connection.
@@ -1616,12 +1604,6 @@ export type MapView = {
 	 */
 	followed: FollowedCharacter | null,
 	/**
-	 *  The removal waiting for the user to confirm it, as the map
-	 *  previews it (#84 §6). `null` when none is. Nothing is written until
-	 *  the user confirms.
-	 */
-	removal: RemovalPreview | null,
-	/**
 	 *  The signature prompts this installation shows, oldest first (spec
 	 *  #100 §4.3, §6.5). They are this installation's own, never part of
 	 *  the map, and none of them blocks anything.
@@ -1724,7 +1706,12 @@ missing: string[] } |
  *  `forget_undo(map_id, token)`. The token stops working then, or after
  *  a newer undoable action, a switch of the active map, or a new epoch.
  */
-{ kind: "Undoable"; map_id: MapId; token: number; action: UndoAction } | 
+{ kind: "Undoable"; map_id: MapId; token: number; action: UndoAction; 
+/**
+ *  How many systems the action hid (D24 of #745): "5 systems are now
+ *  hidden.", said after what it did, and not at all for none.
+ */
+hidden: number } | 
 /**
  *  A gated map was created. No character is switched on for it, so it
  *  can't sync until the user switches one on in Characters.
@@ -1831,15 +1818,6 @@ export type OwnershipControls = {
 	 *  ([`decline_previous_owner`](crate::Shell::decline_previous_owner)).
 	 */
 	previous_owner: RoleMember | null,
-};
-
-/**  The missing signatures a paste's Remove removes (#84 §6). */
-export type PastePreview = {
-	/**
-	 *  Those of the missing signatures given to Remove that the system still
-	 *  has, ordered.
-	 */
-	going: string[],
 };
 
 /**  One peer in the [`ActiveMapPeers`] topic. */
@@ -2129,14 +2107,6 @@ export type PromptQuestion =
  */
 "HoleTo";
 
-/**
- *  The alternative a confirmed removal takes (spec #316 §3.5). There is only
- *  one to choose.
- */
-export type RemovalChoice = 
-/**  The removal as previewed. */
-"Remove";
-
 /**  An offer to remove the signatures a scan of a system didn't contain. */
 export type RemovalOffer = {
 	/**
@@ -2146,90 +2116,6 @@ export type RemovalOffer = {
 	id: number,
 	/**  Never empty. */
 	sig_ids: string[],
-};
-
-/**
- *  What a removal would take, worked out from the map as it is now.
- *  It is re-worked on every push, so it stays true to the map until the
- *  user confirms or cancels.
- */
-export type RemovalPreview = {
-	/**  The starting connection, as in [`ConnectionLine::id`]. */
-	connection: string,
-	/**
-	 *  The end of the connection that the removal is read from ("Removing
-	 *  ABC-123 (to `to`)").
-	 */
-	from: number,
-	/**  The other end. */
-	to: number,
-	/**  The sig ID of the connection's wormhole in `from`, if known. */
-	sig_id: string | null,
-	/**
-	 *  The systems taken, ordered by ID. Only a removal that corrects where a
-	 *  signature leads (`repoint`) takes any.
-	 */
-	systems: number[],
-	/**
-	 *  The connections taken, ordered by ID: those that the removal starts
-	 *  from and every connection with an end among `systems`.
-	 */
-	connections: string[],
-	/**  Pinned systems the removal leaves with no connection, ordered by ID. */
-	lone_pins: number[],
-	/**
-	 *  Set when the removal is a paste's offer to remove missing signatures:
-	 *  the starting connections are those claiming them, `connection` is the
-	 *  first, and `sig_id` is set only when one signature goes.
-	 */
-	paste: PastePreview | null,
-	/**
-	 *  Set when the removal corrects founding signature `sig_id` in `from`
-	 *  (spec #100 §8): the signature is kept, and Remove points it at the
-	 *  new system.
-	 */
-	repoint: RepointPreview | null,
-	/**
-	 *  The control that started it, where the UI asks the question (spec
-	 *  #316 §13).
-	 */
-	trigger: RemovalTrigger,
-};
-
-/**
- *  The control that started a removal: its question is attached
- *  there, replacing it (spec #316 §13.1).
- */
-export type RemovalTrigger = 
-/**
- *  Remove… in the Connection panel of `connection` (as in
- *  [`ConnectionLine::id`]).
- */
-{ kind: "Connection"; connection: string } | 
-/**  Remove in claimed signature `sig_id`'s row in `system`. */
-{ kind: "Signature"; system: number; sig_id: string } | 
-/**  Remove in the paste offer of `system`. */
-{ kind: "Paste"; system: number } | 
-/**
- *  "Leads to" on founding signature `sig_id`'s row in `system`: another
- *  system, or Unknown.
- */
-{ kind: "LeadsTo"; system: number; sig_id: string } | 
-/**  Keep on conflicted signature `sig_id`'s row in `system`. */
-{ kind: "Conflict"; system: number; sig_id: string };
-
-/**  Where a founding signature leads once its removal is confirmed. */
-export type RepointPreview = {
-	/**
-	 *  The system it will lead to, or `null` for "Unknown": its unknown
-	 *  system comes back.
-	 */
-	to: number | null,
-	/**
-	 *  `to`'s name: it may not be on the map yet, so the UI can't look it
-	 *  up there.
-	 */
-	to_name: string | null,
 };
 
 /**  A connection's reported state. */
@@ -2663,13 +2549,19 @@ export type UiAclEdit =
  */
 export type UndoAction = 
 /**
- *  A confirmed removal marked this many connections removed: "Removed the
- *  connection".
+ *  This many connections were removed, one recorded as two entries counting
+ *  once: "Removed the connection", "Removed 2 connections".
  */
 { kind: "Removed"; connections: number } | 
 /**
- *  A founding signature's "Leads to", confirmed: signature `sig_id` now
- *  leads to the system named `to`: "Pointed ABC-123 at J123456".
+ *  Claimed signature `sig_id` was removed from its row, with its connection
+ *  to the system named in `to`, or with several if its claim was in
+ *  conflict: "Removed ABC-123 and its connection to J150401".
+ */
+{ kind: "RemovedSignature"; sig_id: string; to: string[] } | 
+/**
+ *  "Leads to" on founding signature `sig_id`, which now leads to the system
+ *  named `to`: "Pointed ABC-123 at J123456".
  */
 { kind: "Pointed"; sig_id: string; to: string } | 
 /**
@@ -2678,10 +2570,7 @@ export type UndoAction =
  *  [`SetUnknown`](Self::SetUnknown).
  */
 { kind: "Switched"; from: string; to: string } | 
-/**
- *  A founding signature's "Unknown", confirmed: "Set ABC-123 back to
- *  unknown".
- */
+/**  "Unknown" on a founding signature: "Set ABC-123 back to unknown". */
 { kind: "SetUnknown"; sig_id: string } | 
 /**
  *  A conflict's Keep that un-claimed only plain claims (no founding

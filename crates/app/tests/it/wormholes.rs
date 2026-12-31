@@ -978,7 +978,7 @@ async fn connect_and_leads_to_map_a_new_hole_in_place_of_a_dead_connection() {
 }
 
 #[tokio::test]
-async fn leads_to_re_points_a_sig_claimed_later_but_not_a_founding_one() {
+async fn leads_to_re_points_a_sig_claimed_later_and_a_founding_one() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, map) = with_unknown(tmp.path()).await;
     const J160837: u32 = 31000010;
@@ -1030,11 +1030,9 @@ async fn leads_to_re_points_a_sig_claimed_later_but_not_a_founding_one() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        outcome,
-        LeadsTo::Previewing,
-        "re-pointing a founding sig removes its connection"
-    );
+    assert_eq!(outcome, LeadsTo::Done);
+    let v = view(&shell).await;
+    assert_eq!(v.connections.len(), 1, "its connection is removed");
     shell.shutdown().await;
 }
 

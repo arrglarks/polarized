@@ -127,26 +127,19 @@ sharedTest("a conflicting claim is shown on the row and resolved", "conflicting-
   await waitForLeadsTo(bb, "ABC-123", CONFLICT, 30000);
   await b.shot("conflict");
 
-  // A keeps J214534: J120335's connection, founded on ABC-123, is
-  // previewed for removal and removed.
+  // A keeps J214534: J120335's connection, founded on ABC-123, is removed.
   // "Which hole" and Keep are one unit, and Keep waits for a choice (#341).
   const row = await openWormhole(ba, "ABC-123");
   const fix = await row.$(".argument[role=group]");
   assert.match(await fix.getText(), /Which hole/i);
-  await keepHole(ba, "J214534");
   // The row asks which, and has no other field for the wormhole.
   assert.match(await row.getText(), /Conflict: leads to J\d+ or J\d+\?/);
   assert.equal(await (await row.$('input[placeholder="Leads to"]')).isExisting(), false, "it offers Leads to");
   assert.doesNotMatch(await row.getText(), /This side|Far side|hole type/i, "it has a wormhole's fields");
-  // The question takes Keep's place (#337).
-  const question = await row.$(".ask[role=group]");
-  await question.waitForDisplayed({ timeoutMsg: "the losing founding claim showed no removal question" });
-  assert.match(await question.getText(), /Point ABC-123 at J214534\?/);
-  await a.shot("resolve-preview");
-  await (await question.$("button=Point at J214534")).click();
-  await question.waitForExist({ reverse: true });
+  await keepHole(ba, "J214534");
   await waitForLeadsTo(ba, "ABC-123", "J214534");
   await waitForConnection(ba, JITA, J120335, { via: VIA, gone: true });
+  await waitForText(ba, await ba.$(".toast"), /^Removed the connection\. 1 system is now hidden\./);
   await a.shot("resolved");
 
   // And B follows.
@@ -181,13 +174,10 @@ sharedTest("a conflict with no founding claim is resolved at once, and undone", 
     await waitForConnection(ba, JITA, J214534);
     await waitForConnection(ba, JITA, J120335);
   };
-  const noQuestion = async () =>
-    assert.equal(await (await ba.$(".ask[role=group]")).isExisting(), false, "it asked about a removal");
 
   // Keeping one un-claims the other at once; the toast's Undo restores it.
   await keepHole(ba, "J214534");
   await waitForText(ba, toast, /Kept ABC-123 as the hole to J214534/);
-  await noQuestion();
   await waitForLeadsTo(ba, "ABC-123", "J214534");
   await bothConnected();
   await a.shot("kept");
@@ -201,7 +191,6 @@ sharedTest("a conflict with no founding claim is resolved at once, and undone", 
   // Ctrl+Z presses the toast's Undo.
   await keepHole(ba, "Neither (unknown)");
   await waitForText(ba, toast, /Set ABC-123 back to unknown/);
-  await noQuestion();
   await waitForLeadsTo(ba, "ABC-123", "?");
   await waitForGhosts(ba, [`${JITA}/ABC-123`]);
   await bothConnected();

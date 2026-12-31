@@ -16,13 +16,11 @@
   place of the verb: each option calls `answer` with what it runs, and
   only Cancel stays. Inside a closing surface (a menu), closing the
   surface cancels it. A question the app asks itself, after a command,
-  opens through the exported `open()` (bind:this); an owner that must
-  read or close it (the removal question, opened when Rust's
-  preview arrives) passes its own `question`. Logic lives in
+  opens through the exported `open()` (bind:this). Logic lives in
   `followUp.svelte.ts`.
 -->
 <script lang="ts">
-  import { onDestroy, tick, untrack, type Snippet } from "svelte";
+  import { onDestroy, tick, type Snippet } from "svelte";
   import { closingSurface } from "./closingSurface";
   import { FocusFallback, type Focusable } from "./focusFallback";
   import { FollowUp } from "./followUp.svelte";
@@ -35,15 +33,13 @@
     danger = false,
     onConfirm,
     onAnswered,
-    onCancelled,
     fallback,
-    question: given,
     control,
     answers,
   }: {
     /** Bold, ending in a question that uses the verb: "Leave Ops?" */
     message: string;
-    /** The muted second line: the cost, or a preview. */
+    /** The muted second line: the cost. */
     detail?: string;
     /** The verb's label; none with `answers`. */
     verb?: string;
@@ -56,10 +52,6 @@
     onConfirm?: () => Promise<unknown>;
     /** After the verb succeeded and the question closed. */
     onAnswered?: () => void;
-    /** After it closed unanswered, however that happened. */
-    onCancelled?: () => void;
-    /** Its state, if the owner needs to read or close it. */
-    question?: FollowUp;
     /** Where focus goes if the control doesn't come back. */
     fallback?: Focusable | null;
     /** The control that starts it; call `ask` to open the question. */
@@ -69,7 +61,7 @@
     answers?: Snippet<[answer: (run: () => Promise<unknown>) => void]>;
   } = $props();
 
-  const question = untrack(() => given) ?? new FollowUp();
+  const question = new FollowUp();
   const focus = new FocusFallback();
   const id = $props.id();
   let slot = $state<HTMLDivElement>();
@@ -96,7 +88,6 @@
   question.onCancel = () => {
     leaving();
     void tick().then(() => focus.settle());
-    onCancelled?.();
   };
 
   const surface = closingSurface();

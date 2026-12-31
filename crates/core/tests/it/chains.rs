@@ -318,6 +318,56 @@ fn a_wait_shows_no_system_that_is_not_on_the_map() {
     assert!(!chains.is_showing(A) && !chains.is_showing(C));
 }
 
+// What an edit hides (D24): `before` it and after, for the same characters.
+
+#[test]
+fn a_cut_hides_what_lost_its_last_anchor() {
+    let map = Map::new().home(H).link(H, A).link(A, B).link(B, K);
+    let before = map.chains(&[]);
+    let after = map.removed(H, A).chains(&[]);
+    assert_eq!(after.hidden_since(&before), BTreeSet::from([A, B, K]));
+}
+
+#[test]
+fn a_cut_hides_nothing_that_still_has_an_anchor() {
+    let map = Map::new().home(H).link(H, A).link(A, B).pin(B);
+    let before = map.chains(&[]);
+    let after = map.removed(H, A).chains(&[]);
+    assert_eq!(after.hidden_since(&before), BTreeSet::new());
+}
+
+#[test]
+fn a_cut_hides_the_k_space_system_that_a_character_is_left_alone_in() {
+    let map = Map::new().home(H).link(H, K);
+    let before = map.chains(&[K]);
+    let after = map.removed(H, K).chains(&[K]);
+    assert_eq!(after.hidden_since(&before), BTreeSet::from([K]));
+}
+
+#[test]
+fn a_cut_hides_what_only_this_member_still_saw() {
+    let map = Map::new().link(A, B).link(B, C);
+    let before = waiting(map.chains(&[]), &[(A, 5_000)]);
+    let after = waiting(map.removed(A, B).chains(&[]), &[(A, 5_000)]);
+    assert_eq!(after.hidden_since(&before), BTreeSet::from([B, C]));
+}
+
+#[test]
+fn what_lost_its_last_anchor_counts_even_if_it_still_shows_here() {
+    let map = Map::new().home(H).link(H, A).link(A, B);
+    let before = map.chains(&[]);
+    let after = waiting(map.removed(H, A).chains(&[]), &[(B, 5_000)]);
+    assert_eq!(after.hidden_since(&before), BTreeSet::from([A, B]));
+}
+
+#[test]
+fn a_cut_in_a_hidden_chain_hides_nothing() {
+    let map = Map::new().home(H).link(A, B);
+    let before = map.chains(&[]);
+    let after = map.removed(A, B).chains(&[]);
+    assert_eq!(after.hidden_since(&before), BTreeSet::new());
+}
+
 // What counts for imports (D38): the anchors alone.
 
 #[test]

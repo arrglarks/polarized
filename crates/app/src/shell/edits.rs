@@ -5,7 +5,7 @@ use polarized_runtime::{ConnectionId, Repoint, ReportWritten, SignatureKey};
 
 use crate::topic::{Size, UndoAction};
 
-use super::removal::{PendingRemoval, cannot_remove};
+use super::removal::cannot_remove;
 use super::*;
 
 /// Connection `id` as an undo toast names it: its ends' names, "Jita →
@@ -284,7 +284,7 @@ impl<S: Sink> Shell<S> {
         let state = member.state().await?;
         if let Some(founded) = polarized_runtime::founded_in(&state, id, SystemId(system)) {
             let to = sig_id.map(|s| SigId::parse(&s)).transpose()?;
-            return self.switch_founding(&member, founded, to).await;
+            return self.switch_founding(&member, &state, founded, to).await;
         }
         match sig_id {
             Some(sig_id) => {
@@ -302,12 +302,14 @@ impl<S: Sink> Shell<S> {
         Ok(None)
     }
 
-    /// Switches the founding signature of `founded` to `to`, or to none,
-    /// and keeps it for undo. Returns the ID the connection that took its
-    /// place is listed under, or `None` if `to` is the signature it has.
+    /// Switches the founding signature of `founded` to `to`, or to none, on
+    /// `member`'s map, which is `state`, and keeps it for undo. Returns the ID
+    /// the connection that took its place is listed under, or `None` if `to`
+    /// is the signature it has.
     async fn switch_founding(
         &self,
         member: &Member,
+        state: &MapState,
         founded: ConnectionId,
         to: Option<SigId>,
     ) -> Result<Option<String>, CommandError> {
@@ -328,12 +330,8 @@ impl<S: Sink> Shell<S> {
             },
             None => UndoAction::SetUnknown { sig_id: from },
         };
-        self.model().keep_for_undo(
-            self.sink(),
-            member.map_id(),
-            action,
-            undo::Undoable::Removal(removed),
-        );
+        self.after_removal(member, state, removed, Some(action))
+            .await;
         let listed = polarized_runtime::listed_as(&member.state().await?, new);
         Ok(Some(listed.to_string()))
     }
@@ -490,10 +488,10 @@ impl<S: Sink> Shell<S> {
     /// missing and what was seen on the signature carried over. A dead
     /// connection has no open end: the new hole replaces it. With
     /// several open ends and [`ConnectionPick::Decide`], nothing is written and
-    /// the open holes are returned to pick from. On a founding signature,
-    /// nothing is written either: the map previews removing its connection,
-    /// which re-points it (spec #100 §8), written by `confirm_removal`.
-    /// Refuses `system` itself and Abyssal systems.
+    /// the open holes are returned to pick from. A founding signature is
+    /// re-pointed too (spec #100 §8): the connection founded on it is removed
+    /// in the same commit, and that is kept for undo. Refuses `system` itself
+    /// and Abyssal systems.
     pub async fn lead_to(
         &self,
         map_id: UiMapId,
@@ -513,7 +511,7 @@ impl<S: Sink> Shell<S> {
             topic::ConnectionPick::New => ConnectionChoice::New,
         };
         let state = member.state().await?;
-        // Refused before anything is previewed: core's rule for every path.
+        // Refused before anything is picked: core's rule for every path.
         polarized_runtime::check_lead_to(&state, &key, Some(target)).map_err(MemberError::Edit)?;
         if let Some(founded) = polarized_runtime::founded_on(&state, &key) {
             return self
@@ -527,11 +525,11 @@ impl<S: Sink> Shell<S> {
         }
     }
 
-    /// "Leads to" on founding signature `key`, whose connection is
-    /// `founded` (spec #100 §8): previews removing only that one, which
+    /// "Leads to" on founding signature `key` of `member`'s map, which is
+    /// `state` (spec #100 §8): removes only its connection, `founded`, and
     /// points the signature at `target` instead, on the hole `choice` says.
     /// With several open ends and [`ConnectionChoice::Decide`], nothing is
-    /// previewed yet and the holes come back to pick from. Pointing it where
+    /// written yet and the holes come back to pick from. Pointing it where
     /// it already leads changes nothing.
     async fn repoint_founding(
         &self,
@@ -563,19 +561,39 @@ impl<S: Sink> Shell<S> {
             ConnectionChoice::Existing(id) => Some(id),
             ConnectionChoice::New => None,
         };
-        let repoint = Repoint::To { target, onto };
-        self.show_preview(member, PendingRemoval::Repoint { key, repoint })
-            .await?
-            .map_err(cannot_remove)?;
-        Ok(topic::LeadsTo::Previewing)
+        let action = UndoAction::Pointed {
+            sig_id: key.sig_id.to_string(),
+            to: map_view::system_name(target),
+        };
+        self.repoint(member, state, key, Repoint::To { target, onto }, action)
+            .await?;
+        Ok(topic::LeadsTo::Done)
+    }
+
+    /// Corrects where founding signature `key` of `member`'s map, which is
+    /// `state`, leads, in one commit, and keeps that for undo, worded from
+    /// `action`.
+    async fn repoint(
+        &self,
+        member: &Member,
+        state: &MapState,
+        key: SignatureKey,
+        repoint: Repoint,
+        action: UndoAction,
+    ) -> Result<(), CommandError> {
+        let removed = (member.repoint_founding(key, repoint, now(), Sde::embedded())).await?;
+        let removed = removed.map_err(cannot_remove)?;
+        // Nothing, if it was pointed there meanwhile.
+        let action = (!removed.marks.is_empty()).then_some(action);
+        self.after_removal(member, state, removed, action).await;
+        Ok(())
     }
 
     /// "Unknown" on wormhole signature `sig_id`'s row in `system`: it leads
     /// nowhere known any more, so its unknown system comes back. A founding
-    /// signature previews removing only its connection, which keeps the
-    /// signature (spec #100 §8.2), writing nothing until Remove.
-    /// A sig claimed later is un-claimed at once, as a plain edit (§6.4). An
-    /// unclaimed one is left as it is.
+    /// signature's connection is removed for that, which is kept for undo, and
+    /// the signature stays (spec #100 §8.2). A sig claimed later is only
+    /// un-claimed, as a plain edit (§6.4). An unclaimed one is left as it is.
     pub async fn lead_to_unknown(
         &self,
         map_id: UiMapId,
@@ -587,14 +605,12 @@ impl<S: Sink> Shell<S> {
         let state = member.state().await?;
         polarized_runtime::check_lead_to(&state, &key, None).map_err(MemberError::Edit)?;
         if polarized_runtime::founded_on(&state, &key).is_some() {
-            let pending = PendingRemoval::Repoint {
-                key,
-                repoint: Repoint::Unknown,
+            let action = UndoAction::SetUnknown {
+                sig_id: key.sig_id.to_string(),
             };
             return self
-                .show_preview(&member, pending)
-                .await?
-                .map_err(cannot_remove);
+                .repoint(&member, &state, key, Repoint::Unknown, action)
+                .await;
         }
         if let Some(claimant) = polarized_runtime::claimed_by(&state, &key) {
             member.unclaim_signature(claimant, key.system_id).await?;

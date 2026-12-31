@@ -5,9 +5,7 @@
 use std::path::Path;
 
 use crate::common::{Recorder, offline_login};
-use polarized_app::topic::{
-    MapView, Notice, RemovalChoice, ScanGroup, SignatureGroup, UiMapId, UndoAction,
-};
+use polarized_app::topic::{MapView, Notice, ScanGroup, SignatureGroup, UiMapId, UndoAction};
 use polarized_app::{ErrorKind, Shell};
 
 const HOME: u32 = 31000709;
@@ -81,18 +79,14 @@ fn shown(view: &MapView) -> Vec<u32> {
 /// "removed" notice carries.
 async fn remove(shell: &Shell<Recorder>, id: &UiMapId, a: u32, b: u32) -> u32 {
     shell
-        .preview_connection_removal(id.clone(), link(a, b))
-        .await
-        .unwrap();
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
+        .remove_connection(id.clone(), link(a, b))
         .await
         .unwrap();
     last_token(shell)
 }
 
 #[tokio::test]
-async fn confirming_a_removal_sends_a_removed_notice_with_an_undo_token() {
+async fn a_removal_sends_a_removed_notice_with_an_undo_token() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = chain(tmp.path()).await;
 
@@ -135,10 +129,6 @@ async fn the_x_on_a_claimed_signature_gets_the_toast_and_undo_writes_the_signatu
         .remove_signature(id.clone(), A, "ABC-123".into())
         .await
         .unwrap();
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
     let token = last_token(&shell);
     assert_eq!(shown(&view(&shell).await), [A, HOME]);
 
@@ -168,10 +158,6 @@ async fn a_pastes_remove_gets_the_toast_and_undo_brings_back_all_it_took() {
 
     shell
         .remove_signatures(id.clone(), A, missing)
-        .await
-        .unwrap();
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
         .await
         .unwrap();
     let token = last_token(&shell);

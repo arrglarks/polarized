@@ -311,19 +311,14 @@ async fn paste(shell: &Shell<Recorder>, map: &UiMapId, sigs: &[&str]) {
 }
 
 /// Changes what this installation shows on `map`, without writing to the
-/// map: the selection, a prompt and a removal preview.
+/// map: the selection and a prompt.
 async fn change_what_is_shown(shell: &Shell<Recorder>, map: &UiMapId) {
     let link = format!("{J105443}:{J123555}");
     let select = shell.select_system(map.clone(), Some(J105443));
     select.await.unwrap();
     settle(shell).await;
-    let dismiss = shell.dismiss_signature_prompt(map.clone(), link.clone(), J123555);
+    let dismiss = shell.dismiss_signature_prompt(map.clone(), link, J123555);
     dismiss.await.unwrap();
-    settle(shell).await;
-    shell
-        .preview_connection_removal(map.clone(), link)
-        .await
-        .unwrap();
     settle(shell).await;
 }
 
@@ -346,12 +341,11 @@ async fn what_is_shown_on_the_active_map_pushes_its_view() {
 
     view_was_pushed(&shell).await;
     let view = shell.get_active_map_view().await.unwrap().map.unwrap();
-    assert!(view.removal.is_some());
     assert_eq!(view.selected, Some(J105443));
-    assert_eq!(views(&shell), 3, "one for each change");
+    assert_eq!(views(&shell), 2, "one for each change");
     start_over(&shell).await;
 
-    shell.cancel_removal(map).await.unwrap();
+    shell.select_system(map, None).await.unwrap();
     settle(&shell).await;
 
     view_was_pushed(&shell).await;
@@ -420,7 +414,6 @@ async fn a_change_to_a_map_that_isnt_active_pushes_no_view() {
     start_over(&shell).await;
 
     change_what_is_shown(&shell, &map).await;
-    shell.cancel_removal(map.clone()).await.unwrap();
     // A paste, its offer and its prompt, and edits to the map itself.
     paste(&shell, &map, &["ABC-123"]).await;
     shell

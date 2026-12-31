@@ -308,7 +308,7 @@ fn keeping_the_founding_claim_un_claims_the_later_one_as_a_plain_edit() {
     assert_eq!(
         conflict_removal(&state, &c.abc, Some(c.founded)),
         Err(CascadeError::NotClaimed { system: S }),
-        "nothing to preview"
+        "no connection goes"
     );
 
     let removed =

@@ -5,16 +5,13 @@
   // new hole. With several open ends, a follow-up question asks which, in
   // the search's place: each hole and "A new hole" are list options, and
   // picking one answers it; Esc or Cancel returns to the search. On a
-  // founding signature (spec #100 §8), naming another system or "Unknown"
-  // previews the removal of its connection instead: its question
-  // (spec #316 §13) takes the search's place, and its verb writes it.
+  // founding signature (spec #100 §8), naming another system or "Unknown" also
+  // removes its connection, at once and with an undo.
   import { commands, type ConnectionPick, type LeadsTo, type MapId, type SystemHit } from "./bindings";
   import { clock } from "./clock.svelte";
   import type { Focusable } from "./focusFallback";
   import FollowUpQuestion from "./FollowUpQuestion.svelte";
-  import { FollowUp } from "./followUp.svelte";
   import { holeChoices, whichHoleQuestion, type HoleChoice } from "./leadsTo";
-  import RemovalQuestion from "./RemovalQuestion.svelte";
   import SystemSearch from "./SystemSearch.svelte";
 
   let {
@@ -35,8 +32,7 @@
     founding?: boolean;
     /** Runs an edit, showing its error if it fails. */
     run: (edit: () => Promise<unknown>) => Promise<unknown>;
-    /** Called once the signature leads somewhere, or its correction is
-     * confirmed. */
+    /** Called once where the signature leads is written. */
     onDone?: () => void;
     /** Where focus goes once the search has closed after an answer. */
     fallback?: () => Focusable | null | undefined;
@@ -44,11 +40,7 @@
 
   /** The named system and its open holes, while the question asks which. */
   let choosing = $state<{ target: SystemHit; choices: HoleChoice[] } | null>(null);
-  const which = new FollowUp();
   let follow = $state<ReturnType<typeof FollowUpQuestion>>();
-  /** What the last option picked did: only a claim closes the search. A
-   * correction's removal question opens in the search's place instead. */
-  let chosen: LeadsTo["kind"] | null = null;
 
   const afterwards: Focusable = {
     get isConnected() {
@@ -61,8 +53,7 @@
     return commands.leadTo(mapId, system, sigId, target.id, pick);
   }
 
-  /** A pick in the search. A founding signature's correction opens its
-   * removal question, through Rust's preview. */
+  /** A pick in the search. */
   async function name(target: SystemHit) {
     const answer: { outcome?: LeadsTo } = {};
     await run(async () => {
@@ -84,60 +75,49 @@
     const target = choosing?.target;
     if (!target) return;
     const outcome = await leadTo(target, pick);
-    chosen = outcome.kind;
     if (outcome.kind === "Choose") {
       choosing = { target, choices: holeChoices(outcome.connections, clock.now) };
       throw new Error(`The open holes to ${target.name} changed. Pick again.`);
     }
   }
 
-  /** Only a founding signature offers it: it previews its correction,
-   * whose question opens in the search's place. */
-  function unknown() {
-    run(() => commands.leadToUnknown(mapId, system, sigId));
+  /** Only a founding signature offers it. */
+  async function unknown() {
+    if (await run(() => commands.leadToUnknown(mapId, system, sigId))) onDone?.();
   }
 </script>
 
-<RemovalQuestion
-  trigger={{ kind: "LeadsTo", system, sig_id: sigId }}
-  {fallback}
+<FollowUpQuestion
+  bind:this={follow}
+  message={choosing ? whichHoleQuestion(choosing.target.name) : ""}
   onAnswered={onDone}
+  fallback={afterwards}
 >
   {#snippet control()}
-    <FollowUpQuestion
-      bind:this={follow}
-      question={which}
-      message={choosing ? whichHoleQuestion(choosing.target.name) : ""}
-      onAnswered={() => chosen === "Done" && onDone?.()}
-      fallback={afterwards}
-    >
-      {#snippet control()}
-        <SystemSearch
-          label="Leads to"
-          quickPicks
-          search={(q) => commands.searchLeadsTo(mapId, system, q)}
-          onPick={name}
-        />
-        {#if founding}
-          <button class="unknown" onclick={unknown}>Unknown</button>
-        {/if}
-      {/snippet}
-      {#snippet answers(answer)}
-        <div class="options" role="listbox" aria-label="Holes">
-          {#each choosing?.choices ?? [] as choice, i (i)}
-            <button
-              type="button"
-              class="option"
-              role="option"
-              aria-selected="false"
-              onclick={() => answer(() => choose(choice.pick))}>{choice.label}</button
-            >
-          {/each}
-        </div>
-      {/snippet}
-    </FollowUpQuestion>
+    <SystemSearch
+      label="Leads to"
+      quickPicks
+      search={(q) => commands.searchLeadsTo(mapId, system, q)}
+      onPick={name}
+    />
+    {#if founding}
+      <button class="unknown" onclick={unknown}>Unknown</button>
+    {/if}
   {/snippet}
-</RemovalQuestion>
+  {#snippet answers(answer)}
+    <div class="options" role="listbox" aria-label="Holes">
+      {#each choosing?.choices ?? [] as choice, i (i)}
+        <button
+          type="button"
+          class="option"
+          role="option"
+          aria-selected="false"
+          onclick={() => answer(() => choose(choice.pick))}>{choice.label}</button
+        >
+      {/each}
+    </div>
+  {/snippet}
+</FollowUpQuestion>
 
 <style>
   .unknown {

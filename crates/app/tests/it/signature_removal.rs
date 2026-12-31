@@ -1,14 +1,11 @@
-//! The × on a signature's row (#90, #752): a claimed signature previews its
-//! removal, which takes the connection that claims it; an unclaimed one goes
-//! at once.
+//! Remove on a signature's row (#90, #752, #754): it goes at once, and so does
+//! the connection that claims it.
 
 use std::path::Path;
 
 use crate::common::{Recorder, offline_login};
 use polarized_app::Shell;
-use polarized_app::topic::{
-    MapView, RemovalChoice, RemovalPreview, RemovalTrigger, ScanGroup, SignatureGroup, UiMapId,
-};
+use polarized_app::topic::{MapView, Notice, ScanGroup, SignatureGroup, UiMapId, UndoAction};
 
 const HOME: u32 = 31000709;
 const A: u32 = 31000007;
@@ -72,48 +69,35 @@ fn signatures(view: &MapView, system: u32) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// What each undo toast said, in order: its action, and how many systems it
+/// hid.
+fn told(shell: &Shell<Recorder>) -> Vec<(UndoAction, u32)> {
+    let toasts = shell.sink().all::<Notice>().into_iter();
+    toasts
+        .filter_map(|notice| match notice {
+            Notice::Undoable { action, hidden, .. } => Some((action, hidden)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[tokio::test]
-async fn the_x_on_a_claimed_signature_previews_and_cancel_leaves_the_map_untouched() {
+async fn a_claimed_signatures_toast_names_it_and_where_its_connection_led() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = map(tmp.path(), &[(HOME, A), (A, B), (B, C)]).await;
-    claim(&shell, &id, B, A, "XYZ-987").await;
-    let before = view(&shell).await;
+    claim(&shell, &id, A, B, "ABC-123").await;
 
     shell
-        .remove_signature(id.clone(), B, "XYZ-987".into())
+        .remove_signature(id.clone(), A, "ABC-123".into())
         .await
         .unwrap();
 
-    let previewed = view(&shell).await;
-    assert_eq!(
-        previewed.removal,
-        Some(RemovalPreview {
-            connection: link(A, B),
-            from: B,
-            to: A,
-            sig_id: Some("XYZ-987".into()),
-            systems: vec![],
-            connections: vec![link(A, B)],
-            lone_pins: vec![],
-            paste: None,
-            repoint: None,
-            trigger: RemovalTrigger::Signature {
-                system: B,
-                sig_id: "XYZ-987".into()
-            },
-        })
-    );
-    assert_eq!(
-        MapView {
-            removal: None,
-            ..previewed
-        },
-        before,
-        "nothing written by a preview"
-    );
-
-    shell.cancel_removal(id.clone()).await.unwrap();
-    assert_eq!(view(&shell).await, before);
+    assert_eq!(shown(&view(&shell).await), [A, HOME]);
+    let action = UndoAction::RemovedSignature {
+        sig_id: "ABC-123".into(),
+        to: vec!["J222914".into()],
+    };
+    assert_eq!(told(&shell), [(action, 2)], "B and C are now hidden");
     shell.shutdown().await;
 }
 
@@ -128,15 +112,8 @@ async fn remove_takes_its_connection_and_the_signature_at_the_far_end() {
         .remove_signature(id.clone(), A, "ABC-123".into())
         .await
         .unwrap();
-    let preview = view(&shell).await.removal.unwrap();
-    assert_eq!((preview.from, preview.to), (A, B));
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
 
     let after = view(&shell).await;
-    assert_eq!(after.removal, None);
     assert_eq!(shown(&after), vec![A, B, HOME]);
     assert!(!after.connections.iter().any(|c| c.id == link(A, B)));
     assert!(signatures(&after, A).is_empty());
@@ -146,7 +123,7 @@ async fn remove_takes_its_connection_and_the_signature_at_the_far_end() {
 }
 
 #[tokio::test]
-async fn the_x_on_an_unclaimed_signature_removes_it_at_once() {
+async fn an_unclaimed_signature_goes_alone() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = map(tmp.path(), &[(HOME, A)]).await;
     add_signature(&shell, &id, A, "ABC-123").await;
@@ -157,7 +134,6 @@ async fn the_x_on_an_unclaimed_signature_removes_it_at_once() {
         .unwrap();
 
     let after = view(&shell).await;
-    assert_eq!(after.removal, None, "no preview");
     assert!(signatures(&after, A).is_empty());
     shell.shutdown().await;
 }

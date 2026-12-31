@@ -5,7 +5,7 @@
 //! The rest is split by concern: which topics each change pushes
 //! (`changes`), map edits (`edits`), the selected system, scanner pastes and
 //! the clipboard (`paste`), the scans that wait for a held jump
-//! (`waiting_scans`), removals and their preview (`removal`),
+//! (`waiting_scans`), removals (`removal`),
 //! characters, their logins and switches (`characters`), gated maps' policy
 //! picker and invite preview (`gate`), names from ESI for the Network menu
 //! (`names`), ESI polling and the `presence` topic (`presence`), reading
@@ -384,14 +384,11 @@ struct Model {
     offers: BTreeMap<(MapId, SystemId), Offer>,
     /// The last offer ID handed out.
     offer_ids: u32,
-    /// The removal each map previews, waiting for the user to
-    /// confirm or cancel it.
-    removals: BTreeMap<MapId, removal::PendingRemoval>,
     /// The signature prompts each map shows on this installation, oldest
     /// first. Never part of the map.
     prompts: BTreeMap<MapId, Vec<prompts::Prompt>>,
-    /// What the latest confirmed removal wrote, for its undo
-    /// toast. In memory only; see [`undo`].
+    /// What the latest undoable action wrote, for its undo toast. In memory
+    /// only; see [`undo`].
     undo: Option<undo::UndoRecord>,
     /// The last undo token handed out.
     undo_tokens: u32,
@@ -551,7 +548,6 @@ impl Model {
             homes_shown,
             offers,
             offer_ids: _,
-            removals,
             prompts,
             undo,
             undo_tokens: _,
@@ -566,7 +562,6 @@ impl Model {
         built_view.take_if(|view| view.map == id);
         homes_shown.take_if(|(map, _)| *map == id);
         offers.retain(|(map, _), _| *map != id);
-        removals.remove(&id);
         prompts.remove(&id);
         waits.forget(id);
         waiting_scans.retain(|scan| !scan.is_for(id));
@@ -1101,15 +1096,6 @@ impl<S: Sink> Shared<S> {
         view.picks = model.picks;
         view.may_edit_homes = homes_shown.may_edit;
         model.homes_shown = Some((id, homes_shown));
-        if let Some(pending) = model.removals.get(&id) {
-            match pending.preview(&state) {
-                Ok(preview) => view.removal = Some(preview),
-                // Its connection is gone, such as removed by another member.
-                Err(_) => {
-                    model.removals.remove(&id);
-                }
-            }
-        }
         view.prompts = prompts::current(&mut model, id, &state);
         // Those in a hidden chain wait until it shows again.
         let is_showing = |system| view.systems.iter().any(|s| s.id == system);

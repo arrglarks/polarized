@@ -66,7 +66,7 @@ describe("while a new picture is worked out (#688 D28)", () => {
       unknowns: [unknown(1, "AAA-111", 9 * H), unknown(2, "BBB-222", 9 * H)],
       dead_ends: [group(2, 3)],
       kept_chains: [],
-      removal: null,
+      prompts: [],
     } as unknown as MapView,
     unfolded: new Set<number>(),
   };
@@ -78,7 +78,7 @@ describe("while a new picture is worked out (#688 D28)", () => {
       unknowns: [unknown(1, "AAA-111", 9 * H, { size: "L" }), unknown(4, "CCC-333", 9 * H)],
       dead_ends: [group(4, 5)],
       kept_chains: [],
-      removal: { systems: [2] },
+      prompts: [{ system_id: 2 }],
     } as unknown as MapView,
     unfolded: new Set([2]),
   };
@@ -88,7 +88,7 @@ describe("while a new picture is worked out (#688 D28)", () => {
     expect(view.systems).toEqual([system(1, "One"), system(2, "Renamed"), system(3, "Three")]);
     expect(view.connections).toEqual([connection("1:2", 1, 2, { collapsed: true }), connection("2:3", 2, 3)]);
     expect(view.unknowns).toEqual([unknown(1, "AAA-111", 9 * H, { size: "L" }), unknown(2, "BBB-222", 9 * H)]);
-    expect(view.removal).toEqual({ systems: [2] });
+    expect(view.prompts).toEqual([{ system_id: 2 }]);
   });
 
   test("hubs stay folded or unfolded as they were, with the dead ends they had", () => {

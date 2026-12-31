@@ -163,16 +163,11 @@ appTest("a pasted wormhole signature shows a ghost, filled in from its row", "un
   await waitForGhosts(browser, [`${JITA}/ABC-123`, `${JITA}/GHI-789`]);
   await waitForOpenRow(browser, "ABC-123");
 
-  // Remove takes the signature and its ghost at once: no preview, and an undo.
+  // Remove takes the signature and its ghost.
   await (await row.$("button[aria-label='Remove ABC-123']")).click();
   await waitForGhosts(browser, [`${JITA}/GHI-789`]);
   // Deleted at once, with an undo (#338).
   await waitForText(browser, await browser.$(".toast"), /Deleted signature ABC-123/);
-  assert.equal(
-    await (await browser.$("aside .ask")).isExisting(),
-    false,
-    "no removal question",
-  );
   await app.shot("removed");
 });
 

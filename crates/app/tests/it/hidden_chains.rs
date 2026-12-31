@@ -11,8 +11,7 @@ use crate::common::timeline::Timeline;
 use crate::common::{Recorder, eventually, invite, map_history, offline_login, open_on_network};
 use polarized_app::topic::{
     ActiveMapView, CharacterId, ConnectionPick, KeptBy, Kills, LeadsTo, MapView, MassState, Notice,
-    Presence, PresenceShown, RemovalChoice, ScanGroup, ShipShown, SignatureGroup, UiMapId,
-    UndoAction, UtcMillis,
+    Presence, PresenceShown, ScanGroup, ShipShown, SignatureGroup, UiMapId, UndoAction, UtcMillis,
 };
 use polarized_app::{ErrorKind, Network, OpenOptions, Shell, TorStatus};
 use tokio::sync::watch;
@@ -293,20 +292,15 @@ async fn naming_a_hidden_system_brings_its_whole_chain_back() {
     (ours.lead_to_unknown(map.clone(), HOME, abc()))
         .await
         .unwrap();
-    confirm_removal(ours, map).await;
     pair.both_show("the chain gone again", &[HOME]).await;
 
     assert_eq!(lead(AMARR).await.unwrap(), LeadsTo::Done);
     pair.both_show("another system", &[AMARR, HOME]).await;
-    assert_eq!(lead(B).await.unwrap(), LeadsTo::Previewing);
-    confirm_removal(ours, map).await;
+    assert_eq!(lead(B).await.unwrap(), LeadsTo::Done);
     pair.both_show("the chain in its place", &[JITA, A, B, HOME])
         .await;
     let founded = format!("{}:{}@{HOME}/ABC-123", HOME.min(B), HOME.max(B));
-    (ours.preview_connection_removal(map.clone(), founded))
-        .await
-        .unwrap();
-    confirm_removal(ours, map).await;
+    ours.remove_connection(map.clone(), founded).await.unwrap();
     pair.both_show("the chain gone once more", &[HOME]).await;
     pair.shutdown().await;
 }
@@ -320,16 +314,13 @@ async fn remove_connection(
     b: u32,
 ) -> (u32, UndoAction) {
     let connection = format!("{}:{}", a.min(b), a.max(b));
-    let preview = shell.preview_connection_removal(map.clone(), connection);
-    preview.await.unwrap();
-    confirm_removal(shell, map).await
+    let remove = shell.remove_connection(map.clone(), connection);
+    remove.await.unwrap();
+    last_undoable(shell)
 }
 
-/// Confirms the previewed removal, and returns the undo toast's token and
-/// words.
-async fn confirm_removal(shell: &Shell<Recorder>, map: &UiMapId) -> (u32, UndoAction) {
-    let confirm = shell.confirm_removal(map.clone(), RemovalChoice::Remove);
-    confirm.await.unwrap();
+/// The undo toast's token and words.
+fn last_undoable(shell: &Shell<Recorder>) -> (u32, UndoAction) {
     match shell.sink().last::<Notice>() {
         Some(Notice::Undoable { token, action, .. }) => (token, action),
         other => panic!("expected an Undoable notice, got {other:?}"),
@@ -467,8 +458,8 @@ async fn members_who_know_of_different_characters_correct_a_hole_the_same() {
     let mut corrections = Vec::new();
     for (corrector, other) in [(ours, peer), (peer, ours)] {
         let led = corrector.lead_to(map.clone(), HOME, abc(), AMARR, ConnectionPick::Decide);
-        assert_eq!(led.await.unwrap(), LeadsTo::Previewing);
-        let (token, action) = confirm_removal(corrector, map).await;
+        assert_eq!(led.await.unwrap(), LeadsTo::Done);
+        let (token, action) = last_undoable(corrector);
         shows(peer, "nothing beyond the old hole", &[AMARR, HOME]).await;
         let all = [JITA, AMARR, A, B, HOME];
         shows(ours, "what lies beyond, for Arr", &all).await;

@@ -2,7 +2,7 @@
 // Rust works out the routes and the order (the `destinations` topic); the
 // words and colours are chosen here.
 import type { Destination, Destinations, MapId, RouteCounts, RoutePreference } from "./bindings";
-import { plural } from "./removal";
+import { plural } from "./plural";
 
 /** The destinations of `mapId`; `null` until they come, and while `topic` is another map's. */
 export function destinationsOf(topic: Destinations | null, mapId: MapId): Destinations | null {

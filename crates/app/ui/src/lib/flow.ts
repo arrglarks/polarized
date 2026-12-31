@@ -12,7 +12,6 @@ import type {
   KeptChain,
   MapView,
   PresenceEntry,
-  RemovalPreview,
   SystemCard,
   SystemKills,
   UnknownSystem,
@@ -267,40 +266,6 @@ export function withKept(
       const kept = e.type === "connection" ? systems.has(e.data!.line.a) : isKept(e);
       return { ...e, class: toggled(e.class, "kept", kept), data: { ...e.data!, kept } } as MapEdge;
     }),
-  };
-}
-
-/**
- * `nodes` and `edges` with a previewed cascade removal on them: what it
- * takes is `removing` (struck out), and a pin it leaves alone is
- * `lone-pin`. The unknown systems of a system it takes go with it, and a
- * group card with any of its dead ends. `null` clears both. Leaves the layout and other classes alone.
- */
-export function withRemoval(
-  nodes: MapNode[],
-  edges: MapEdge[],
-  removal: RemovalPreview | null,
-): { nodes: MapNode[]; edges: MapEdge[] } {
-  const systems = new Set(removal?.systems ?? []);
-  const pins = new Set(removal?.lone_pins ?? []);
-  const connections = new Set(removal?.connections ?? []);
-  return {
-    nodes: nodes.map((n) => {
-      const ids = systemsOf(n);
-      const removing = toggled(n.class, "removing", ids.some((id) => systems.has(id)));
-      const lonePin = n.type === "system" && pins.has(ids[0]);
-      return { ...n, class: toggled(removing, "lone-pin", lonePin) };
-    }),
-    edges: edges.map((e) => ({
-      ...e,
-      class: toggled(
-        e.class,
-        "removing",
-        e.type === "connection"
-          ? connections.has(e.id)
-          : systemsOf(e).some((id) => systems.has(id)),
-      ),
-    })),
   };
 }
 
