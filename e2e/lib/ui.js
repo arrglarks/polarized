@@ -870,15 +870,17 @@ export function waitForScanPasted(browser, system, summary) {
 }
 
 /**
- * Keeps the undo toast from running out, as the pointer over it does. Focus
- * in it would too, but only until the test uses another control: then the
- * countdown goes on with the time that was left, and on a slow machine it
- * runs out (#479). Hold it again now and then, in case the real pointer
- * crosses the toast and ends the hold.
+ * Keeps the undo toast from running out, as the pointer over it does, until
+ * it is used. Focus in it would too, but only until the test uses another
+ * control: then the countdown goes on with the time that was left, and on a
+ * slow machine it runs out (#479). The real pointer would end the hold in the
+ * same way as it crosses the toast, so the toast doesn't hear it leave.
  */
 export function holdToast(browser) {
   return browser.execute(() => {
-    document.querySelector(".toast").dispatchEvent(new MouseEvent("mouseenter"));
+    const toast = document.querySelector(".toast");
+    toast.addEventListener("mouseleave", (e) => e.stopImmediatePropagation(), { capture: true });
+    toast.dispatchEvent(new MouseEvent("mouseenter"));
   });
 }
 
