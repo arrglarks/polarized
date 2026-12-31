@@ -338,7 +338,7 @@ pub struct Connection {
     pub size: Option<Size>,
     /// When and by whom the connection was reported collapsed. Written once.
     pub collapsed: Option<Report>,
-    /// When a cascade removal took the connection off the map, if it is
+    /// When a removal took the connection off the map, if it is
     /// removed (ADR 0011). A removed connection isn't deleted. It keeps
     /// its fields but claims no signature until it is on the map again
     /// ([`holds_claim`](crate::holds_claim)). Last writer wins; no author.

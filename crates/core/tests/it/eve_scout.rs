@@ -888,6 +888,37 @@ fn a_scout_moving_the_far_system_takes_the_old_ends_signature_unless_it_is_used(
     );
 }
 
+/// D12 and D37 of #745.
+#[test]
+fn a_scout_moving_the_far_system_leaves_what_lies_beyond_the_old_hole() {
+    let e = entry(1, THERA, "THE-001", J2, "JJJ-001");
+    let (mut a, _) = two_members();
+    let in_thera = BTreeSet::from([THERA]);
+    a.import_eve_scout(std::slice::from_ref(&e), &in_thera, NOW)
+        .unwrap();
+    // A member maps on from J2, which only the import connects.
+    a.add_system(J3, t(2_500)).unwrap();
+    let beyond = a.add_connection(J2, J3, t(2_500)).unwrap();
+    let moved = Entry {
+        far: J1,
+        far_sig: sig("JJJ-002"),
+        ..edited(&e, 3_000)
+    };
+
+    a.import_eve_scout(std::slice::from_ref(&moved), &in_thera, NOW)
+        .unwrap();
+
+    let state = a.state().unwrap();
+    let removed: Vec<_> = (state.connections.values())
+        .filter(|c| c.removed_at.is_some())
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(removed, [e.connection_id()]);
+    assert!(state.connections.contains_key(&moved.connection_id()));
+    assert!(state.connections.contains_key(&beyond));
+    assert!(state.systems.values().all(|s| s.removed_at.is_none()));
+}
+
 #[test]
 fn a_scout_moving_the_far_system_to_a_removed_one_re_points_the_connection() {
     let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
