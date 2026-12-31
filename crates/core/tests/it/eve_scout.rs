@@ -140,7 +140,6 @@ fn an_entry_into_the_chain_becomes_an_imported_connection() {
             collapsed: None,
             removed_at: None,
             source: Some("eve-scout/4242".into()),
-            source_dismissed_at: None,
             source_off_at: None,
             source_eol_at: None,
             markers: SourceMarkers {
@@ -438,11 +437,10 @@ fn only_the_removal_of_its_own_connection_blocks_an_entry() {
         entry(2, THERA, "THE-002", J2, "JJJ-002"),
     ];
     a.import_eve_scout(&feed[..1], &NOBODY, NOW).unwrap();
-    // A member removes the import itself: it is dismissed (spec #131 §8.2).
+    // A member removes the import itself.
     let state = a.state().unwrap();
     let removal = polarized_core::connection_removal(&state, feed[0].connection_id()).unwrap();
-    a.remove_dismissing(&removal.connections, &removal, t(3_000))
-        .unwrap();
+    a.remove(&removal, t(3_000)).unwrap();
     // J2 was on the map before, and was removed.
     a.put_system(&System::new(J2, t(10))).unwrap();
     a.mark_system_removed(J2, t(3_000)).unwrap();
@@ -842,6 +840,52 @@ fn a_scout_moving_the_far_system_re_points_the_connection() {
     let before = a.heads();
     a.import_eve_scout(&[moved], &NOBODY, NOW).unwrap();
     assert_eq!(a.heads(), before, "nothing left to follow");
+}
+
+/// D37 of #745.
+#[test]
+fn a_scout_moving_the_far_system_takes_the_old_ends_signature_unless_it_is_used() {
+    let e = entry(1, THERA, "THE-001", J1, "JJJ-001");
+    let moved = Entry {
+        far: J2,
+        far_sig: sig("JJJ-002"),
+        ..edited(&e, 3_000)
+    };
+    let another = entry(2, THERA, "THE-002", J1, "JJJ-001");
+    let following = |a: &mut MapDocument, feed: &[Entry]| -> Vec<SignatureKey> {
+        a.import_eve_scout(feed, &NOBODY, NOW).unwrap();
+        a.state().unwrap().signatures.keys().copied().collect()
+    };
+
+    let (mut a, _) = imported(&e);
+    let left = following(&mut a, std::slice::from_ref(&moved));
+    assert_eq!(left, [moved.hub_key(), moved.far_key()]);
+
+    let (mut a, _) = imported(&e);
+    a.set_signature_size(&e.far_key(), Some(polarized_core::Size::M))
+        .unwrap();
+    let left = following(&mut a, std::slice::from_ref(&moved));
+    assert_eq!(
+        left,
+        [moved.hub_key(), e.far_key(), moved.far_key()],
+        "edited"
+    );
+
+    // The same copy lists another hole with that signature, imported once the
+    // moved one has given it up.
+    let (mut a, _) = imported(&e);
+    let feed = [moved.clone(), another.clone()];
+    following(&mut a, &feed);
+    let left = following(&mut a, &feed);
+    assert_eq!(
+        left,
+        [
+            moved.hub_key(),
+            another.hub_key(),
+            another.far_key(),
+            moved.far_key()
+        ]
+    );
 }
 
 #[test]

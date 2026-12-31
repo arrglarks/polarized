@@ -16,8 +16,8 @@
 //!   held outside it.
 //!
 //! Systems and connections are never deleted: connections are marked
-//! collapsed, a cascade removal marks what it takes `removed_at` (off the map
-//! from then on, ADR 0011), and pruning happens only in a re-base (ADR 0002).
+//! collapsed, a removal marks its connections `removed_at` (off the map from
+//! then on, ADR 0011), and pruning happens only in a re-base (ADR 0002).
 //! What is on the map isn't always showing: [`chains`](chains()) says which of
 //! it is. Presence, layout and roles are never part of the map.
 //!
@@ -39,9 +39,9 @@ pub use acl::{
 };
 pub use actor::ActorId;
 pub use cascade::{
-    AddedConnection, AddedFrom, Cascade, CascadeError, Mark, Removal, Removed, ReplacedEol,
-    claimed_by, conflict_losers, conflict_removal, connection_removal, dead_removal, founded_on,
-    is_on_map, missing_removal, removal_of, repoint_removal, retirement_cascade, signature_removal,
+    AddedConnection, AddedFrom, CascadeError, Mark, Removal, Removed, ReplacedEol, claimed_by,
+    conflict_losers, conflict_removal, connection_removal, dead_removal, founded_on, is_on_map,
+    missing_removal, removal_of, repoint_removal, signature_removal,
 };
 pub use chains::{Chain, Chains, Kept, Reason, anchored, chains};
 pub use connection::{

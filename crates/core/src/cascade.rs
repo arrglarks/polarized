@@ -10,13 +10,10 @@
 //! [`conflict_removal`]. All of it goes by the map alone, never by what is
 //! showing or who is online, so every member writes the same.
 //!
-//! Retiring an import still takes what lies beyond as well, as a [`Cascade`]:
-//! everything that no home reaches any more.
-//!
 //! What a trigger writes is a [`Removal`], applied in one commit by
 //! [`MapDocument::remove`](crate::MapDocument::remove).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::connection::{Connection, ConnectionId, EolStage, Report};
@@ -27,18 +24,6 @@ use crate::signature::{SigId, Signature, SignatureKey};
 use crate::system::SystemId;
 use crate::time::Timestamp;
 use crate::wormhole::{HoleSpawns, HoleTypes, SystemClasses};
-
-/// What [`retirement_cascade`] takes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Cascade {
-    /// The starting connection, with its merged twin.
-    pub starts: BTreeSet<ConnectionId>,
-    /// The systems taken. Empty if only the connection goes.
-    pub systems: BTreeSet<SystemId>,
-    /// The connections taken: the starting ones, plus every connection with
-    /// an end among [`Cascade::systems`].
-    pub connections: BTreeSet<ConnectionId>,
-}
 
 /// Why nothing can be removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,53 +47,6 @@ impl fmt::Display for CascadeError {
 }
 
 impl std::error::Error for CascadeError {}
-
-/// What retiring imported connection `start` takes (spec #131 §7.1). `start`
-/// goes with its merged twin.
-///
-/// If an end of it reaches a home over open (not collapsed) connections, so
-/// does everything beyond that no home reaches any more:
-///
-/// - **Survivors** are the systems a home reaches over open connections,
-///   without `start`, plus every pinned system. A pin survives but anchors
-///   nothing beyond it.
-/// - **Systems taken** are those reachable from either end of `start` over
-///   any connection, collapsed included, without `start`, that aren't
-///   survivors. The walk passes through pins and stops at survivors.
-/// - **Connections taken** are `start` plus every connection with an end
-///   among the systems taken.
-///
-/// If neither end reaches a home, only `start` goes, plus each end it leaves
-/// with no connection on the map that isn't a home or pinned.
-///
-/// [`CascadeError::NotOnMap`] if `start` isn't on the map.
-pub fn retirement_cascade(state: &MapState, start: ConnectionId) -> Result<Cascade, CascadeError> {
-    let starts = with_merged_twins(state, [start]);
-    let graph = Graph::new(state, &starts)?;
-    let ends: BTreeSet<SystemId> = starts.iter().flat_map(|c| [c.low(), c.high()]).collect();
-    let homes = state
-        .homes
-        .iter()
-        .flat_map(|h| h.as_slice().iter().copied());
-    let survivors = graph.reach(homes, Walk::Open, |_| false);
-    let stays =
-        |s: &SystemId| survivors.contains(s) || state.systems.get(s).is_some_and(|s| s.pinned);
-    let mut taken = if ends.is_disjoint(&survivors) {
-        let bare = |s: &SystemId| graph.neighbours.get(s).is_none_or(Vec::is_empty);
-        ends.into_iter().filter(bare).collect()
-    } else {
-        graph.reach(ends, Walk::Any, |s| survivors.contains(&s))
-    };
-    taken.retain(|s| !stays(s));
-    let mut connections = starts.clone();
-    let beyond = |c: &&&Connection| taken.contains(&c.id.low()) || taken.contains(&c.id.high());
-    connections.extend(graph.edges.iter().filter(beyond).map(|c| c.id));
-    Ok(Cascade {
-        starts,
-        systems: taken,
-        connections,
-    })
-}
 
 /// The connection that claims signature `key`: the one on the map whose
 /// wormhole in the signature's system has its sig ID. A signature claimed
@@ -484,77 +422,4 @@ pub fn is_on_map(state: &MapState, c: &Connection) -> bool {
             .is_some_and(|s| s.removed_at.is_some())
     };
     c.removed_at.is_none() && !removed(c.id.low()) && !removed(c.id.high())
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Walk {
-    /// Over open connections only.
-    Open,
-    /// Over every connection, collapsed included.
-    Any,
-}
-
-/// The connections on the map other than the starting ones.
-struct Graph<'a> {
-    edges: Vec<&'a Connection>,
-    neighbours: BTreeMap<SystemId, Vec<(SystemId, bool)>>,
-}
-
-impl<'a> Graph<'a> {
-    fn new(state: &'a MapState, starts: &BTreeSet<ConnectionId>) -> Result<Self, CascadeError> {
-        if let Some(&off_map) = starts.iter().find(|start| {
-            !state
-                .connections
-                .get(start)
-                .is_some_and(|c| is_on_map(state, c))
-        }) {
-            return Err(CascadeError::NotOnMap(off_map));
-        }
-        let edges: Vec<&Connection> = state
-            .connections
-            .values()
-            .filter(|c| !starts.contains(&c.id) && is_on_map(state, c))
-            .collect();
-        let mut neighbours: BTreeMap<SystemId, Vec<(SystemId, bool)>> = BTreeMap::new();
-        for c in &edges {
-            let open = !c.is_collapsed();
-            neighbours
-                .entry(c.id.low())
-                .or_default()
-                .push((c.id.high(), open));
-            neighbours
-                .entry(c.id.high())
-                .or_default()
-                .push((c.id.low(), open));
-        }
-        Ok(Self { edges, neighbours })
-    }
-
-    /// Every system reached from `from` (included), not walking on from a
-    /// system for which `stop` holds.
-    fn reach(
-        &self,
-        from: impl IntoIterator<Item = SystemId>,
-        walk: Walk,
-        stop: impl Fn(SystemId) -> bool,
-    ) -> BTreeSet<SystemId> {
-        let mut seen: BTreeSet<SystemId> = BTreeSet::new();
-        let mut queue: VecDeque<SystemId> = VecDeque::new();
-        for s in from {
-            if seen.insert(s) {
-                queue.push_back(s);
-            }
-        }
-        while let Some(s) = queue.pop_front() {
-            if stop(s) {
-                continue;
-            }
-            for &(next, open) in self.neighbours.get(&s).into_iter().flatten() {
-                if (open || walk == Walk::Any) && seen.insert(next) {
-                    queue.push_back(next);
-                }
-            }
-        }
-        seen
-    }
 }

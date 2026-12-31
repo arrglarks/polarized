@@ -10,8 +10,8 @@ use polarized_core::cascade::is_on_map;
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
     ImportSwitch, MapDocument, MapId, MapName, PeerSyncState, Repoint, Retire, SigId, Signature,
-    SignatureKey, Size, Skip, System, SystemId, Timestamp, claimants, import_on, is_claimed,
-    unknown_systems,
+    SignatureKey, Size, Skip, System, SystemId, Timestamp, anchored, claimants, import_on,
+    is_claimed, unknown_systems,
 };
 
 const MAP: MapId = MapId([9; 16]);
@@ -121,10 +121,6 @@ fn removed_at(doc: &MapDocument, id: ConnectionId) -> Option<Timestamp> {
     doc.state().unwrap().connections[&id].removed_at
 }
 
-fn dismissed_at(doc: &MapDocument, id: ConnectionId) -> Option<Timestamp> {
-    doc.state().unwrap().connections[&id].source_dismissed_at
-}
-
 fn system_removed_at(doc: &MapDocument, id: SystemId) -> Option<Timestamp> {
     doc.state().unwrap().systems[&id].removed_at
 }
@@ -177,18 +173,46 @@ fn turning_off_retires_every_live_import_with_the_switch_change_time() {
         let id = e.connection_id();
         assert_eq!(removed_at(&a, id), Some(OFF));
         assert_eq!(off_at(&a, id), Some(OFF));
-        assert_eq!(dismissed_at(&a, id), None, "not a member's judgment");
     }
-    assert_eq!(
-        system_removed_at(&a, THERA),
-        Some(OFF),
-        "ADR 0011's boundary"
-    );
-    assert_eq!(system_removed_at(&a, J1), None, "the home reaches J1");
+    assert!(state.systems.values().all(|s| s.removed_at.is_none()));
+    for e in [&e1, &e2] {
+        for key in [e.hub_key(), e.far_key()] {
+            assert!(state.signatures.contains_key(&key), "{key:?} stays");
+        }
+    }
 
     sync(&mut a, &mut b);
     assert!(!import_on(&b.state().unwrap()));
     assert_eq!(removed_at(&b, e2.connection_id()), Some(OFF));
+}
+
+/// D41 of #745: it reaches hidden chains, and takes nothing members mapped.
+#[test]
+fn turning_off_and_on_again_reaches_a_hidden_chain() {
+    let (mut a, _, e1, e2) = two_members_two_imports();
+    let way_in = ConnectionId::new(HOME, J1).unwrap();
+    a.mark_connection_removed(way_in, t(OFF.0 - 1)).unwrap();
+    let hidden = |doc: &MapDocument| !anchored(&doc.state().unwrap(), &NOBODY).contains(&THERA);
+    assert!(hidden(&a));
+    const BEYOND: SystemId = SystemId(31000400);
+    a.put_system(&System::new(BEYOND, t(10))).unwrap();
+    let mapped = a.add_connection(J2, BEYOND, t(10)).unwrap();
+
+    a.set_eve_scout_import(false, OFF).unwrap();
+
+    for e in [&e1, &e2] {
+        assert_eq!(removed_at(&a, e.connection_id()), Some(OFF));
+    }
+    assert_eq!(removed_at(&a, mapped), None);
+
+    a.set_eve_scout_import(true, t(OFF.0 + HOUR)).unwrap();
+    a.import_eve_scout(&[e1.clone(), e2.clone()], &NOBODY, t(OFF.0 + HOUR))
+        .unwrap();
+
+    for e in [&e1, &e2] {
+        assert_eq!(removed_at(&a, e.connection_id()), None);
+    }
+    assert!(hidden(&a));
 }
 
 #[test]
@@ -254,14 +278,25 @@ fn on_again_restores_switch_retired_imports_still_listed() {
     let id = e1.connection_id();
     assert_eq!(removed_at(&b, id), None);
     assert_eq!(off_at(&b, id), None);
-    assert_eq!(
-        system_removed_at(&b, THERA),
-        None,
-        "its removed end comes back"
-    );
+    for key in [e1.hub_key(), e1.far_key()] {
+        assert_eq!(claimants(&b.state().unwrap(), &key), [id]);
+    }
     assert_eq!(removed_at(&b, e2.connection_id()), Some(OFF), "not listed");
-    assert_eq!(system_removed_at(&b, J2), Some(OFF));
     assert!(import_on(&b.state().unwrap()));
+}
+
+#[test]
+fn a_restored_import_brings_back_an_end_an_earlier_version_switched_off_with_it() {
+    let (mut a, _, e1) = two_members();
+    a.set_eve_scout_import(false, OFF).unwrap();
+    a.mark_system_removed(THERA, OFF).unwrap();
+    a.set_eve_scout_import(true, t(OFF.0 + HOUR)).unwrap();
+
+    a.import_eve_scout(std::slice::from_ref(&e1), &NOBODY, t(OFF.0 + HOUR))
+        .unwrap();
+
+    let state = a.state().unwrap();
+    assert!(is_on_map(&state, &state.connections[&e1.connection_id()]));
 }
 
 #[test]
@@ -305,8 +340,7 @@ fn on_again_leaves_out_imports_removed_before_the_switch_went_off() {
     let id = e1.connection_id();
     let state = a.state().unwrap();
     let removal = polarized_core::connection_removal(&state, id).unwrap();
-    a.remove_dismissing(&removal.connections, &removal, t(OFF.0 - 1_000))
-        .unwrap();
+    a.remove(&removal, t(OFF.0 - 1_000)).unwrap();
     a.set_eve_scout_import(false, OFF).unwrap();
     a.set_eve_scout_import(true, t(OFF.0 + HOUR)).unwrap();
 

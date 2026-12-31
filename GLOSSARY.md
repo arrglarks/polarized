@@ -61,7 +61,7 @@ A system on the Destinations list, which shows whether each one shows on the map
 _Avoid_: Watchlist (EVE's own is for fleet members), waypoint, target
 
 **Imported connection**:
-A connection a map took from an outside source, today EVE-Scout, and that still carries that source. It is removed, with everything beyond it that no home still reaches, once it expires or its source stops listing it. In every other way it is an ordinary connection.
+A connection a map took from an outside source, today EVE-Scout, and that still carries that source. It is removed once it expires or its source stops listing it. What lies beyond it stays on the map. In every other way it is an ordinary connection.
 _Avoid_: EVE-Scout connection, overlay, external connection
 
 **Hub**:
@@ -73,7 +73,7 @@ A system that is on the map only through one imported connection to a hub, with 
 _Avoid_: Leaf, the last system of a chain
 
 **Cascade removal**:
-Taking a connection off the map together with everything beyond it that no home still reaches, as one confirmed action. Only the end of an **imported connection** still does this; removing a connection or a signature, or correcting where a hole leads, doesn't.
+Taking a connection off the map together with everything beyond it that no home still reached, as one confirmed action. Earlier versions did this; nothing does any more.
 _Avoid_: Cascade delete, prune, subtree (what it takes need not be a tree)
 
 **Removed**:
