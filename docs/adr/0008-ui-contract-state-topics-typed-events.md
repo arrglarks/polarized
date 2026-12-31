@@ -96,6 +96,8 @@ In a map with an owner key only the owner and the managers rename the map ([ADR 
 - **The view is built again for presence only if that changes it:** a chain shows, hides or is kept for another reason, a character enters or leaves a folded dead end, or the selection or the followed character is on another card. A character that moves within a chain that shows anyway, or logs in there, only has `presence` pushed.
 - **`has_hidden_chains`** says whether at least one chain of two or more systems is hidden. If nothing shows, the UI goes by it and `may_edit_homes` to say how to show the hidden chains or, without any, how to start the map (#748). A hidden system without connections doesn't count.
 - **`kills` and `destinations`** follow every member's characters, not only our own.
+- **An `Undoable` notice says how many systems the action hid** (#754), in `hidden`: those that lost their last anchor through it, and those that left this member's view through it, such as a system only a kept chain still showed. Rust compares what shows before and after the edit for the same characters. Unknown systems don't count. The UI words it and leaves it out at 0.
+- **A removal runs at once** and ends in that notice, whether a member removes a connection or a signature, takes a paste's offer, or corrects where a signature leads. There is no preview of it in the view, and no command that confirms or cancels one (#754).
 - **`select_system`** accepts only a system that is showing. The edits in a system accept one that only has a card for its character too, and the first edit adds it to the map.
 
 ## Amendment: the `destinations` topic (#614)

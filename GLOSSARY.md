@@ -72,10 +72,6 @@ _Avoid_: Home, any system with many connections
 A system that is on the map only through one imported connection to a hub, with nothing beyond it. A hub's dead ends are folded into one card until a member unfolds them, on their own screen only.
 _Avoid_: Leaf, the last system of a chain
 
-**Cascade removal**:
-Taking a connection off the map together with everything beyond it that no home still reached, as one confirmed action. Earlier versions did this; nothing does any more.
-_Avoid_: Cascade delete, prune, subtree (what it takes need not be a tree)
-
 **Removed**:
 The state of a connection that a member or the app took off the map. Only the connection itself is removed; what lies beyond it stays on the map and shows while it has an **anchor**. It comes back if it is added again, and is left out at the next re-base. Earlier versions also removed systems, and those stay removed until they are added again.
 _Avoid_: Deleted, hidden (a **hidden chain** is still on the map), pruned (pruning is what the re-base does to it)
