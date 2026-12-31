@@ -42,6 +42,7 @@ import {
   openCharacters,
   openJoin,
   mapMenuToggle,
+  openMapMenu,
   openNetwork,
   pressSwitch,
   waitForNotice,
@@ -60,6 +61,18 @@ const MAP = "Gated chain";
 /** The words shown wherever a gated map is created or joined. */
 const ANONYMITY =
   /Every character you switch on for a gated map is shown to all its members and checked against these corps and alliances\./;
+
+/** Leaves the only map, a gated one it owns, which asks twice (#406). */
+async function leaveOwnMap(browser) {
+  const menu = await openMapMenu(browser);
+  await (await menu.$("button=Leave map…")).click();
+  for (const verb of ["Leave map", "Leave anyway"]) {
+    const button = await menu.$(`button=${verb}`);
+    await button.waitForDisplayed({ timeout: WRITE_TIMEOUT });
+    await button.click();
+  }
+  await (await browser.$("h1=No maps yet")).waitForDisplayed({ timeout: WRITE_TIMEOUT });
+}
 
 appTest(
   "a gated map is created from the keyboard with the policy picker, choosing between a corp and an alliance of one name",
@@ -420,12 +433,18 @@ appTest(
   "gated-esi-down",
   async (app, browser) => {
     await setUpEve(app);
+    // An invite to a map it isn't in any more: one to a map it is in isn't
+    // previewed with who can join (#706).
+    await createGatedMap(browser, "Left chain", [DWELLERS.name]);
+    await waitForSwitcher(browser, ["Left chain"], "Left chain");
+    const invite = await copyInvite(app);
+    await leaveOwnMap(browser);
+
     await createGatedMap(browser, MAP, [DWELLERS.name]);
     await waitForSwitcher(browser, [MAP], MAP);
     // Checked for the map as it logs in.
     await logIn(app, ARR);
     await closeCharacters(browser);
-    const invite = await copyInvite(app);
 
     // While ESI is up, the picker suggests the character's corp.
     let dialog = await openGatedCreate(browser, "Day chain");

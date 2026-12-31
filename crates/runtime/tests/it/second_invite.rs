@@ -53,9 +53,10 @@ async fn a_member_whose_known_peers_are_all_offline_connects_through_a_second_in
     let invite = map_c.invite().await.unwrap();
     assert_eq!(invite.addresses(), [addr_c.clone(), addr_a.clone()]);
     assert_eq!(add_addresses(&b.installation, invite).await, 1);
-    assert_eq!(map_b.known_peers(), [addr_a.clone(), addr_c.clone()]);
     wait_for_peer(&map_b, &addr_c, Kind::Connected).await;
     converge(&[&map_b, &map_c]).await;
+    // The last one connected comes first.
+    assert_eq!(map_b.known_peers(), [addr_c, addr_a]);
     assert_eq!(systems(&map_b).await, [31000001, 31000002]);
     assert_eq!(address(&map_b).await, own);
     b.installation.shutdown().await.unwrap();
