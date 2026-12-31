@@ -55,7 +55,7 @@ impl<S: Sink> Shell<S> {
         })?;
         let state = member.state().await?;
         let mut model = self.model();
-        if self.shared.on_view(&model, &member, &state, system) {
+        if (self.shared.chains(&model, &member, &state)).is_showing(system) {
             return Ok(());
         }
         model.deselect(&member, &state, system);
@@ -83,7 +83,7 @@ impl<S: Sink> Shell<S> {
         let state = member.state().await?;
         let id = member.map_id();
         let mut model = self.model();
-        if self.shared.on_view(&model, &member, &state, system) {
+        if (self.shared.chains(&model, &member, &state)).is_showing(system) {
             return Ok(());
         }
         model.deselect(&member, &state, system);
@@ -96,15 +96,13 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Removes `system` by itself. Refused unless it stands alone: a home, a
-    /// pin or a shown connection keeps it on the map. An online character in
-    /// it only keeps its card. If that goes, the selection is cleared if it
+    /// pin or a connection keeps it on the map. An online character in
+    /// it only keeps it showing. If nobody does, the selection is cleared if it
     /// was selected. The removal gets the undo toast (#582).
     pub async fn remove_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
         let name = map_view::system_name(system);
-        // Read before the edit: once it is written, nothing here may fail.
-        let before = member.state().await?;
         let removed = member.remove_system(system, now()).await?.ok_or_else(|| {
             CommandError::new(
                 ErrorKind::InvalidArgument,
@@ -112,10 +110,14 @@ impl<S: Sink> Shell<S> {
             )
         })?;
         let id = member.map_id();
+        // It is done, so nothing here may fail any more.
+        let state = member.state().await.ok();
         let mut model = self.model();
-        // Nothing but a character in it keeps a removed system on the view.
-        if !(self.shared).gives_card(&model, &member, Some(&before), system) {
-            model.deselect(&member, &before, system);
+        // An online character in it can keep it showing.
+        if let Some(state) = &state
+            && !(self.shared.chains(&model, &member, state)).is_showing(system)
+        {
+            model.deselect(&member, state, system);
         }
         let action = UndoAction::RemovedSystem { system: name };
         model.keep_for_undo(self.sink(), id, action, undo::Undoable::Removal(removed));
@@ -123,8 +125,8 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Sets the label of `system`, which must be on the map or have an
-    /// online character's card, leaving its notes. Text is trimmed, and blank
+    /// Sets the label of `system`, which must be on the map or show
+    /// for an online character, leaving its notes. Text is trimmed, and blank
     /// text clears it.
     pub async fn set_label(
         &self,
@@ -140,8 +142,8 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Sets the notes of `system`, which must be on the map or have an
-    /// online character's card, leaving its label. Text is trimmed, and blank
+    /// Sets the notes of `system`, which must be on the map or show
+    /// for an online character, leaving its label. Text is trimmed, and blank
     /// text clears them.
     pub async fn set_notes(
         &self,

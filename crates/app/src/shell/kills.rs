@@ -181,9 +181,8 @@ impl<S: Sink> Shared<S> {
             feed: self.kill_feed(model),
             systems: match self.active_map(model) {
                 Some((member, state)) if !self.kills_off() => {
-                    let present = self.present(model, &member, Some(state));
-                    let drawn = map_view::drawn(state, &present);
-                    systems_kills(&member.kills().borrow(), &drawn, model.kills_at)
+                    let chains = self.chains(model, &member, state);
+                    systems_kills(&member.kills().borrow(), &chains, model.kills_at)
                 }
                 // Left, not arrived yet, or switched off.
                 _ => Vec::new(),
@@ -234,9 +233,9 @@ impl<S: Sink> Shared<S> {
             .filter(|(_, presence)| presence.online)
             .filter_map(|(c, presence)| Some((c.id, SystemId(presence.solar_system_id?))));
         let mut in_range = kill_warnings::in_range(state, characters, settings.warning_range);
-        // A character can be in a system that isn't on the view.
-        let present = self.present(model, &member, Some(state));
-        in_range.retain(|system, _| map_view::on_view(state, &present, *system));
+        // A character can be in a system that isn't showing.
+        let chains = self.chains(model, &member, state);
+        in_range.retain(|system, _| chains.is_showing(*system));
         kill_warnings::nearby(&in_range, member.kills().borrow().iter(), now)
     }
 
@@ -315,19 +314,15 @@ fn reading_state(state: &FeedState, latest_at: Option<UtcMillis>) -> KillFeedSta
     }
 }
 
-/// The recent ones at `at` of `kills`, by system, for the systems the view
-/// has `drawn`. With no `at`, nothing has aged yet.
-fn systems_kills(
-    kills: &Kills,
-    drawn: &BTreeSet<SystemId>,
-    at: Option<Timestamp>,
-) -> Vec<topic::SystemKills> {
+/// The recent ones at `at` of `kills`, by system, for the systems showing in
+/// `chains`. With no `at`, nothing has aged yet.
+fn systems_kills(kills: &Kills, chains: &Chains, at: Option<Timestamp>) -> Vec<topic::SystemKills> {
     let mut systems: BTreeMap<SystemId, topic::SystemKills> = BTreeMap::new();
     // The latest first. A kill can be too old and still held, until the
     // next tick.
     let recent = |kill: &Kill| at.is_none_or(|at| kill.is_recent_at(at));
     for kill in kills.iter().filter(|kill| recent(kill)) {
-        if !drawn.contains(&kill.system) {
+        if !chains.is_showing(kill.system) {
             continue;
         }
         let system = systems.entry(kill.system).or_insert(topic::SystemKills {

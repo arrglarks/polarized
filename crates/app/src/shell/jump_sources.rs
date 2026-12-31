@@ -207,14 +207,14 @@ impl<S: Sink> Shared<S> {
 
 impl Model {
     /// The held jump that character `id` waits for on `map`, still shown in
-    /// the system it left. `None` once the new system is on the map, or if a
+    /// the system it left. `None` once the new system is showing, or if a
     /// new log file has moved the character elsewhere, which settles nothing
     /// (J2 of #541).
     pub(super) fn held_off(&self, id: u64, map: Option<&MapState>) -> Option<HeldJump> {
         let held = *self.held.get(&id)?;
         let is_there = self.heard.get(&id)?.presence.solar_system_id == Some(held.to.0);
-        let is_on_map = map.is_some_and(|map| presence::is_on_map(map, held.to));
-        (is_there && !is_on_map).then_some(held)
+        let is_showing = map.is_some_and(|map| presence::is_showing_anyway(map, held.to));
+        (is_there && !is_showing).then_some(held)
     }
 
     /// `character`'s held jump to `system` turned out as `how`, and has been

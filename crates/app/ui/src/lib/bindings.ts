@@ -781,10 +781,13 @@ export type Destination = {
 	/**  As in [`SystemCard::id`](super::SystemCard::id). */
 	system_id: number,
 	system_name: string,
-	/**  Its label on the map, if it has a card there. */
+	/**  Its label on the map, if it is `showing`. */
 	label: string | null,
-	/**  Whether it has a card on the map, or is folded into a group's. */
-	on_map: boolean,
+	/**
+	 *  Whether it is showing on the map's view, with a card of its own or
+	 *  folded into a group's.
+	 */
+	showing: boolean,
 	/**  Whether it is one of the map's homes. */
 	home: boolean,
 	/**  Whether it is on the map's own list, for every member. */
@@ -1580,17 +1583,17 @@ export type MapView = {
 	 */
 	may_edit_homes: boolean,
 	/**
-	 *  The systems shown, ordered by ID: every home, every pinned system,
+	 *  The systems showing, ordered by ID: every home, every pinned system,
 	 *  every system with a connection, and every J-space system with an
 	 *  online character in it, whether or not the map has it (#607). A system
-	 *  that is none of these stays in the map but isn't shown.
+	 *  that is none of these stays in the map but isn't showing.
 	 */
 	systems: SystemCard[],
 	/**  Every connection, ordered by ID, collapsed ones included. */
 	connections: ConnectionLine[],
 	/**
-	 *  The unknown systems shown, ordered by system then sig ID: one per
-	 *  Wormhole-group signature of a shown system that no connection has
+	 *  The unknown systems showing, ordered by system then sig ID: one per
+	 *  Wormhole-group signature of a system showing that no connection has
 	 *  claimed (ADR 0009). Worked out here, never stored.
 	 */
 	unknowns: UnknownSystem[],
@@ -2394,8 +2397,8 @@ export type RouteStart = {
 	system_id: number,
 	system_name: string,
 	/**
-	 *  The followed character's name, if the start is its system and has no
-	 *  card on the map.
+	 *  The followed character's name, if the start is its system and that
+	 *  isn't showing.
 	 */
 	character: string | null,
 };
@@ -2461,7 +2464,7 @@ export type SignatureLine = {
 	unknown: boolean,
 	/**
 	 *  Whether the row offers "Leads to": an unclaimed Wormhole-group
-	 *  signature (naming it), or a claimed one shown on the map
+	 *  signature (naming it), or one claimed by a connection on the map
 	 *  (re-pointing it, spec #100 §6.4, §8). Never on a conflicting claim,
 	 *  which only its fix settles (§9.5).
 	 */
@@ -2503,8 +2506,8 @@ export type SignatureLine = {
 	 */
 	warning: boolean,
 	/**
-	 *  For a conflicting claim (spec #100 §9): every visible connection
-	 *  claiming it, ordered by connection ID, a hole the view merges once.
+	 *  For a conflicting claim (spec #100 §9): every connection on the
+	 *  map claiming it, ordered by connection ID, a hole the view merges once.
 	 *  The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
 	 *  leads, and offers the fix (`resolve_conflict`). Empty otherwise.
 	 */
@@ -2517,7 +2520,7 @@ export type SignatureLine = {
  *  `claim_signature(map_id, connection, system_id, sig)`; dismissing calls
  *  `dismiss_signature_prompt(map_id, connection, system_id)` and claims
  *  nothing. It goes by itself once the end has a sig claimed, its
- *  connection isn't shown, or none of its candidates is left unclaimed.
+ *  connection isn't on the map, or none of its candidates is left unclaimed.
  */
 export type SignaturePrompt = {
 	question: PromptQuestion,
@@ -2630,14 +2633,14 @@ export type SystemCard = {
 	 */
 	hub: boolean,
 	/**
-	 *  Whether it is on the map only through imports: every connection the
-	 *  view shows at it is imported, and it isn't a home, a pin or a hub.
+	 *  Whether it is on the map only through imports: every connection
+	 *  on the map at it is imported, and it isn't a home, a pin or a hub.
 	 *  Dimmed with the imports (spec #131 §12.2).
 	 */
 	import_only: boolean,
 	/**
 	 *  Whether `remove_system` can remove it: it is on the map, isn't a home
-	 *  or pinned, and no connection at it is shown (#582). An online
+	 *  or pinned, and has no connection on the map (#582). An online
 	 *  character in it keeps its card even then (#607).
 	 */
 	can_remove: boolean,
@@ -2951,7 +2954,7 @@ export type WormholeLine = {
 	claimable: string[],
 	/**
 	 *  Whether `sig_id` is a conflicting claim (spec #100 §9): another
-	 *  visible connection claims it too. The line shows a warning, and the
+	 *  connection on the map claims it too. The line shows a warning, and the
 	 *  Connection panel this side, pointing to the fix on its row.
 	 */
 	conflict: boolean,

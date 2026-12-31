@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use polarized_runtime::{
     Cascade, CascadeError, Connection, ConnectionId, EndNarrowing, HoleType, HoleTypes, MapId,
     MapState, Narrowing, PairFacts, PasteScope, Provenance, SigId, Signature, SignatureGroup,
-    SignatureKey, Space, SystemId, TargetClass, Timestamp, Wormhole, cascade_removal,
-    check_lead_to, claimants, claimed_by, classify, conflict_cascade, entry_of, eve_scout_actor,
-    hole_type_matches, is_claimed, is_conflicting, is_shown, missing_cascade, narrow_connection,
-    narrow_signature, open_connections, repoint_cascade, shown_as, shown_connections,
+    SignatureKey, Space, SystemId, TargetClass, Timestamp, Wormhole, cascade_removal, chains,
+    check_lead_to, claimants, claimed_by, classify, conflict_cascade, connections_on_map, entry_of,
+    eve_scout_actor, hole_of, hole_type_matches, is_claimed, is_conflicting, is_on_map,
+    missing_cascade, narrow_connection, narrow_signature, open_connections, repoint_cascade,
     signature_cascade, signature_expires_at, sparing_signatures, stands_alone, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
@@ -27,7 +27,7 @@ const SEARCH_LIMIT: usize = 20;
 
 /// The view of the map `map_id` in `state`, with `selected` as the selected
 /// system and `followed` as the followed character (each if its system is
-/// shown), `offers` as the signatures offered for removal in each system, and
+/// showing), `offers` as the signatures offered for removal in each system, and
 /// `present` as the systems with an online character in them (#400, #607).
 /// With it comes what would have a card of its own without `present`. What
 /// isn't in `state`, such as `may_edit_homes`, is for the caller to set.
@@ -44,8 +44,8 @@ pub(crate) fn build(
         .as_ref()
         .map(|h| h.as_slice().to_vec())
         .unwrap_or_default();
-    let systems = drawn(state, present)
-        .into_iter()
+    let systems = chains(state, present)
+        .showing()
         .map(|id| {
             let mut card = card(id);
             if let Some(s) = state.systems.get(&id) {
@@ -73,7 +73,7 @@ pub(crate) fn build(
                             warning: claimed_by(state, &sig.key())
                                 .and_then(|id| state.connections.get(&id))
                                 .is_some_and(|c| {
-                                    connection_narrowing(state, &shown_as(state, c)).has_warning()
+                                    connection_narrowing(state, &hole_of(state, c)).has_warning()
                                 }),
                             ..RowKnown::default()
                         }
@@ -100,15 +100,15 @@ pub(crate) fn build(
             card
         })
         .collect::<Vec<_>>();
-    let shown: Vec<Connection> = shown_connections(state).collect();
-    let systems = mark_imports(systems, &shown);
-    let all_dead_ends = dead_ends(&systems, &shown);
+    let joining: Vec<Connection> = connections_on_map(state).collect();
+    let systems = mark_imports(systems, &joining);
+    let all_dead_ends = dead_ends(&systems, &joining);
     let without_presence = WithoutPresence {
         dead_ends: all_dead_ends.keys().copied().collect(),
-        drawn: drawn(state, &BTreeSet::new()),
+        showing: chains(state, &BTreeSet::new()).showing().collect(),
     };
     let dead_ends = group_dead_ends(&all_dead_ends, present);
-    let connections = shown.iter().map(|c| connection_line(state, c)).collect();
+    let connections = joining.iter().map(|c| connection_line(state, c)).collect();
     let selected = selected
         .filter(|id| systems.iter().any(|s| s.id == id.0))
         .map(|id| id.0);
@@ -146,19 +146,24 @@ pub(crate) fn build(
 pub(crate) struct WithoutPresence {
     /// The view's dead ends, all of them in their groups (spec #131 §12.3).
     dead_ends: BTreeSet<SystemId>,
-    /// The systems on it, dead ends too.
-    drawn: BTreeSet<SystemId>,
+    /// The systems showing, dead ends too.
+    showing: BTreeSet<SystemId>,
 }
 
 impl WithoutPresence {
     /// The systems that have a card of their own only because an online
     /// character is in them, with online characters in `present`: dead ends
-    /// (#400), and systems that nothing else keeps on the view (#607).
-    pub(crate) fn cards_from(&self, present: &BTreeSet<SystemId>) -> BTreeSet<SystemId> {
-        let only_from_presence = |id: &SystemId| {
-            self.dead_ends.contains(id) || (gives_card(present, *id) && !self.drawn.contains(id))
-        };
-        present.iter().copied().filter(only_from_presence).collect()
+    /// (#400), and systems that show for nothing else (#607). `state` is the
+    /// map the view was built from.
+    pub(crate) fn cards_from(
+        &self,
+        state: &MapState,
+        present: &BTreeSet<SystemId>,
+    ) -> BTreeSet<SystemId> {
+        let unfolded = self.dead_ends.intersection(present).copied();
+        let chains = chains(state, present);
+        let added = chains.showing().filter(|id| !self.showing.contains(id));
+        unfolded.chain(added).collect()
     }
 }
 
@@ -384,8 +389,8 @@ fn preview(
     }
 }
 
-/// Where signature `sig_id` in `system` leads, if a shown connection's
-/// wormhole in `system` claims it.
+/// Where signature `sig_id` in `system` leads, if a connection's wormhole in
+/// `system` claims it.
 fn far_end(
     state: &MapState,
     homes: &[SystemId],
@@ -396,7 +401,7 @@ fn far_end(
         system_id: system,
         sig_id: *sig_id,
     };
-    let c = &shown_as(state, state.connections.get(&claimed_by(state, &key)?)?);
+    let c = &hole_of(state, state.connections.get(&claimed_by(state, &key)?)?);
     let far = other_end(c.id, system);
     let near_wormhole = c.wormhole_in(system)?;
     let far_wormhole = c.wormhole_in(far)?;
@@ -444,15 +449,15 @@ fn conflict(state: &MapState, homes: &[SystemId], key: &SignatureKey) -> Vec<Cla
 }
 
 /// `systems` with EVE-Scout's hubs and import-only systems marked, from
-/// the connections the view shows (spec #131 §12.1, §12.2). A hub is a
+/// the connections on the map, `joining` (spec #131 §12.1, §12.2). A hub is a
 /// system an import is founded in (on its hub-side signature, ADR 0010),
 /// so any hub the feed adds is one. An import-only system has at least one
-/// shown connection, all of them imports, and is no home, pin or hub.
-fn mark_imports(mut systems: Vec<SystemCard>, shown: &[Connection]) -> Vec<SystemCard> {
+/// connection on the map, all of them imports, and is no home, pin or hub.
+fn mark_imports(mut systems: Vec<SystemCard>, joining: &[Connection]) -> Vec<SystemCard> {
     let mut hubs = BTreeSet::new();
     let mut imported_at = BTreeSet::new();
     let mut ordinary_at = BTreeSet::new();
-    for c in shown {
+    for c in joining {
         let ends = [c.id.low().0, c.id.high().0];
         if entry_of(c).is_some() {
             imported_at.extend(ends);
@@ -471,15 +476,15 @@ fn mark_imports(mut systems: Vec<SystemCard>, shown: &[Connection]) -> Vec<Syste
 }
 
 /// The dead ends among `systems`, marked by [`mark_imports`], each with
-/// its hub: the import-only systems whose one connection in `shown` goes to
+/// its hub: the import-only systems whose one connection in `joining` goes to
 /// a hub (spec #131 §12.3).
-fn dead_ends(systems: &[SystemCard], shown: &[Connection]) -> BTreeMap<SystemId, u32> {
+fn dead_ends(systems: &[SystemCard], joining: &[Connection]) -> BTreeMap<SystemId, u32> {
     let hubs: BTreeSet<u32> = systems.iter().filter(|s| s.hub).map(|s| s.id).collect();
     systems
         .iter()
         .filter(|s| s.import_only)
         .filter_map(|card| {
-            let mut far = shown
+            let mut far = joining
                 .iter()
                 .filter(|c| c.id.low().0 == card.id || c.id.high().0 == card.id)
                 .map(|c| other_end(c.id, SystemId(card.id)).0);
@@ -864,7 +869,7 @@ pub(crate) fn search_leads_to(state: &MapState, system: SystemId, query: &str) -
     let neighbours: BTreeSet<SystemId> = state
         .connections
         .values()
-        .filter(|c| is_shown(state, c) && c.wormhole_in(system).is_some())
+        .filter(|c| is_on_map(state, c) && c.wormhole_in(system).is_some())
         .map(|c| other_end(c.id, system))
         .collect();
     let mut quick: Vec<SystemHit> = neighbours
@@ -898,7 +903,7 @@ pub(crate) fn search_hole_types(
     let sde = Sde::embedded();
     let found = match end {
         WormholeEnd::Connection { id, system } => {
-            let Some(c) = state.connections.get(id).map(|c| shown_as(state, c)) else {
+            let Some(c) = state.connections.get(id).map(|c| hole_of(state, c)) else {
                 return Vec::new();
             };
             // End 0 is the low wormhole, as `PairFacts::of_connection` has it.
@@ -936,7 +941,7 @@ pub(crate) fn open_connection(
     id: ConnectionId,
     system: SystemId,
 ) -> Option<OpenConnection> {
-    let c = shown_as(state, state.connections.get(&id)?);
+    let c = hole_of(state, state.connections.get(&id)?);
     let far = c.wormhole_in(other_end(id, system))?;
     Some(OpenConnection {
         connection_id: id.to_string(),
@@ -948,50 +953,6 @@ pub(crate) fn open_connection(
             .map(HoleType::to_string),
         far_sig_id: far.sig_id.as_ref().map(SigId::to_string),
     })
-}
-
-/// The systems the view of `state` has cards for or groups, with online
-/// characters in `present`: those [`on_view`]. A signed home may not have
-/// reached the document yet: nothing but a character in it draws it then.
-pub(crate) fn drawn(state: &MapState, present: &BTreeSet<SystemId>) -> BTreeSet<SystemId> {
-    let kept = (state.systems.keys().copied()).filter(|id| kept_by_map(state, *id));
-    let occupied = (present.iter().copied()).filter(|id| gives_card(present, *id));
-    kept.chain(occupied).collect()
-}
-
-/// Whether `system` shows on the view of `state`, with online characters in
-/// `present`: the map keeps it there, or a character in it does.
-pub(crate) fn on_view(state: &MapState, present: &BTreeSet<SystemId>, system: SystemId) -> bool {
-    kept_by_map(state, system) || gives_card(present, system)
-}
-
-/// Whether an online character, being in one of the systems `present`,
-/// keeps `system` on the view whatever the map says of it (#607): in
-/// J-space, Thera included, even if it isn't on the map or is removed.
-pub(crate) fn gives_card(present: &BTreeSet<SystemId>, system: SystemId) -> bool {
-    present.contains(&system) && matches!(classify(system), Space::JSpace | Space::Thera)
-}
-
-/// Whether `state` alone keeps `system` on the view: a home, or not removed
-/// and pinned or connected. Removed systems and connections are hidden (ADR
-/// 0011). A connection counts towards keeping its ends on the view even
-/// when it is hidden, so an unmarked system left without visible
-/// connections is an island.
-fn kept_by_map(state: &MapState, system: SystemId) -> bool {
-    let home = state
-        .homes
-        .as_ref()
-        .is_some_and(|h| h.as_slice().contains(&system));
-    let connected = || {
-        state
-            .connections
-            .keys()
-            .any(|c| c.low() == system || c.high() == system)
-    };
-    home || state
-        .systems
-        .get(&system)
-        .is_some_and(|s| s.removed_at.is_none() && (s.pinned || connected()))
 }
 
 /// The name of `id`, or the ID itself when static data doesn't know it.
@@ -2354,8 +2315,14 @@ mod tests {
             let offers = BTreeMap::new();
             let (_, without) = build(state.meta.id, &state, None, None, &offers, &built_with);
             let present = BTreeSet::from([D, HOME, OFF_MAP, K_OFF_MAP]);
-            assert_eq!(without.cards_from(&present), BTreeSet::from([D, OFF_MAP]));
-            assert_eq!(without.cards_from(&BTreeSet::new()), BTreeSet::new());
+            assert_eq!(
+                without.cards_from(&state, &present),
+                BTreeSet::from([D, OFF_MAP])
+            );
+            assert_eq!(
+                without.cards_from(&state, &BTreeSet::new()),
+                BTreeSet::new()
+            );
         }
     }
 

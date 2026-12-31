@@ -386,7 +386,9 @@ impl<S: Sink> Shell<S> {
         }
         if let Some(selected) = model.selected(&member, state.as_ref())
             && removed.marked_system(selected)
-            && !(self.shared).gives_card(&model, &member, state.as_ref(), selected)
+            && !(state.as_ref()).is_some_and(|state| {
+                (self.shared.chains(&model, &member, state)).is_showing(selected)
+            })
         {
             model.selected.insert(id, Selection::Cleared);
         }
@@ -462,7 +464,7 @@ fn no_longer(message: String) -> CommandError {
 
 pub(super) fn cannot_remove(e: CascadeError) -> CommandError {
     let message = match e {
-        CascadeError::NotShown(id) => format!("connection {id} isn't on the map"),
+        CascadeError::NotOnMap(id) => format!("connection {id} isn't on the map"),
         CascadeError::NoHomeReached { ends: [a, b] } => format!(
             "neither {} nor {} reaches a home: choose which to keep",
             map_view::system_name(a),

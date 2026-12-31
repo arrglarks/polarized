@@ -5,10 +5,9 @@ use super::*;
 
 impl<S: Sink> Shell<S> {
     /// Selects `system` in map `map_id`, or clears the selection. The
-    /// system must be on the map or have an online character's card. One
-    /// system per map is selected at a time.
-    /// The choice lasts until a character switched on for the map jumps;
-    /// the selection then follows that character again.
+    /// system must be in the map, removed or not, or showing. One system per
+    /// map is selected at a time. The choice lasts until a character switched
+    /// on for the map jumps; the selection then follows that character again.
     ///
     /// Returns the [`picks`](topic::MapView::picks) of the first view that
     /// includes this selection.
@@ -24,7 +23,7 @@ impl<S: Sink> Shell<S> {
         let mut model = self.model();
         if let Some(system) = system
             && !state.systems.contains_key(&system)
-            && !(self.shared).gives_card(&model, &member, Some(&state), system)
+            && !(self.shared.chains(&model, &member, &state)).is_showing(system)
         {
             return Err(not_on_map(system));
         }
@@ -48,7 +47,7 @@ impl<S: Sink> Shell<S> {
     /// With no system given, the scan goes into the map's selected system:
     /// the one picked by hand or, unless the selection was cleared, the
     /// system of the character it follows. A scan never goes into a system
-    /// that isn't on the view, such as one another member took off it.
+    /// that isn't showing, such as one another member removed.
     ///
     /// `system` can be what the UI still shows from before a jump. It counts
     /// only if it was picked by hand since the last one, or if no character
@@ -199,7 +198,7 @@ impl<S: Sink> Shared<S> {
     /// Handles the scanner paste `text` into `member`'s map. During a held
     /// jump it may have to wait (see [`Shared::awaited_jump`]); otherwise it
     /// goes into the system that `pasted` says. A selection cleared by hand
-    /// takes no pastes, and neither does a system that isn't on the view.
+    /// takes no pastes, and neither does a system that isn't showing.
     pub(super) async fn paste(
         &self,
         member: &Member,
@@ -210,14 +209,14 @@ impl<S: Sink> Shared<S> {
         // Those before this one go in first.
         self.release_scans().await;
         let state = member.state().await?;
-        let (system, present) = {
+        let (system, chains) = {
             let mut model = self.model();
             if let Some((character, jump)) = self.awaited_jump(&model, member, &state) {
                 self.keep_waiting(&mut model, member.map_id(), character, jump, text);
                 return Ok(());
             }
-            let present = self.present(&model, member, Some(&state));
-            let selected = self.paste_target(&model, member, &state, &present);
+            let chains = self.chains(&model, member, &state);
+            let selected = self.paste_target(&model, member, &state, &chains);
             let system = match pasted {
                 // The UI's selection counts if it was made by hand. Otherwise
                 // it can be from before the latest jump (P4 of #541).
@@ -237,13 +236,13 @@ impl<S: Sink> Shared<S> {
                 ));
                 return Ok(());
             }
-            (system, present)
+            (system, chains)
         };
         let Some(system) = system else {
             self.ignore_paste("select a system first");
             return Ok(());
         };
-        if !map_view::on_view(&state, &present, system) {
+        if !chains.is_showing(system) {
             self.ignore_paste(not_on_map(system));
             return Ok(());
         }
@@ -304,20 +303,19 @@ impl<S: Sink> Shared<S> {
         Ok(())
     }
 
-    /// The system of `member`'s map, now `state` with online characters in
-    /// `present`, that a paste naming none goes into: the selected one. A
-    /// system picked by hand that has left the view since, as another
-    /// member's edit can make it, doesn't count: the view shows nothing
-    /// selected.
+    /// The system of `member`'s map, now `state` with the chains `chains`, that
+    /// a paste naming none goes into: the selected one. A system picked by hand
+    /// that has gone from view since, as another member's edit can make it,
+    /// doesn't count: the view shows nothing selected.
     fn paste_target(
         &self,
         model: &Model,
         member: &Member,
         state: &MapState,
-        present: &BTreeSet<SystemId>,
+        chains: &Chains,
     ) -> Option<SystemId> {
         match model.selected.get(&member.map_id()) {
-            Some(Selection::Picked(system)) if !map_view::on_view(state, present, *system) => None,
+            Some(Selection::Picked(system)) if !chains.is_showing(*system) => None,
             _ => model.selected(member, Some(state)),
         }
     }

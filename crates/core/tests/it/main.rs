@@ -3,6 +3,7 @@
 mod access_policy;
 mod acl;
 mod cascade;
+mod chains;
 mod conflict;
 mod eve_scout;
 mod eve_scout_late_removal;

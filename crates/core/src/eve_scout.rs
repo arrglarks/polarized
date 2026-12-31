@@ -36,13 +36,12 @@
 //!
 //! # Which entries it takes (§2.3–§2.5, §3)
 //!
-//! An entry is skipped ([`Skip`]) when it has expired; when a shown
-//! connection without its `/source` already claims either of its
-//! signatures (or is its connection); when its own connection is removed
-//! and §8 doesn't bring it back; and, to be added, unless it **touches**
-//! the map: its hub or far system is reached from a home over open
-//! connections (the walk cascade removal uses). Imports carry reach, so
-//! touch repeats to a fixed point.
+//! An entry is skipped ([`Skip`]) when it has expired; when a connection on the
+//! map without its `/source` already claims either of its signatures (or is its
+//! connection); when its own connection is removed and §8 doesn't bring it
+//! back; and, to be added, unless it **touches** the map: its hub or far system
+//! is reached from a home over open connections (the walk cascade removal
+//! uses). Imports carry reach, so touch repeats to a fixed point.
 //!
 //! A removed hub or far system doesn't block an entry (#658, which replaces
 //! the spec's rule for the far system): retiring an import takes its far
@@ -58,7 +57,7 @@
 //! with `/source_dismissed_at`. The import never clears that connection's
 //! `removed_at` for the same `id`, so a stale copy can't bring a retired
 //! import back. In the same edit, the signatures it leaves in systems still
-//! shown go if only removed imports claim them and no member edited or
+//! on the map go if only removed imports claim them and no member edited or
 //! pasted over them (#288), as those of a removed system go when it is
 //! added again (§8.4); a re-listing writes the hub signature again.
 //!
@@ -92,24 +91,24 @@
 //! ([`EntryAction::Create`]), when its entry touches and either re-lists it
 //! under a greater `id`, or the removal took it only as collateral (its
 //! `/source_dismissed_at` isn't its `removed_at`): a member's direct
-//! removal and a retirement stand. A shown import adopts a re-listing under
-//! a greater `id` ([`EntryAction::Adopt`]); a smaller `id` changes nothing
-//! ([`Skip::Relisted`]). An import's removed ends are added again with it,
-//! whatever removed them, and their stale signatures go in the same edit
+//! removal and a retirement stand. An import on the map adopts a re-listing
+//! under a greater `id` ([`EntryAction::Adopt`]); a smaller `id` changes
+//! nothing ([`Skip::Relisted`]). An import's removed ends are added again with
+//! it, whatever removed them, and their stale signatures go in the same edit
 //! ([`ImportPlan::stale_signatures`]).
 //!
-//! An import with no mark of its own can still be hidden, by a removed end:
-//! another member's late retirement of an older import, say, merged after
+//! An import with no mark of its own can still be off the map, by a removed
+//! end: another member's late retirement of an older import, say, merged after
 //! this one was added (#660). When its entry touches, its removed ends are
-//! added again, whatever removed them: whoever did so didn't have this
-//! import on view. It isn't a new hole, so everything else on it stays, and
-//! the entry is followed as on a shown import ([`EntryAction::ShowAgain`]).
+//! added again, whatever removed them: whoever did so didn't have this import
+//! on view. It isn't a new hole, so everything else on it stays, and the entry
+//! is followed as on any import on the map ([`EntryAction::ShowAgain`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
-use crate::cascade::{is_shown, reached_from_homes};
+use crate::cascade::{is_on_map, reached_from_homes};
 use crate::hole::{merged_connection, merged_twin};
 use crate::signature::{ScanGroup, Signature, SignatureGroup};
 use crate::unknown::stores_claim;
@@ -287,17 +286,18 @@ pub fn import_on(state: &MapState) -> bool {
 pub enum Skip {
     /// Its `expires_at` has passed (§2.2).
     Expired,
-    /// A shown connection without this entry's `/source` already claims
+    /// A connection on the map without this entry's `/source` already claims
     /// one of its signatures, or is its connection (§2.3).
     ClaimedElsewhere(ConnectionId),
-    /// The map has its connection hidden (§2.4), and §8 doesn't bring it
+    /// Its connection is off the map (§2.4), and §8 doesn't bring it
     /// back:
     ///
     /// - a member removed it directly or it was retired
     ///   (`/source_dismissed_at` is its `removed_at`), and the copy lists it
     ///   under the `id` it already had;
     /// - it was removed as a member's own connection, with no `/source`; or
-    /// - the import of its hub signature is hidden under another far system.
+    /// - the import of its hub signature is off the map under another far
+    ///   system.
     ///
     /// Otherwise a removed hub or far system doesn't block the entry (§8.3,
     /// #658, #660).
@@ -326,7 +326,7 @@ pub enum EntryAction {
     /// its `created_at`, reports cleared, markers reset, its removed ends
     /// added again.
     Create(Entry),
-    /// It re-lists its shown imported connection under a greater `id`
+    /// It re-lists its imported connection on the map under a greater `id`
     /// (§8.1): rewrite `/source`, and follow the fields [`Changes`] names.
     Adopt(Entry, Changes),
     /// Follow a scout's edit on its imported connection (§6.1, §6.2):
@@ -346,12 +346,12 @@ pub enum EntryAction {
     /// add its ends the switch removed again, and claim its hub signature
     /// again if it gave that up meanwhile (#597).
     Restore(Entry),
-    /// Only a removed end hides its imported connection, which has no mark
-    /// of its own (#660): add its removed ends again, whatever removed
-    /// them, claim its hub signature again if it gave that up meanwhile
-    /// (#597), and add the entry's signatures it claims again if a member
-    /// deleted them. Then do what the entry would on a shown import, if
-    /// anything: [`EntryAction::Follow`], [`EntryAction::Adopt`] or
+    /// Only a removed end keeps its imported connection off the map, which has
+    /// no mark of its own (#660): add its removed ends again, whatever removed
+    /// them, claim its hub signature again if it gave that up meanwhile (#597),
+    /// and add the entry's signatures it claims again if a member deleted them.
+    /// Then do what the entry would on an import on the map, if anything:
+    /// [`EntryAction::Follow`], [`EntryAction::Adopt`] or
     /// [`EntryAction::ScoutEol`].
     ShowAgain(Entry, Option<Box<EntryAction>>),
     /// Leave the map alone for it.
@@ -531,7 +531,7 @@ fn stale_in_added_again(state: &MapState, actions: &[EntryAction]) -> BTreeSet<S
         .collect()
 }
 
-/// The signatures in systems still shown that retiring `retired` left
+/// The signatures in systems still on the map that retiring `retired` left
 /// behind (§7, #288): each that one of them claimed, and that
 /// [`left_by_imports`]. `state` is the map after the retirement. A
 /// signature in a system the retirement removed goes with its system.
@@ -539,7 +539,7 @@ pub(crate) fn signatures_left_by_retirement(
     state: &MapState,
     retired: &BTreeSet<ConnectionId>,
 ) -> BTreeSet<SignatureKey> {
-    let shown = |system: &SystemId| {
+    let on_map = |system: &SystemId| {
         state
             .systems
             .get(system)
@@ -549,7 +549,7 @@ pub(crate) fn signatures_left_by_retirement(
         .iter()
         .filter_map(|id| state.connections.get(id))
         .flat_map(|c| [c.id.low(), c.id.high()].map(|end| (end, c.wormhole_in(end))))
-        .filter(|(end, _)| shown(end))
+        .filter(|(end, _)| on_map(end))
         .filter_map(|(end, wormhole)| {
             Some(SignatureKey {
                 system_id: end,
@@ -596,15 +596,15 @@ fn as_imported(sig: &Signature) -> bool {
 
 enum Decision {
     Skip(Skip),
-    /// Write what [`feed_update`] says on its shown imported connection.
+    /// Write what [`feed_update`] says on its imported connection on the map.
     Update(EntryAction),
     /// Add it, if it touches the map.
     Add,
     Repoint(ConnectionId),
     /// Restore its switch-retired imported connection.
     Restore(ConnectionId),
-    /// Add the removed ends that hide its imported connection again, if it
-    /// touches the map, and write what [`feed_update`] says on it.
+    /// Add the removed ends that keep its imported connection off the map
+    /// again, if it touches the map, and write what [`feed_update`] says on it.
     ShowAgain(Option<EntryAction>),
 }
 
@@ -622,7 +622,7 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
         |c: &Connection| entry_of(c).filter(|_| c.id.founding_signature() == Some(&hub_key));
     let keys = [entry.hub_key(), entry.far_key()];
     if let Some(other) = state.connections.values().find(|c| {
-        is_shown(state, c)
+        is_on_map(state, c)
             && listing(c).is_none()
             && (c.id == id
                 || keys.iter().any(|k| {
@@ -635,7 +635,7 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
     if let Some((current, listed)) = state
         .connections
         .values()
-        .filter(|c| is_shown(state, c))
+        .filter(|c| is_on_map(state, c))
         .find_map(|c| Some((c, listing(c)?)))
     {
         if let Some(skip) = kept_as_is(current, listed, entry) {
@@ -656,23 +656,23 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
     }) {
         return Decision::Restore(off.id);
     }
-    if let Some((hidden, listed)) = state
+    if let Some((off_map, listed)) = state
         .connections
         .get(&id)
         .and_then(|c| Some((c, listing(c)?)))
     {
-        return match hidden.removed_at {
-            Some(mark) => bring_back(hidden, mark, listed, entry),
-            // Only a removed end hides it. It leads to the entry's far
+        return match off_map.removed_at {
+            Some(mark) => bring_back(off_map, mark, listed, entry),
+            // Only a removed end keeps it off. It leads to the entry's far
             // system, so there is no re-point to follow.
-            None => match kept_as_is(hidden, listed, entry) {
+            None => match kept_as_is(off_map, listed, entry) {
                 Some(skip) => Decision::Skip(skip),
-                None => Decision::ShowAgain(feed_update(hidden, listed, entry)),
+                None => Decision::ShowAgain(feed_update(off_map, listed, entry)),
             },
         };
     }
     if state.connections.values().any(|c| listing(c).is_some()) {
-        // Hidden under another pair: a removal, or a removed end, stands
+        // Off the map under another pair: a removal, or a removed end, stands
         // (§2.4, §6.3).
         return Decision::Skip(Skip::Removed);
     }
@@ -685,16 +685,16 @@ fn decide(state: &MapState, entry: &Entry, now: Timestamp) -> Decision {
     Decision::Add
 }
 
-/// Whether `entry` adds `hidden`, its import listed under `listed` and
+/// Whether `entry` adds `removed`, its import listed under `listed` and
 /// removed at `mark`, again (§8.1, §8.2), if it touches: when `entry`
 /// re-lists it under a greater `id`, or when the removal took it only as
 /// collateral (its `/source_dismissed_at` isn't its `removed_at`). Its
 /// removed ends are added again with it, whatever removed them.
-fn bring_back(hidden: &Connection, mark: Timestamp, listed: EntryId, entry: &Entry) -> Decision {
+fn bring_back(removed: &Connection, mark: Timestamp, listed: EntryId, entry: &Entry) -> Decision {
     if listed > entry.id {
         return Decision::Skip(Skip::Relisted);
     }
-    let collateral = hidden.source_dismissed_at != Some(mark);
+    let collateral = removed.source_dismissed_at != Some(mark);
     if listed < entry.id || collateral {
         Decision::Add
     } else {
@@ -932,10 +932,10 @@ pub struct Retirement {
 }
 
 /// Which imported connections in `state` to retire at `now` (spec #131
-/// §7.2), earliest first: every shown one the map's lifetime model judges
+/// §7.2), earliest first: every one on the map its lifetime model judges
 /// Expired (collapsed ones have no estimate), and, with `copy` (a good
 /// copy's generation time and this installation's [`Listings`], which
-/// have noted it), every shown one that copy leaves out. When both apply,
+/// have noted it), every one on the map that copy leaves out. When both apply,
 /// the clock's instant wins, as every member works out the same one.
 pub fn plan_retirement(
     state: &MapState,
@@ -949,14 +949,14 @@ pub fn plan_retirement(
     let mut retirements: Vec<Retirement> = state
         .connections
         .values()
-        .filter(|c| entry_of(c).is_some() && is_shown(state, c))
+        .filter(|c| entry_of(c).is_some() && is_on_map(state, c))
         .filter_map(|c| {
-            // The hole as the view shows it: with a member's jump-mapped
+            // The hole it is recorded for: with a member's jump-mapped
             // twin, its reports count too.
-            let shown = merged_twin(state, &c.id)
+            let merged = merged_twin(state, &c.id)
                 .and_then(|twin| state.connections.get(&twin))
                 .map(|twin| merged_connection(c, twin));
-            let expired = seen_estimate(shown.as_ref().unwrap_or(c), hole_types, now)
+            let expired = seen_estimate(merged.as_ref().unwrap_or(c), hole_types, now)
                 .filter(|e| e.status == LifeStatus::Expired)
                 .map(|e| Retirement {
                     connection: c.id,
@@ -979,7 +979,7 @@ pub fn plan_retirement(
     retirements
 }
 /// What the import switched off retires (spec #131 §9.2): every live
-/// import, that is, each imported connection with no `removed_at`, shown
+/// import, that is, each imported connection with no `removed_at`, on the map
 /// or not, at the switch's change time (`now` if it has none).
 pub fn plan_switch_off(state: &MapState, now: Timestamp) -> Vec<Retirement> {
     let at = state.eve_scout_import.changed_at.unwrap_or(now);

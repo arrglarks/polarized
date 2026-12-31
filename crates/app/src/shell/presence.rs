@@ -172,36 +172,20 @@ impl<S: Sink> Shared<S> {
         present(&self.presence_characters(model, member, map))
     }
 
-    /// Whether `system` shows on the view of `member`'s map, now `map`.
-    pub(super) fn on_view(
-        &self,
-        model: &Model,
-        member: &Member,
-        map: &MapState,
-        system: SystemId,
-    ) -> bool {
-        map_view::on_view(map, &self.present(model, member, Some(map)), system)
-    }
-
-    /// Whether an online character keeps `system` on the view of `member`'s
-    /// map, `map`, whatever the map says of it (#607).
-    pub(super) fn gives_card(
-        &self,
-        model: &Model,
-        member: &Member,
-        map: Option<&MapState>,
-        system: SystemId,
-    ) -> bool {
-        map_view::gives_card(&self.present(model, member, map), system)
+    /// The chains of `member`'s map, now `map`, and which of them show on its
+    /// view. What the shell asks of what is showing, it asks here.
+    pub(super) fn chains(&self, model: &Model, member: &Member, map: &MapState) -> Chains {
+        chains(map, &self.present(model, member, Some(map)))
     }
 
     /// `member`, for an edit in `system` itself. If an online character
-    /// keeps that system on the view, the map may not have it: the edit then
+    /// keeps that system showing, the map may not have it: the edit then
     /// adds it or restores it (#607).
     pub(super) fn editing_in(&self, member: &Member, system: SystemId) -> Member {
         let model = self.model();
         let map = model.maps.get(&member.map_id());
-        if self.gives_card(&model, member, map, system) {
+        // Without a map there is nothing to edit yet.
+        if map.is_some_and(|map| (self.chains(&model, member, map)).is_kept_by_character(system)) {
             member.adding(system, now())
         } else {
             member.clone()
@@ -233,7 +217,7 @@ impl<S: Sink> Shared<S> {
 impl Model {
     /// What character `id` was last seen doing, as `map`, one of its maps as
     /// last read, shows it: while its jump is held and the new system isn't
-    /// on the map, still in the old one (M1 to M3 of #541). `map` is `None`
+    /// showing, still in the old one (M1 to M3 of #541). `map` is `None`
     /// until it has arrived.
     ///
     /// Everything that depends on where a character is goes through this.
@@ -360,11 +344,11 @@ impl Model {
     }
 }
 
-/// Whether `map` itself has a card for `system`, whoever is in it. A held
-/// jump depends on this: the character that made it must not be what puts
-/// its new system on the map.
-pub(super) fn is_on_map(map: &MapState, system: SystemId) -> bool {
-    map_view::drawn(map, &BTreeSet::new()).contains(&system)
+/// Whether `system` is showing on `map` whoever is online. A held jump
+/// depends on this: the character that made it must not be what shows its
+/// new system.
+pub(super) fn is_showing_anyway(map: &MapState, system: SystemId) -> bool {
+    chains(map, &BTreeSet::new()).is_showing(system)
 }
 
 /// Those of our characters, `list`, that are switched on for `member`'s map,
@@ -394,8 +378,8 @@ pub(super) async fn push_presence<S: Sink>(shared: Arc<Shared<S>>, interval: Dur
             let mut model = shared.model();
             let presence = shared.presence_topic(&model);
             let changed = model.pushed_presence.as_ref() != Some(&presence);
-            // A system can have a card because an online character is in it,
-            // so the view follows presence (#400, #607). Checked even when
+            // A system can show because an online character is in it, so the
+            // view follows presence (#400, #607). Checked even when
             // the topic is as last pushed: the view may have been built
             // from presence since.
             if !shared.wakes.view_is_coming()

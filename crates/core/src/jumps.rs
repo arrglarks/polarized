@@ -3,20 +3,19 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::cascade::is_shown;
+use crate::cascade::is_on_map;
 use crate::document::MapState;
 use crate::hole::merged_twin;
 use crate::system::SystemId;
 
 /// Every system that open connections lead to from `from`, with the fewest
 /// of them it takes: `from` itself is at 0. A connection is open while it
-/// is shown and not collapsed, whatever its life, mass, size or source.
+/// is on the map and not collapsed, whatever its life, mass, size or source.
 /// Whether `from` is on the map at all is the caller's to know.
 pub fn jumps_from(state: &MapState, from: SystemId) -> BTreeMap<SystemId, u32> {
     let mut neighbours: BTreeMap<SystemId, Vec<SystemId>> = BTreeMap::new();
-    for c in state.connections.values().filter(|c| is_shown(state, c)) {
-        // The view shows a connection recorded as two entries collapsed if
-        // either is.
+    for c in state.connections.values().filter(|c| is_on_map(state, c)) {
+        // A connection recorded as two entries is collapsed if either is.
         let twin = merged_twin(state, &c.id).and_then(|id| state.connections.get(&id));
         if c.is_collapsed() || twin.is_some_and(|twin| twin.is_collapsed()) {
             continue;

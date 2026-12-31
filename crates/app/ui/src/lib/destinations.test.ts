@@ -24,7 +24,7 @@ function destination(line: Partial<Destination>): Destination {
     system_id: 30002187,
     system_name: "Amarr",
     label: null,
-    on_map: true,
+    showing: true,
     home: true,
     map_wide: false,
     private: false,

@@ -339,8 +339,8 @@ pub struct Connection {
     /// When and by whom the connection was reported collapsed. Written once.
     pub collapsed: Option<Report>,
     /// When a cascade removal took the connection off the map, if it is
-    /// removed (ADR 0011). A removed connection is hidden, not deleted. It
-    /// keeps its fields but claims no signature until it is shown again
+    /// removed (ADR 0011). A removed connection isn't deleted. It keeps
+    /// its fields but claims no signature until it is on the map again
     /// ([`holds_claim`](crate::holds_claim)). Last writer wins; no author.
     #[serde(default)]
     pub removed_at: Option<Timestamp>,

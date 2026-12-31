@@ -354,9 +354,9 @@ impl<S: Sink> Shared<S> {
         let Some((member, state)) = self.active_map(model) else {
             return (topic, None);
         };
-        let on_map = map_view::drawn(state, &self.present(model, &member, Some(state)));
+        let chains = self.chains(model, &member, state);
         topic.may_edit_map_wide = member.may_edit_homes();
-        topic.start = self.route_start(model, &member, state, &on_map);
+        topic.start = self.route_start(model, &member, state, &chains);
         let start = topic.start.as_ref().map(|start| SystemId(start.system_id));
         let routes = start.map(|start| Routes::find(state, Sde::embedded(), settings, start, at));
         let to = |system| match &routes {
@@ -365,13 +365,13 @@ impl<S: Sink> Shared<S> {
         };
         let line = |(system, sorts): (SystemId, Sorts)| {
             let to = to(system);
-            let on_map = on_map.contains(&system);
+            let showing = chains.is_showing(system);
             let label = || state.systems.get(&system)?.label.clone();
             Destination {
                 system_id: system.0,
                 system_name: map_view::system_name(system),
-                label: on_map.then(label).flatten(),
-                on_map,
+                label: showing.then(label).flatten(),
+                showing,
                 home: sorts.home,
                 map_wide: sorts.map_wide,
                 private: sorts.private,
@@ -397,18 +397,18 @@ impl<S: Sink> Shared<S> {
         (topic, routes)
     }
 
-    /// Where routes start on `member`'s map, `state`, whose cards are
-    /// `on_map` (S1).
+    /// Where routes start on `member`'s map, `state`, whose chains are
+    /// `chains` (S1).
     fn route_start(
         &self,
         model: &Model,
         member: &Member,
         state: &MapState,
-        on_map: &BTreeSet<SystemId>,
+        chains: &Chains,
     ) -> Option<RouteStart> {
-        // One picked by hand stays selected when it leaves the map.
+        // One picked by hand stays selected when it leaves the view.
         let system = model.selected(member, Some(state))?;
-        let character = if on_map.contains(&system) {
+        let character = if chains.is_showing(system) {
             None
         } else {
             let followed = self.followed_character(model, member, Some(state))?;

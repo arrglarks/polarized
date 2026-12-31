@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::connection::{Connection, EolStage, MassState};
 use crate::document::MapState;
-use crate::hole::shown_connections;
+use crate::hole::connections_on_map;
 use crate::system::SystemId;
 use crate::time::Timestamp;
 use crate::wormhole::{
@@ -152,7 +152,7 @@ pub enum Entered<'a> {
     Gate,
     /// Through this connection, the best one between the two systems (R10).
     Connection {
-        /// As the map shows it: recorded as two entries, it is the one
+        /// Recorded as two entries, it is the one
         /// [`merged_connection`](crate::merged_connection) of them.
         connection: &'a Connection,
         doubtful: bool,
@@ -208,8 +208,8 @@ pub struct Routes {
 }
 
 impl Routes {
-    /// Searches from `start` over the stargates and the connections `state`
-    /// shows, as they stand at `at`. The same input always gives the same
+    /// Searches from `start` over the stargates and the connections on the map
+    /// `state`, as they stand at `at`. The same input always gives the same
     /// routes (R11).
     pub fn find(
         state: &MapState,
@@ -218,7 +218,7 @@ impl Routes {
         start: SystemId,
         at: Timestamp,
     ) -> Self {
-        let connections: Vec<Candidate> = shown_connections(state)
+        let connections: Vec<Candidate> = connections_on_map(state)
             .filter_map(|c| Candidate::new(c, data, settings))
             .collect();
         let leading = best_connections(&connections, at);
@@ -342,7 +342,7 @@ enum Standing {
     Unusable,
 }
 
-/// A connection the map shows that routes could use at some time, with what
+/// A connection on the map that routes could use at some time, with what
 /// decides its standing at any time.
 #[derive(Debug, Clone)]
 struct Candidate {
@@ -359,8 +359,9 @@ struct Candidate {
 }
 
 impl Candidate {
-    /// `connection`, as the map shows it (C1), or `None` if no route may use
-    /// it at any time: it is collapsed, or known to be too small (C2).
+    /// `connection`, one hole however it is recorded (C1), or `None` if no
+    /// route may use it at any time: it is collapsed, or known to be too small
+    /// (C2).
     fn new(
         connection: Connection,
         data: &(impl HoleTypes + HoleSpawns + SystemClasses),

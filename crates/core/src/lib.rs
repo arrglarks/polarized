@@ -16,9 +16,10 @@
 //!   held outside it.
 //!
 //! Systems and connections are never deleted: connections are marked
-//! collapsed, a cascade removal marks what it takes `removed_at` (hidden on
-//! read, ADR 0011), and pruning happens only in a re-base (ADR 0002).
-//! Presence, layout and roles are never part of the map.
+//! collapsed, a cascade removal marks what it takes `removed_at` (off the map
+//! from then on, ADR 0011), and pruning happens only in a re-base (ADR 0002).
+//! What is on the map isn't always showing: [`chains`](chains()) says which of
+//! it is. Presence, layout and roles are never part of the map.
 //!
 //! # Map document
 //!
@@ -40,9 +41,10 @@ pub use actor::ActorId;
 pub use cascade::{
     AddedConnection, AddedFrom, AddedSystem, Cascade, CascadeError, Mark, Marked, MissingCascade,
     PasteScope, Removal, Removed, ReplacedEol, cascade_removal, cascade_removal_from, claimed_by,
-    conflict_cascade, conflict_losers, founded_on, is_shown, missing_cascade, reached_from_homes,
+    conflict_cascade, conflict_losers, founded_on, is_on_map, missing_cascade, reached_from_homes,
     repoint_cascade, retirement_cascade, signature_cascade, sparing_signatures, stands_alone,
 };
+pub use chains::{Chain, Chains, Reason, chains};
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
     Report, SelfConnection, SourceMarkers, Wormhole,
@@ -58,8 +60,8 @@ pub use eve_scout::{
     plan_switch_off, source_of,
 };
 pub use hole::{
-    founded_in, is_listed, listed_as, merged_connection, merged_twin, open_connections,
-    same_connection, shown_as, shown_connections, with_merged_twin, with_merged_twins,
+    connections_on_map, founded_in, hole_of, is_listed, listed_as, merged_connection, merged_twin,
+    open_connections, same_connection, with_merged_twin, with_merged_twins,
 };
 pub use jumps::jumps_from;
 pub use kill::{Kill, KillmailId, RECENT_KILL};
@@ -93,6 +95,7 @@ pub use wormhole::{
 pub mod acl;
 pub mod actor;
 pub mod cascade;
+pub mod chains;
 pub mod connection;
 pub mod document;
 pub mod eve_scout;
