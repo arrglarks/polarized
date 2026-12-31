@@ -24,7 +24,6 @@ function card(id: number): SystemCard {
     pinned: false,
     hub: id === THERA || id === TURNUR,
     import_only: false,
-    can_remove: false,
     signatures: [],
     offered_for_removal: null,
   };

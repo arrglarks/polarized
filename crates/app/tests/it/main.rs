@@ -40,7 +40,6 @@ mod peer_presence;
 mod peer_removes_selected;
 mod presence;
 mod removal_choice;
-mod remove_system;
 mod repoint_founding;
 mod report_undo;
 mod sharing;
