@@ -2029,6 +2029,8 @@ mod tests {
         doc.add_connection(A, C, T).unwrap();
         claim(&mut doc, id(A, C), A, "JKL-012");
         doc.mark_connection_removed(id(A, C), T).unwrap();
+        // Unclaimed, but in a system at neither end.
+        add_sig(&mut doc, C, "MNO-345", SignatureGroup::Wormhole);
 
         let v = view(&doc, None);
         let line = lines_between(&v, A, B)[0];
@@ -2349,6 +2351,89 @@ mod tests {
             let present = BTreeSet::from([D, HOME, OFF_MAP, K_OFF_MAP]);
             assert_eq!(without.cards_from(&present), BTreeSet::from([D, OFF_MAP]));
             assert_eq!(without.cards_from(&BTreeSet::new()), BTreeSet::new());
+        }
+    }
+
+    /// A made-up map of `count` systems in ten chains, each with a home, and
+    /// eight signatures per system: three wormholes, of which the
+    /// connections claim up to two.
+    fn big_map(count: u32) -> MapState {
+        let mut state = chain().state().unwrap();
+        let connection = state.connections.values().next().unwrap().clone();
+        state.systems.clear();
+        state.connections.clear();
+        let sig_id = |n: u32| SigId::parse(&format!("ABC-{n:03}")).unwrap();
+        let ids: Vec<SystemId> = (1..=count).map(|n| SystemId(31_000_000 + n)).collect();
+        state.homes = Some(Homes::try_from(ids[..10].to_vec()).unwrap());
+        for (i, &system) in ids.iter().enumerate() {
+            state.systems.insert(system, System::new(system, T));
+            for n in 0..8 {
+                let sig = Signature {
+                    system_id: system,
+                    sig_id: sig_id(n),
+                    scan_group: ScanGroup::CosmicSignature,
+                    group: if n < 3 {
+                        SignatureGroup::Wormhole
+                    } else {
+                        SignatureGroup::Gas
+                    },
+                    name: None,
+                    signal_strength: 100.0,
+                    created_at: T,
+                    updated_at: T,
+                    hole_type: None,
+                    class: None,
+                    size: None,
+                    eol: None,
+                    mass: None,
+                };
+                state.signatures.insert(sig.key(), sig);
+            }
+            // The first ten start the chains, and each other system hangs on
+            // one 10, 20 or 30 before it.
+            let Some(nearest) = i.checked_sub(10) else {
+                continue;
+            };
+            let from = ids[nearest.checked_sub(10 * (i % 3)).unwrap_or(nearest)];
+            let claims = |n| Wormhole {
+                sig_id: Some(sig_id(n)),
+                hole_type: None,
+            };
+            let connection = Connection {
+                id: id(from, system),
+                low_wormhole: claims(1),
+                high_wormhole: claims(0),
+                ..connection.clone()
+            };
+            state.connections.insert(connection.id, connection);
+        }
+        state
+    }
+
+    /// Only prints, for a PR that touches building the view to quote before
+    /// and after (#743):
+    ///
+    /// ```sh
+    /// CARGO_PROFILE_DEV_OPT_LEVEL=3 CARGO_PROFILE_TEST_OPT_LEVEL=3 \
+    ///   cargo test -p polarized-app --lib time_the_view -- --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "only prints how long building the view takes"]
+    fn time_the_view() {
+        for count in [100, 200, 300, 500] {
+            let state = big_map(count);
+            let mut times: Vec<_> = (0..5)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    let offers = BTreeMap::new();
+                    let present = BTreeSet::new();
+                    let built = build(state.meta.id, &state, None, None, &offers, &present);
+                    std::hint::black_box(built);
+                    start.elapsed()
+                })
+                .collect();
+            times.sort_unstable();
+            println!("{count} systems: {} ms", times[2].as_millis());
         }
     }
 }
