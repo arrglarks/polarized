@@ -17,6 +17,7 @@ import {
   waitForCardGone,
   waitForConnection,
   waitForFocus,
+  waitForPanel,
   waitForText,
 } from "../lib/ui.js";
 
@@ -49,24 +50,40 @@ appTest("Remove takes a connection at once and says how many systems it hid", "r
   await connect(browser, J164417, "J214534", J214534);
   const toast = await browser.$(".toast");
 
-  // From the keyboard. The connection's panel goes with it, and focus moves
-  // to the heading of the System panel in its place.
-  const remove = await openRemove(browser, JITA, J164417, "Jita to J164417");
-  assert.ok((await remove.getAttribute("class")).includes("danger"), "Remove isn't danger");
-  await focusOn(browser, remove);
-  await browser.keys("Enter");
-  await waitForConnection(browser, JITA, J164417, { gone: true });
-  await waitForCardGone(browser, J164417);
-  await waitForCardGone(browser, J214534);
-  await waitForText(browser, toast, /^Removed the connection\. 2 systems are now hidden\./);
-  await waitForFocus(browser, "Jita");
-  await app.shot("removed");
+  /** Removes Jita's connection from the keyboard. */
+  async function remove() {
+    const button = await openRemove(browser, JITA, J164417, "Jita to J164417");
+    assert.ok((await button.getAttribute("class")).includes("danger"), "Remove isn't danger");
+    await focusOn(browser, button);
+    await browser.keys("Enter");
+    await waitForConnection(browser, JITA, J164417, { gone: true });
+    await waitForCardGone(browser, J164417);
+    await waitForCardGone(browser, J214534);
+    await waitForText(browser, toast, /^Removed the connection\. 2 systems are now hidden\./);
+  }
+  /** Brings back the connection, and the systems beyond it. */
+  async function undo() {
+    await browser.keys(["Control", "z"]);
+    await waitForConnection(browser, JITA, J164417);
+    await waitForCard(browser, J214534);
+    await toast.waitForExist({ reverse: true });
+  }
 
-  // Undo brings the connection back, and the systems behind it.
-  await browser.keys(["Control", "z"]);
-  await waitForConnection(browser, JITA, J164417);
-  await waitForCard(browser, J214534);
-  await toast.waitForExist({ reverse: true });
+  // The connection's panel goes with it, and so does the panel under it, as
+  // the selected J164417 is hidden: focus moves to the canvas.
+  await remove();
+  await waitForPanel(browser, null);
+  await waitForFocus(browser, "Map");
+  await app.shot("removed");
+  await undo();
+
+  // With Jita selected, it moves to the heading of Jita's panel.
+  await fitView(browser);
+  await (await card(browser, JITA)).click();
+  await waitForPanel(browser, "System Jita");
+  await remove();
+  await waitForFocus(browser, "Jita");
+  await undo();
 
   // Far from any home, and by mouse as on a Mac, where a press leaves focus
   // on body: the pinned end still shows.
