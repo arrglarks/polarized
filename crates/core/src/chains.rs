@@ -135,6 +135,23 @@ impl Chains {
             .map(|(system, _)| *system)
     }
 
+    /// The systems that the edit between `before` and these chains hid (D24 of
+    /// #745), if both were worked out for the same characters: those that lost
+    /// their last anchor, whatever else keeps them on this member's view, and
+    /// those that left that view.
+    pub fn hidden_since(&self, before: &Self) -> BTreeSet<SystemId> {
+        let lost = |system: &SystemId, was: &Chain| {
+            let is = self.of(*system);
+            let anchored = is.is_some_and(Chain::is_anchored);
+            let showing = is.is_some_and(Chain::is_showing);
+            (was.is_anchored() && !anchored) || (was.is_showing() && !showing)
+        };
+        (before.places.iter())
+            .filter(|(system, place)| lost(system, &before.chains[**place]))
+            .map(|(system, _)| *system)
+            .collect()
+    }
+
     /// Whether an online character in `system` keeps it showing whatever the
     /// map says of it (#607). It may not be on the map then, or be taken off
     /// it at any time, so an edit in it adds or restores it.
