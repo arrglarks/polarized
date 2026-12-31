@@ -76,6 +76,13 @@ export class OpenRow {
     await this.#change(this.#slot === slot ? null : slot);
   }
 
+  /** Opens the row in `slot`, or leaves it open, in place of any other.
+   * Whether it is open now: not if there is no such row. */
+  async open(slot: string): Promise<boolean> {
+    if (this.#slot !== slot && this.#in(slot, this.rows)) await this.#change(slot);
+    return this.#slot === slot;
+  }
+
   /** Esc in the open row: closes it, with focus on its button. */
   async close(): Promise<void> {
     const slot = this.#slot;

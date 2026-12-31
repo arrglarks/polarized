@@ -1,7 +1,6 @@
 // #326: nothing typed is dropped. A field being edited commits before its
-// panel closes or swaps, and the System, Connection and Unknown panels close
-// with × ("Close") or Esc, putting focus on the card, the system's panel or
-// the ghost card.
+// panel closes or swaps, and the System and Connection panels close with ×
+// ("Close") or Esc, putting focus on the card or the system's panel.
 
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, paste } from "../lib/scans.js";
@@ -12,10 +11,8 @@ import {
   clickConnection,
   createMap,
   fitView,
-  ghost,
   searchAndPick,
   waitForCard,
-  waitForGhosts,
   waitForPanel,
   waitForScanPasted,
   waitForText,
@@ -147,23 +144,6 @@ appTest("panels commit a field being edited and close with × or Esc", "panel-cl
   );
   await jita.click();
   await jitaPanel.waitForDisplayed();
-
-  // Closing an Unknown panel puts focus on its ghost card.
-  await paste(browser, FULL_SCAN);
-  await waitForScanPasted(browser, "Jita", "2 added");
-  await fitView(browser);
-  await waitForGhosts(browser, [`${JITA}/ABC-123`]);
-  const abc = await ghost(browser, JITA, "ABC-123");
-  await abc.click();
-  const unknownPanel = await shownAside(browser, "aside[aria-label='Unknown system through ABC-123']");
-  await unknownPanel.waitForDisplayed();
-  await (await unknownPanel.$("button[aria-label=Close]")).click();
-  await unknownPanel.waitForDisplayed({ reverse: true });
-  await waitForFocus(
-    browser,
-    async () => (await focusedCard(browser))?.startsWith("unknown:") === true,
-    "focus didn't go to the ghost card",
-  );
 });
 
 /** The view of the active map, as Rust holds it now. */

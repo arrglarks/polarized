@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The Seen in game section of the Connection and Unknown panels (spec
+  // The Seen in game section of the Connection panel (spec
   // #316 §18.5, §19.4): the report buttons under a visible "Report" label,
   // and Clear EOL and Clear mass while there is such a report (ADR 0016 rule
   // 32, spec #585 W30). Mass and Collapsed get an undo toast from Rust;

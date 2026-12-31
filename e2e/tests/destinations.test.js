@@ -12,11 +12,11 @@ import {
   assert,
   boxes,
   card,
+  clickGhost,
   connectionId,
   createMap,
   fitView,
   focusOn,
-  ghost,
   invoke,
   openCharacters,
   overlap,
@@ -76,12 +76,14 @@ appTest("the box says how far each home is from the selected system", "destinati
   await browser.pause(1000);
   await app.shot("a-doubtful-route");
 
-  // An unknown system is no start, and opening one keeps the one there was.
+  // An unknown system is no start: a click on one starts from the system it
+  // leads out of.
   await paste(browser, wormholeScan("ABC-123"));
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
   await fitView(browser);
-  await (await ghost(browser, JITA, "ABC-123")).click();
-  await waitForPanel(browser, "Unknown system through ABC-123");
+  await (await card(browser, MAURASI)).click();
+  await waitForSelected(browser, MAURASI);
+  await clickGhost(browser, "Jita", JITA, "ABC-123");
   await waitForDestinations(
     browser,
     null,

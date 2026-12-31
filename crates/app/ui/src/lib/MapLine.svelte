@@ -2,7 +2,9 @@
   // One line of the map, whatever it stands for: drawn where a playing
   // update has it, over a green band while it is marked as new (#688 D39).
   // In the web it can have gaps, and glows while it or its label is pointed
-  // at (#688 D20, D21). Both that and a click take the whole line.
+  // at (#688 D20, D21). Both that and a click take the whole line, 20 px
+  // wide: its stroke isn't seen, but without one WebKit takes a straight line
+  // across or down to have no width, and to be nowhere (#731).
   import { BaseEdge } from "@xyflow/svelte";
   import type { ComponentProps } from "svelte";
   import { svgPath } from "./picture";
@@ -30,6 +32,7 @@
   class="svelte-flow__edge-interaction"
   d={whole}
   fill="none"
+  stroke="transparent"
   stroke-opacity="0"
   stroke-width="20"
   role="presentation"

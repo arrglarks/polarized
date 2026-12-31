@@ -21,6 +21,9 @@ export function closesPanel(event: KeyPress): boolean {
 export interface Committable {
   /** Commits a field being edited in it; whether nothing uncommitted is left. */
   commit(): Promise<boolean>;
+  /** Opens the row of the wormhole with this signature and brings it into
+   * view: only a System panel has rows. */
+  openRow?(sigId: string): Promise<void>;
 }
 
 /**

@@ -90,9 +90,10 @@ export function drawnMap({ view, groups }: Pick<Folded, "view" | "groups">): Dra
 /**
  * `map`'s cards and lines as nodes and edges, where `picture` has them. What
  * only one of the two has is left out. `selected` is the selected system and
- * `openUnknown` (by `unknownKey`) the unknown system whose panel is open.
- * Both show as selected: opening an unknown system doesn't change the
- * selected system.
+ * `openUnknown` (by `unknownKey`) the unknown system whose row is open in the
+ * System panel. Both show as selected. An unknown system's card takes neither
+ * focus nor Svelte Flow's own selection: a click on it is about the system it
+ * leads out of (#731).
  */
 export function flowGraph(
   map: DrawnMap,
@@ -127,6 +128,8 @@ export function flowGraph(
         type: "unknown",
         data: { unknown },
         selected: unknownKey(unknown) === openUnknown,
+        selectable: false,
+        focusable: false,
       })),
     ),
   ];
@@ -160,7 +163,10 @@ export function flowGraph(
     }
     return [];
   });
-  return { nodes, edges };
+  // Lines out of one system run together at first, and a click there takes the
+  // last one drawn: a connection's, before an unknown system's.
+  const under = edges.filter((e) => e.type === "unknown");
+  return { nodes, edges: [...under, ...edges.filter((e) => e.type !== "unknown")] };
 }
 
 /**

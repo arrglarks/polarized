@@ -20,6 +20,7 @@
   import { holdsDraft, keepDraft } from "./signatureSection";
   import KindPicker from "./KindPicker.svelte";
   import { OpenRow, type RowFocus } from "./openRow.svelte";
+  import { unknownKey } from "./picture";
   import StagedFormBox from "./StagedFormBox.svelte";
   import { sigIdInput } from "./sigIdInput";
   import { kindOf, UNKNOWN, type SignatureKind } from "./signatureKind";
@@ -34,6 +35,7 @@
     run,
     onError,
     onOutline,
+    onOpenUnknown,
     onSelectSystem,
     commitPanel,
     editing = $bindable(false),
@@ -52,6 +54,9 @@
     /** Outlines a wormhole's connection and far system on the map while its
      * row is hovered or holds focus; `null` clears it. */
     onOutline: (outline: Outline | null) => void;
+    /** Says which unknown system's row is open, by `unknownKey`: the map
+     * highlights its card. `null` for none, also once this section goes. */
+    onOpenUnknown: (key: string | null) => void;
     /** Selects a system, showing its panel, once a field being edited has
      * committed: the fix for a far signature claimed twice is there. */
     onSelectSystem: (system: number) => void;
@@ -140,7 +145,7 @@
 
   // Which wormhole's row is open, and how it follows its wormhole. The rules
   // for that are all in `OpenRow`.
-  const openRow = new OpenRow({
+  const opened = new OpenRow({
     rows: () => wormholes,
     commit: async (slot) => (await holes[slot]?.commit()) ?? true,
     holdsFocus: (slot) => !!rows[slot] && heldControl(rows[slot]) !== null,
@@ -152,14 +157,32 @@
    * being made anew: only becoming a wormhole, or no longer being one,
    * changes what the row is. */
   const listed = $derived(
-    inSections(card.signatures, openRow.rows).map((row) => ({
+    inSections(card.signatures, opened.rows).map((row) => ({
       ...row,
-      slot: openRow.slotOf(row.key),
+      slot: opened.slotOf(row.key),
     })),
   );
 
   const outline = $derived(listed.find((r) => r.slot === pointedAt)?.wormhole?.outline ?? null);
   $effect(() => onOutline(outline));
+
+  const openUnknown = $derived.by(() => {
+    const onMap = listed.find((r) => r.slot === opened.slot)?.wormhole?.onMap;
+    return onMap?.kind === "unknown" ? unknownKey(onMap.unknown) : null;
+  });
+  $effect(() => onOpenUnknown(openUnknown));
+  $effect(() => () => onOpenUnknown(null));
+
+  /** Opens the row of the wormhole with this signature, as a click on its
+   * unknown system does, and brings it into view. A row already open stays. */
+  export async function openRow(sigId: string): Promise<void> {
+    const slot = opened.slotOf(sigId);
+    if (!(await opened.open(slot))) return;
+    await tick();
+    rows[slot]?.scrollIntoView({ block: "nearest" });
+    // Of one taller than the panel, that can leave out the line itself.
+    mainControl(rows[slot])?.scrollIntoView({ block: "nearest" });
+  }
 
   /** Each row's element, by its slot. */
   const rows: Record<string, HTMLElement> = $state({});
@@ -190,14 +213,14 @@
       for (const { slot, wormhole } of listed) {
         if (wormhole && rowsEditing[slot]) void names[slot]?.commit();
       }
-      openRow.rowsChanged();
+      opened.rowsChanged();
     });
   });
 
   /** The row open on the page as it is, to tell that it closes. */
   let wasOpen: string | null = null;
   $effect(() => {
-    wasOpen = openRow.slot;
+    wasOpen = opened.slot;
   });
 
   // Moving a row in the page drops focus from it: put it back, or on the
@@ -216,7 +239,7 @@
     // Its wormhole left the section: focus in it doesn't follow the signature
     // to another one (spec #585 W17).
     const left = untrack(
-      () => wasOpen !== null && openRow.slot === null && row === rows[wasOpen],
+      () => wasOpen !== null && opened.slot === null && row === rows[wasOpen],
     );
     held =
       row && control instanceof HTMLElement && !left
@@ -344,18 +367,18 @@
             classes={view.classes}
             sizes={view.sizes}
             {eveScout}
-            open={openRow.slot === slot}
+            open={opened.slot === slot}
             {offered}
             {run}
-            onPress={() => openRow.press(slot)}
-            onEsc={() => openRow.close()}
+            onPress={() => opened.press(slot)}
+            onEsc={() => opened.close()}
             onKind={(kind) => setKind(sigId, kind)}
-            onClaim={(claim) => openRow.claim(claim)}
+            onClaim={(claim) => opened.claim(claim)}
             {onSelectSystem}
-            onLeadsTo={() => openRow.followSignature()}
+            onLeadsTo={() => opened.followSignature()}
             {onError}
             afterRemoval={() => {
-              const to = openRow.after(slot);
+              const to = opened.after(slot);
               return firstOf(() => placeOf(to));
             }}
             bind:editing={() => rowsEditing[slot] ?? false, (v) => (rowsEditing[slot] = v)}

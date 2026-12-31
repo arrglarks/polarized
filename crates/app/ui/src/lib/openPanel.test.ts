@@ -1,14 +1,15 @@
 import { describe, expect, test } from "vitest";
-import type { ConnectionLine, SystemCard, UnknownSystem } from "./bindings";
+import type { ConnectionLine, SystemCard } from "./bindings";
 import { OpenPanel, type FocusIn, type FocusTarget, type PanelView } from "./openPanel.svelte";
 
 const JITA = 30000142;
 const AMARR = 30002187;
 const DODIXIE = 30002659;
+/** An unknown system, through a signature in Jita. */
+const ABC = { system: JITA, sig_id: "ABC-123" };
 
 const system = (id: number) => ({ id }) as SystemCard;
 const line = (id: string) => ({ id }) as ConnectionLine;
-const ghost = (system: number, sig_id: string) => ({ system, sig_id }) as UnknownSystem;
 
 /** An answer the test gives when it likes. */
 function answerable<T>() {
@@ -25,9 +26,9 @@ function answerable<T>() {
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 
 /**
- * The panels of a map with Jita, Amarr and Dodixie, connections c1 and c2,
- * and an unknown system through Jita's ABC-123. Rust takes a selection at
- * once and pushes it with the next `push`, unless a test says otherwise.
+ * The panels of a map with Jita, Amarr and Dodixie, and connections c1 and
+ * c2. Rust takes a selection at once and pushes it with the next `push`,
+ * unless a test says otherwise.
  */
 function setUp(start: Partial<PanelView> = {}) {
   let view: PanelView = {
@@ -36,10 +37,8 @@ function setUp(start: Partial<PanelView> = {}) {
     picks: 0,
     systems: [system(JITA), system(AMARR), system(DODIXIE)],
     connections: [line("c1"), line("c2")],
-    unknowns: [ghost(JITA, "ABC-123")],
     ...start,
   };
-  let expired: string[] = [];
   let picks = 0;
   const seen = {
     errors: [] as unknown[],
@@ -49,6 +48,8 @@ function setUp(start: Partial<PanelView> = {}) {
     selects: [] as (number | null)[],
     /** The connections Rust was told to claim a signature for. */
     claims: [] as string[],
+    /** The signatures whose rows were opened, each with the panel showing. */
+    rows: [] as [string, unknown][],
   };
   const page = { focusIn: "elsewhere" as FocusIn };
   const rust = {
@@ -67,6 +68,7 @@ function setUp(start: Partial<PanelView> = {}) {
       seen.claims.push(connection);
       return rust.claim(connection);
     },
+    openRow: (sigId) => seen.rows.push([sigId, showing()]),
     focusIn: () => page.focusIn,
     moveFocus: (to) => seen.focus.push(to),
     onError: (e) => seen.errors.push(e),
@@ -75,8 +77,7 @@ function setUp(start: Partial<PanelView> = {}) {
   const showing = () => {
     const now = panel.showing;
     if (now === null) return null;
-    if (now.kind === "system") return now.card.id;
-    return now.kind === "connection" ? now.line.id : now.unknown.sig_id;
+    return now.kind === "system" ? now.card.id : now.line.id;
   };
   return {
     panel,
@@ -87,11 +88,7 @@ function setUp(start: Partial<PanelView> = {}) {
     /** Rust pushes the view with these changes. */
     push(changes: Partial<PanelView>) {
       view = { ...view, ...changes };
-      panel.viewChanged(expired);
-    },
-    expire(...keys: string[]) {
-      expired = keys;
-      panel.viewChanged(expired);
+      panel.viewChanged();
     },
   };
 }
@@ -168,12 +165,10 @@ describe("the System panel", () => {
 });
 
 describe("a panel over the System panel", () => {
-  test("shows one connection or unknown system, whichever was opened last", async () => {
+  test("shows one connection, whichever was opened last", async () => {
     const { panel, showing } = setUp({ selected: JITA });
     await panel.openConnection("c1");
     expect(showing()).toBe("c1");
-    await panel.openUnknown(ghost(JITA, "ABC-123"));
-    expect(showing()).toBe("ABC-123");
     await panel.openConnection("c2");
     expect(showing()).toBe("c2");
   });
@@ -181,9 +176,6 @@ describe("a panel over the System panel", () => {
   test("closing it brings back the System panel, selection kept", async () => {
     const { panel, showing, seen } = setUp({ selected: JITA });
     await panel.openConnection("c1");
-    await panel.close();
-    expect(showing()).toBe(JITA);
-    await panel.openUnknown(ghost(JITA, "ABC-123"));
     await panel.close();
     expect(showing()).toBe(JITA);
     expect(seen.selects).toEqual([]);
@@ -194,19 +186,16 @@ describe("a panel over the System panel", () => {
     await panel.openConnection("c1");
     await panel.select(AMARR);
     expect(showing()).toBe(AMARR);
-    await panel.openUnknown(ghost(JITA, "ABC-123"));
+    await panel.openConnection("c1");
     await panel.select(null);
     expect(showing()).toBeNull();
   });
 
-  test.each([
-    ["c1", (panel: OpenPanel) => panel.openConnection("c1")],
-    ["ABC-123", (panel: OpenPanel) => panel.openUnknown(ghost(JITA, "ABC-123"))],
-  ])("a jump leaves %s's open, and shows once it closes", async (name, open) => {
+  test("a jump leaves it open, and shows once it closes", async () => {
     const { panel, showing, push } = setUp({ selected: JITA });
-    await open(panel);
+    await panel.openConnection("c1");
     push({ selected: AMARR });
-    expect(showing()).toBe(name);
+    expect(showing()).toBe("c1");
     expect(panel.selected).toBe(AMARR);
     await panel.close();
     expect(showing()).toBe(AMARR);
@@ -224,11 +213,60 @@ describe("a panel over the System panel", () => {
   });
 });
 
+describe("an unknown system (#731)", () => {
+  test("opens its signature's row in the panel of the system it leads out of", async () => {
+    const { panel, showing, seen } = setUp({ selected: AMARR });
+    await panel.openUnknown(ABC);
+    expect(showing()).toBe(JITA);
+    // Pastes go there too.
+    expect(panel.selected).toBe(JITA);
+    expect(seen.selects).toEqual([JITA]);
+    expect(seen.rows).toEqual([["ABC-123", JITA]]);
+  });
+
+  test("closes a Connection panel for that", async () => {
+    const { panel, showing, seen } = setUp({ selected: JITA });
+    await panel.openConnection("c1");
+    await panel.openUnknown(ABC);
+    expect(showing()).toBe(JITA);
+    expect(seen.rows).toEqual([["ABC-123", JITA]]);
+  });
+
+  test("opens the row before Rust has answered the selection", async () => {
+    const { panel, rust, seen } = setUp();
+    const answer = answerable<number>();
+    rust.select = () => answer.promise;
+    const opened = panel.openUnknown(ABC);
+    await settled();
+    expect(seen.rows).toEqual([["ABC-123", JITA]]);
+    answer.accept(1);
+    await opened;
+  });
+
+  test("moves focus to that system's card, wherever it was", async () => {
+    for (const focusIn of ["panel", "nowhere", "elsewhere"] as const) {
+      const { panel, page, seen } = setUp({ selected: JITA });
+      page.focusIn = focusIn;
+      await panel.openUnknown(ABC);
+      expect(seen.focus).toEqual([{ kind: "system", id: JITA }]);
+    }
+  });
+
+  test("opens nothing if a field being edited fails to commit", async () => {
+    const { panel, rust, seen } = setUp({ selected: AMARR });
+    rust.commit = async () => false;
+    await panel.openUnknown(ABC);
+    expect(panel.selected).toBe(AMARR);
+    expect(seen.rows).toEqual([]);
+    expect(seen.focus).toEqual([]);
+  });
+});
+
 describe("a field being edited (ADR 0016 rule 5)", () => {
   const changes: [string, (panel: OpenPanel) => Promise<unknown>][] = [
     ["selecting a system", (panel) => panel.select(AMARR)],
     ["opening another connection", (panel) => panel.openConnection("c2")],
-    ["opening an unknown system", (panel) => panel.openUnknown(ghost(JITA, "ABC-123"))],
+    ["opening an unknown system", (panel) => panel.openUnknown(ABC)],
     ["closing the panel", (panel) => panel.close()],
     ["following the connection", (panel) => panel.follow(AMARR)],
   ];
@@ -270,11 +308,11 @@ describe("a field being edited (ADR 0016 rule 5)", () => {
     await panel.openConnection("c1");
     const commit = answerable<boolean>();
     rust.commit = () => commit.promise;
-    const opened = panel.openUnknown(ghost(JITA, "ABC-123"));
+    const opened = panel.openConnection("c2");
     const closed = panel.close();
     commit.accept(true);
     await Promise.all([opened, closed]);
-    expect(showing()).toBe("ABC-123");
+    expect(showing()).toBe("c2");
   });
 
   test("a System panel whose commit fails stays too", async () => {
@@ -297,26 +335,6 @@ describe("a panel whose item leaves the view (#297)", () => {
     expect(showing()).toBeNull();
     push({ connections: [line("c1"), line("c2")] });
     expect(showing()).toBeNull();
-  });
-
-  test("a claimed unknown system's closes for good", async () => {
-    const { panel, showing, push } = setUp({ selected: JITA });
-    await panel.openUnknown(ghost(JITA, "ABC-123"));
-    push({ unknowns: [] });
-    expect(showing()).toBe(JITA);
-    push({ unknowns: [ghost(JITA, "ABC-123")] });
-    expect(showing()).toBe(JITA);
-  });
-
-  test("an expired unknown system's closes for good, though the view still has it", async () => {
-    const { panel, showing, expire } = setUp({ selected: JITA });
-    await panel.openUnknown(ghost(JITA, "ABC-123"));
-    expire(`${AMARR}/ABC-123`);
-    expect(showing()).toBe("ABC-123");
-    expire(`${JITA}/ABC-123`);
-    expect(showing()).toBe(JITA);
-    expire();
-    expect(showing()).toBe(JITA);
   });
 });
 
@@ -500,10 +518,8 @@ describe("a connection replaced as its founding signature is switched (#397)", (
 });
 
 describe("focus (ADR 0016 rules 21 and 34)", () => {
-  const abc = ghost(JITA, "ABC-123");
   const closes: [string, (panel: OpenPanel) => Promise<unknown>, FocusTarget][] = [
     ["a System panel", async () => {}, { kind: "system", id: JITA }],
-    ["an Unknown panel", (panel) => panel.openUnknown(abc), { kind: "unknown", unknown: abc }],
     ["a Connection panel", (panel) => panel.openConnection("c1"), { kind: "heading" }],
   ];
 
@@ -539,7 +555,6 @@ describe("focus (ADR 0016 rules 21 and 34)", () => {
     const { panel, page, seen } = setUp({ selected: JITA });
     page.focusIn = "panel";
     await panel.openConnection("c1");
-    await panel.openUnknown(abc);
     await panel.select(AMARR);
     expect(seen.focus).toEqual([]);
   });
@@ -558,40 +573,11 @@ describe("focus (ADR 0016 rules 21 and 34)", () => {
     expect(showing()).toBe(JITA);
     expect(seen.focus).toEqual([{ kind: "heading" }]);
   });
-
-  test("a claim that closes an Unknown panel sends it to the system's card or the canvas", async () => {
-    const { panel, page, push, seen } = setUp({ selected: AMARR });
-    await panel.openUnknown(abc);
-    page.focusIn = "panel";
-    push({ unknowns: [] });
-    expect(seen.focus).toEqual([{ kind: "system", id: JITA, orCanvas: true }]);
-    push({});
-    expect(seen.focus).toHaveLength(1);
-  });
-
-  test("so does expiry, but only from inside the panel", async () => {
-    for (const focusIn of ["nowhere", "elsewhere"] as const) {
-      const { panel, page, expire, seen } = setUp();
-      await panel.openUnknown(abc);
-      page.focusIn = focusIn;
-      expire(`${JITA}/ABC-123`);
-      expect(seen.focus).toEqual([]);
-    }
-    const { panel, page, expire, seen } = setUp();
-    await panel.openUnknown(abc);
-    page.focusIn = "panel";
-    expire(`${JITA}/ABC-123`);
-    expect(seen.focus).toEqual([{ kind: "system", id: JITA, orCanvas: true }]);
-  });
 });
 
 describe("Esc on a focused card", () => {
   test("closes the card's own panel", async () => {
     const { panel, showing } = setUp({ selected: JITA });
-    await panel.openUnknown(ghost(JITA, "ABC-123"));
-    expect(panel.closeOwn(ghost(JITA, "ABC-123"))).toBe(true);
-    await settled();
-    expect(showing()).toBe(JITA);
     expect(panel.closeOwn(JITA)).toBe(true);
     await settled();
     expect(showing()).toBeNull();
@@ -600,13 +586,10 @@ describe("Esc on a focused card", () => {
   test("closes nothing if another item's panel is showing", async () => {
     const { panel, showing } = setUp({ selected: JITA });
     expect(panel.closeOwn(AMARR)).toBe(false);
-    expect(panel.closeOwn(ghost(JITA, "ABC-123"))).toBe(false);
     // Jita is selected, but a connection's panel is over its own.
     await panel.openConnection("c1");
     expect(panel.closeOwn(JITA)).toBe(false);
-    await panel.openUnknown(ghost(JITA, "ABC-123"));
-    expect(panel.closeOwn(ghost(JITA, "DEF-456"))).toBe(false);
     await settled();
-    expect(showing()).toBe("ABC-123");
+    expect(showing()).toBe("c1");
   });
 });

@@ -8,14 +8,18 @@ import { appTest } from "../lib/harness.js";
 import {
   assert,
   clickConnection,
+  clickGhostLine,
   clickMiddleOf,
   fitView,
+  invoke,
   pickSetting,
   restoringSettings,
   spotOnLine,
   waitForConnection,
+  waitForGhosts,
   waitForGone,
   waitForNotice,
+  waitForOpenRow,
   waitForPanel,
   waitForRest,
   waitUntil,
@@ -212,9 +216,8 @@ appTest("a click on a line of the web, or on its label, opens its connection", "
         { id: "1:2@1/BBB-222", a: 1, b: 2, size: "XL", ...claims("BBB-222") },
         { id: "1:3", a: 1, b: 3 },
       ],
-      unknowns: [{ system: 1, sig_id: "ABC-123", expires_at: Date.now() + 9 * H, size: "M" }],
     });
-    await showMap(browser, shown, [1, 2, 3, "unknown:1/ABC-123"]);
+    await showMap(browser, shown, [1, 2, 3]);
     await fitView(browser);
     await app.shot("parallel");
 
@@ -229,10 +232,26 @@ appTest("a click on a line of the web, or on its label, opens its connection", "
     await waitForClaim(browser, between, "AAA-111");
     await clickMiddleOf(browser, await label(browser, "XL"));
     await waitForClaim(browser, between, "BBB-222");
-    // The one to an unknown system opens nothing, as on the tree: it counts as
-    // a click on the map beside it.
+  });
+});
+
+// #731: as on the tree. On the real map, as it selects the system in Rust.
+appTest("a click on a line of the web to an unknown system, or on its label, opens its row", "web-unknown-clicks", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await createParts(browser, "Unknown clicks");
+    await invoke(browser, "set_signature_size", { systemId: 30000142, sigId: "ABC-123", size: "M" });
+    browser = await showWeb(app);
+    await waitForConnection(browser, 30000142, 31000100);
+    await waitForGhosts(browser, ["30000142/ABC-123"]);
+    await fitView(browser);
     await clickMiddleOf(browser, await label(browser, "M"));
-    await waitForPanel(browser, null);
+    await waitForPanel(browser, "System Jita");
+    await waitForOpenRow(browser, "ABC-123");
+    await closePanel(browser);
+    await clickGhostLine(browser, 30000142, "ABC-123");
+    await waitForPanel(browser, "System Jita");
+    await waitForOpenRow(browser, "ABC-123");
+    await app.shot("row");
   });
 });
 

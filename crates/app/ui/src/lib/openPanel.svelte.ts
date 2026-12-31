@@ -1,5 +1,5 @@
 // Which side panel is open, and every rule for changing it (ADR 0016 rules
-// 5, 6, 17, 21 and 34). MapView reports what happens, draws the panel
+// 5, 6, 17, 21, 34 and 35). MapView reports what happens, draws the panel
 // `showing` names, and finds the elements focus goes to.
 //
 // No `$effect` here: effects don't run in the unit tests. MapView calls
@@ -8,13 +8,12 @@
 import { untrack } from "svelte";
 import type { ConnectionLine, MapId, MapView, SystemCard, UnknownSystem } from "./bindings";
 import { ConnectionClaims } from "./connectionClaims.svelte";
-import { unknownKey } from "./picture";
 import { Selection } from "./selection.svelte";
 
 /** What the open panel's state reads of the map's view. */
 export type PanelView = Pick<
   MapView,
-  "map_id" | "selected" | "picks" | "systems" | "connections" | "unknowns"
+  "map_id" | "selected" | "picks" | "systems" | "connections"
 >;
 
 /** The panel to draw. */
@@ -27,8 +26,7 @@ export type Showing =
        * connection to the one replacing it stays the same panel, so it
        * keeps its focus. */
       opening: number;
-    }
-  | { kind: "unknown"; unknown: UnknownSystem };
+    };
 
 /** Where focus is: in the side panel, on nothing or `body` (as a pointer
  * press on a button in WebKit leaves it), or somewhere else. */
@@ -36,10 +34,8 @@ export type FocusIn = "panel" | "nowhere" | "elsewhere";
 
 /** Where focus goes when a panel closes or gives way to another. */
 export type FocusTarget =
-  /** A system's card; with `orCanvas`, the canvas if it has none. */
-  | { kind: "system"; id: number; orCanvas?: true }
-  /** An unknown system's ghost card. */
-  | { kind: "unknown"; unknown: UnknownSystem }
+  /** A system's card. */
+  | { kind: "system"; id: number }
   /** The heading of the System panel, or else the canvas. */
   | { kind: "heading" };
 
@@ -60,6 +56,9 @@ export interface PanelHost {
     system: number,
     sigId: string | null,
   ): Promise<string | null>;
+  /** Opens the row of the wormhole with this signature, once the System panel
+   * now showing is drawn, and brings it into view. */
+  openRow(sigId: string): void;
   focusIn(): FocusIn;
   /** Focuses `to` once it is on the page. */
   moveFocus(to: FocusTarget): void;
@@ -76,10 +75,8 @@ type Claiming = {
   line: ConnectionLine;
 };
 
-/** The panel open over the System panel. */
-type Over =
-  | { kind: "connection"; id: string; opening: number }
-  | { kind: "unknown"; key: string; system: number };
+/** The Connection panel open over the System panel. */
+type Over = { id: string; opening: number };
 
 export class OpenPanel {
   readonly #host: PanelHost;
@@ -102,15 +99,10 @@ export class OpenPanel {
   );
   readonly #line = $derived.by(() => {
     const over = this.#over;
-    if (over?.kind !== "connection") return null;
+    if (over === null) return null;
     const line = this.#host.view().connections.find((c) => c.id === over.id);
     if (line) return line;
     return this.#claiming?.claims.has(over.id) ? this.#claiming.line : null;
-  });
-  readonly #unknown = $derived.by(() => {
-    const over = this.#over;
-    if (over?.kind !== "unknown") return null;
-    return this.#host.view().unknowns.find((u) => unknownKey(u) === over.key) ?? null;
   });
 
   /** The system whose panel shows, or lies under the one that does. */
@@ -121,10 +113,9 @@ export class OpenPanel {
   /** The panel to draw, if any. */
   readonly showing = $derived.by((): Showing | null => {
     const over = this.#over;
-    if (over?.kind === "connection" && this.#line) {
+    if (over && this.#line) {
       return { kind: "connection", line: this.#line, opening: over.opening };
     }
-    if (this.#unknown) return { kind: "unknown", unknown: this.#unknown };
     return this.card && { kind: "system", card: this.card };
   });
 
@@ -159,26 +150,17 @@ export class OpenPanel {
 
   /**
    * Call before the page is updated for a changed view, or for a change
-   * here; `expired` has the unknown systems expired by now, by
-   * `unknownKey`. A panel whose item left the view (removed, claimed or
-   * expired) closes for good: if undo or a peer brings the item back, the
-   * panel stays closed until it's opened again (#297). Writes only when
-   * something changes, so an effect calling it settles.
+   * here. A panel whose connection left the view closes for good: if undo or
+   * a peer brings the connection back, the panel stays closed until it's
+   * opened again (#297). Writes only when something changes, so an effect
+   * calling it settles.
    */
-  viewChanged(expired: readonly string[]): void {
+  viewChanged(): void {
     const view = this.#host.view();
     if (this.#held !== null && !view.systems.some((s) => s.id === this.#held)) {
       this.#held = null;
     }
     this.#connectionsChanged(view.connections);
-
-    const over = this.#over;
-    if (over?.kind !== "unknown") return;
-    if (this.#unknown && !expired.includes(over.key)) return;
-    this.#over = null;
-    // The panel goes, maybe with focus in it (spec #316 §19.3).
-    if (this.#host.focusIn() !== "panel") return;
-    this.#host.moveFocus({ kind: "system", id: over.system, orCanvas: true });
   }
 
   /** Closes a Connection panel whose connection isn't one of `connections`,
@@ -187,7 +169,7 @@ export class OpenPanel {
     const over = this.#over;
     const claims = this.#claiming?.claims;
     const present = connections.map((c) => c.id);
-    if (over?.kind === "connection" && !present.includes(over.id)) {
+    if (over && !present.includes(over.id)) {
       const own = claims?.has(over.id) ? claims : null;
       const to = own?.among(present);
       const line = connections.find((c) => c.id === to);
@@ -207,12 +189,18 @@ export class OpenPanel {
    * edited could commit; if Rust refuses the system, that is reported and
    * the selection goes back. */
   async select(system: number | null): Promise<boolean> {
+    return this.#select(system);
+  }
+
+  /** The same; `selected` runs as soon as its panel is the one to show. */
+  async #select(system: number | null, selected = () => {}): Promise<boolean> {
     let picked: Promise<void> | undefined;
     const changed = await this.#change(() => {
       this.#over = null;
       // Read now: the command may be sent only after an earlier one's answer.
       const mapId = this.#host.view().map_id;
       picked = this.#selection.pick(system, () => this.#host.selectSystem(mapId, system));
+      selected();
     });
     try {
       await picked;
@@ -225,16 +213,18 @@ export class OpenPanel {
   /** Opens a connection's panel. Focus stays where it is (rule 34). */
   async openConnection(id: string): Promise<void> {
     await this.#change(() => {
-      if (this.#over?.kind === "connection" && this.#over.id === id) return;
-      this.#over = { kind: "connection", id, opening: ++this.#openings };
+      if (this.#over?.id === id) return;
+      this.#over = { id, opening: ++this.#openings };
     });
   }
 
-  /** Opens an unknown system's panel. The selected system stays, so pastes
-   * still go there. */
-  async openUnknown(unknown: UnknownSystem): Promise<void> {
-    await this.#change(() => {
-      this.#over = { kind: "unknown", key: unknownKey(unknown), system: unknown.system };
+  /** Opens the row of an unknown system's signature, in the panel of the
+   * system it leads out of: that is where a wormhole is edited. Focus goes to
+   * that system's card, as an unknown system's takes none (rule 35). */
+  async openUnknown({ system, sig_id }: Pick<UnknownSystem, "system" | "sig_id">): Promise<void> {
+    await this.#select(system, () => {
+      this.#host.openRow(sig_id);
+      this.#host.moveFocus({ kind: "system", id: system });
     });
   }
 
@@ -250,7 +240,7 @@ export class OpenPanel {
   async claimOnOpen(system: number, sigId: string | null): Promise<void> {
     const over = this.#over;
     const line = this.#line;
-    if (over?.kind !== "connection" || line === null) return;
+    if (over === null || line === null) return;
     const earlier = this.#claiming?.claims;
     const claims = earlier?.has(over.id) ? earlier : new ConnectionClaims(over.id);
     this.#claiming = { claims, line };
@@ -259,10 +249,10 @@ export class OpenPanel {
   }
 
   /**
-   * The panel's × or Esc. Closing a System panel deselects. Closing one
-   * over it brings the System panel back, with the selection kept. Focus
-   * goes to the closed item's card, or from a Connection panel to the
-   * System panel's heading (rules 17, 21 and 34).
+   * The panel's × or Esc. Closing a System panel deselects, and focus goes
+   * to the system's card. Closing a Connection panel brings the System panel
+   * back, with the selection kept, and focus goes to its heading (rules 17,
+   * 21 and 34).
    */
   async close(): Promise<void> {
     const closing = this.showing;
@@ -272,26 +262,21 @@ export class OpenPanel {
       closing.kind === "system"
         ? await this.select(null)
         : await this.#change(() => {
-            if (this.#over?.kind === closing.kind) this.#over = null;
+            if (this.#over?.opening === closing.opening) this.#over = null;
           });
     if (!closed || !moves) return;
     if (closing.kind === "system") {
       this.#host.moveFocus({ kind: "system", id: closing.card.id });
-    } else if (closing.kind === "unknown") {
-      this.#host.moveFocus({ kind: "unknown", unknown: closing.unknown });
     } else {
       this.#host.moveFocus({ kind: "heading" });
     }
   }
 
-  /** Esc on the card of a system, by ID, or of an unknown system: closes
-   * the card's own panel, if that is the one showing. Whether it was. */
-  closeOwn(item: number | UnknownSystem): boolean {
+  /** Esc on a system's card: closes the system's panel, if that is the one
+   * showing. Whether it was. */
+  closeOwn(system: number): boolean {
     const showing = this.showing;
-    const own =
-      typeof item === "number"
-        ? showing?.kind === "system" && showing.card.id === item
-        : showing?.kind === "unknown" && unknownKey(showing.unknown) === unknownKey(item);
+    const own = showing?.kind === "system" && showing.card.id === system;
     if (own) void this.close();
     return own;
   }

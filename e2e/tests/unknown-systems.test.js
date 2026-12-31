@@ -1,31 +1,74 @@
-// #102 and #103: a pasted wormhole signature gets an unknown system on its
-// far side, a dashed ghost card with a dashed line. Clicking it opens its
-// own panel without changing the selected system, a class (#171) or hole
-// type set there shows on the card, picked from its matches by keyboard
-// (#311), and removing the signature takes the ghost with it, at once and
-// with no toast.
+// #102, #103 and #731: a pasted wormhole signature gets an unknown system on
+// its far side, a dashed ghost card with a dashed line. Clicking either opens
+// the signature's row in its system's panel, and focuses that system's card.
+// A class (#171) or hole type set in the row shows on the ghost card, picked
+// from its matches by keyboard (#311), and removing the signature takes the
+// ghost with it, at once and with an undo.
 
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, paste, wormholeScan } from "../lib/scans.js";
 import {
   addHome,
   assert,
+  boxes,
   card,
+  clickGhost,
+  clickGhostLine,
+  clickMiddleOf,
+  createMap,
   fitView,
+  focusOn,
   ghost,
   ghostLine,
-  createMap,
   hasClass,
-  openWormhole,
+  invoke,
+  resize,
+  searchAndPick,
+  startWithWormholes,
+  viewport,
+  waitForCard,
   waitForColours,
+  waitForFocusedCard,
   waitForGhosts,
+  waitForGone,
+  waitForLabel,
+  waitForOpenRow,
+  waitForPanel,
+  waitForRest,
   waitForScanPasted,
+  waitForSelected,
   waitForText,
+  waitUntil,
+  wormholeButton,
 } from "../lib/ui.js";
+import { partsOf } from "../lib/web.js";
 
 const JITA = 30000142;
+const AMARR = 30002187;
 
-appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown-systems", async (app, browser) => {
+/** Waits until the highlighted ghost cards are these signatures' of Jita. */
+async function waitForHighlighted(browser, ...sigs) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute(() =>
+        [...document.querySelectorAll(".svelte-flow__node-unknown:has(.ghost.selected) .sig")].map((el) => el.textContent),
+      );
+      return last.join() === sigs.join();
+    },
+    () => `the highlighted ghosts never were [${sigs}]; last: [${last}]`,
+  );
+}
+
+/** Closes the panel with Esc on the focused card of Jita. */
+async function closeByEsc(browser) {
+  await waitForFocusedCard(browser, JITA);
+  await browser.keys("Escape");
+  await waitForPanel(browser, null);
+}
+
+appTest("a pasted wormhole signature shows a ghost, filled in from its row", "unknown-systems", async (app, browser) => {
   await createMap(browser, "Ghosts");
   await addHome(browser, "Jita", JITA);
   await (await card(browser, JITA)).click();
@@ -49,18 +92,15 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   assert.notEqual(dashes, "none", "the line to the ghost is dashed");
   await app.shot("ghost");
 
-  // Its panel opens, and Jita stays the selected system.
-  await abc.click();
-  const unknownPanel = await browser.$("aside[aria-label='Unknown system through ABC-123']");
-  await unknownPanel.waitForDisplayed();
-  assert.match(await unknownPanel.getText(), /Through ABC-123 in Jita/);
-  assert.ok(await hasClass(await abc.$(".ghost"), "selected"), "the ghost is outlined");
-  assert.ok(await hasClass(await (await card(browser, JITA)).$(".card"), "selected"), "Jita is still selected");
+  // Clicking it opens its signature's row in Jita's panel.
+  const row = await clickGhost(browser, "Jita", JITA, "ABC-123");
+  assert.ok(await hasClass(await abc.$(".ghost"), "selected"), "the ghost is highlighted");
+  await waitForSelected(browser, JITA);
 
   // With no hole type, a class set by hand shows on the card (#171).
   const meta = await abc.$(".meta");
   const badge = await abc.$(".badge");
-  const cls = await unknownPanel.$("select[aria-label='Class']");
+  const cls = await row.$("select[aria-label='Class']");
   assert.equal(await cls.getValue(), "");
   assert.ok(await cls.isEnabled(), "a class can be set while no hole type gives one");
   await cls.selectByVisibleText("C3");
@@ -69,33 +109,24 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   await app.shot("class");
 
   // A hole type shows on the card with the class it leads to, which wins
-  // over the hand-set one: the class control shows it and is disabled.
-  // No type is known yet, and nothing passes for one (#155).
-  const holeType = await unknownPanel.$(".//label[contains(., 'Hole type')]/input");
+  // over the hand-set one. No type is known yet, and nothing passes for one
+  // (#155). An O128 spawns in high-sec, so it fits in Jita (#261), and leads
+  // to C4.
+  const holeType = await row.$(".//label[contains(., 'Hole type on this side')]/input");
   assert.equal(await holeType.getValue(), "");
-  assert.equal((await holeType.getAttribute("placeholder")) ?? "", "");
-  // An O128 spawns in high-sec, so it fits in Jita (#261), and leads to C4.
-  // The panel edits in place: Enter commits it, and there is no Save (#327).
-  assert.equal(await unknownPanel.$("button=Save").isExisting(), false, "the panel has a Save");
+  assert.equal(await holeType.getAttribute("placeholder"), "Hole type");
   await holeType.setValue("O128");
   await browser.keys("Enter");
   await waitForText(browser, meta, /^O128 → C4$/);
   assert.equal(await badge.getText(), "C4");
-  assert.equal(await cls.getValue(), "C4");
-  assert.equal(await cls.isEnabled(), false, "the hole type's class can't be changed here");
-  // An O128 lets through up to 375M kg: size L (#153), given by the type.
-  const size = await unknownPanel.$("select[aria-label='Size']");
-  assert.equal(await size.getValue(), "L");
-  assert.equal(await size.isEnabled(), false, "the hole type's size can't be changed here");
   await app.shot("hole-type");
 
   // Cleared, the hole type gives no class, so the hand-set one counts again.
   // Typed, so the field sees it: a blank type clears it. Leaving the field
   // commits it, as Enter does (#327).
   await holeType.setValue(" ");
-  await (await unknownPanel.$("h2")).click();
+  await (await systemPanel.$("h2")).click();
   await waitForText(browser, meta, /^type \? → C3$/);
-  assert.ok(await cls.isEnabled());
   // "not known" clears it.
   await cls.selectByVisibleText("not known");
   await waitForText(browser, meta, /^type \?$/);
@@ -103,7 +134,7 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   // Typing a prefix lists the matching types (#311), with none active
   // until Down; Down then Enter takes the first, with the keyboard alone.
   await holeType.setValue("o12");
-  const matches = await unknownPanel.$("ul[role=listbox][aria-label='Hole type']");
+  const matches = await row.$("ul[role=listbox][aria-label='Hole type on this side']");
   await matches.waitForDisplayed();
   assert.equal(await holeType.getAttribute("aria-expanded"), "true");
   assert.equal(await holeType.getAttribute("aria-activedescendant"), null, "no match is active yet");
@@ -118,61 +149,21 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
   assert.equal(await holeType.getValue(), "O128");
   assert.equal(await matches.isExisting(), false, "the list closes");
 
-  // An EOL report is cleared from the panel (#113, #336).
-  await (await unknownPanel.$("button=EOL 4h")).click();
-  // The status line too: it can show a moment later, and moves the buttons.
-  await waitForText(browser, unknownPanel, /EOL · [\s\S]*EOL 4h reported/);
-  await (await unknownPanel.$("button=Clear EOL")).click();
-  await waitForText(browser, unknownPanel, /EOL\s+not reported/);
-  // Reported EOL 1h, the hole is EOL 1h at once (#137): red.
-  await (await unknownPanel.$("button=EOL 1h")).click();
-  await waitForText(browser, unknownPanel, /EOL 1h reported/);
-  await waitForColours(browser, "--eol-1h", `unknown:${JITA}/ABC-123`, [
-    "aside[aria-label='Unknown system through ABC-123'] [role=status]",
-  ]);
-  // A newer EOL 4h report replaces it.
-  await (await unknownPanel.$("button=EOL 4h")).click();
-  await waitForText(browser, unknownPanel, /EOL 4h reported/);
-  // Reported EOL, the hole is EOL 4h (#141): the dashed line and the
-  // panel's status turn yellow.
-  await waitForColours(browser, "--eol-4h", `unknown:${JITA}/ABC-123`, [
-    "aside[aria-label='Unknown system through ABC-123'] [role=status]",
-  ]);
+  // Reported EOL 1h, the hole is EOL 1h at once (#137): the dashed line and
+  // the row's state turn red. A newer EOL 4h report replaces it: yellow (#141).
+  const state = ["aside button.line[aria-expanded=true] .state [class*='life-']"];
+  await (await row.$("button[aria-label='EOL 1h']")).click();
+  await waitForColours(browser, "--eol-1h", `unknown:${JITA}/ABC-123`, state);
+  await (await row.$("button[aria-label='EOL 4h']")).click();
+  await waitForColours(browser, "--eol-4h", `unknown:${JITA}/ABC-123`, state);
 
-  // A mass report is cleared from the panel too, beside Clear EOL (#587).
-  const clearMass = await unknownPanel.$("button=Clear mass");
-  assert.equal(await clearMass.isExisting(), false, "no mass report to clear yet");
-  await (await unknownPanel.$("button=Mass reduced")).click();
-  await waitForText(browser, unknownPanel, /Mass\s+reduced, reported/);
-  await app.shot("mass-reported");
-  await (await unknownPanel.$("button=Clear mass")).click();
-  await waitForText(browser, unknownPanel, /Mass\s+not reported/);
-  await clearMass.waitForExist({ reverse: true });
-  assert.ok(await (await unknownPanel.$("button=Clear EOL")).isExisting(), "the EOL report stays");
-
-  // A paste still goes to Jita, the selected system.
+  // A paste goes to Jita, and leaves the row open.
   await paste(browser, FULL_SCAN + wormholeScan("GHI-789"));
   await waitForScanPasted(browser, "Jita", "1 added");
   await waitForGhosts(browser, [`${JITA}/ABC-123`, `${JITA}/GHI-789`]);
-  assert.ok(await unknownPanel.isDisplayed(), "the unknown system's panel stays open");
+  await waitForOpenRow(browser, "ABC-123");
 
-  // The panel's link goes back to Jita's, where Remove takes the signature
-  // and its ghost at once: no preview, and an undo.
-  await (await unknownPanel.$("button=Jita")).click();
-  await systemPanel.waitForDisplayed();
-
-  // The signature's opened row shows the report too, as a toggle that clears
-  // it (#591).
-  const row = await openWormhole(browser, "ABC-123");
-  const eol4h = await row.$("button[aria-label='EOL 4h']");
-  await browser.waitUntil(async () => (await eol4h.getAttribute("aria-pressed")) === "true", {
-    timeoutMsg: "the row doesn't show the EOL report",
-  });
-  await eol4h.click();
-  await browser.waitUntil(async () => (await eol4h.getAttribute("aria-pressed")) === "false", {
-    timeoutMsg: "the row still shows the EOL report",
-  });
-
+  // Remove takes the signature and its ghost at once: no preview, and an undo.
   await (await row.$("button[aria-label='Remove ABC-123']")).click();
   await waitForGhosts(browser, [`${JITA}/GHI-789`]);
   // Deleted at once, with an undo (#338).
@@ -183,4 +174,116 @@ appTest("a pasted wormhole signature shows a ghost with its own panel", "unknown
     "no removal question",
   );
   await app.shot("removed");
+});
+
+appTest("a click on an unknown system or its line opens its row, and focuses the known system", "unknown-opens-row", async (app, browser) => {
+  await startWithWormholes(browser, "Rows", "ABC-123", "DEF-456");
+  await searchAndPick(browser, "Pin a system", "Amarr");
+  await (await waitForCard(browser, AMARR)).click();
+  await waitForPanel(browser, "System Amarr");
+  await fitView(browser);
+
+  // From another system's panel: Jita is the selected one now, for pastes too.
+  await clickGhost(browser, "Jita", JITA, "ABC-123");
+  await waitForSelected(browser, JITA);
+  await waitForFocusedCard(browser, JITA);
+  await waitForHighlighted(browser, "ABC-123");
+  await app.shot("opened");
+  assert.equal(await (await ghost(browser, JITA, "ABC-123")).getAttribute("tabindex"), null, "a ghost is in Tab order");
+
+  // A second click leaves it open; one on another unknown system opens that.
+  await clickGhost(browser, "Jita", JITA, "ABC-123");
+  await browser.pause(300);
+  await waitForOpenRow(browser, "ABC-123");
+  await waitForSelected(browser, JITA);
+  await clickGhost(browser, "Jita", JITA, "DEF-456");
+  await waitForHighlighted(browser, "DEF-456");
+
+  // The row's own button closes it and opens it again, and the ghost follows.
+  const def = await wormholeButton(browser, "DEF-456");
+  await def.click();
+  await waitForOpenRow(browser, null);
+  await waitForHighlighted(browser);
+  await def.click();
+  await waitForHighlighted(browser, "DEF-456");
+
+  // What is typed in a row is written before another one takes its place.
+  await focusOn(browser, await browser.$("aside .opened input[placeholder=Name]"));
+  await browser.execute(() => document.activeElement.select());
+  await browser.keys([..."Way out"]);
+  await clickGhost(browser, "Jita", JITA, "ABC-123");
+  await waitUntil(
+    browser,
+    async () => {
+      const jita = (await partsOf(browser)).systems.find((s) => s.id === JITA);
+      return jita.signatures.find((s) => s.sig_id === "DEF-456").name === "Way out";
+    },
+    () => "the name typed was dropped",
+  );
+
+  // Esc on Jita's card closes the panel, and with it the highlight.
+  await closeByEsc(browser);
+  await waitForHighlighted(browser);
+
+  // The dashed line does the same, and so does its label.
+  await clickGhostLine(browser, JITA, "DEF-456");
+  await waitForPanel(browser, "System Jita");
+  await waitForOpenRow(browser, "DEF-456");
+  await closeByEsc(browser);
+  await invoke(browser, "set_signature_size", { systemId: JITA, sigId: "ABC-123", size: "M" });
+  await waitForLabel(browser, /^M$/);
+  await waitForRest(browser);
+  await clickMiddleOf(browser, await browser.$(".connection-label"));
+  await waitForPanel(browser, "System Jita");
+  await waitForOpenRow(browser, "ABC-123");
+  await waitForFocusedCard(browser, JITA);
+});
+
+appTest("a click on an unknown system brings its row into view, and leaves the map where it is", "unknown-row-in-view", async (app, browser) => {
+  const sigs = ["AAA-111", "BBB-222", "CCC-333", "DDD-444"];
+  await startWithWormholes(browser, "In view", ...sigs);
+  // The paste's notice would lie over a card.
+  await waitForScanPasted(browser, "Jita", "4 added");
+  await (await browser.$(".notices button[aria-label=Dismiss]")).click();
+  await waitForGone(browser, ".notices li");
+  await resize(browser, 1000, 480);
+  await fitView(browser);
+  for (const sig of [sigs[3], sigs[0]]) {
+    await clickGhost(browser, "Jita", JITA, sig);
+    await waitUntil(
+      browser,
+      async () => {
+        const [panel, line] = await boxes(browser, "aside", "aside button.line[aria-expanded=true]");
+        return line.top >= panel.top - 1 && line.bottom <= panel.bottom + 1;
+      },
+      () => `${sig}'s line isn't in view`,
+    );
+  }
+  await app.shot("in-view");
+
+  // Jita's card is dragged off the map; focus goes to it all the same.
+  await resize(browser, 1000, 700);
+  await fitView(browser);
+  const flow = ".svelte-flow";
+  const jita = `.svelte-flow__node[data-id="${JITA}"]`;
+  const [map, home] = await boxes(browser, flow, jita);
+  const from = { x: Math.round(map.right) - 40, y: Math.round(map.bottom) - 12 };
+  await browser
+    .action("pointer")
+    .move({ ...from, origin: "viewport" })
+    .down()
+    .move({ x: from.x - Math.round(home.right - map.left) - 10, y: from.y, origin: "viewport", duration: 200 })
+    .up()
+    .perform();
+  await waitForRest(browser);
+  const [, gone] = await boxes(browser, flow, jita);
+  assert.ok(gone.right < map.left, "Jita's card is still on the map");
+  const before = await viewport(browser);
+  const other = `.svelte-flow__node[data-id="unknown:${JITA}/BBB-222"]`;
+  const [was] = await boxes(browser, other);
+  await clickGhost(browser, "Jita", JITA, "BBB-222");
+  await waitForFocusedCard(browser, JITA);
+  await browser.pause(300);
+  assert.deepEqual(await viewport(browser), before, "the map moved");
+  assert.deepEqual(await boxes(browser, other), [was], "the cards moved");
 });
