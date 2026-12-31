@@ -1143,8 +1143,11 @@ impl MapDocument {
         Ok(self.put_report(&connections, &key, report))
     }
 
-    /// Marks a system on the map removed at `at` (ADR 0011). It stays in the
-    /// document, off the map, until it is added again.
+    /// Test fixture: marks a system on the map removed at `at` (ADR 0011), as
+    /// versions before ADR 0024 did. It stays in the document, off the map,
+    /// until it is added again. Nothing outside tests may call it: a removal
+    /// takes only connections. Built only with the `fixtures` feature (#115).
+    #[cfg(feature = "fixtures")]
     pub fn mark_system_removed(&mut self, id: SystemId, at: Timestamp) -> Result<(), EditError> {
         let systems = self.require_system(id)?;
         self.put_if_changed(&systems, &removed_at_key(id), at.0);
@@ -1166,10 +1169,10 @@ impl MapDocument {
         Ok(())
     }
 
-    /// Writes a cascade removal (ADR 0011, #84 §3): marks each system and
-    /// connection in `removal` removed at `at`, and deletes each of its
-    /// signatures the map has. Checks every system and connection first,
-    /// so a removal naming one that isn't on the map writes nothing.
+    /// Writes a removal (ADR 0011): marks each system and connection in
+    /// `removal` removed at `at`, and deletes each of its signatures the map
+    /// has. Checks every system and connection first, so a removal naming one
+    /// that isn't on the map writes nothing.
     ///
     /// Returns what it wrote, for undo: the op of each mark and a copy of
     /// each deleted signature.
@@ -2347,10 +2350,10 @@ impl MapDocument {
         Ok(())
     }
 
-    /// [`MapDocument::remove`], for a cascade removal starting from
+    /// [`MapDocument::remove`], for a removal starting from the connections
     /// `starts`: each of them that is an imported connection also gets
     /// `/source_dismissed_at` = `at` (spec #131 §7.1), so the import won't
-    /// add it again. Every cascade removal trigger writes through here.
+    /// add it again. Every removal trigger writes through here.
     pub fn remove_dismissing(
         &mut self,
         starts: &BTreeSet<ConnectionId>,

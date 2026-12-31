@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use polarized_core::cascade::{cascade_removal, is_on_map};
+use polarized_core::cascade::{connection_removal, is_on_map};
 use polarized_core::{
     ActorId, Connection, ConnectionId, Entry, EntryAction, EntryId, EolStage, HoleType,
     HoleTypeInfo, HoleTypes, Homes, MapDocument, MapId, MapName, MassState, PeerSyncState, Repoint,
@@ -131,8 +131,8 @@ fn beyond(reached: SystemId) -> SystemId {
 /// A member removing connection `id` by hand at `at`.
 fn remove(doc: &mut MapDocument, id: ConnectionId, at: Timestamp) {
     let state = doc.state().unwrap();
-    let cascade = cascade_removal(&state, id, None).unwrap();
-    doc.remove_dismissing(&cascade.starts, &cascade.removing_connection(&state), at)
+    let removal = connection_removal(&state, id).unwrap();
+    doc.remove_dismissing(&removal.connections, &removal, at)
         .unwrap();
 }
 
@@ -141,9 +141,17 @@ fn retire_late(b: &mut MapDocument) {
     b.retire_eve_scout(&Holes, NOW, None).unwrap();
 }
 
-/// B, who hasn't seen the new import, removing the old one by hand.
+/// B, who hasn't seen the new import, removing the old one by hand, with an app
+/// that still takes the system beyond it.
 fn remove_by_hand(b: &mut MapDocument) {
     remove(b, old().connection_id(), NOW);
+    let state = b.state().unwrap();
+    let is_reached = |system: &SystemId| {
+        let way_in = ConnectionId::new(HOME, *system).unwrap();
+        state.connections.contains_key(&way_in)
+    };
+    let reached = [THERA, X].into_iter().find(is_reached).unwrap();
+    b.mark_system_removed(beyond(reached), NOW).unwrap();
 }
 
 /// A retires the old import and imports the new hole, while B takes the old

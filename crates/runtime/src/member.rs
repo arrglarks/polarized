@@ -1485,67 +1485,51 @@ impl Member {
         self.edit(move |doc| doc.undo_report(&written)).await
     }
 
-    /// Removes connection `id` by hand (the Connection panel's Remove, #84
-    /// §3): a cascade removal that takes everything beyond it no home
-    /// reaches, and deletes the signatures it claims in the systems that
-    /// survive. `keep` is the end to keep when neither end reaches a home
-    /// (see [`cascade_removal`]); without it that case is refused with
-    /// [`CascadeError::NoHomeReached`] and nothing is written.
+    /// Removes connection `id` by hand, as the Connection panel's Remove does:
+    /// only the connection, with the signatures it claims at both ends (see
+    /// [`connection_removal`]). What lies beyond it stays on the map.
     ///
-    /// The set is worked out from the map as it is when the edit runs, and
+    /// What goes is worked out from the map as it is when the edit runs, and
     /// written in one commit. Returns what was written, for undo.
     pub async fn remove_connection(
         &self,
         id: ConnectionId,
-        keep: Option<SystemId>,
         at: Timestamp,
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
-        self.write_removal(at, move |state| {
-            let cascade = cascade_removal(state, id, keep)?;
-            Ok((cascade.removing_connection(state), cascade.starts))
-        })
-        .await
+        self.write_removal(at, move |state| connection_removal(state, id))
+            .await
     }
 
-    /// Removes claimed signature `key` (the × on its row, #84 §3): a
-    /// cascade removal from the connection that claims it, on either end
-    /// (see [`signature_cascade`]). Only that signature is deleted; in a
-    /// loop the one at the other end is kept. Refused with
-    /// [`CascadeError::NotClaimed`], writing nothing, if no connection on
-    /// the map claims it.
+    /// Removes claimed signature `key`, as Remove in its row does: the
+    /// connection that claims it goes with it (see [`signature_removal`]).
+    /// Refused with [`CascadeError::NotClaimed`], writing nothing, if no
+    /// connection on the map claims it.
     ///
-    /// The set is worked out from the map as it is when the edit runs, and
+    /// What goes is worked out from the map as it is when the edit runs, and
     /// written in one commit. Returns what was written, for undo.
     pub async fn remove_claimed_signature(
         &self,
         key: SignatureKey,
         at: Timestamp,
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
-        self.write_removal(at, move |state| {
-            let cascade = signature_cascade(state, &key)?;
-            Ok((cascade.removing_signature(key), cascade.starts))
-        })
-        .await
+        self.write_removal(at, move |state| signature_removal(state, &key))
+            .await
     }
 
     /// Removes the missing signatures `sig_ids` of `system`, as a paste's
-    /// offer does (#84 §3, §6): one cascade removal of what the claimed ones
-    /// take together (see [`missing_cascade`]), deleting every one of them.
-    /// `scope` says which of them: all, or only those that take no systems. IDs the system doesn't have are skipped.
+    /// offer does, each claimed one with its connection (see
+    /// [`missing_removal`]). IDs the system doesn't have are skipped.
     ///
-    /// The set is worked out from the map as it is when the edit runs, and
+    /// What goes is worked out from the map as it is when the edit runs, and
     /// written in one commit. Returns what was written, for undo.
     pub async fn remove_missing_signatures(
         &self,
         system: SystemId,
-        sig_ids: Vec<SigId>,
-        scope: PasteScope,
+        sig_ids: BTreeSet<SigId>,
         at: Timestamp,
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
         self.write_removal(at, move |state| {
-            let sig_ids = scope.signatures(state, system, &sig_ids.into_iter().collect());
-            let missing = missing_cascade(state, system, &sig_ids)?;
-            Ok((missing.removal(), missing.cascade.starts))
+            Ok(missing_removal(state, system, &sig_ids))
         })
         .await
     }
@@ -1594,29 +1578,27 @@ impl Member {
             .await
     }
 
-    /// Writes the [`Removal`] that `plan` works out from the current map,
-    /// with the connections it starts from, in one commit. Every cascade
-    /// removal trigger goes through here; a `plan` that refuses writes
-    /// nothing. An imported connection it starts from is dismissed (see
-    /// [`MapDocument::remove_dismissing`]).
+    /// Writes the [`Removal`] that `plan` works out from the current map, in one
+    /// commit. Removing a connection or signature goes through here; a `plan`
+    /// that refuses writes nothing. An imported connection among those it takes
+    /// is dismissed (see [`MapDocument::remove_dismissing`]).
     async fn write_removal(
         &self,
         at: Timestamp,
-        plan: impl FnOnce(&MapState) -> Result<(Removal, BTreeSet<ConnectionId>), CascadeError>
-        + Send
-        + 'static,
+        plan: impl FnOnce(&MapState) -> Result<Removal, CascadeError> + Send + 'static,
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
         self.edit(move |doc| {
-            let (removal, starts) = match plan(&read(doc)?) {
+            let removal = match plan(&read(doc)?) {
                 Ok(planned) => planned,
                 Err(refused) => return Ok(Err(refused)),
             };
-            doc.remove_dismissing(&starts, &removal, at).map(Ok)
+            doc.remove_dismissing(&removal.connections, &removal, at)
+                .map(Ok)
         })
         .await
     }
 
-    /// Undoes a cascade removal this member wrote, from the record a
+    /// Undoes a removal this member wrote, from the record a
     /// trigger returned (see [`MapDocument::undo_removal`] for what is
     /// skipped), in one commit. Refused with [`EditError::OtherEpoch`]
     /// once the map has started a new epoch.

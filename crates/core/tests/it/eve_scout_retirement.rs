@@ -382,13 +382,9 @@ fn a_member_removing_an_import_dismisses_it() {
     let id = e.connection_id();
 
     let state = a.state().unwrap();
-    let cascade = polarized_core::cascade::cascade_removal(&state, id, None).unwrap();
-    a.remove_dismissing(
-        &cascade.starts,
-        &cascade.removing_connection(&state),
-        t(7_000),
-    )
-    .unwrap();
+    let removal = polarized_core::connection_removal(&state, id).unwrap();
+    a.remove_dismissing(&removal.connections, &removal, t(7_000))
+        .unwrap();
 
     assert_eq!(removed_at(&a, id), Some(t(7_000)));
     assert_eq!(dismissed_at(&a, id), Some(t(7_000)));

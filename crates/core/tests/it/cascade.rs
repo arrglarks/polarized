@@ -162,7 +162,6 @@ fn a_loop_where_both_ends_survive_takes_only_the_connection() {
 
     assert!(cascade.systems.is_empty());
     assert_eq!(cascade.connections, connections(&[(A, B)]));
-    assert_eq!(cascade.surviving_ends, systems(&[A, B]));
 }
 
 #[test]
@@ -194,12 +193,10 @@ fn with_no_home_reached_the_kept_end_is_the_anchor() {
     let keep_a = cascade_removal(&state, id(A, B), Some(A)).unwrap();
     assert_eq!(keep_a.systems, systems(&[B, C]));
     assert_eq!(keep_a.connections, connections(&[(A, B), (B, C)]));
-    assert_eq!(keep_a.surviving_ends, systems(&[A]));
 
     let keep_b = cascade_removal(&state, id(A, B), Some(B)).unwrap();
     assert_eq!(keep_b.systems, systems(&[A, D]));
     assert_eq!(keep_b.connections, connections(&[(A, B), (A, D)]));
-    assert_eq!(keep_b.surviving_ends, systems(&[B]));
 
     assert_eq!(
         cascade_removal(&state, id(A, B), Some(C)),
@@ -258,7 +255,6 @@ fn several_starting_connections_take_together_what_none_takes_alone() {
     assert_eq!(cascade.starts, connections(&[(A, B), (A, C)]));
     assert_eq!(cascade.systems, systems(&[B, C]));
     assert_eq!(cascade.connections, connections(&[(A, B), (A, C), (B, C)]));
-    assert_eq!(cascade.surviving_ends, systems(&[A]));
 }
 
 #[test]

@@ -5,8 +5,7 @@
 use polarized_core::{
     ActorId, CascadeError, ConnectionId, EditError, MapDocument, MapId, MapName, PeerSyncState,
     Removal, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SystemId, Timestamp,
-    claimants, conflict_cascade, is_claimed, is_conflicting, merged_twin, missing_cascade,
-    signature_cascade, unknown_systems,
+    claimants, conflict_cascade, is_claimed, is_conflicting, merged_twin, unknown_systems,
 };
 
 const H: SystemId = SystemId(31000001);
@@ -177,27 +176,6 @@ fn a_hole_the_view_shows_as_one_counts_as_one_claimant() {
     assert_eq!(merged_twin(&state, &bare), Some(keyed));
     assert_eq!(claimants(&state, &abc), [keyed]);
     assert!(!is_conflicting(&state, &abc));
-}
-
-#[test]
-fn removing_a_conflicted_sig_cascades_from_every_visible_claimant() {
-    let c = conflict();
-
-    let cascade = signature_cascade(&c.a.state().unwrap(), &c.abc).unwrap();
-
-    assert_eq!(cascade.starts, [c.founded, id(S, Y)].into());
-    assert_eq!(cascade.systems, [T, U, Y].into());
-    assert_eq!(cascade.connections, [c.founded, id(S, Y), id(T, U)].into());
-}
-
-#[test]
-fn a_paste_removing_a_conflicted_sig_cascades_from_every_visible_claimant() {
-    let c = conflict();
-
-    let missing = missing_cascade(&c.a.state().unwrap(), S, &[c.abc.sig_id].into()).unwrap();
-
-    assert_eq!(missing.cascade.starts, [c.founded, id(S, Y)].into());
-    assert_eq!(missing.cascade.systems, [T, U, Y].into());
 }
 
 #[test]
