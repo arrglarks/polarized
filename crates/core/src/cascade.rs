@@ -719,7 +719,8 @@ impl Cascade {
 
 /// Whether connection `c` is on the map: not removed, and neither end
 /// removed (ADR 0011). This goes by the marks alone, so it is the same for
-/// every member.
+/// every member. Whether it is showing is for [`chains`](crate::chains()) to
+/// say.
 pub fn is_on_map(state: &MapState, c: &Connection) -> bool {
     let removed = |id: SystemId| {
         state

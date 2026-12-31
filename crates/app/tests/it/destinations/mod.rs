@@ -231,7 +231,7 @@ async fn pushes_only_the_list(
     add(map.clone()).await;
     let expected = [("Jita", Some(0), None), ("New Caldari", Some(1), None)];
     let shown = pushed(shell, "the route to it", |d| lines(d) == expected).await;
-    assert!(!shown.list[1].on_map);
+    assert!(!shown.list[1].showing);
     remove(map.clone()).await;
     pushed(shell, "the line gone", |d| d.list.len() == 1).await;
 

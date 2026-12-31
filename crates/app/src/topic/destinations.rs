@@ -41,8 +41,8 @@ pub struct RouteStart {
     /// As in [`SystemCard::id`](super::SystemCard::id).
     pub system_id: u32,
     pub system_name: String,
-    /// The followed character's name, if the start is its system and has no
-    /// card on the map.
+    /// The followed character's name, if the start is its system and that
+    /// isn't showing.
     pub character: Option<String>,
 }
 
@@ -212,10 +212,11 @@ pub struct Destination {
     /// As in [`SystemCard::id`](super::SystemCard::id).
     pub system_id: u32,
     pub system_name: String,
-    /// Its label on the map, if it has a card there.
+    /// Its label on the map, if it is `showing`.
     pub label: Option<String>,
-    /// Whether it has a card on the map, or is folded into a group's.
-    pub on_map: bool,
+    /// Whether it is showing on the map's view, with a card of its own or
+    /// folded into a group's.
+    pub showing: bool,
     /// Whether it is one of the map's homes.
     pub home: bool,
     /// Whether it is on the map's own list, for every member.

@@ -351,17 +351,17 @@ pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
 pub use pace::{MESSAGE_BURST, MESSAGE_INTERVAL, SYNC_BURST, SYNC_INTERVAL};
 pub use polarized_core::{
-    AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,
-    EndFacts, EndNarrowing, Entered, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate,
-    GateGraph, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch,
+    AccessPolicy, Cascade, CascadeError, Chain, Chains, Connection, ConnectionChoice, ConnectionId,
+    EditError, EndFacts, EndNarrowing, Entered, Entry, EntryAction, EntryId, EolStage, Epoch,
+    Estimate, GateGraph, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch,
     InvalidConnectionId, InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kill,
     KillmailId, LastHome, LedTo, Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark,
     MarkOp, Marked, MassState, MissingCascade, Narrowing, Note, Ownership, PairFacts, PasteScope,
-    Possible, Preference, Provenance, RECENT_KILL, Removal, Removed, RemovedMapDestination,
+    Possible, Preference, Provenance, RECENT_KILL, Reason, Removal, Removed, RemovedMapDestination,
     Repoint, Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots, RosterEntry,
     Route, RouteSettings, Routes, RoutesTo, ScanGroup, Security, SigId, Signature, SignatureGroup,
     SignatureKey, SigningPublicKey, Size, Skip, SkippedLine, Space, Step, SystemClasses, SystemId,
-    TargetClass, Timestamp, Unpinned, Wormhole, cascade_removal, cascade_removal_from,
+    TargetClass, Timestamp, Unpinned, Wormhole, cascade_removal, cascade_removal_from, chains,
     check_lead_to, claim_suggestions, claimants, claimed_by, classify, conflict_cascade,
     conflict_losers, connection_size, connections_on_map, end_candidates, entry_of, estimate,
     eve_scout_actor, founded_in, founded_on, hole_of, hole_type_class, hole_type_matches,

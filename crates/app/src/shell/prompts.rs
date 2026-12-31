@@ -116,7 +116,7 @@ impl<S: Sink> Shared<S> {
 }
 
 /// Map `map`'s prompts as the view shows them, read from `state`: a prompt
-/// whose end got a sig claimed, whose connection isn't shown, or with no
+/// whose end got a sig claimed, whose connection isn't on the map, or with no
 /// candidate left is dropped for good.
 pub(super) fn current(
     model: &mut Model,

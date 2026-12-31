@@ -1519,15 +1519,15 @@ pub struct MapView {
     /// in a map with an owner key: there, only the owner and the managers
     /// (ADR 0018).
     pub may_edit_homes: bool,
-    /// The systems shown, ordered by ID: every home, every pinned system,
+    /// The systems showing, ordered by ID: every home, every pinned system,
     /// every system with a connection, and every J-space system with an
     /// online character in it, whether or not the map has it (#607). A system
-    /// that is none of these stays in the map but isn't shown.
+    /// that is none of these stays in the map but isn't showing.
     pub systems: Vec<SystemCard>,
     /// Every connection, ordered by ID, collapsed ones included.
     pub connections: Vec<ConnectionLine>,
-    /// The unknown systems shown, ordered by system then sig ID: one per
-    /// Wormhole-group signature of a shown system that no connection has
+    /// The unknown systems showing, ordered by system then sig ID: one per
+    /// Wormhole-group signature of a system showing that no connection has
     /// claimed (ADR 0009). Worked out here, never stored.
     pub unknowns: Vec<UnknownSystem>,
     /// The selected system: where a scanner paste goes. Only ever one of
@@ -1611,7 +1611,7 @@ pub struct EveScoutImport {
 /// `claim_signature(map_id, connection, system_id, sig)`; dismissing calls
 /// `dismiss_signature_prompt(map_id, connection, system_id)` and claims
 /// nothing. It goes by itself once the end has a sig claimed, its
-/// connection isn't shown, or none of its candidates is left unclaimed.
+/// connection isn't on the map, or none of its candidates is left unclaimed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct SignaturePrompt {
     pub question: PromptQuestion,
@@ -1800,12 +1800,12 @@ pub struct SystemCard {
     /// signatures: an EVE-Scout hub, such as Thera or Turnur, or any hub
     /// the feed adds (spec #131 §12.1). Never dimmed, and badged.
     pub hub: bool,
-    /// Whether it is on the map only through imports: every connection the
-    /// view shows at it is imported, and it isn't a home, a pin or a hub.
+    /// Whether it is on the map only through imports: every connection
+    /// on the map at it is imported, and it isn't a home, a pin or a hub.
     /// Dimmed with the imports (spec #131 §12.2).
     pub import_only: bool,
     /// Whether `remove_system` can remove it: it is on the map, isn't a home
-    /// or pinned, and no connection at it is shown (#582). An online
+    /// or pinned, and has no connection on the map (#582). An online
     /// character in it keeps its card even then (#607).
     pub can_remove: bool,
     /// The system's signatures, ordered by sig ID.
@@ -1848,7 +1848,7 @@ pub struct SignatureLine {
     /// or not.
     pub unknown: bool,
     /// Whether the row offers "Leads to": an unclaimed Wormhole-group
-    /// signature (naming it), or a claimed one shown on the map
+    /// signature (naming it), or one claimed by a connection on the map
     /// (re-pointing it, spec #100 §6.4, §8). Never on a conflicting claim,
     /// which only its fix settles (§9.5).
     pub can_lead_to: bool,
@@ -1876,8 +1876,8 @@ pub struct SignatureLine {
     /// signature, as [`UnknownSystem::warning`]; on a claimed one, as
     /// [`ConnectionLine::warning`]. `false` for any other signature.
     pub warning: bool,
-    /// For a conflicting claim (spec #100 §9): every visible connection
-    /// claiming it, ordered by connection ID, a hole the view merges once.
+    /// For a conflicting claim (spec #100 §9): every connection on the
+    /// map claiming it, ordered by connection ID, a hole the view merges once.
     /// The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
     /// leads, and offers the fix (`resolve_conflict`). Empty otherwise.
     pub conflict: Vec<Claimant>,
@@ -2209,7 +2209,7 @@ pub struct WormholeLine {
     /// sig a connection claims.
     pub claimable: Vec<String>,
     /// Whether `sig_id` is a conflicting claim (spec #100 §9): another
-    /// visible connection claims it too. The line shows a warning, and the
+    /// connection on the map claims it too. The line shows a warning, and the
     /// Connection panel this side, pointing to the fix on its row.
     pub conflict: bool,
 }

@@ -40,7 +40,7 @@ pub(super) enum Change {
     Renamed,
     /// What this installation shows on the map changed, but not the map
     /// itself: its selection, an offer, the removal preview, a prompt, or
-    /// which systems have a card because a character is in them.
+    /// which systems show because a character is in them.
     Shown(MapId),
     /// The map's document was read again after an edit, made here or
     /// synced. A character whose jump is held moves if its new system is on
@@ -246,9 +246,9 @@ impl<S: Sink> Shared<S> {
                     self.wakes.kills.notify_one();
                 }
             }
-            // A home is drawn whether or not anything leads to it, so which
-            // systems the view draws may have changed. The view itself
-            // follows `Change::Roles`.
+            // A home shows whether or not anything leads to it, so which
+            // systems show may have changed. The view itself follows
+            // `Change::Roles`.
             Change::SignedHomes(map) => {
                 self.held_jumps_may_show(model);
                 self.wake_waiting_scans(model);
@@ -275,7 +275,7 @@ impl<S: Sink> Shared<S> {
             Change::PeersPresence => {
                 // Which decides whether the view changes too.
                 self.wakes.presence.notify_one();
-                // Which systems the view draws may have changed.
+                // Which systems show may have changed.
                 self.wakes.kills.notify_one();
                 self.wakes.destinations.notify_one();
             }
@@ -370,7 +370,7 @@ impl<S: Sink> Shared<S> {
             self.held_jumps_may_show(model);
             self.wake_waiting_scans(model);
             self.wake_view_of(model, map);
-            // Which systems the view draws may have changed.
+            // Which systems show may have changed.
             if model.active == Some(map) {
                 self.wakes.kills.notify_one();
             }

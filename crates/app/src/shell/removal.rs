@@ -386,7 +386,9 @@ impl<S: Sink> Shell<S> {
         }
         if let Some(selected) = model.selected(&member, state.as_ref())
             && removed.marked_system(selected)
-            && !(self.shared).gives_card(&model, &member, state.as_ref(), selected)
+            && !(state.as_ref()).is_some_and(|state| {
+                (self.shared.chains(&model, &member, state)).is_showing(selected)
+            })
         {
             model.selected.insert(id, Selection::Cleared);
         }

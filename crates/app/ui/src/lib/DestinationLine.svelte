@@ -103,7 +103,7 @@
       {#if parts.doubtful !== null}
         <span class="doubtful" title="Through a doubtful connection">⚠ {parts.doubtful}</span>
       {/if}
-      <span class="name" class:on-map={destination.on_map} title={destination.system_name}>
+      <span class="name" class:showing={destination.showing} title={destination.system_name}>
         {destination.system_name}
         {#if destination.label}<span class="label">{destination.label}</span>{/if}
       </span>
@@ -216,7 +216,7 @@
     white-space: nowrap;
   }
 
-  .name.on-map {
+  .name.showing {
     font-weight: 700;
   }
 

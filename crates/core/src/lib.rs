@@ -18,7 +18,8 @@
 //! Systems and connections are never deleted: connections are marked
 //! collapsed, a cascade removal marks what it takes `removed_at` (off the map
 //! from then on, ADR 0011), and pruning happens only in a re-base (ADR 0002).
-//! Presence, layout and roles are never part of the map.
+//! What is on the map isn't always showing: [`chains`](chains()) says which of
+//! it is. Presence, layout and roles are never part of the map.
 //!
 //! # Map document
 //!
@@ -43,6 +44,7 @@ pub use cascade::{
     conflict_cascade, conflict_losers, founded_on, is_on_map, missing_cascade, reached_from_homes,
     repoint_cascade, retirement_cascade, signature_cascade, sparing_signatures, stands_alone,
 };
+pub use chains::{Chain, Chains, Reason, chains};
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
     Report, SelfConnection, SourceMarkers, Wormhole,
@@ -93,6 +95,7 @@ pub use wormhole::{
 pub mod acl;
 pub mod actor;
 pub mod cascade;
+pub mod chains;
 pub mod connection;
 pub mod document;
 pub mod eve_scout;

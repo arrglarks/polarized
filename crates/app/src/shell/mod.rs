@@ -131,9 +131,9 @@ use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
 use polarized_releases::{Releases, ReleasesConfig, Version};
 use polarized_runtime::{
-    Character, ConnectionChoice, EditError, FeedTurns, Installation, LedTo, MapId, MapName,
+    Chains, Character, ConnectionChoice, EditError, FeedTurns, Installation, LedTo, MapId, MapName,
     MapState, Member, MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature,
-    SigningPublicKey, Status, SwitchError, SystemId, Timestamp, looks_like_scanner_paste,
+    SigningPublicKey, Status, SwitchError, SystemId, Timestamp, chains, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
 use polarized_zkillboard::ZkillboardConfig;
@@ -424,6 +424,8 @@ impl HomesShown {
 #[derive(Debug)]
 struct PresenceCards {
     map: MapId,
+    /// The map the view was built from.
+    state: MapState,
     without_presence: map_view::WithoutPresence,
     cards: BTreeSet<SystemId>,
 }
@@ -431,12 +433,14 @@ struct PresenceCards {
 impl PresenceCards {
     fn new(
         map: MapId,
+        state: MapState,
         without_presence: map_view::WithoutPresence,
         present: &BTreeSet<SystemId>,
     ) -> Self {
-        let cards = without_presence.cards_from(present);
+        let cards = without_presence.cards_from(&state, present);
         Self {
             map,
+            state,
             without_presence,
             cards,
         }
@@ -445,7 +449,8 @@ impl PresenceCards {
     /// Whether the view of the active map `active` has other such cards
     /// than online characters in `present` give it now.
     fn is_outdated(&self, active: Option<MapId>, present: &BTreeSet<SystemId>) -> bool {
-        active == Some(self.map) && self.without_presence.cards_from(present) != self.cards
+        active == Some(self.map)
+            && self.without_presence.cards_from(&self.state, present) != self.cards
     }
 }
 
@@ -1111,7 +1116,6 @@ impl<S: Sink> Shared<S> {
         let present = self.present(&model, &member, Some(&state));
         let (mut view, without_presence) =
             map_view::build(id, &state, selected, followed, &offers, &present);
-        model.presence_cards = Some(PresenceCards::new(id, without_presence, &present));
         view.picks = model.picks;
         view.may_edit_homes = homes_shown.may_edit;
         model.homes_shown = Some((id, homes_shown));
@@ -1125,6 +1129,7 @@ impl<S: Sink> Shared<S> {
             }
         }
         view.prompts = prompts::current(&mut model, id, &state);
+        model.presence_cards = Some(PresenceCards::new(id, state, without_presence, &present));
         Ok(topic::ActiveMapView { map: Some(view) })
     }
 
