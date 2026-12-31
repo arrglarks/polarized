@@ -6,7 +6,7 @@
   // the search's place: each hole and "A new hole" are list options, and
   // picking one answers it; Esc or Cancel returns to the search. On a
   // founding signature (spec #100 §8), naming another system or "Unknown"
-  // previews the cascade removal of its connection instead: its question
+  // previews the removal of its connection instead: its question
   // (spec #316 §13) takes the search's place, and its verb writes it.
   import { commands, type ConnectionPick, type LeadsTo, type MapId, type SystemHit } from "./bindings";
   import { clock } from "./clock.svelte";

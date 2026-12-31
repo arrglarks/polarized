@@ -4,13 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use polarized_runtime::{
-    Cascade, CascadeError, Chain, Chains, Connection, ConnectionId, EndNarrowing, HoleType,
-    HoleTypes, Kept, MapId, MapState, Narrowing, PairFacts, Provenance, Reason, SigId, Signature,
+    CascadeError, Chain, Chains, Connection, ConnectionId, EndNarrowing, HoleType, HoleTypes, Kept,
+    MapId, MapState, Narrowing, PairFacts, Provenance, Reason, Removal, SigId, Signature,
     SignatureGroup, SignatureKey, Space, SystemId, TargetClass, Timestamp, Wormhole, chains,
-    check_lead_to, claimants, claimed_by, classify, conflict_cascade, connection_removal,
+    check_lead_to, claimants, claimed_by, classify, conflict_removal, connection_removal,
     connections_on_map, entry_of, eve_scout_actor, hole_of, hole_type_matches, is_claimed,
     is_conflicting, is_on_map, missing_removal, narrow_connection, narrow_signature,
-    open_connections, repoint_cascade, signature_expires_at, signature_removal, unknown_systems,
+    open_connections, repoint_removal, signature_expires_at, signature_removal, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
@@ -271,41 +271,25 @@ pub(crate) fn signature_removal_preview(
     ))
 }
 
-/// The preview of correcting founding signature `key` (spec #100 §8):
-/// the cascade removal from the connection founded on it, read from the
-/// signature's system, worked out as if it already led to `target` (or
-/// with `None`, "Unknown"). The signature is kept.
+/// The preview of correcting founding signature `key` (spec #100 §8), so that
+/// it leads to `target` (or with `None`, "Unknown"): only the connection
+/// founded on it goes, read from the signature's system. The signature is kept.
 pub(crate) fn repoint_preview(
     state: &MapState,
     key: &SignatureKey,
     target: Option<SystemId>,
 ) -> Result<RemovalPreview, CascadeError> {
-    let cascade = repoint_cascade(state, key, target)?;
-    let start = *cascade
-        .starts
-        .iter()
-        .find(|s| s.founding_signature() == Some(key))
-        .expect("a re-point starts from the connection founded on the signature");
-    let mut removal = cascade_preview(
-        start,
-        key,
-        &cascade,
-        RemovalTrigger::LeadsTo {
-            system: key.system_id.0,
-            sig_id: key.sig_id.to_string(),
-        },
-    );
-    removal.repoint = Some(RepointPreview {
-        to: target.map(|t| t.0),
-        to_name: target.map(system_name),
-    });
-    Ok(removal)
+    let removal = repoint_removal(state, key)?;
+    let trigger = RemovalTrigger::LeadsTo {
+        system: key.system_id.0,
+        sig_id: key.sig_id.to_string(),
+    };
+    Ok(correction_preview(key, &removal, target, trigger))
 }
 
 /// The preview of fixing conflicting claim `key` by keeping `keep`
-/// (`None`: neither, spec #100 §9.5): the cascade removal from each losing
-/// claimant founded on it, read from the signature's system, which keeps
-/// the signature. It reads as re-pointing the signature at the kept
+/// (`None`: neither, spec #100 §9.5): each losing claimant founded on it goes,
+/// read from the signature's system. The signature is kept. It reads as re-pointing the signature at the kept
 /// claimant's far end, or as "Unknown". [`CascadeError::NotClaimed`] when
 /// no founding claimant loses: the fix is then plain edits, with nothing to
 /// preview.
@@ -314,32 +298,36 @@ pub(crate) fn conflict_preview(
     key: &SignatureKey,
     keep: Option<ConnectionId>,
 ) -> Result<RemovalPreview, CascadeError> {
-    let cascade = conflict_cascade(state, key, keep)?;
-    let start = *cascade
-        .starts
-        .iter()
-        .find(|s| s.founding_signature() == Some(key))
-        .unwrap_or_else(|| {
-            cascade
-                .starts
-                .first()
-                .expect("a cascade has a starting connection")
-        });
-    let mut removal = cascade_preview(
-        start,
-        key,
-        &cascade,
-        RemovalTrigger::Conflict {
-            system: key.system_id.0,
-            sig_id: key.sig_id.to_string(),
-        },
-    );
+    let removal = conflict_removal(state, key, keep)?;
+    let trigger = RemovalTrigger::Conflict {
+        system: key.system_id.0,
+        sig_id: key.sig_id.to_string(),
+    };
     let to = keep.map(|k| other_end(k, key.system_id));
-    removal.repoint = Some(RepointPreview {
-        to: to.map(|t| t.0),
-        to_name: to.map(system_name),
-    });
-    Ok(removal)
+    Ok(correction_preview(key, &removal, to, trigger))
+}
+
+/// A [`RemovalPreview`] of `removal`, which corrects where signature `key`
+/// leads: to `to` from now on, or nowhere known.
+fn correction_preview(
+    key: &SignatureKey,
+    removal: &Removal,
+    to: Option<SystemId>,
+    trigger: RemovalTrigger,
+) -> RemovalPreview {
+    let start = *removal
+        .connections
+        .iter()
+        .find(|c| c.founding_signature() == Some(key))
+        .expect("a correction removes a connection founded on the signature");
+    let sig_id = Some(key.sig_id.to_string());
+    RemovalPreview {
+        repoint: Some(RepointPreview {
+            to: to.map(|t| t.0),
+            to_name: to.map(system_name),
+        }),
+        ..preview(start, key.system_id, sig_id, &removal.connections, trigger)
+    }
 }
 
 /// The preview of a paste's Remove of the missing signatures `sig_ids` of
@@ -391,23 +379,6 @@ fn preview(
         paste: None,
         repoint: None,
         trigger,
-    }
-}
-
-/// A [`RemovalPreview`] of `cascade`, which corrects where signature `key`
-/// leads and starts from `start`.
-fn cascade_preview(
-    start: ConnectionId,
-    key: &SignatureKey,
-    cascade: &Cascade,
-    trigger: RemovalTrigger,
-) -> RemovalPreview {
-    let sig_id = Some(key.sig_id.to_string());
-    let ids = |set: &BTreeSet<SystemId>| set.iter().map(|s| s.0).collect();
-    RemovalPreview {
-        systems: ids(&cascade.systems),
-        lone_pins: ids(&cascade.lone_pins),
-        ..preview(start, key.system_id, sig_id, &cascade.connections, trigger)
     }
 }
 

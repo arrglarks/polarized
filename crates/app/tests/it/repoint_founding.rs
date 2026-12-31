@@ -1,6 +1,6 @@
 //! Correcting a founding signature (spec #100 §8): "Leads to" on its row
-//! previews a cascade removal from the connection founded on it that keeps
-//! the signature; Remove writes it with the new place it leads, or with
+//! previews removing only the connection founded on it, which keeps the
+//! signature; Remove writes it with the new place it leads, or with
 //! none for "Unknown", and the undo toast takes it all back.
 
 use std::path::Path;
@@ -87,7 +87,7 @@ fn last_token(shell: &Shell<Recorder>) -> u32 {
 }
 
 #[tokio::test]
-async fn re_pointing_previews_what_is_lost_then_remove_names_the_new_system() {
+async fn re_pointing_previews_the_old_hole_then_remove_names_the_new_system() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = chain(tmp.path()).await;
 
@@ -106,7 +106,8 @@ async fn re_pointing_previews_what_is_lost_then_remove_names_the_new_system() {
         },
         "the question shows on the row's Leads to"
     );
-    assert_eq!(preview.systems, vec![C, B], "ordered by ID");
+    assert_eq!(preview.connections, vec![founded(B)]);
+    assert_eq!(preview.systems, Vec::<u32>::new());
     assert_eq!(
         preview.repoint,
         Some(RepointPreview {
@@ -123,7 +124,7 @@ async fn re_pointing_previews_what_is_lost_then_remove_names_the_new_system() {
 
     let v = view(&shell).await;
     assert!(v.removal.is_none());
-    assert_eq!(shown(&v), vec![A, X, HOME], "B and C are gone");
+    assert_eq!(shown(&v), vec![A, X, HOME], "nothing anchors B and C");
     let row = &v.systems.iter().find(|s| s.id == A).unwrap().signatures[0];
     assert_eq!(row.sig_id, "ABC-123", "the signature is kept");
     let far = row.far_end.as_ref().unwrap();
@@ -142,7 +143,25 @@ async fn re_pointing_previews_what_is_lost_then_remove_names_the_new_system() {
     assert!(v.connections.iter().all(|c| c.id != founded(X)));
     let row = &v.systems.iter().find(|s| s.id == A).unwrap().signatures[0];
     assert_eq!(row.far_end.as_ref().unwrap().system.id, B);
-    assert!(shown(&v).contains(&C));
+    assert_eq!(shown(&v), vec![C, A, B, HOME], "nothing anchors X");
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn what_lies_beyond_the_old_hole_shows_if_it_is_anchored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (shell, id) = chain(tmp.path()).await;
+    shell.pin_system(id.clone(), C).await.unwrap();
+
+    lead(&shell, &id, X).await;
+    (shell.confirm_removal(id.clone(), RemovalChoice::Remove))
+        .await
+        .unwrap();
+
+    let v = view(&shell).await;
+    assert_eq!(shown(&v), vec![C, A, X, B, HOME]);
+    let between = format!("{}:{}", B.min(C), B.max(C));
+    assert!(v.connections.iter().any(|c| c.id == between));
     shell.shutdown().await;
 }
 

@@ -260,7 +260,8 @@ async fn keeping_the_later_claim_previews_removing_the_founding_one_then_undoes(
     );
     assert_eq!(preview.connection, founded());
     assert_eq!(preview.sig_id.as_deref(), Some("ABC-123"));
-    assert_eq!(preview.systems, vec![C, B], "ordered by ID");
+    assert_eq!(preview.connections, vec![founded()]);
+    assert_eq!(preview.systems, Vec::<u32>::new());
     assert_eq!(
         preview.repoint,
         Some(RepointPreview {
@@ -276,7 +277,7 @@ async fn keeping_the_later_claim_previews_removing_the_founding_one_then_undoes(
         .unwrap();
 
     let v = view(&shell).await;
-    assert_eq!(shown(&v), vec![A, X, HOME]);
+    assert_eq!(shown(&v), vec![A, X, HOME], "nothing anchors B and C");
     assert!(row(&v).conflict.is_empty());
     assert_eq!(row(&v).far_end.as_ref().unwrap().system.id, X);
 

@@ -1532,8 +1532,8 @@ impl Member {
     }
 
     /// Corrects founding signature `key` ("Leads to" on its row, spec #100
-    /// §8): a cascade removal from the connection founded on it that keeps
-    /// the signature, and, as `repoint` says, the new place it leads or
+    /// §8): removes only the connection founded on it, which keeps the
+    /// signature, and writes, as `repoint` says, the new place it leads or
     /// "Unknown", in one commit (see [`MapDocument::repoint_founding`]).
     /// Returns what was written, for undo.
     pub async fn repoint_founding(

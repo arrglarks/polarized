@@ -4,12 +4,13 @@
 //! its wormholes ([`removal_of`]). What lies beyond it stays on the map, and
 //! shows while something anchors it ([`chains`](crate::chains())). Each
 //! trigger has a function that works out from a [`MapState`] what it takes:
-//! [`connection_removal`], [`signature_removal`] and [`missing_removal`]. It
-//! goes by the map alone, never by what is showing or who is online, so every
-//! member writes the same.
+//! [`connection_removal`], [`signature_removal`] and [`missing_removal`].
+//! Correcting where a hole leads takes no signature: [`repoint_removal`] and
+//! [`conflict_removal`]. All of it goes by the map alone, never by what is
+//! showing or who is online, so every member writes the same.
 //!
-//! Correcting where a hole leads and retiring an import still take what lies
-//! beyond as well, as a [`Cascade`]: everything that no home reaches any more.
+//! Retiring an import still takes what lies beyond as well, as a [`Cascade`]:
+//! everything that no home reaches any more.
 //!
 //! What a trigger writes is a [`Removal`], applied in one commit by
 //! [`MapDocument::remove`](crate::MapDocument::remove).
@@ -249,31 +250,31 @@ pub fn conflict_losers(
 }
 
 /// What fixing conflicting claim `key` by keeping `keep` (`None`: neither)
-/// takes (spec #100 §9.5): the cascade removal from every losing claimant
-/// founded on `key`, anchored on the signature's system if no home is
-/// reached, which keeps the signature, as re-pointing it would (§8). The
-/// other losers only give the sig up, as a plain edit.
+/// takes (spec #100 §9.5): every losing claimant founded on `key`, with its
+/// merged twin, and no signature, as re-pointing it would
+/// ([`repoint_removal`]). The other losers only give the sig up, as a plain
+/// edit.
 ///
 /// [`CascadeError::NotClaimed`] if no loser was founded on `key`: there is
 /// nothing to preview. [`CascadeError::NotOnMap`] with `keep` if it isn't
 /// one of `key`'s claimants.
-pub fn conflict_cascade(
+pub fn conflict_removal(
     state: &MapState,
     key: &SignatureKey,
     keep: Option<ConnectionId>,
-) -> Result<Cascade, CascadeError> {
+) -> Result<Removal, CascadeError> {
     let losers = conflict_losers(state, key, keep)
         .ok_or_else(|| CascadeError::NotOnMap(keep.expect("only a kept one can be missing")))?;
     let founding = losers
         .into_iter()
         .filter(|id| id.founding_signature() == Some(key));
-    let starts = with_merged_twins(state, founding);
-    if starts.is_empty() {
+    let removal = connections_only(state, founding);
+    if removal.connections.is_empty() {
         return Err(CascadeError::NotClaimed {
             system: key.system_id,
         });
     }
-    cascade_removal_from(state, &starts, Some(key.system_id))
+    Ok(removal)
 }
 
 /// The connection on the map founded on signature `key` (ADR 0010) that still
@@ -291,46 +292,30 @@ pub fn founded_on(state: &MapState, key: &SignatureKey) -> Option<ConnectionId> 
         .map(|c| c.id)
 }
 
-/// What correcting founding signature `key` takes (spec #100 §8): the
-/// cascade removal from the connection founded on it, with the signature's
-/// system as the anchor if no home is reached. When it is re-pointed to
-/// `target`, the signature's system is always an anchor, and the walk goes
-/// as if it and `target` were already joined by an open connection, so
-/// both, and everything they reach, survive; `None` is "Unknown", with no
-/// new connection.
+/// What correcting founding signature `key` takes (spec #100 §8), wherever it
+/// leads from now on: the connection founded on it, with its merged twin. No
+/// signature goes, not even the one at the far end (D14 of #745): that one
+/// becomes an unknown system, as its hole may be a live one.
+///
 /// [`CascadeError::NotClaimed`] if no connection on the map is founded on
 /// `key`.
-pub fn repoint_cascade(
-    state: &MapState,
-    key: &SignatureKey,
-    target: Option<SystemId>,
-) -> Result<Cascade, CascadeError> {
-    let start = founded_on(state, key).ok_or(CascadeError::NotClaimed {
+pub fn repoint_removal(state: &MapState, key: &SignatureKey) -> Result<Removal, CascadeError> {
+    let founded = founded_on(state, key).ok_or(CascadeError::NotClaimed {
         system: key.system_id,
     })?;
-    let Some(target) = target.filter(|&t| t != key.system_id) else {
-        return cascade_removal(state, start, Some(key.system_id));
-    };
-    let mut ahead = state.clone();
-    if let Some(system) = ahead.systems.get_mut(&target) {
-        system.removed_at = None;
+    Ok(connections_only(state, [founded]))
+}
+
+/// The removal of `connections`, each with its merged twin, that keeps the
+/// signatures at both ends.
+fn connections_only(
+    state: &MapState,
+    connections: impl IntoIterator<Item = ConnectionId>,
+) -> Removal {
+    Removal {
+        connections: with_merged_twins(state, connections),
+        ..Removal::default()
     }
-    // The signature's system stays, even when only the old hole reached
-    // it (an imported Thera, say): it holds the signature, and the new hole
-    // starts there.
-    if let Some(homes) = ahead.homes.as_mut() {
-        homes.add(key.system_id);
-    }
-    let new = ConnectionId::founded(key.system_id, target, *key)
-        .expect("two different systems, and the signature is in one of them");
-    if new != start {
-        let mut open = state.connections[&start].clone();
-        open.id = new;
-        open.removed_at = None;
-        open.collapsed = None;
-        ahead.connections.insert(new, open);
-    }
-    cascade_removal(&ahead, start, Some(key.system_id))
 }
 
 /// What removing `connections` takes (D12 and D13 of #745): each of them with
@@ -506,10 +491,6 @@ pub struct Removed {
     /// (re-pointing a founding signature to a new hole, §8.1, or switching
     /// it, #397). Undo takes each back to what it was (ADR 0011).
     pub added: Vec<AddedConnection>,
-    /// Systems it put on the map (the target of a re-point onto a new hole,
-    /// §8.3) that were absent or removed before. Undo marks each removed
-    /// again, unless it has been used since (#114).
-    pub added_systems: Vec<AddedSystem>,
 }
 
 /// A connection's EOL report that a claim replaced with its signature's.
@@ -520,18 +501,6 @@ pub struct ReplacedEol {
     pub was: Report<EolStage>,
     /// The signature's report the claim wrote over it.
     pub carried: Report<EolStage>,
-}
-
-/// A system an edit put on the map, for undo to take off again.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AddedSystem {
-    pub system: SystemId,
-    /// What it was before the edit.
-    pub was: AddedFrom,
-    /// The document just after the edit, to tell what has changed in the
-    /// system since: what it had then, kept from before it was removed,
-    /// isn't a use.
-    pub after: Heads,
 }
 
 /// A connection an edit added, for undo to take off again.
@@ -551,7 +520,7 @@ pub struct AddedConnection {
     pub after: Heads,
 }
 
-/// What a system or connection an edit put on the map was before it.
+/// What a connection an edit put on the map was before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddedFrom {
     /// Not in the map at all.

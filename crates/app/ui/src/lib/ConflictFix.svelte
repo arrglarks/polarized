@@ -2,7 +2,7 @@
   // The fix on a conflicted signature's row (spec #316 §16.6): "Which
   // hole" and Keep, an action with its argument. Keep on a conflict that
   // isn't founding un-claims the others at once, with an undo; on a
-  // founding one its cascade removal question takes Keep's place.
+  // founding one its removal question takes Keep's place.
   import ActionWithArgument from "./ActionWithArgument.svelte";
   import { commands, type MapId, type SignatureLine } from "./bindings";
   import { claimantName, conflictText, keepArgument, NEITHER } from "./conflict";

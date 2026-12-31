@@ -39,10 +39,10 @@ pub use acl::{
 };
 pub use actor::ActorId;
 pub use cascade::{
-    AddedConnection, AddedFrom, AddedSystem, Cascade, CascadeError, Mark, Marked, Removal, Removed,
-    ReplacedEol, cascade_removal, cascade_removal_from, claimed_by, conflict_cascade,
-    conflict_losers, connection_removal, founded_on, is_on_map, missing_removal, removal_of,
-    repoint_cascade, retirement_cascade, signature_removal,
+    AddedConnection, AddedFrom, Cascade, CascadeError, Mark, Marked, Removal, Removed, ReplacedEol,
+    cascade_removal, cascade_removal_from, claimed_by, conflict_losers, conflict_removal,
+    connection_removal, founded_on, is_on_map, missing_removal, removal_of, repoint_removal,
+    retirement_cascade, signature_removal,
 };
 pub use chains::{Chain, Chains, Kept, Reason, anchored, chains};
 pub use connection::{

@@ -261,7 +261,7 @@ appTest("a wormhole's row stays open as where it leads changes", "wormhole-row-l
   );
   await waitForOpen(browser, "ABC-123");
 
-  // Set back to unknown: the cascade removal's question takes the search's
+  // Set back to unknown: the removal question takes the search's
   // place, and then the search stays, with focus.
   await openLeadsTo(browser, "ABC-123");
   const row = await signatureRow(browser, "ABC-123");

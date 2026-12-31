@@ -5,7 +5,7 @@
 use polarized_core::{
     ActorId, CascadeError, ConnectionId, EditError, MapDocument, MapId, MapName, PeerSyncState,
     Removal, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SystemId, Timestamp,
-    claimants, conflict_cascade, is_claimed, is_conflicting, merged_twin, unknown_systems,
+    claimants, conflict_removal, is_claimed, is_conflicting, merged_twin, unknown_systems,
 };
 
 const H: SystemId = SystemId(31000001);
@@ -191,15 +191,10 @@ fn keeping_a_later_claim_removes_the_founding_loser_and_keeps_the_sig() {
     assert!(state.signatures.contains_key(&c.abc), "the sig is kept");
     assert_eq!(claimants(&state, &c.abc), [id(S, Y)]);
     assert!(!is_conflicting(&state, &c.abc));
+    assert_eq!(state.connections[&c.founded].removed_at, Some(t(9_000)));
+    assert_eq!(state.connections[&id(T, U)].removed_at, None);
     for s in [T, U] {
-        assert_eq!(state.systems[&s].removed_at, Some(t(9_000)), "{s}");
-    }
-    for gone in [c.founded, id(T, U)] {
-        assert_eq!(
-            state.connections[&gone].removed_at,
-            Some(t(9_000)),
-            "{gone}"
-        );
+        assert_eq!(state.systems[&s].removed_at, None, "{s}");
     }
     assert_eq!(
         state.connections[&c.founded].wormhole_in(S).unwrap().sig_id,
@@ -313,7 +308,7 @@ fn keeping_the_founding_claim_un_claims_the_later_one_as_a_plain_edit() {
     let mut c = conflict();
     let state = c.a.state().unwrap();
     assert_eq!(
-        conflict_cascade(&state, &c.abc, Some(c.founded)),
+        conflict_removal(&state, &c.abc, Some(c.founded)),
         Err(CascadeError::NotClaimed { system: S }),
         "nothing to preview"
     );
@@ -337,8 +332,8 @@ fn keeping_the_founding_claim_un_claims_the_later_one_as_a_plain_edit() {
 fn keeping_neither_brings_the_unknown_system_back() {
     let mut c = conflict();
 
-    let cascade = conflict_cascade(&c.a.state().unwrap(), &c.abc, None).unwrap();
-    assert_eq!(cascade.starts, [c.founded].into());
+    let removal = conflict_removal(&c.a.state().unwrap(), &c.abc, None).unwrap();
+    assert_eq!(removal.connections, [c.founded].into());
 
     c.a.resolve_conflict(&c.abc, None, t(9_000))
         .unwrap()

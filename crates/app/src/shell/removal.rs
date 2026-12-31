@@ -171,8 +171,8 @@ impl<S: Sink> Shell<S> {
     /// `map_id` (spec #100 §9.5): keeps the claim of connection `keep` (its
     /// ID, as in `ConnectionLine::id`), or with `null` none ("Neither
     /// (unknown)"). If a claimant founded on the signature loses, it
-    /// previews the cascade removal from it that keeps the signature (in
-    /// the view's `removal`, replacing any other), written by
+    /// previews removing only that one, which keeps the signature (in the
+    /// view's `removal`, replacing any other), written by
     /// `confirm_removal` with the rest of the fix. Otherwise the losers are
     /// un-claimed at once, with no preview, and kept for undo ("Kept
     /// ABC-123 as the hole to J123456", or with `null` "Set ABC-123 back

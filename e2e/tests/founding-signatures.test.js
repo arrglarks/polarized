@@ -1,5 +1,5 @@
 // #110: correcting a founding signature. Re-pointing it with "Leads to"
-// previews the removal of its connection and what goes with it; Remove
+// previews the removal of its connection alone; Remove
 // writes it and the new connection, and Undo restores the old one. Setting
 // it to "Unknown" removes the connection and brings the ghost back, and
 // Ctrl+Z undoes that from the keyboard (#323). The Connection panel's Sig
@@ -54,7 +54,7 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   assert.match(await bar.getText(), /Point ABC-123 at Amarr\?/);
   assert.match(
     await bar.getText(),
-    /Pointing ABC-123 at Amarr instead of J214534 hides 1 system and 1 connection/,
+    /Pointing ABC-123 at Amarr instead of J214534 takes only the connection to J214534/,
   );
   await fitView(browser);
   await app.shot("repoint-preview");

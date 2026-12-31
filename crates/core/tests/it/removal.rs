@@ -472,3 +472,35 @@ fn adding_a_system_with_an_old_mark_brings_back_only_that_system() {
     assert_eq!(removed_systems(&state), [A, C]);
     assert_eq!(removed_connections(&state).len(), 3);
 }
+
+/// The value of the `restored` counter that earlier versions kept for
+/// `system`, read from the document itself.
+fn old_restored_counter(doc: &mut MapDocument, system: SystemId) -> Option<i64> {
+    use automerge::{AutoCommit, ROOT, ReadDoc};
+    let raw = AutoCommit::load(&copy(doc).save_incremental()).unwrap();
+    let (_, systems) = raw.get(ROOT, "systems").unwrap().unwrap();
+    let (value, _) = raw.get(&systems, format!("{system}/restored")).unwrap()?;
+    Some(value.as_i64().unwrap())
+}
+
+#[test]
+fn a_map_whose_systems_have_restored_counters_loads_and_syncs_and_leaves_them_alone() {
+    let mut saved = map(&[(H, A), (A, B)]);
+    saved.mark_system_removed(A, t(5_000)).unwrap();
+    assert_eq!(old_restored_counter(&mut saved, A), Some(0));
+
+    let mut ours = MapDocument::load(saved.id(), ActorId(vec![3; 16]), &saved.save()).unwrap();
+    assert_eq!(ours.state(), saved.state());
+    let mut peer = copy(&mut ours);
+    // Both add it again without having seen the other do so.
+    ours.add_system(A, t(6_000)).unwrap();
+    peer.add_system(A, t(6_100)).unwrap();
+    sync(&mut ours, &mut peer);
+
+    assert_eq!(ours.state(), peer.state());
+    assert_eq!(removed_systems(&ours.state().unwrap()), []);
+    for doc in [&mut ours, &mut peer] {
+        assert_eq!(old_restored_counter(doc, A), Some(0));
+        assert_eq!(old_restored_counter(doc, B), None);
+    }
+}

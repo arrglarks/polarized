@@ -25,7 +25,7 @@
 //!                         signed home list only a copy for old clients
 //!                         (ADR 0018)
 //! systems      Map        "<system>/added_at" Int, "/label" Str, "/notes" Str, "/pinned" Bool,
-//!                         "/removed_at" Int, "/restored" Counter
+//!                         "/removed_at" Int
 //! connections  Map        "<id>/first_seen" Int, <id> as in ConnectionId:
 //!                         "low:high" or "low:high@<system>/<sig>",
 //!                         "/low_sig" "/low_hole" "/high_sig" "/high_hole" Str,
@@ -62,11 +62,11 @@
 //! A system or connection with a `removed_at` is **removed** (ADR 0011): it
 //! stays in the document but is no longer on the map. Adding it again deletes
 //! the key, so a concurrent re-mark its author hadn't seen wins. `restored`
-//! counts the times it was added again: marking it creates the counter, and
-//! each restore increments it. Clearing the mark writes the same value whoever
-//! does it, but increments of one counter add up, so undo can tell that another
-//! member brought a system back too (#164), or that a connection was removed
-//! and added again since (#569). Undo clearing a mark isn't a restore.
+//! counts the times a connection was added again: marking it creates the
+//! counter, and each restore increments it, so undo can tell that the
+//! connection was removed and added again since (#569). Undo clearing a mark
+//! isn't a restore. Systems can have a `restored` counter from earlier
+//! versions, which nothing reads or writes any more.
 //!
 //! Nothing outside the map's facts and reported state is written: estimates,
 //! presence and view state stay out (ADR 0002), and an edit that changes
@@ -82,9 +82,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
 use crate::cascade::{
-    AddedConnection, AddedFrom, AddedSystem, CascadeError, Mark, Marked, Removal, Removed,
-    ReplacedEol, conflict_cascade, conflict_losers, founded_on, is_on_map, repoint_cascade,
-    retirement_cascade,
+    AddedConnection, AddedFrom, CascadeError, Mark, Marked, Removal, Removed, ReplacedEol,
+    conflict_losers, conflict_removal, founded_on, is_on_map, repoint_removal, retirement_cascade,
 };
 use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, SourceMarkers,
@@ -889,7 +888,7 @@ impl MapDocument {
     pub fn add_system(&mut self, system: SystemId, at: Timestamp) -> Result<(), EditError> {
         let systems = self.collection(SYSTEMS)?;
         self.put_once(&systems, &format!("{system}/added_at"), at.0);
-        self.restore(&systems, system);
+        self.put_opt(&systems, &removed_at_key(system), None);
         Ok(())
     }
 
@@ -1144,14 +1143,15 @@ impl MapDocument {
     }
 
     /// Test fixture: marks a system on the map removed at `at` (ADR 0011), as
-    /// versions before ADR 0024 did. It stays in the document, off the map,
-    /// until it is added again. Nothing outside tests may call it: a removal
-    /// takes only connections. Built only with the `fixtures` feature (#115).
+    /// versions before ADR 0024 did, with the `restored` counter they kept.
+    /// It stays in the document, off the map, until it is added again. Nothing
+    /// outside tests may call it: a removal takes only connections. Built only
+    /// with the `fixtures` feature (#115).
     #[cfg(feature = "fixtures")]
     pub fn mark_system_removed(&mut self, id: SystemId, at: Timestamp) -> Result<(), EditError> {
         let systems = self.require_system(id)?;
         self.put_if_changed(&systems, &removed_at_key(id), at.0);
-        self.create_restore_counter(&systems, id);
+        self.put_once(&systems, &restored_key(id), ScalarValue::counter(0));
         Ok(())
     }
 
@@ -1202,7 +1202,6 @@ impl MapDocument {
         if let Some(obj) = &systems {
             for &id in &removal.systems {
                 mark(self, obj, removed_at_key(id), Marked::System(id));
-                self.create_restore_counter(obj, id);
             }
         }
         if let Some(obj) = &connections {
@@ -1230,15 +1229,13 @@ impl MapDocument {
             written_claims: Vec::new(),
             replaced_eol: Vec::new(),
             added: Vec::new(),
-            added_systems: Vec::new(),
         })
     }
 
-    /// Corrects founding signature `key` (spec #100 §8), in this one edit: a
-    /// cascade removal from the connection founded on it (and its merged
-    /// twin) that keeps the signature, worked out by [`repoint_cascade`].
-    /// That hole gives the signature up, so it can stand for an unknown
-    /// system again later (#597).
+    /// Corrects founding signature `key` (spec #100 §8), in this one edit:
+    /// removes the connection founded on it (and its merged twin) and nothing
+    /// else ([`repoint_removal`]). That hole gives the signature up, so it can
+    /// stand for an unknown system again later (#597).
     ///
     /// - [`Repoint::To`] then names `target` as where it leads: claimed onto
     ///   `onto`, which must be one of the open ends "Leads to" offers
@@ -1249,8 +1246,8 @@ impl MapDocument {
     ///   back. Every connection off the map with the signature stored as
     ///   claimed gives it up too, so none claims it if it comes back.
     ///
-    /// Returns what was written, for [`MapDocument::undo_removal`]. The
-    /// cascade's refusal ([`CascadeError::NotClaimed`] if no connection on the
+    /// Returns what was written, for [`MapDocument::undo_removal`]. A
+    /// refusal ([`CascadeError::NotClaimed`] if no connection on the
     /// map is founded on `key`) writes nothing.
     pub fn repoint_founding(
         &mut self,
@@ -1265,8 +1262,8 @@ impl MapDocument {
         };
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
         check_lead_to(&state, key, target)?;
-        let cascade = match repoint_cascade(&state, key, target) {
-            Ok(cascade) => cascade,
+        let removal = match repoint_removal(&state, key) {
+            Ok(removal) => removal,
             Err(refused) => return Ok(Err(refused)),
         };
         let unchanged = Removed {
@@ -1281,11 +1278,10 @@ impl MapDocument {
             written_claims: Vec::new(),
             replaced_eol: Vec::new(),
             added: Vec::new(),
-            added_systems: Vec::new(),
         };
         if let Some(target) = target
-            && cascade
-                .starts
+            && removal
+                .connections
                 .iter()
                 .any(|s| s.low() == target || s.high() == target)
         {
@@ -1307,14 +1303,9 @@ impl MapDocument {
                 });
             }
         }
-        let removal = Removal {
-            systems: cascade.systems,
-            connections: cascade.connections,
-            signatures: Default::default(),
-        };
-        let mut removed = self.remove_dismissing(&cascade.starts, &removal, at)?;
-        removed.old_hole = cascade.starts.iter().copied().collect();
-        self.give_up_claims(&mut removed, &state, cascade.starts, key)?;
+        let mut removed = self.remove_dismissing(&removal.connections, &removal, at)?;
+        removed.old_hole = removal.connections.iter().copied().collect();
+        self.give_up_claims(&mut removed, &state, removal.connections, key)?;
         match repoint {
             Repoint::Unknown => {
                 // Left there by a removal, or by a re-point of an earlier
@@ -1337,10 +1328,6 @@ impl MapDocument {
                 }
             }
             Repoint::To { target, onto: None } => {
-                let system_was = match state.systems.get(&target) {
-                    None => Some(AddedFrom::Absent),
-                    Some(s) => s.removed_at.map(AddedFrom::Removed),
-                };
                 let new = ConnectionId::founded(key.system_id, target, *key)
                     .expect("check_lead_to refuses the signature's own system");
                 // The EOL report of a hole on the map that the claim may
@@ -1367,21 +1354,13 @@ impl MapDocument {
                 };
                 let id = self.name_unknown_system(key, target, at)?;
                 self.note_replaced_eol(&mut removed, new, eol_before_claim)?;
-                let after = self.heads();
                 removed.new_hole = Some(id);
                 if let Some((was, fields)) = connection_was {
                     removed.added.push(AddedConnection {
                         connection: id,
                         was,
                         fields,
-                        after: after.clone(),
-                    });
-                }
-                if let Some(was) = system_was {
-                    removed.added_systems.push(AddedSystem {
-                        system: target,
-                        was,
-                        after,
+                        after: self.heads(),
                     });
                 }
             }
@@ -1557,14 +1536,13 @@ impl MapDocument {
     /// merges), or with `None` none of them ("Neither (unknown)"). Every
     /// other claimant gives the sig up as if re-pointed by hand: its
     /// end, on both entries of a merged hole, has the sig cleared (§6.4),
-    /// and one founded on `key` also gets the cascade removal that keeps the
-    /// signature ([`conflict_cascade`]). With `None`, the unknown system
-    /// comes back (§8.2).
+    /// and one founded on `key` is also removed ([`conflict_removal`]). With
+    /// `None`, the unknown system comes back (§8.2).
     ///
     /// Returns what was written, for [`MapDocument::undo_removal`]: with no
     /// founding loser it has no marks, as there is nothing to undo but plain
     /// edits. Refused with [`EditError::NotAClaimant`] if `keep` doesn't
-    /// claim `key`; a refused cascade writes nothing.
+    /// claim `key`.
     pub fn resolve_conflict(
         &mut self,
         key: &SignatureKey,
@@ -1579,15 +1557,10 @@ impl MapDocument {
                 connection: keep.expect("only a kept one can be missing"),
             });
         };
-        let mut removed = match conflict_cascade(&state, key, keep) {
-            Ok(cascade) => {
-                let removal = Removal {
-                    systems: cascade.systems,
-                    connections: cascade.connections,
-                    signatures: Default::default(),
-                };
-                let mut removed = self.remove_dismissing(&cascade.starts, &removal, at)?;
-                removed.old_hole = cascade.starts.into_iter().collect();
+        let mut removed = match conflict_removal(&state, key, keep) {
+            Ok(removal) => {
+                let mut removed = self.remove_dismissing(&removal.connections, &removal, at)?;
+                removed.old_hole = removal.connections.into_iter().collect();
                 removed
             }
             Err(CascadeError::NotClaimed { .. }) => Removed {
@@ -1602,7 +1575,6 @@ impl MapDocument {
                 written_claims: Vec::new(),
                 replaced_eol: Vec::new(),
                 added: Vec::new(),
-                added_systems: Vec::new(),
             },
             Err(refused) => return Ok(Err(refused)),
         };
@@ -1665,15 +1637,8 @@ impl MapDocument {
     /// - a connection a re-point added is marked removed and gives up every
     ///   claim it holds; one it brought back from removed is instead put
     ///   back as it was, field by field, where nothing changed it since;
-    /// - a system a re-point put on the map (#114) is marked removed again,
-    ///   with the mark it had if it was removed before, only if it is still
-    ///   on the map, isn't a home, and is unused since the re-point: no new
-    ///   connection on the map, the same end in it of the new hole, no
-    ///   signature in it added, changed or deleted, and the same label, notes
-    ///   and pin. What it had from before it was removed isn't a use, and
-    ///   neither is what this undo restores. A connection added or changed
-    ///   since is a use even if it is on the map only once this undo brings its
-    ///   far end back.
+    /// - a system a re-point put on the map stays, and is hidden if nothing
+    ///   anchors it: undo marks no system removed.
     ///
     /// What is skipped is skipped silently. A record from another epoch is
     /// refused with [`EditError::OtherEpoch`] and nothing is written.
@@ -1683,8 +1648,8 @@ impl MapDocument {
         }
         let systems = self.collection(SYSTEMS)?;
         let connections = self.collection(CONNECTIONS)?;
-        // What a system the removal added is judged on: the map before this
-        // undo writes anything, so nothing it restores counts as a use.
+        // Who claims a signature by now is judged before this undo writes
+        // anything, so no claim it restores counts.
         let before = self.state().map_err(|_| EditError::NotInitialised)?;
         // Whether a re-point's old hole comes back: everything else it
         // wrote is undone only if it does (ADR 0011).
@@ -1774,10 +1739,10 @@ impl MapDocument {
     }
 
     /// The part of [`MapDocument::undo_removal`] past marks and deleted
-    /// signatures: claims cleared or written, and connections and systems
-    /// added. `after` is the map just after the edit (`Removed::after`),
-    /// `before` the map before undo wrote anything, and `present` the map
-    /// once it has cleared its marks.
+    /// signatures: claims cleared or written, and connections added. `after`
+    /// is the map just after the edit (`Removed::after`), `before` the map
+    /// before undo wrote anything, and `present` the map once it has cleared
+    /// its marks.
     fn undo_claims_and_additions(
         &mut self,
         removed: &Removed,
@@ -1785,7 +1750,6 @@ impl MapDocument {
         before: &MapState,
         present: &MapState,
     ) -> Result<(), EditError> {
-        let systems = self.collection(SYSTEMS)?;
         let connections = self.collection(CONNECTIONS)?;
         let holds = |id: &ConnectionId, key: &SignatureKey| {
             present
@@ -1852,35 +1816,6 @@ impl MapDocument {
                     }
                     Some(fields) => self.put_back(id, fields, &added.after)?,
                 }
-            }
-        }
-        // A system it put on the map comes off again, unless it has been
-        // used since, removed by someone else, or made a home (a home always
-        // shows, ADR 0011).
-        let added_connections: Vec<ConnectionId> =
-            removed.added.iter().map(|a| a.connection).collect();
-        for added in &removed.added_systems {
-            let then = self.state_at(&added.after);
-            let home = before
-                .homes
-                .as_ref()
-                .is_some_and(|h| h.contains(added.system));
-            let unused = !home
-                && before
-                    .systems
-                    .get(&added.system)
-                    .is_some_and(|s| s.removed_at.is_none())
-                // Another member adding it again concurrently uses it, as
-                // every action that adds a system does, though the mark it
-                // cleared is the one the edit cleared too (#164).
-                && self.restore_count(&systems, added.system, Some(&added.after))
-                    == self.restore_count(&systems, added.system, None)
-                && then.is_ok_and(|then| {
-                    !used_since(&then, before, present, added.system, &added_connections)
-                });
-            if unused && let Some(mark) = added.was.mark(removed.at) {
-                self.put(&systems, &removed_at_key(added.system), mark.0);
-                self.create_restore_counter(&systems, added.system);
             }
         }
         Ok(())
@@ -3016,44 +2951,45 @@ impl MapDocument {
         }
     }
 
-    /// Clears the mark of system or connection `id` in its collection `obj`
-    /// and counts the restore, if it is removed; returns whether it was.
-    fn restore(&mut self, obj: &ObjId, id: impl fmt::Display + Copy) -> bool {
-        if self.reader().scalar(obj, &removed_at_key(id)).is_none() {
+    /// Clears the mark of connection `id` in the collection `connections` and
+    /// counts the restore, if it is removed; returns whether it was.
+    fn restore(&mut self, connections: &ObjId, id: ConnectionId) -> bool {
+        let removed_at = removed_at_key(id);
+        if self.reader().scalar(connections, &removed_at).is_none() {
             return false;
         }
-        self.put_opt(obj, &removed_at_key(id), None);
+        self.put_opt(connections, &removed_at, None);
         let restored = restored_key(id);
-        if self.reader().scalar(obj, &restored).is_some() {
+        if self.reader().scalar(connections, &restored).is_some() {
             self.doc
-                .increment(obj, restored, 1)
+                .increment(connections, restored, 1)
                 .expect("incrementing a counter in an existing map can't fail");
         } else {
             // Marked before the counter existed. Two of these made
             // concurrently are rival values, not increments, so for
-            // such an item #164 still holds once.
-            self.put(obj, &restored, ScalarValue::counter(1));
+            // such a connection only one of them counts.
+            self.put(connections, &restored, ScalarValue::counter(1));
         }
         true
     }
 
-    /// Creates the `restored` counter of system or connection `id` in its
-    /// collection `obj`, if it has none, for when it is marked removed: the
+    /// Creates the `restored` counter of connection `id` in the collection
+    /// `connections`, if it has none, for when it is marked removed: the
     /// members who add it again then increment one counter, and concurrent
     /// restores add up.
-    fn create_restore_counter(&mut self, obj: &ObjId, id: impl fmt::Display) {
-        self.put_once(obj, &restored_key(id), ScalarValue::counter(0));
+    fn create_restore_counter(&mut self, connections: &ObjId, id: ConnectionId) {
+        self.put_once(connections, &restored_key(id), ScalarValue::counter(0));
     }
 
-    /// How many times system or connection `id` in the collection `obj` was
+    /// How many times connection `id` in the collection `connections` was
     /// added again after being removed, as of `heads`, or now.
-    fn restore_count(&self, obj: &ObjId, id: impl fmt::Display, heads: Option<&Heads>) -> i64 {
+    fn restore_count(&self, connections: &ObjId, id: ConnectionId, heads: Option<&Heads>) -> i64 {
         let heads = heads.map(Heads::hashes);
         let reader = Reader {
             doc: &self.doc,
             heads: heads.as_deref(),
         };
-        match reader.scalar(obj, &restored_key(id)) {
+        match reader.scalar(connections, &restored_key(id)) {
             Some(ScalarValue::Counter(c)) => i64::from(&c),
             _ => 0,
         }
@@ -3636,7 +3572,8 @@ fn removed_at_key(id: impl fmt::Display) -> String {
     format!("{id}/{REMOVED_AT}")
 }
 
-/// The key of the `restored` counter of system or connection `id`.
+/// The key of the `restored` counter of connection `id`, or of the one that
+/// earlier versions kept for a system.
 fn restored_key(id: impl fmt::Display) -> String {
     format!("{id}/restored")
 }
@@ -3655,75 +3592,6 @@ fn claimed_since(then: Option<&MapState>, now: &MapState, key: &SignatureKey) ->
             .collect()
     };
     then.is_some_and(|then| !claiming(now).is_subset(&claiming(then)))
-}
-
-/// Whether `system` has been used between `then` and `now` (#114): it gained
-/// a connection on the map other than those in `added`, the end in it of one in
-/// `added` changed (a sig claimed there, a hole type), a signature in it was
-/// added, changed or deleted, or its label, notes or pin changed.
-///
-/// `restored` is `now` once undo has cleared the marks it wrote: a
-/// connection added or changed since that is on the map only in it, because its
-/// far end comes back, counts too (#144). One unchanged since doesn't: it is
-/// what the system had from before.
-fn used_since(
-    then: &MapState,
-    now: &MapState,
-    restored: &MapState,
-    system: SystemId,
-    added: &[ConnectionId],
-) -> bool {
-    let ends_in = |state: &MapState| -> Vec<Option<Wormhole>> {
-        added
-            .iter()
-            .map(|id| {
-                state
-                    .connections
-                    .get(id)
-                    .and_then(|c| c.wormhole_in(system).cloned())
-            })
-            .collect()
-    };
-    if ends_in(now) != ends_in(then) {
-        return true;
-    }
-    let annotations = |state: &MapState| -> Option<(Option<String>, Option<String>, bool)> {
-        state
-            .systems
-            .get(&system)
-            .map(|s| (s.label.clone(), s.notes.clone(), s.pinned))
-    };
-    if annotations(now) != annotations(then) {
-        return true;
-    }
-    let signatures_in = |state: &MapState| -> Vec<Signature> {
-        state
-            .signatures
-            .values()
-            .filter(|s| s.system_id == system)
-            .cloned()
-            .collect()
-    };
-    if signatures_in(now) != signatures_in(then) {
-        return true;
-    }
-    let shown_to = |state: &MapState| -> BTreeSet<ConnectionId> {
-        state
-            .connections
-            .values()
-            .filter(|c| c.id.low() == system || c.id.high() == system)
-            .filter(|c| !added.contains(&c.id) && is_on_map(state, c))
-            .map(|c| c.id)
-            .collect()
-    };
-    let shown_then = shown_to(then);
-    if !shown_to(now).is_subset(&shown_then) {
-        return true;
-    }
-    // Changed is judged on `now`, so the marks undo clears aren't a change.
-    shown_to(restored)
-        .difference(&shown_then)
-        .any(|id| then.connections.get(id) != now.connections.get(id))
 }
 
 fn signature_entity(key: &SignatureKey) -> String {
