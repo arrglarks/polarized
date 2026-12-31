@@ -3,7 +3,15 @@
 // old that is counts up here, on the 1 s clock. Rust also says which systems
 // give a kill warning (§8).
 import { minutesText } from "./ago";
-import type { KillLine, Kills, KillWarning, MapId, SystemKills } from "./bindings";
+import type {
+  KillLine,
+  Kills,
+  KillsChoice,
+  KillWarning,
+  MapId,
+  SystemKills,
+} from "./bindings";
+import type { ShownSetting } from "./choice.svelte";
 
 /** What a card's strip shows: a system's kills, or a folded group's total. */
 export type CardKills = Pick<SystemKills, "count" | "latest_at">;
@@ -110,6 +118,17 @@ export function warningText(warning: KillWarning): string {
 function jumpsText(jumps: number): string {
   return `${jumps} ${jumps === 1 ? "jump" : "jumps"}`;
 }
+
+/** The setting for whether kills show and give kill warnings. */
+export const KILLS: ShownSetting<KillsChoice> = {
+  label: "From zKillboard",
+  name: "Kills from zKillboard",
+  options: [
+    { value: "Off", label: "Off" },
+    { value: "Show", label: "Show" },
+    { value: "ShowAndWarn", label: "Show and warn" },
+  ],
+};
 
 /** The warning range as Settings shows it. */
 export function rangeText(jumps: number): string {

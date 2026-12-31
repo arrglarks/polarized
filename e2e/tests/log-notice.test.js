@@ -7,15 +7,18 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { appTest } from "../lib/harness.js";
-import { assert, createMap, openSettings, waitForNotice, waitForText } from "../lib/ui.js";
+import { assert, createMap, groupValues, openSettingsGroup, waitForNotice, waitForText, WRITE_TIMEOUT } from "../lib/ui.js";
+
+// The app tells of a folder once it has saved that it does, so waiting for
+// the notice, as for a choice of folder, is waiting for a write.
 
 const noticeCount = (browser) => browser.execute(() => document.querySelectorAll(".notices li").length);
 const focused = (browser) => browser.execute(() => document.activeElement?.tagName.toLowerCase());
-const settingsLogs = async (browser) => (await openSettings(browser)).$(".eve-logs");
+const settingsLogs = async (browser) => (await openSettingsGroup(browser, "EVE's logs")).$(".eve-logs");
 
 /** Waits until Settings says `status` of EVE's logs, and closes it. */
 async function waitForStatus(browser, status) {
-  await waitForText(browser, await settingsLogs(browser), new RegExp(`${status}\\s`));
+  await waitForText(browser, await settingsLogs(browser), new RegExp(`${status}\\s`), WRITE_TIMEOUT);
   await browser.keys("Escape");
 }
 
@@ -39,7 +42,7 @@ appTest(
 
     const before = await focused(browser);
     rmSync(games, { recursive: true });
-    const notice = await waitForNotice(browser, cannotRead(games));
+    const notice = await waitForNotice(browser, cannotRead(games), WRITE_TIMEOUT);
     assert.equal(await focused(browser), before, "the notice takes no focus");
     assert.equal(await noticeCount(browser), 1);
     await app.shot("gone");
@@ -55,15 +58,26 @@ appTest(
     const other = makeLogs("Other");
     app.willPickFolder(other);
     await chooseThere(notice);
-    await notice.waitForExist({ reverse: true });
+    await notice.waitForExist({ reverse: true, timeout: WRITE_TIMEOUT });
     assert.notEqual(await focused(browser), "body", "focus moved on");
     await waitForStatus(browser, `Reading ${other}`);
 
     // Another folder, so it is told again.
     rmSync(other, { recursive: true });
-    await waitForNotice(browser, cannotRead(other));
+    await waitForNotice(browser, cannotRead(other), WRITE_TIMEOUT);
     browser = await app.restart();
     await waitForStatus(browser, `Can't read ${other}`);
+    // The list says so while another group shows (#766).
+    await openSettingsGroup(browser, "Routes");
+    assert.ok((await groupValues(browser)).includes("EVE's logs: Can't read"));
+    const [trouble, value] = await browser.execute(() =>
+      ["EVE's logs", "Kills"].map((group) => {
+        const buttons = [...document.querySelectorAll(".settings-panel nav button")];
+        return getComputedStyle(buttons.find((b) => b.textContent.includes(group)).querySelector("small")).color;
+      }),
+    );
+    assert.notEqual(trouble, value, "the trouble doesn't stand out");
+    await app.shot("list");
   },
   { eveLogs: true, logNoticeAfter: 1 },
 );

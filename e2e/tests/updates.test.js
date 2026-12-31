@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { appTest } from "../lib/harness.js";
-import { assert, createMap, gear, openSettings, pressesLikeMacWebKit, waitForNotice } from "../lib/ui.js";
+import { assert, createMap, gear, openSettingsGroup, pressesLikeMacWebKit, waitForNotice } from "../lib/ui.js";
 
 const VERSION = JSON.parse(
   readFileSync(new URL("../../crates/app/ui/package.json", import.meta.url), "utf8"),
@@ -94,7 +94,7 @@ appTest(
   async (app, browser) => {
     await waitForNotice(browser, NOTICE);
     const checkbox = async () =>
-      (await openSettings(browser)).$("//label[contains(., 'Check for new versions')]/input");
+      (await openSettingsGroup(browser, "Polarized")).$("//label[contains(., 'Check for new versions')]/input");
     let box = await checkbox();
     assert.ok(await box.isSelected(), "on by default");
     await app.shot("on");

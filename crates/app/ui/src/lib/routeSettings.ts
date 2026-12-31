@@ -2,14 +2,12 @@
 // `installation` topic has them for Settings, and the `destinations` topic
 // the preference that its counts are for.
 import type { RouteEol, RouteMass, RoutePreference, SmallestHole } from "./bindings";
-import type { ChoiceSetting } from "./choice.svelte";
-
-/** What Settings shows of a setting that Rust keeps. */
-type KeptSetting<T extends string> = Pick<ChoiceSetting<T>, "label" | "options">;
+import { optionLabel, type ShownSetting } from "./choice.svelte";
 
 /** In the order the link in the Destinations box's heading takes them. */
-export const PREFERENCE: KeptSetting<RoutePreference> = {
-  label: "Routes",
+export const PREFERENCE: ShownSetting<RoutePreference> = {
+  label: "Prefer",
+  name: "Prefer routes that are",
   options: [
     { value: "Shorter", label: "Shorter" },
     { value: "Safer", label: "Safer" },
@@ -17,8 +15,9 @@ export const PREFERENCE: KeptSetting<RoutePreference> = {
   ],
 };
 
-export const EOL: KeptSetting<RouteEol> = {
-  label: "Routes use end-of-life connections",
+export const EOL: ShownSetting<RouteEol> = {
+  label: "End-of-life connections",
+  name: "End-of-life connections that routes use",
   options: [
     { value: "None", label: "None" },
     { value: "Eol4h", label: "EOL 4h" },
@@ -26,8 +25,9 @@ export const EOL: KeptSetting<RouteEol> = {
   ],
 };
 
-export const MASS: KeptSetting<RouteMass> = {
-  label: "Routes use low-mass connections",
+export const MASS: ShownSetting<RouteMass> = {
+  label: "Low-mass connections",
+  name: "Low-mass connections that routes use",
   options: [
     { value: "None", label: "None" },
     { value: "Reduced", label: "Reduced" },
@@ -35,8 +35,9 @@ export const MASS: KeptSetting<RouteMass> = {
   ],
 };
 
-export const SMALLEST_HOLE: KeptSetting<SmallestHole> = {
-  label: "Smallest hole for routes",
+export const SMALLEST_HOLE: ShownSetting<SmallestHole> = {
+  label: "Smallest hole",
+  name: "Smallest hole for routes",
   options: [
     { value: "Any", label: "Any" },
     { value: "M", label: "M" },
@@ -45,15 +46,13 @@ export const SMALLEST_HOLE: KeptSetting<SmallestHole> = {
   ],
 };
 
-const place = (preference: RoutePreference) =>
-  PREFERENCE.options.findIndex((o) => o.value === preference);
-
 export function preferenceText(preference: RoutePreference): string {
-  return PREFERENCE.options[place(preference)].label;
+  return optionLabel(PREFERENCE, preference);
 }
 
 /** What a press of the link takes after `preference` (L7). */
 export function nextPreference(preference: RoutePreference): RoutePreference {
   const { options } = PREFERENCE;
-  return options[(place(preference) + 1) % options.length].value;
+  const place = options.findIndex((o) => o.value === preference);
+  return options[(place + 1) % options.length].value;
 }

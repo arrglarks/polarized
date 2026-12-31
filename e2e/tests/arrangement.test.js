@@ -20,6 +20,7 @@ import {
   holdToast,
   narrowPanel,
   openSettings,
+  openSettingsGroup,
   outOfReach,
   overlap,
   panel,
@@ -29,6 +30,8 @@ import {
   restoringSettings,
   searchAndPick,
   setTextSize,
+  settingSelect,
+  shownSelects,
   switchTo,
   viewport,
   waitForCard,
@@ -48,22 +51,10 @@ const J214534 = 31000100;
 const EDGE = "[role='separator'][aria-label='Resize panel']";
 const CORNERS = ["Top left", "Top right", "Bottom left", "Bottom right"];
 
-const ARRANGEMENT = ["Side panel", "Notifications", "Layout", "Tree direction"];
-
-/** What each of these settings reads in the open Settings panel. */
-function picked(browser) {
-  return browser.execute(
-    (labels) =>
-      Object.fromEntries(
-        [...document.querySelectorAll(".settings-panel [role=radiogroup]")]
-          .map((group) => [
-            group.getAttribute("aria-label"),
-            group.querySelector("[aria-checked=true]").textContent.trim(),
-          ])
-          .filter(([label]) => labels.includes(label)),
-      ),
-    ARRANGEMENT,
-  );
+/** What each setting in "Map view", which shows in Settings, is set to. */
+async function picked(browser) {
+  const selects = Object.entries(await shownSelects(browser));
+  return Object.fromEntries(selects.map(([label, options]) => [label, /\[(.*)\]/.exec(options)[1]]));
 }
 
 /** Where a card is on screen, in px. */
@@ -79,33 +70,39 @@ function assertStayed(now, before, when) {
 
 appTest("each setting is picked by keyboard, and kept", "arrangement", async (app, browser) => {
   await restoringSettings(app, async () => {
-    let settings = await openSettings(browser);
     const defaults = {
       "Side panel": "Right",
       Notifications: "Bottom right",
       Layout: "Tree",
       "Tree direction": "Left to right",
     };
+    const settings = await openSettings(browser);
+    assert.ok(await (await gear(browser)).isFocused());
+    const press = async (key, times = 1) => {
+      for (let i = 0; i < times; i++) await browser.keys(key);
+    };
+    // From the gear, Tab goes through the groups, and Enter or Space shows one.
+    await press("Tab", 2);
+    await press("Enter");
     assert.deepEqual(await picked(browser), defaults);
     await app.shot("defaults");
 
-    // Tab goes through the options, and Enter or Space picks one.
-    const larger = await settings.$("button[aria-label='Increase text size']");
-    await browser.execute((el) => el.focus(), larger);
-    // The theme's three come first.
-    for (let i = 0; i < 4; i++) await browser.keys("Tab");
-    await browser.keys("Enter");
-    assert.deepEqual(await picked(browser), { ...defaults, "Side panel": "Left" });
-    for (let i = 0; i < 2; i++) await browser.keys("Tab");
-    await browser.keys(" ");
-    assert.deepEqual(await picked(browser), {
-      ...defaults,
-      "Side panel": "Left",
-      Notifications: "Top left",
-    });
-    // Past the other three corners and the layout's two.
-    for (let i = 0; i < 7; i++) await browser.keys("Tab");
-    await browser.keys("Enter");
+    // Then, past the other four groups, through the settings of the one that
+    // shows. The arrow keys pick an option of a closed select.
+    await press("Tab", 5);
+    await press("ArrowDown");
+    // The web has no direction (#688 D54).
+    const { "Tree direction": _, ...web } = { ...defaults, Layout: "Web" };
+    assert.deepEqual(await picked(browser), web);
+    await press("ArrowUp");
+    assert.deepEqual(await picked(browser), defaults);
+    await press("Tab");
+    await press("ArrowDown");
+    assert.deepEqual(await picked(browser), { ...defaults, "Tree direction": "Top to bottom" });
+    await press("Tab");
+    await press("ArrowUp");
+    await press("Tab");
+    await press("ArrowUp", 3);
     const tree = {
       "Side panel": "Left",
       Notifications: "Top left",
@@ -113,12 +110,12 @@ appTest("each setting is picked by keyboard, and kept", "arrangement", async (ap
       "Tree direction": "Top to bottom",
     };
     assert.deepEqual(await picked(browser), tree);
-    // The web has no direction (#688 D54). The tree's is kept.
-    for (let i = 0; i < 2; i++) await browser.keys(["Shift", "Tab"]);
-    await browser.keys(" ");
-    const { "Tree direction": _, ...all } = { ...tree, Layout: "Web" };
+    // The tree's direction is kept while the web shows.
+    await press(["Shift", "Tab"], 3);
+    await press("ArrowDown");
+    const all = { "Side panel": "Left", Notifications: "Top left", Layout: "Web" };
     assert.deepEqual(await picked(browser), all);
-    await browser.keys("Escape");
+    await press("Escape");
     await settings.waitForExist({ reverse: true });
     assert.ok(await (await gear(browser)).isFocused(), "Esc gave focus back to the gear");
 
@@ -129,9 +126,9 @@ appTest("each setting is picked by keyboard, and kept", "arrangement", async (ap
       treeDirection: "top-to-bottom",
     });
     browser = await app.restart();
-    settings = await openSettings(browser);
+    await openSettingsGroup(browser, "Map view");
     assert.deepEqual(await picked(browser), all, "kept across a restart");
-    await (await settings.$("[role=radiogroup][aria-label=Layout]").$("button=Tree")).click();
+    await (await settingSelect(browser, "Layout")).selectByVisibleText("Tree");
     assert.deepEqual(await picked(browser), tree, "the tree has the direction it had");
 
     await browser.execute(() => {
@@ -147,7 +144,7 @@ appTest("each setting is picked by keyboard, and kept", "arrangement", async (ap
       treeDirection: null,
     });
     browser = await app.restart();
-    await openSettings(browser);
+    await openSettingsGroup(browser, "Map view");
     assert.deepEqual(await picked(browser), defaults, "what isn't an option gives the default");
   });
 });
@@ -459,17 +456,17 @@ appTest("changing the tree direction fits each map once", "tree-direction", asyn
     // The line is there at once, not only when something has the map drawn
     // again, which any push may do. So it changes a few times, and looks
     // after a set number of frames, which any machine has time for.
-    await openSettings(browser);
-    const lines = await browser.execute(async () => {
-      const chips = [...document.querySelectorAll("[role=radiogroup][aria-label='Tree direction'] button")];
+    const direction = await settingSelect(browser, "Tree direction");
+    const lines = await browser.execute(async (select) => {
       const seen = [];
       for (const way of ["Left to right", "Top to bottom", "Left to right", "Top to bottom", "Left to right"]) {
-        chips.find((chip) => chip.textContent.trim() === way).click();
+        select.value = [...select.options].find((o) => o.textContent === way).value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
         for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
         seen.push(document.querySelectorAll(".svelte-flow__edge").length);
       }
       return seen;
-    });
+    }, direction);
     assert.deepEqual(lines, [1, 1, 1, 1, 1], "a line is gone after a change");
     await (await gear(browser)).click();
     await assertFitted("after changing back");
@@ -595,7 +592,7 @@ appTest("at 200% in the smallest window, every arrangement is in reach", "arrang
         }
       }
     }
-    await openSettings(browser);
+    await openSettingsGroup(browser, "Map view");
     await app.shot("settings");
     for (const problem of await cutOff(browser)) found.push(`settings: ${problem}`);
     assert.deepEqual(found, []);

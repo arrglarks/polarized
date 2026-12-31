@@ -15,13 +15,16 @@ import {
   createMap,
   cutOff,
   fitView,
+  focusOn,
   gear,
+  groupValues,
   narrowPanel,
   networkButton,
   openCharacters,
   openMapMenu,
   openNetwork,
   openSettings,
+  openSettingsGroup,
   pickSetting,
   pressesLikeMacWebKit,
   pressMapButton,
@@ -29,6 +32,7 @@ import {
   restoringSettings,
   searchAndPick,
   setTextSize,
+  shownSelects,
   waitForCard,
   waitForGhosts,
   waitForSwitcher,
@@ -58,7 +62,8 @@ appTest("text size steps from 50% to 200%, and is kept", "text-size", async (app
     let panel = await browser.$(".settings-panel");
     await panel.waitForDisplayed();
     assert.ok(await button.isFocused(), "opening keeps focus on the gear");
-    await browser.keys("Tab");
+    // Past the six groups, of which Appearance shows.
+    for (let i = 0; i < 7; i++) await browser.keys("Tab");
     const smaller = await panel.$("button[aria-label='Decrease text size']");
     const larger = await panel.$("button[aria-label='Increase text size']");
     const shown = await panel.$("output");
@@ -117,7 +122,7 @@ appTest("text size steps from 50% to 200%, and is kept", "text-size", async (app
     await waitForWritten(browser, { textSize: "150" });
     browser = await app.restart();
     assert.equal(await fontSize(browser, "header button"), 22.5);
-    panel = await openSettings(browser);
+    panel = await openSettingsGroup(browser, "Appearance");
     assert.equal(await (await panel.$("output")).getText(), "150%");
 
     // A saved value that isn't one of the steps falls back to 100%.
@@ -159,7 +164,7 @@ for (const system of ["light", "dark"]) {
         await assertTheme(browser, system, "at first");
         await pickSetting(browser, "Theme", Other);
         await assertTheme(browser, other, `once ${Other} is picked`);
-        await openSettings(browser);
+        await openSettingsGroup(browser, "Appearance");
 
         // Only for the picture, which is drawn some time after the page changes.
         await browser.pause(1000);
@@ -168,17 +173,14 @@ for (const system of ["light", "dark"]) {
         browser = await app.restart();
         await assertTheme(browser, other, "after a restart");
 
-        // From the keyboard: Tab goes from the text size to the options.
-        const panel = await openSettings(browser);
-        const larger = await panel.$("button[aria-label='Increase text size']");
-        const chosen = () =>
-          browser.execute(
-            () => document.querySelector("[role=radiogroup][aria-label=Theme] [aria-checked=true]").textContent,
-          );
+        // From the keyboard: Tab goes from the text size to the theme, and the
+        // arrow keys to its first option.
+        const group = await openSettingsGroup(browser, "Appearance");
+        await focusOn(browser, await group.$("button[aria-label='Increase text size']"));
+        const chosen = async () => /\[(.*)\]/.exec((await shownSelects(browser)).Theme)[1];
         assert.equal(await chosen(), Other);
-        await browser.execute((el) => el.focus(), larger);
         await browser.keys("Tab");
-        await browser.keys("Enter");
+        for (let i = other === "dark" ? 2 : 1; i > 0; i--) await browser.keys("ArrowUp");
         assert.equal(await chosen(), "System");
         await assertTheme(browser, system, "once System is picked");
         await browser.pause(150);
@@ -192,6 +194,79 @@ for (const system of ["light", "dark"]) {
     { darkSystem: system === "dark" },
   );
 }
+
+const GROUPS = ["Appearance", "Map view", "Routes", "Kills", "EVE's logs", "Polarized"];
+
+/** Whether the select of the groups has focus ("select"), or which group's
+ * button in the list. */
+function focusedGroup(browser) {
+  return browser.execute(() => {
+    const at = document.activeElement;
+    return at.matches("select[aria-label='Settings group']") ? "select" : at.firstChild?.textContent.trim();
+  });
+}
+
+appTest("settings are in groups, each a press away, and none scrolls", "settings-groups", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await browser.waitUntil(async () => (await browser.execute(() => `${innerWidth}x${innerHeight}`)) === "1200x800", {
+      timeoutMsg: "the window isn't as it is by default",
+    });
+    const panel = await openSettings(browser);
+    const values = await groupValues(browser);
+    assert.deepEqual(values.slice(0, 4), [
+      "Appearance: System, 100%",
+      "Map view: Tree, left to right",
+      "Routes: Shorter",
+      "Kills: Warn: 3 jumps",
+    ]);
+    assert.match(values[4], /^EVE's logs: /);
+    assert.deepEqual(values.slice(5), ["Polarized"]);
+
+    // By keyboard, from the gear: Enter shows a group, and focus stays.
+    for (const group of GROUPS) {
+      await browser.keys("Tab");
+      await browser.keys("Enter");
+      assert.equal(await focusedGroup(browser), group);
+      const shown = await browser.execute(() =>
+        [...document.querySelectorAll(".settings-panel [role=group]")]
+          .filter((el) => !el.parentElement.closest("[role=group]"))
+          .map((el) => el.getAttribute("aria-label")),
+      );
+      assert.deepEqual(shown, [group]);
+      const [height, room] = await browser.execute((el) => [el.scrollHeight, el.clientHeight], panel);
+      assert.ok(height <= room, `${group} is ${height} high in ${room}`);
+      assert.deepEqual(await cutOff(browser), []);
+      await app.shot(group);
+    }
+
+    // Picking a group is no layer: Esc closes the panel.
+    await browser.keys("Escape");
+    await panel.waitForExist({ reverse: true });
+    assert.ok(await (await gear(browser)).isFocused(), "Esc gave focus back to the gear");
+  });
+}, { kills: true });
+
+appTest("without the width for two columns, a select has the groups", "settings-narrow", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await setTextSize(browser, 150);
+    await openSettingsGroup(browser, "Routes");
+    assert.equal(await focusedGroup(browser), "Routes");
+    const waitForFocus = (on) =>
+      browser.waitUntil(async () => (await focusedGroup(browser)) === on, { timeoutMsg: `focus never was on ${on}` });
+
+    // Focus in the list goes to the select that takes its place, and back.
+    await browser.setWindowSize(640, 480);
+    await waitForFocus("select");
+    await app.shot("select");
+    await browser.keys("ArrowDown");
+    await (await browser.$(".settings-panel [role=group][aria-label=Kills]")).waitForDisplayed();
+    assert.equal(await focusedGroup(browser), "select");
+    await browser.setWindowSize(1200, 800);
+    await waitForFocus("Kills");
+    await browser.keys("Escape");
+    await (await browser.$(".settings-panel")).waitForExist({ reverse: true });
+  });
+}, { kills: true });
 
 appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", async (app, browser) => {
   await restoringSettings(app, async () => {
@@ -227,8 +302,16 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
     await (await characters.$("button=Log out…")).waitForExist();
     await look("characters");
     await closeCharacters(browser);
-    await openSettings(browser);
-    await look("settings");
+    for (const group of GROUPS) {
+      const shown = await openSettingsGroup(browser, group);
+      await look(`settings-${group}`);
+      const inSight = await browser.execute(
+        (...els) => els.map((el) => el.getBoundingClientRect().bottom <= innerHeight),
+        await shown.$("select, input, button"),
+        await browser.$(".settings-panel .version"),
+      );
+      assert.deepEqual(inSight, [true, true], `${group}: its first setting and the version in sight`);
+    }
     await (await browser.$("button=About Polarized…")).click();
     const about = await browser.$("dialog[open]");
     await (await about.$("details")).waitForDisplayed();

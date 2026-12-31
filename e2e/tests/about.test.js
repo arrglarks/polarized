@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { appTest } from "../lib/harness.js";
-import { assert } from "../lib/ui.js";
+import { assert, openSettings, openSettingsGroup, waitForText } from "../lib/ui.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const repoFile = (path) => readFileSync(ROOT + path, "utf8");
@@ -15,8 +15,8 @@ const REPO = "https://github.com/arrglarks/polarized";
 const gear = (browser) => browser.$("button[aria-label='Open settings']");
 
 async function openAbout(browser) {
-  await (await gear(browser)).click();
-  await (await browser.$("button=About Polarized…")).click();
+  const group = await openSettingsGroup(browser, "Polarized");
+  await (await group.$("button=About Polarized…")).click();
   const dialog = await browser.$("dialog[open]");
   await (await dialog.$("=Issue tracker")).waitForDisplayed();
   return dialog;
@@ -37,6 +37,9 @@ async function tabTo(browser, element, what) {
 }
 
 appTest("About shows the version, license and notices, and closes to the gear", "about", async (app, browser) => {
+  // Settings has the version too, without the commit (#766).
+  const settings = await openSettings(browser);
+  await waitForText(browser, await settings.$(".version"), new RegExp(`^Version ${VERSION}$`));
   let dialog = await openAbout(browser);
   assert.equal(await (await browser.$(".settings-panel")).isExisting(), false, "Settings closed");
   const close = await dialog.$("button=Close");
