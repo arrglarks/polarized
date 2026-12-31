@@ -1,15 +1,14 @@
 //! Correcting a founding signature (spec #100 §8): "Leads to" on its row
-//! previews removing only the connection founded on it, which keeps the
-//! signature; Remove writes it with the new place it leads, or with
-//! none for "Unknown", and the undo toast takes it all back.
+//! removes only the connection founded on it, and the signature stays, with the
+//! new place it leads or with none for "Unknown". The undo toast takes it all
+//! back.
 
 use std::path::Path;
 
 use crate::common::{Recorder, offline_login};
 use polarized_app::Shell;
 use polarized_app::topic::{
-    ConnectionPick, LeadsTo, MapView, Notice, RemovalChoice, RemovalTrigger, RepointPreview,
-    ScanGroup, SignatureGroup, UiMapId, UndoAction,
+    ConnectionPick, LeadsTo, MapView, Notice, ScanGroup, SignatureGroup, UiMapId, UndoAction,
 };
 
 const HOME: u32 = 31000709;
@@ -71,10 +70,11 @@ fn shown(view: &MapView) -> Vec<u32> {
     ids
 }
 
-/// What the last notice's undo toast says was done.
-fn last_action(shell: &Shell<Recorder>) -> UndoAction {
+/// What the last notice's undo toast says was done, and how many systems it
+/// hid.
+fn last_told(shell: &Shell<Recorder>) -> (UndoAction, u32) {
     match shell.sink().all::<Notice>().last() {
-        Some(Notice::Undoable { action, .. }) => action.clone(),
+        Some(Notice::Undoable { action, hidden, .. }) => (action.clone(), *hidden),
         other => panic!("expected an Undoable notice, got {other:?}"),
     }
 }
@@ -87,55 +87,23 @@ fn last_token(shell: &Shell<Recorder>) -> u32 {
 }
 
 #[tokio::test]
-async fn re_pointing_previews_the_old_hole_then_remove_names_the_new_system() {
+async fn re_pointing_removes_the_old_hole_and_names_the_new_system() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = chain(tmp.path()).await;
 
-    assert_eq!(lead(&shell, &id, X).await, LeadsTo::Previewing);
+    assert_eq!(lead(&shell, &id, X).await, LeadsTo::Done);
 
     let v = view(&shell).await;
-    let preview = v.removal.clone().expect("the map previews the removal");
-    assert_eq!(preview.connection, founded(B));
-    assert_eq!((preview.from, preview.to), (A, B));
-    assert_eq!(preview.sig_id.as_deref(), Some("ABC-123"));
-    assert_eq!(
-        preview.trigger,
-        RemovalTrigger::LeadsTo {
-            system: A,
-            sig_id: "ABC-123".into()
-        },
-        "the question shows on the row's Leads to"
-    );
-    assert_eq!(preview.connections, vec![founded(B)]);
-    assert_eq!(preview.systems, Vec::<u32>::new());
-    assert_eq!(
-        preview.repoint,
-        Some(RepointPreview {
-            to: Some(X),
-            to_name: Some("J160837".into())
-        })
-    );
-    assert!(shown(&v).contains(&B), "nothing written yet");
-
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
-
-    let v = view(&shell).await;
-    assert!(v.removal.is_none());
     assert_eq!(shown(&v), vec![A, X, HOME], "nothing anchors B and C");
     let row = &v.systems.iter().find(|s| s.id == A).unwrap().signatures[0];
     assert_eq!(row.sig_id, "ABC-123", "the signature is kept");
     let far = row.far_end.as_ref().unwrap();
     assert_eq!((far.system.id, far.founding), (X, true));
-    assert_eq!(
-        last_action(&shell),
-        UndoAction::Pointed {
-            sig_id: "ABC-123".into(),
-            to: "J160837".into()
-        }
-    );
+    let pointed = UndoAction::Pointed {
+        sig_id: "ABC-123".into(),
+        to: "J160837".into(),
+    };
+    assert_eq!(last_told(&shell), (pointed, 2), "B and C are now hidden");
 
     shell.undo(id.clone(), last_token(&shell)).await.unwrap();
 
@@ -154,14 +122,12 @@ async fn what_lies_beyond_the_old_hole_shows_if_it_is_anchored() {
     shell.pin_system(id.clone(), C).await.unwrap();
 
     lead(&shell, &id, X).await;
-    (shell.confirm_removal(id.clone(), RemovalChoice::Remove))
-        .await
-        .unwrap();
 
     let v = view(&shell).await;
     assert_eq!(shown(&v), vec![C, A, X, B, HOME]);
     let between = format!("{}:{}", B.min(C), B.max(C));
     assert!(v.connections.iter().any(|c| c.id == between));
+    assert_eq!(last_told(&shell).1, 0, "nothing is hidden");
     shell.shutdown().await;
 }
 
@@ -169,35 +135,22 @@ async fn what_lies_beyond_the_old_hole_shows_if_it_is_anchored() {
 async fn re_pointing_where_it_already_leads_changes_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = chain(tmp.path()).await;
+    let before = view(&shell).await;
 
     assert_eq!(lead(&shell, &id, B).await, LeadsTo::Done);
 
-    assert!(view(&shell).await.removal.is_none());
+    assert_eq!(view(&shell).await, before);
+    assert_eq!(shell.sink().all::<Notice>(), [], "nor is there a toast");
     shell.shutdown().await;
 }
 
 #[tokio::test]
-async fn choosing_unknown_previews_then_brings_the_unknown_system_back() {
+async fn choosing_unknown_brings_the_unknown_system_back() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = chain(tmp.path()).await;
 
     shell
         .lead_to_unknown(id.clone(), A, "ABC-123".into())
-        .await
-        .unwrap();
-
-    let preview = view(&shell).await.removal.unwrap();
-    assert_eq!(
-        preview.repoint,
-        Some(RepointPreview {
-            to: None,
-            to_name: None
-        })
-    );
-    assert_eq!(preview.connection, founded(B));
-
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
         .await
         .unwrap();
 
@@ -208,12 +161,10 @@ async fn choosing_unknown_previews_then_brings_the_unknown_system_back() {
         (A, "ABC-123")
     );
     assert!(!shown(&v).contains(&B));
-    assert_eq!(
-        last_action(&shell),
-        UndoAction::SetUnknown {
-            sig_id: "ABC-123".into()
-        }
-    );
+    let set = UndoAction::SetUnknown {
+        sig_id: "ABC-123".into(),
+    };
+    assert_eq!(last_told(&shell), (set, 2), "B and C are now hidden");
 
     shell.undo(id.clone(), last_token(&shell)).await.unwrap();
 
@@ -253,18 +204,15 @@ async fn switching_the_founding_signature_in_the_connection_panel_is_at_once_and
 
     assert_eq!(switched, founded(B).replace("ABC-123", "XYZ-789"));
     let v = view(&shell).await;
-    assert!(v.removal.is_none(), "no question");
     assert_eq!(shown(&v), before, "nothing beyond it goes");
     assert!(ids(&v).contains(&switched) && !ids(&v).contains(&founded(B)));
     assert_eq!(v.unknowns.len(), 1);
     assert_eq!(v.unknowns[0].sig_id, "ABC-123");
-    assert_eq!(
-        last_action(&shell),
-        UndoAction::Switched {
-            from: "ABC-123".into(),
-            to: "XYZ-789".into()
-        }
-    );
+    let to_xyz = UndoAction::Switched {
+        from: "ABC-123".into(),
+        to: "XYZ-789".into(),
+    };
+    assert_eq!(last_told(&shell), (to_xyz, 0));
 
     shell.undo(id.clone(), last_token(&shell)).await.unwrap();
     assert!(ids(&view(&shell).await).contains(&founded(B)));
@@ -273,12 +221,10 @@ async fn switching_the_founding_signature_in_the_connection_panel_is_at_once_and
     let bare = pick(founded(B), None).await.unwrap().unwrap();
     assert_eq!(bare, format!("{}:{}", A.min(B), A.max(B)));
     assert_eq!(view(&shell).await.unknowns.len(), 2);
-    assert_eq!(
-        last_action(&shell),
-        UndoAction::SetUnknown {
-            sig_id: "ABC-123".into()
-        }
-    );
+    let set = UndoAction::SetUnknown {
+        sig_id: "ABC-123".into(),
+    };
+    assert_eq!(last_told(&shell), (set, 0));
     let kept = pick(bare.clone(), Some("XYZ-789")).await.unwrap();
     assert_eq!(kept, None, "a plain claim keeps the ID");
     let v = view(&shell).await;

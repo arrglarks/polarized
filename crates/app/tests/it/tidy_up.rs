@@ -29,6 +29,7 @@ fn undoables(shell: &Shell<Recorder>) -> Vec<(UiMapId, UndoAction, u32)> {
             map_id,
             token,
             action,
+            ..
         } => Some((map_id.clone(), action.clone(), *token)),
         _ => None,
     };

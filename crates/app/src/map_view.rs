@@ -4,22 +4,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use polarized_runtime::{
-    CascadeError, Chain, Chains, Connection, ConnectionId, EndNarrowing, HoleType, HoleTypes, Kept,
-    MapId, MapState, Narrowing, PairFacts, Provenance, Reason, Removal, SigId, Signature,
-    SignatureGroup, SignatureKey, Space, SystemId, TargetClass, Timestamp, Wormhole, chains,
-    check_lead_to, claimants, claimed_by, classify, conflict_removal, connection_removal,
-    connections_on_map, entry_of, eve_scout_actor, hole_of, hole_type_matches, is_claimed,
-    is_conflicting, is_on_map, missing_removal, narrow_connection, narrow_signature,
-    open_connections, repoint_removal, signature_expires_at, signature_removal, unknown_systems,
+    Chain, Chains, Connection, ConnectionId, EndNarrowing, HoleType, HoleTypes, Kept, MapId,
+    MapState, Narrowing, PairFacts, Provenance, Reason, SigId, Signature, SignatureGroup,
+    SignatureKey, Space, SystemId, TargetClass, Timestamp, Wormhole, chains, check_lead_to,
+    claimants, claimed_by, classify, connections_on_map, entry_of, eve_scout_actor, hole_of,
+    hole_type_matches, is_claimed, is_conflicting, is_on_map, narrow_connection, narrow_signature,
+    open_connections, signature_expires_at, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
     Claimant, ConnectionLine, DeadEnds, EolReport, EstimateTimes, EveScoutImport, FarEnd,
     FarSystem, FollowedCharacter, HoleTypeDetails, KeptBy, KeptChain, Kilograms, MapView,
-    MassReport, OpenConnection, PastePreview, PossibleHoleType, RemovalOffer, RemovalPreview,
-    RemovalTrigger, RepointPreview, Reported, RouteConnection, SeenReports, SignatureLine, Size,
-    Static, SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
+    MassReport, OpenConnection, PossibleHoleType, RemovalOffer, Reported, RouteConnection,
+    SeenReports, SignatureLine, Size, Static, SystemCard, SystemHit, UnknownSystem, UtcMillis,
+    WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -144,7 +143,6 @@ pub(crate) fn build(
         selected: shown.selected.map(|id| id.0),
         picks: 0,
         followed: shown.followed.clone(),
-        removal: None,
         prompts: Vec::new(),
         classes: TargetClass::all().map(TargetClass::short_name).collect(),
         sizes: polarized_runtime::Size::all().map(Size::from).to_vec(),
@@ -225,161 +223,6 @@ fn kept_chain(chain: &Chain) -> Option<KeptChain> {
     };
     let systems = chain.systems.iter().map(|s| s.0).collect();
     Some(KeptChain { systems, by })
-}
-
-/// The preview of removing connection `start` by hand: only that connection
-/// goes, read from its first end.
-pub(crate) fn removal_preview(
-    state: &MapState,
-    start: ConnectionId,
-) -> Result<RemovalPreview, CascadeError> {
-    let removal = connection_removal(state, start)?;
-    let from = start.low();
-    let sig_id = state
-        .connections
-        .get(&start)
-        .and_then(|c| c.wormhole_in(from)?.sig_id.as_ref())
-        .map(SigId::to_string);
-    let trigger = RemovalTrigger::Connection {
-        connection: start.to_string(),
-    };
-    Ok(preview(start, from, sig_id, &removal.connections, trigger))
-}
-
-/// The preview of removing claimed signature `key` with Remove in its row: the
-/// connection that claims it goes with it, or every one of a conflicting claim,
-/// read from the signature's system ("Removing ABC-123 (to J150401)").
-pub(crate) fn signature_removal_preview(
-    state: &MapState,
-    key: &SignatureKey,
-) -> Result<RemovalPreview, CascadeError> {
-    let removal = signature_removal(state, key)?;
-    let start = *removal
-        .connections
-        .first()
-        .expect("a claimed signature takes a connection");
-    let trigger = RemovalTrigger::Signature {
-        system: key.system_id.0,
-        sig_id: key.sig_id.to_string(),
-    };
-    Ok(preview(
-        start,
-        key.system_id,
-        Some(key.sig_id.to_string()),
-        &removal.connections,
-        trigger,
-    ))
-}
-
-/// The preview of correcting founding signature `key` (spec #100 §8), so that
-/// it leads to `target` (or with `None`, "Unknown"): only the connection
-/// founded on it goes, read from the signature's system. The signature is kept.
-pub(crate) fn repoint_preview(
-    state: &MapState,
-    key: &SignatureKey,
-    target: Option<SystemId>,
-) -> Result<RemovalPreview, CascadeError> {
-    let removal = repoint_removal(state, key)?;
-    let trigger = RemovalTrigger::LeadsTo {
-        system: key.system_id.0,
-        sig_id: key.sig_id.to_string(),
-    };
-    Ok(correction_preview(key, &removal, target, trigger))
-}
-
-/// The preview of fixing conflicting claim `key` by keeping `keep`
-/// (`None`: neither, spec #100 §9.5): each losing claimant founded on it goes,
-/// read from the signature's system. The signature is kept. It reads as re-pointing the signature at the kept
-/// claimant's far end, or as "Unknown". [`CascadeError::NotClaimed`] when
-/// no founding claimant loses: the fix is then plain edits, with nothing to
-/// preview.
-pub(crate) fn conflict_preview(
-    state: &MapState,
-    key: &SignatureKey,
-    keep: Option<ConnectionId>,
-) -> Result<RemovalPreview, CascadeError> {
-    let removal = conflict_removal(state, key, keep)?;
-    let trigger = RemovalTrigger::Conflict {
-        system: key.system_id.0,
-        sig_id: key.sig_id.to_string(),
-    };
-    let to = keep.map(|k| other_end(k, key.system_id));
-    Ok(correction_preview(key, &removal, to, trigger))
-}
-
-/// A [`RemovalPreview`] of `removal`, which corrects where signature `key`
-/// leads: to `to` from now on, or nowhere known.
-fn correction_preview(
-    key: &SignatureKey,
-    removal: &Removal,
-    to: Option<SystemId>,
-    trigger: RemovalTrigger,
-) -> RemovalPreview {
-    let start = *removal
-        .connections
-        .iter()
-        .find(|c| c.founding_signature() == Some(key))
-        .expect("a correction removes a connection founded on the signature");
-    let sig_id = Some(key.sig_id.to_string());
-    RemovalPreview {
-        repoint: Some(RepointPreview {
-            to: to.map(|t| t.0),
-            to_name: to.map(system_name),
-        }),
-        ..preview(start, key.system_id, sig_id, &removal.connections, trigger)
-    }
-}
-
-/// The preview of a paste's Remove of the missing signatures `sig_ids` of
-/// `system`: the claimed ones take their connections. Read from `system`;
-/// [`CascadeError::NotClaimed`] if none of them is claimed, as that Remove
-/// is a plain delete.
-pub(crate) fn missing_removal_preview(
-    state: &MapState,
-    system: SystemId,
-    sig_ids: &BTreeSet<SigId>,
-) -> Result<RemovalPreview, CascadeError> {
-    let removal = missing_removal(state, system, sig_ids);
-    let Some(&start) = removal.connections.first() else {
-        return Err(CascadeError::NotClaimed { system });
-    };
-    let mut going: Vec<SignatureKey> = removal.signatures.into_iter().collect();
-    going.retain(|key| key.system_id == system);
-    // Named only when the one signature going is claimed by `start`'s hole
-    // alone, so "ABC-123 (to `to`)" reads true.
-    let sig_id = match going[..] {
-        [only] if claimants(state, &only).len() == 1 => Some(only.sig_id.to_string()),
-        _ => None,
-    };
-    let trigger = RemovalTrigger::Paste { system: system.0 };
-    let mut preview = preview(start, system, sig_id, &removal.connections, trigger);
-    preview.paste = Some(PastePreview {
-        going: going.iter().map(|key| key.sig_id.to_string()).collect(),
-    });
-    Ok(preview)
-}
-
-/// A [`RemovalPreview`] of removing `connections`, `start` among them, read
-/// from end `from` of `start`.
-fn preview(
-    start: ConnectionId,
-    from: SystemId,
-    sig_id: Option<String>,
-    connections: &BTreeSet<ConnectionId>,
-    trigger: RemovalTrigger,
-) -> RemovalPreview {
-    RemovalPreview {
-        connection: start.to_string(),
-        from: from.0,
-        to: other_end(start, from).0,
-        sig_id,
-        systems: Vec::new(),
-        connections: connections.iter().map(ConnectionId::to_string).collect(),
-        lone_pins: Vec::new(),
-        paste: None,
-        repoint: None,
-        trigger,
-    }
 }
 
 /// Where signature `sig_id` in `system` leads, if a connection's wormhole in
@@ -520,7 +363,7 @@ fn group_dead_ends(
 }
 
 /// The end of connection `id` that isn't `end`.
-fn other_end(id: ConnectionId, end: SystemId) -> SystemId {
+pub(crate) fn other_end(id: ConnectionId, end: SystemId) -> SystemId {
     if end == id.low() { id.high() } else { id.low() }
 }
 

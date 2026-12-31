@@ -368,19 +368,14 @@ async fn a_map_left_and_joined_again_shows_no_earlier_preview_or_prompt() {
     b.paste_scan(map.clone(), Some(J123555), scan.into())
         .await
         .unwrap();
-    let link = format!("{J105443}:{J123555}");
-    b.preview_connection_removal(map.clone(), link)
-        .await
-        .unwrap();
     let before = b.get_active_map_view().await.unwrap().map.unwrap();
-    assert!(before.removal.is_some());
     assert_eq!(before.prompts.len(), 1);
 
     b.leave_map(map.clone()).await.unwrap();
     b.join_map(invite).await.unwrap();
 
     let again = eventually("B to hold A's map again", arrived).await;
-    assert_eq!((again.removal, again.prompts), (None, vec![]));
+    assert_eq!(again.prompts, []);
 }
 
 #[tokio::test]

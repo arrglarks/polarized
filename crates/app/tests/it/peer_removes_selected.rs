@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use crate::common::{FakeClipboard, Recorder, eventually, offline_login, open_on_network};
-use polarized_app::topic::{MapView, Notice, RemovalChoice, UiMapId};
+use polarized_app::topic::{MapView, Notice, UiMapId};
 use polarized_app::{Clipboard, Shell};
 use polarized_runtime::MemoryNetwork;
 
@@ -137,11 +137,7 @@ async fn a_paste_asks_for_a_system_once_a_peers_removal_hides_the_selected_syste
 
     let connection = format!("{A}:{B}");
     pair.peer
-        .preview_connection_removal(pair.map.clone(), connection)
-        .await
-        .unwrap();
-    pair.peer
-        .confirm_removal(pair.map.clone(), RemovalChoice::Remove)
+        .remove_connection(pair.map.clone(), connection)
         .await
         .unwrap();
 

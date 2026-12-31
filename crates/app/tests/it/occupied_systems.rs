@@ -13,8 +13,8 @@ use crate::common::{
 };
 use crate::hidden_chains::waits_over;
 use polarized_app::topic::{
-    ActiveMapView, CharacterId, Kills, MapView, Notice, PresenceShown, RemovalChoice, ShipShown,
-    SystemCard, UiMapId,
+    ActiveMapView, CharacterId, Kills, MapView, Notice, PresenceShown, ShipShown, SystemCard,
+    UiMapId,
 };
 use polarized_app::{Clipboard, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
@@ -229,12 +229,7 @@ async fn an_occupied_system_keeps_its_card_when_its_connection_is_removed() {
     pushed(b, "the chain in B", connected).await;
     a.select_system(map.clone(), Some(J105443)).await.unwrap();
 
-    (a.preview_connection_removal(map.clone(), connection))
-        .await
-        .unwrap();
-    a.confirm_removal(map.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
+    a.remove_connection(map.clone(), connection).await.unwrap();
 
     let alone = |v: &MapView| is_scanned(v, J105443) && v.connections.is_empty();
     let shown = pushed(a, "the card alone in A", alone).await;
@@ -279,10 +274,7 @@ async fn a_disconnected_system_loses_its_card_when_its_last_character_leaves() {
     pair.log_in(ARR, "Arr Glarks", J105443).await;
     pair.log_in(BEE, "Bee", J105443).await;
     let shown = a.get_active_map_view().await.unwrap().map.unwrap();
-    (a.preview_connection_removal(map.clone(), shown.connections[0].id.clone()))
-        .await
-        .unwrap();
-    a.confirm_removal(map.clone(), RemovalChoice::Remove)
+    (a.remove_connection(map.clone(), shown.connections[0].id.clone()))
         .await
         .unwrap();
     settle(a).await;

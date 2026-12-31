@@ -25,8 +25,7 @@ use crate::topic::UndoAction;
 /// What an undoable action wrote: what its undo needs to put it back.
 #[derive(Debug)]
 pub(super) enum Undoable {
-    /// A confirmed removal (ADR 0011), or unclaimed signatures
-    /// deleted at once (a removal that only deletes signatures).
+    /// A removal (ADR 0011), also one that only deletes signatures.
     Removal(Removed),
     /// An Unpin that took its system off the view (spec #316 §3.1).
     Unpin(Unpinned),
@@ -104,12 +103,26 @@ impl Model {
         action: UndoAction,
         undoable: Undoable,
     ) {
+        self.keep_hiding_for_undo(sink, map, action, &BTreeSet::new(), undoable);
+    }
+
+    /// [`Model::keep_for_undo`] for an action that may have hidden systems:
+    /// `hidden`, as [`Shared::hidden_by`] works them out.
+    pub(super) fn keep_hiding_for_undo(
+        &mut self,
+        sink: &impl Sink,
+        map: MapId,
+        action: UndoAction,
+        hidden: &BTreeSet<SystemId>,
+        undoable: Undoable,
+    ) {
         self.undo_tokens = self.undo_tokens.wrapping_add(1);
         let token = self.undo_tokens;
         sink.emit(&Notice::Undoable {
             map_id: map.into(),
             token,
             action,
+            hidden: u32::try_from(hidden.len()).unwrap_or(u32::MAX),
         });
         self.undo = Some(UndoRecord {
             token,

@@ -39,8 +39,8 @@ pub(super) enum Change {
     /// says so ([`Change::Document`]).
     Renamed,
     /// What this installation shows on the map changed, but not the map
-    /// itself: its selection, an offer, the removal preview, a prompt, or
-    /// which chains show because a character is in them.
+    /// itself: its selection, an offer, a prompt, or which chains show
+    /// because a character is in them.
     Shown(MapId),
     /// The map's document was read again after an edit, made here or
     /// synced. A character whose jump is held moves if its new system is

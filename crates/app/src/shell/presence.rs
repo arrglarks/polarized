@@ -224,6 +224,18 @@ impl<S: Sink> Shared<S> {
         self.placed(model, member, Some(map)).chains()
     }
 
+    /// The systems that an edit made here hid (D24 of #745), with `member`'s
+    /// map as it was `before` the edit and as it is `after`.
+    pub(super) fn hidden_by(
+        &self,
+        model: &Model,
+        member: &Member,
+        before: &MapState,
+        after: &MapState,
+    ) -> BTreeSet<SystemId> {
+        (self.chains(model, member, after)).hidden_since(&self.chains(model, member, before))
+    }
+
     /// What the view of `member`'s map, now `map`, takes from presence.
     pub(super) fn view_presence(
         &self,

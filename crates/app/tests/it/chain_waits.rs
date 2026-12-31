@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::common::{Recorder, eventually, invite, open_on_network, sso_login};
 use crate::hidden_chains::{A, ARR, B, BEE, HOME, JITA, Pair, Setup, drawn, shows, view};
 use polarized_app::Shell;
-use polarized_app::topic::{ActiveMapView, KeptBy, KeptChain, MapView, RemovalChoice, UtcMillis};
+use polarized_app::topic::{ActiveMapView, KeptBy, KeptChain, MapView, Notice, UtcMillis};
 use polarized_esi::fake::{FakeCharacter, MemoryKeychain};
 use polarized_runtime::PRESENCE_EXPIRES_AFTER;
 
@@ -144,10 +144,7 @@ async fn once_the_chain_is_cut_only_the_piece_with_the_system_left_stays() {
     setup.set_online(ARR, false);
     let left = setup.until_it_waits(&shell).await;
 
-    (shell.preview_connection_removal(map.clone(), format!("{A}:{B}")))
-        .await
-        .unwrap();
-    (shell.confirm_removal(map, RemovalChoice::Remove))
+    (shell.remove_connection(map, format!("{A}:{B}")))
         .await
         .unwrap();
 
@@ -155,6 +152,11 @@ async fn once_the_chain_is_cut_only_the_piece_with_the_system_left_stays() {
     assert_eq!(drawn(&shown), [JITA, B, HOME]);
     let waits = setup.waits(&[JITA, B], left + FIVE_MINUTES);
     assert_eq!(shown.kept_chains, waits);
+    let told = shell.sink().last::<Notice>();
+    assert!(
+        matches!(told, Some(Notice::Undoable { hidden: 1, .. })),
+        "only this member still saw A: {told:?}"
+    );
     shell.shutdown().await;
 }
 
