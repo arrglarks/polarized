@@ -143,6 +143,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::lead_to_unknown,
             commands::resolve_conflict,
             commands::select_system,
+            commands::set_on_screen,
             commands::paste_scan,
             commands::add_signature,
             commands::set_signature_kind,

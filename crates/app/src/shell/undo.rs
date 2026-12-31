@@ -21,6 +21,7 @@ use polarized_runtime::{
     EditError, Removed, RemovedHome, RemovedMapDestination, ReportWritten, Unpinned,
 };
 
+use super::presence::Hidden;
 use super::*;
 use crate::topic::UndoAction;
 
@@ -108,17 +109,17 @@ impl Model {
         action: UndoAction,
         undoable: Undoable,
     ) {
-        self.keep_hiding_for_undo(sink, map, action, &BTreeSet::new(), undoable);
+        self.keep_hiding_for_undo(sink, map, action, &Hidden::default(), undoable);
     }
 
     /// [`Model::keep_for_undo`] for an action that may have hidden systems:
-    /// `hidden`, as [`Shared::hidden_by`] works them out.
+    /// `hidden`, as [`Shared::hide`] works them out.
     pub(super) fn keep_hiding_for_undo(
         &mut self,
         sink: &impl Sink,
         map: MapId,
         action: UndoAction,
-        hidden: &BTreeSet<SystemId>,
+        hidden: &Hidden,
         undoable: Undoable,
     ) {
         self.undo_tokens = self.undo_tokens.wrapping_add(1);
@@ -127,7 +128,8 @@ impl Model {
             map_id: map.into(),
             token,
             action,
-            hidden: u32::try_from(hidden.len()).unwrap_or(u32::MAX),
+            hidden: u32::try_from(hidden.systems.len()).unwrap_or(u32::MAX),
+            until_panel_closes: hidden.until_panel_closes,
         });
         self.undo = Some(UndoRecord {
             token,

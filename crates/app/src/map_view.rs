@@ -38,7 +38,7 @@ pub(crate) struct FromPresence {
 
 impl FromPresence {
     fn chains(&self, state: &MapState) -> Chains {
-        chains(state, &self.online).with_kept(&self.kept)
+        chains(state, &self.online).with_kept(state, &self.kept)
     }
 }
 
@@ -217,6 +217,7 @@ impl Shown {
 fn kept_chain(chain: &Chain) -> Option<KeptChain> {
     let by = match chain.reasons.first()? {
         Reason::Home | Reason::Pin | Reason::Character => return None,
+        Reason::Panel => KeptBy::Panel,
         Reason::Wait { until } => KeptBy::Wait {
             hides_at: (*until).into(),
         },
@@ -881,8 +882,8 @@ mod tests {
     //! show is tested in `core`.
 
     use polarized_core::{
-        ActorId, Entry, EntryId, EolStage, Homes, MapDocument, MapName, Repoint, ScanGroup,
-        Signature, SignatureGroup, System,
+        ActorId, Entry, EntryId, EolStage, Homes, MapDocument, MapName, OpenPanel, Repoint,
+        ScanGroup, Signature, SignatureGroup, System,
     };
 
     use super::*;
@@ -2193,9 +2194,17 @@ mod tests {
             online: online.iter().copied().collect(),
             kept: Kept {
                 waits: BTreeMap::from([(system, Timestamp(until))]),
+                ..Kept::default()
             },
             ..FromPresence::default()
         }
+    }
+
+    /// The same with nobody online and the panel of `system` open.
+    fn with_panel_in(system: SystemId, until: i64) -> FromPresence {
+        let mut presence = waiting(system, until, &[]);
+        presence.kept.panel = Some(OpenPanel::System(system));
+        presence
     }
 
     #[test]
@@ -2215,7 +2224,12 @@ mod tests {
             },
         };
         assert_eq!(view(&waiting(B, 5_000, &[])), (all.clone(), vec![kept]));
-        assert_eq!(view(&waiting(B, 5_000, &[C])), (all, vec![]));
+        assert_eq!(view(&waiting(B, 5_000, &[C])), (all.clone(), vec![]));
+        let kept = KeptChain {
+            systems: vec![C.0, B.0],
+            by: KeptBy::Panel,
+        };
+        assert_eq!(view(&with_panel_in(C, 5_000)), (all, vec![kept]));
         assert_eq!(view(&FromPresence::default()).1, vec![], "it is hidden");
     }
 
@@ -2233,6 +2247,7 @@ mod tests {
         assert!(!built.is_outdated(&state, &waiting(B, 5_000, &[A])));
         assert!(built.is_outdated(&state, &waiting(B, 5_000, &[C])));
         assert!(built.is_outdated(&state, &waiting(B, 6_000, &[])));
+        assert!(built.is_outdated(&state, &with_panel_in(B, 5_000)));
         assert!(built.is_outdated(&state, &FromPresence::default()));
     }
 

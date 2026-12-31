@@ -16,6 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cascade::is_on_map;
+use crate::connection::ConnectionId;
 use crate::document::MapState;
 use crate::system::SystemId;
 use crate::time::Timestamp;
@@ -60,6 +61,8 @@ pub enum Reason {
     /// An online character is in one of its systems. One in K-space counts
     /// only if the chain has other systems.
     Character,
+    /// The member has a panel open in it. It hides once that is closed.
+    Panel,
     /// Its last anchor was an online character, which left not long ago. It
     /// hides at `until`.
     Wait { until: Timestamp },
@@ -69,18 +72,29 @@ impl Reason {
     fn is_anchor(self) -> bool {
         match self {
             Self::Home | Self::Pin | Self::Character => true,
-            Self::Wait { .. } => false,
+            Self::Panel | Self::Wait { .. } => false,
         }
     }
 }
 
-/// What keeps chains without an anchor on one member's view (D7 of #745). It
-/// is never written, and decides nothing that is.
+/// What keeps chains without an anchor on one member's view (D7 and D8 of
+/// #745). It is never written, and decides nothing that is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Kept {
+    /// The panel the member has open.
+    pub panel: Option<OpenPanel>,
     /// The systems that a chain's last online character left, and until when
     /// each keeps its chain.
     pub waits: BTreeMap<SystemId, Timestamp>,
+}
+
+/// A panel that is open in the map, and keeps its chain until it is closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenPanel {
+    System(SystemId),
+    /// It keeps the chain of both ends while the connection is on the map.
+    /// Once that is removed it keeps nothing.
+    Connection(ConnectionId),
 }
 
 /// A map's chains, as [`chains`] works them out. None by default.
@@ -95,24 +109,42 @@ pub struct Chains {
 }
 
 impl Chains {
-    /// These chains, which show for their anchors alone, with what `kept`
-    /// keeps on this member's view as well. It says nothing of a chain that
-    /// has an anchor, or of a system that isn't on the map.
-    pub fn with_kept(mut self, kept: &Kept) -> Self {
-        let mut waits: BTreeMap<usize, Timestamp> = BTreeMap::new();
-        for (system, &until) in &kept.waits {
-            if let Some(&place) = self.places.get(system) {
-                let last = waits.entry(place).or_insert(until);
-                *last = until.max(*last);
+    /// These chains of `map`, which show for their anchors alone, with what
+    /// `kept` keeps on this member's view as well. It says nothing of a chain
+    /// that has an anchor, or of a system that isn't on the map.
+    pub fn with_kept(mut self, map: &MapState, kept: &Kept) -> Self {
+        let open = match kept.panel {
+            Some(OpenPanel::System(system)) => Some(system),
+            // Its other end is in the same chain.
+            Some(OpenPanel::Connection(id)) => (map.connections.get(&id))
+                .filter(|c| is_on_map(map, c))
+                .map(|c| c.id.low()),
+            None => None,
+        };
+        if let Some(system) = open {
+            self.keep(system, Reason::Panel);
+        }
+        let mut waits: BTreeMap<usize, (SystemId, Timestamp)> = BTreeMap::new();
+        for (&system, &until) in &kept.waits {
+            if let Some(&place) = self.places.get(&system) {
+                let last = waits.entry(place).or_insert((system, until));
+                last.1 = until.max(last.1);
             }
         }
-        for (place, until) in waits {
-            let chain = &mut self.chains[place];
-            if !chain.is_anchored() {
-                chain.reasons.insert(Reason::Wait { until });
-            }
+        for (system, until) in waits.into_values() {
+            self.keep(system, Reason::Wait { until });
         }
         self
+    }
+
+    /// Has the chain of `system` show for `reason`, unless it has an anchor.
+    fn keep(&mut self, system: SystemId, reason: Reason) {
+        if let Some(&place) = self.places.get(&system) {
+            let chain = &mut self.chains[place];
+            if !chain.is_anchored() {
+                chain.reasons.insert(reason);
+            }
+        }
     }
 
     /// Every chain, whether it shows or not, ordered by lowest system ID.
@@ -155,6 +187,13 @@ impl Chains {
             .filter(|(system, place)| lost(system, &before.chains[**place]))
             .map(|(system, _)| *system)
             .collect()
+    }
+
+    /// Whether an open panel keeps every one of `systems` showing, so that they
+    /// hide once it is closed.
+    pub fn panel_keeps(&self, systems: &BTreeSet<SystemId>) -> bool {
+        let keeps = |chain: &Chain| chain.reasons.contains(&Reason::Panel);
+        systems.iter().all(|s| self.of(*s).is_some_and(keeps))
     }
 
     /// Whether an online character in `system` keeps it showing whatever the

@@ -138,12 +138,19 @@ pub async fn shows(shell: &Shell<Recorder>, what: &str, systems: &[u32]) -> MapV
     .await
 }
 
+/// When the first chain on `view` that nothing anchors hides, if it waits.
+pub fn hides_at(view: &MapView) -> Option<UtcMillis> {
+    match view.kept_chains.first()?.by {
+        KeptBy::Wait { hides_at } => Some(hides_at),
+        KeptBy::Panel => None,
+    }
+}
+
 /// Waits until `shell` was pushed a chain that stays for a while after its last
 /// character left (D7), and lets that time pass.
 pub async fn waits_over(shell: &Shell<Recorder>) {
-    let KeptBy::Wait { hides_at } = eventually("a chain that waits", || async {
-        let pushed = shell.sink().last::<ActiveMapView>()?.map?;
-        Some(pushed.kept_chains.first()?.by)
+    let hides_at = eventually("a chain that waits", || async {
+        hides_at(&shell.sink().last::<ActiveMapView>()?.map?)
     })
     .await;
     let since_1970 = Duration::from_millis(hides_at.0.try_into().unwrap());

@@ -7,6 +7,7 @@
 
 use polarized_runtime::{CascadeError, ConnectionId, Removed, SignatureKey};
 
+use super::presence::Hidden;
 use super::*;
 
 impl<S: Sink> Shell<S> {
@@ -44,7 +45,7 @@ impl<S: Sink> Shell<S> {
         let after = member.state().await.ok();
         let id = member.map_id();
         let mut model = self.model();
-        let hidden = after.map_or_else(BTreeSet::new, |after| {
+        let hidden = after.map_or_else(Hidden::default, |after| {
             self.shared.hide(&mut model, member, before, &after)
         });
         if let Some(action) = action {

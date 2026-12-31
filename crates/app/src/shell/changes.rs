@@ -88,6 +88,9 @@ pub(super) enum Change {
     /// The time that a chain on the map stays after its last character left is
     /// over, so it is hidden, or a part of it (D7 of #745).
     WaitOver(MapId),
+    /// What the UI has on screen in the map changed, and with it which chains
+    /// without an anchor show, or why (D8 of #745).
+    OnScreen(MapId),
     /// Our characters were polled, their Local chat logs told something, or
     /// their logins were checked, at start-up or for a gated map.
     Polled {
@@ -260,7 +263,7 @@ impl<S: Sink> Shared<S> {
                     self.wakes.kills.notify_one();
                 }
             }
-            Change::WaitOver(map) => {
+            Change::WaitOver(map) | Change::OnScreen(map) => {
                 self.held_jumps_may_show(model);
                 self.wake_view_of(model, map);
                 self.wake_destinations_of(model, map);

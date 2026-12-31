@@ -182,6 +182,7 @@ impl<S: Sink> Shared<S> {
             waiting: model.held_jumps(member),
             stays: BTreeMap::new(),
             kept: Kept {
+                panel: (model.on_screen.get(&member.map_id())).and_then(|s| s.panel),
                 waits: model.waits.of(member.map_id()),
             },
         };
@@ -226,14 +227,19 @@ impl<S: Sink> Shared<S> {
 
     /// The systems that an edit made here hid (D24 of #745), with `member`'s
     /// map as it was `before` the edit and as it is `after`.
-    pub(super) fn hidden_by(
+    fn hidden_by(
         &self,
         model: &Model,
         member: &Member,
         before: &MapState,
         after: &MapState,
-    ) -> BTreeSet<SystemId> {
-        (self.chains(model, member, after)).hidden_since(&self.chains(model, member, before))
+    ) -> Hidden {
+        let after = self.chains(model, member, after);
+        let systems = after.hidden_since(&self.chains(model, member, before));
+        Hidden {
+            until_panel_closes: !systems.is_empty() && after.panel_keeps(&systems),
+            systems,
+        }
     }
 
     /// [`Shared::hidden_by`], and clears the selection of `member`'s map if
@@ -244,9 +250,10 @@ impl<S: Sink> Shared<S> {
         member: &Member,
         before: &MapState,
         after: &MapState,
-    ) -> BTreeSet<SystemId> {
+    ) -> Hidden {
         let hidden = self.hidden_by(model, member, before, after);
-        self.deselect_hidden(model, member, after, |system| hidden.contains(&system));
+        let went = |system| hidden.systems.contains(&system);
+        self.deselect_hidden(model, member, after, went);
         hidden
     }
 
@@ -340,6 +347,14 @@ impl<S: Sink> Shared<S> {
     }
 }
 
+/// The systems that an edit hid, for its undo toast (D24 of #745).
+#[derive(Debug, Default)]
+pub(super) struct Hidden {
+    pub(super) systems: BTreeSet<SystemId>,
+    /// An open panel still keeps all of them on this member's view.
+    pub(super) until_panel_closes: bool,
+}
+
 /// Where a map shows the characters, ours and its peers', worked out by
 /// [`Shared::placed`]. Everything that depends on where a character is goes
 /// through this.
@@ -362,7 +377,7 @@ impl Placed<'_> {
     /// The map's chains, and which of them show for these characters.
     pub(super) fn chains(&self) -> Chains {
         self.map.map_or_else(Chains::default, |map| {
-            chains(map, &self.online()).with_kept(&self.kept)
+            chains(map, &self.online()).with_kept(map, &self.kept)
         })
     }
 

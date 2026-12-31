@@ -5,6 +5,8 @@ import type { KeptBy } from "./bindings";
 /** What a chain kept by `by` says at `now` (UTC ms). */
 export function keptText(by: KeptBy, now: number): string {
   switch (by.kind) {
+    case "Panel":
+      return "Nobody here, hides once you close the panel";
     case "Wait":
       return `Nobody here, hides in ${leftText(by.hides_at - now)}`;
   }

@@ -282,6 +282,12 @@ export const commands = {
 	 */
 	selectSystem: (mapId: MapId, systemId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("select_system", { mapId, systemId }, options),
 	/**
+	 *  Says what the UI has on screen in the map now, such as the open panel,
+	 *  which keeps its chain on the view until it is closed (#745). It stays while
+	 *  another map is active.
+	 */
+	setOnScreen: (mapId: MapId, onScreen: OnScreen, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_on_screen", { mapId, onScreen }, options),
+	/**
 	 *  Handles text pasted with Ctrl+V while `system_id` (or nothing) is
 	 *  selected. Only probe-scanner pastes do anything; the outcome is a notice.
 	 */
@@ -1215,6 +1221,8 @@ export type JumpSource =
 
 /**  What keeps a [`KeptChain`]. If several things do, the one to name. */
 export type KeptBy = 
+/**  A panel is open in it (see `set_on_screen`), until it is closed. */
+{ kind: "Panel" } | 
 /**
  *  Its last online character left less than five minutes ago. Rust pushes
  *  a view without it at `hides_at`.
@@ -1635,7 +1643,8 @@ export type MapView = {
 	dead_ends: DeadEnds[],
 	/**
 	 *  The chains showing that nothing anchors, ordered by lowest system ID.
-	 *  This installation alone keeps them, for a while.
+	 *  This installation alone keeps them, while a panel is open in them or
+	 *  for a while.
 	 */
 	kept_chains: KeptChain[],
 	/**
@@ -1719,7 +1728,12 @@ missing: string[] } |
  *  or Remove home of a system without connections says 0, as its
  *  `action` names the only one.
  */
-hidden: number } | 
+hidden: number; 
+/**
+ *  Whether an open panel keeps all of them on this member's view:
+ *  "5 systems hide once you close the panel." instead.
+ */
+until_panel_closes: boolean } | 
 /**
  *  A gated map was created. No character is switched on for it, so it
  *  can't sync until the user switches one on in Characters.
@@ -1779,6 +1793,18 @@ export type OfflineCharacter = {
 };
 
 /**
+ *  What the UI has on screen in a map that keeps a chain without an anchor on
+ *  this member's view (D8 of #745). `set_on_screen` replaces it whole.
+ */
+export type OnScreen = {
+	/**
+	 *  The side panel that shows, or `null` for none. One that lies under a
+	 *  Connection panel doesn't show.
+	 */
+	panel: OpenPanel | null,
+};
+
+/**
  *  A connection whose end in a signature's system is still open, offered
  *  by [`LeadsTo::Choose`].
  */
@@ -1791,6 +1817,16 @@ export type OpenConnection = {
 	/**  The sig ID claimed on its far end, if any. */
 	far_sig_id: string | null,
 };
+
+/**  A side panel that shows. */
+export type OpenPanel = 
+/**
+ *  Also one that an unfinished edit holds after the selection has moved
+ *  on.
+ */
+{ kind: "System"; system_id: number } | 
+/**  Its ID, as in [`ConnectionLine::id`]. */
+{ kind: "Connection"; connection_id: string };
 
 /**
  *  The owner's controls for a gated map's managers and ownership, as the
