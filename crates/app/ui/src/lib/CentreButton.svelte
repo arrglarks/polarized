@@ -6,7 +6,7 @@
   import { ControlButton, useSvelteFlow, type Viewport } from "@xyflow/svelte";
   import type { CentreButtonState } from "./follow";
 
-  let { button, onclick }: { button: CentreButtonState; onclick: () => void } = $props();
+  let { button, onclick }: { button: CentreButtonState; onclick: (event: MouseEvent) => void } = $props();
 
   const flow = useSvelteFlow();
 

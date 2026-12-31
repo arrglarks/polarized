@@ -5,13 +5,16 @@
 import type { FollowedCharacter } from "./bindings";
 import { systemCardId, type Picture } from "./picture";
 
-/** The followed character's card and name, or why there is nothing to centre on. */
-export type CentreTarget = { card: string; name: string } | { card: null; why: string };
+/** The followed character, and its card on the canvas. */
+export type FollowedCard = { card: string; name: string };
+
+/** What the button centres on, or why there is nothing to centre on. */
+export type CentreTarget = FollowedCard | { card: null; why: string };
 
 /**
  * What to centre on, given the `cards` on the canvas. Rust sends `followed`
  * only while its system is shown, so a missing card is one folded into a
- * dead-end group, or one the web's next picture will bring.
+ * dead-end group, or for a moment one that the web's next picture will bring.
  */
 export function centreTarget(followed: FollowedCharacter | null, cards: Picture["cards"]): CentreTarget {
   if (followed === null) return { card: null, why: "No character to follow on this map" };
@@ -37,7 +40,7 @@ export function centreButton(
   if (autoCentre) {
     const title =
       target.card === null
-        ? "Auto-centre is on, waiting for a character on this map"
+        ? "Stop auto-centre, which is on and waiting for a character on this map"
         : `Stop keeping centred on ${target.name}`;
     return { click: "switch off", title, pressed: true };
   }

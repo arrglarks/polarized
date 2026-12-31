@@ -500,16 +500,18 @@
     viewport: () => panned.at(inset),
     ready: () => centreControl !== undefined && !fitting && mapWidth > 0 && canvasHeight > 0,
     held: () => held(panSurface()),
-    inHand: () => held(panSurface()) || inHand(panSurface()),
+    busy: () => held(panSurface()) || inHand(panSurface()),
+    inset: () => inset,
     moving: () => plays,
     pan: async (to, how) => (await centreControl?.pan(to, how)) ?? false,
   });
   onDestroy(() => centring.stop());
 
+  const autoCentres = $derived(autoCentre.value === "on");
   const target = $derived(centreTarget(view.followed, picture.cards));
   const centre = $derived(
     centreButton(target, {
-      autoCentre: autoCentre.value === "on",
+      autoCentre: autoCentres,
       inMiddle: target.card !== null && centring.inMiddle(target.card),
     }),
   );
@@ -517,7 +519,7 @@
   // After the map is drawn, which tells whether the canvas is rebuilt.
   $effect(() => {
     const shows = {
-      on: autoCentre.value === "on",
+      on: autoCentres,
       followed: target.card === null ? null : target,
       canvas: canvases,
       empty: picture === NOTHING,
@@ -525,7 +527,9 @@
     untrack(() => centring.shows(shows));
   });
 
-  function clickCentre() {
+  function clickCentre(event: MouseEvent) {
+    // A double click switches it on, wherever the card is.
+    if (centre.click === "switch off" && event.detail === 2) return;
     if (centre.click === "centre") centring.centreOn(target.card!);
     else if (centre.click !== null) autoCentre.pick(centre.click === "switch on" ? "on" : "off");
   }
@@ -629,7 +633,8 @@
 
   /** Every move of the canvas's own: a pan, a zoom, a fit or a centring. */
   function setViewport(viewport: Viewport) {
-    fitting = false;
+    // Svelte Flow fits the map once it has cards, also if a blank one was dragged.
+    if (nodes.length > 0) fitting = false;
     panned = new PannedView(viewport, inset);
     rememberView(panned);
     playback.viewMoved();

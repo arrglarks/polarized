@@ -59,7 +59,7 @@ describe("the centre button", () => {
   test("still switches it off while it waits with nothing to centre on", () => {
     expect(centreButton(nothing, { autoCentre: true, inMiddle: false })).toEqual({
       click: "switch off",
-      title: "Auto-centre is on, waiting for a character on this map",
+      title: "Stop auto-centre, which is on and waiting for a character on this map",
       pressed: true,
     });
   });

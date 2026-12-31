@@ -244,8 +244,10 @@ export async function waitForCentred(browser, id, zoom) {
     browser,
     async () => {
       await waitForRest(browser);
-      last = { off: await offCentre(browser, id), zoom: (await viewport(browser)).zoom };
-      return last.off < 2 && Math.abs(last.zoom - zoom) < 1e-6;
+      const before = last?.view;
+      last = { off: await offCentre(browser, id), view: await viewport(browser) };
+      // A pan is within a px of its end for a few frames.
+      return last.off < 2 && Math.abs(last.view.zoom - zoom) < 1e-6 && isDeepStrictEqual(last.view, before);
     },
     () => `${id} was never in the middle at zoom ${zoom}; last: ${JSON.stringify(last)}`,
   );
@@ -253,8 +255,9 @@ export async function waitForCentred(browser, id, zoom) {
 
 /** Drags the map by its top left corner, `x` and `y` px, as a user does by
  * hand. With `hold` the mouse stays down until `releaseMap`. */
-export function dragMap(browser, x, y, { hold = false } = {}) {
-  return browser.execute(
+export async function dragMap(browser, x, y, { hold = false } = {}) {
+  const before = await viewport(browser);
+  await browser.execute(
     (x, y, hold) => {
       const pane = document.querySelector(".svelte-flow__pane");
       const { left, top } = pane.getBoundingClientRect();
@@ -271,6 +274,15 @@ export function dragMap(browser, x, y, { hold = false } = {}) {
     x,
     y,
     hold,
+  );
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await viewport(browser);
+      return Math.abs(last.x - before.x - x) < 1 && Math.abs(last.y - before.y - y) < 1;
+    },
+    () => `the map wasn't dragged by ${x}, ${y} from ${JSON.stringify(before)}; last: ${JSON.stringify(last)}`,
   );
 }
 
@@ -1070,7 +1082,7 @@ export async function setTextSize(browser, percent) {
 }
 
 /** What the UI saves, by its key in the webview's storage: the Settings
- * panel's, and how the Destinations box was left. */
+ * panel's, auto-centre, and how the Destinations box was left. */
 const SETTINGS = [
   "textSize",
   "theme",

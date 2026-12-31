@@ -11,6 +11,7 @@ import {
   dragMap,
   fitView,
   offCentre,
+  pickSetting,
   openCharacters,
   releaseMap,
   restoringSettings,
@@ -24,18 +25,21 @@ import {
   waitForSwitcher,
   waitForSwitchSaved,
   waitForText,
+  waitForSelected,
   waitUntil,
+  WRITE_TIMEOUT,
 } from "../lib/ui.js";
-import { createParts, partsOf, showMap, showWeb, standIn } from "../lib/web.js";
+import { createParts, partsOf, pickLayout, showMap, showWeb, standIn, waitForLayout } from "../lib/web.js";
 
 const PILOT = 90000002;
 const NAME = "Jump Pilot";
 const JITA = 30000142;
 const AMARR = 30002187;
+const HEK = 30002053;
 const J214534 = 31000100;
 const J120335 = 31000200;
 
-const WAITING = "Auto-centre is on, waiting for a character on this map";
+const WAITING = "Stop auto-centre, which is on and waiting for a character on this map";
 
 const button = (browser) => browser.$(".svelte-flow__controls .centre-on-character");
 
@@ -52,7 +56,7 @@ async function waitForButton(browser, title, pressed) {
       return last?.title === title && last.label === title && last.pressed === String(pressed) && last.off === "false";
     },
     () => `the button never said "${title}"; last: ${JSON.stringify(last)}`,
-    { timeout: 20_000 },
+    { timeout: WRITE_TIMEOUT },
   );
 }
 
@@ -98,8 +102,8 @@ appTest("auto-centre keeps the map centred on the followed character", "auto-cen
     await dragMap(browser, 150, 90);
     await createMap(browser, "Other");
     await waitForSwitcher(browser, ["Follow", "Other"], "Other");
-    await searchAndPick(browser, "Add a home", "Amarr");
-    await waitForCard(browser, AMARR);
+    await searchAndPick(browser, "Add a home", "Hek");
+    await waitForCard(browser, HEK);
     await waitForButton(browser, WAITING, true);
     await switchTo(browser, "Follow");
     await waitForCard(browser, J214534);
@@ -112,7 +116,7 @@ appTest("auto-centre keeps the map centred on the followed character", "auto-cen
     browser = await app.restart();
     await waitForCard(browser, J214534);
     await waitForButton(browser, WAITING, true);
-    const { map } = await browser.execute(() => window.__TAURI_INTERNALS__.invoke("get_active_map_view"));
+    const map = await partsOf(browser);
     await push(browser, "active-map-view", { map: { ...map, followed: { system: J214534, name: NAME } } });
     await waitForCentred(browser, J214534, (await viewport(browser)).zoom);
     await waitForButton(browser, `Stop keeping centred on ${NAME}`, true);
@@ -121,6 +125,13 @@ appTest("auto-centre keeps the map centred on the followed character", "auto-cen
     await (await button(browser)).click();
     await waitForButton(browser, `Keep centred on ${NAME}`, false);
     assert.deepEqual(await viewport(browser), before, "switching it off leaves the view");
+
+    // A double click switches it on with the card in the middle already, too.
+    // The pause keeps it from counting on from the click before.
+    await browser.pause(1000);
+    await (await button(browser)).doubleClick();
+    await browser.pause(300);
+    await waitForButton(browser, `Stop keeping centred on ${NAME}`, true);
   });
 });
 
@@ -167,10 +178,7 @@ for (const layout of ["Tree", "Web"]) {
       await dragMap(browser, 40, 30, { hold: true });
       const dragged = await viewport(browser);
       await push(browser, "active-map-view", { map: mapOf(large, 1) });
-      await browser.waitUntil(
-        () => browser.execute(() => document.querySelector(".svelte-flow__node[data-id='1'] .card.selected") !== null),
-        { timeoutMsg: "the jump never showed" },
-      );
+      await waitForSelected(browser, 1);
       await browser.pause(500);
       assert.deepEqual(await viewport(browser), dragged, "the drag isn't cut short");
       await releaseMap(browser);
@@ -183,6 +191,23 @@ for (const layout of ["Tree", "Web"]) {
       await push(browser, "active-map-view", { map: mapOf(large, 5) });
       await waitForCentred(browser, 5, zoom);
       await app.shot("centred");
+
+      // A change of layout or direction has the map fitted, and then centred.
+      if (layout === "Web") await pickLayout(browser, "Tree");
+      else await pickSetting(browser, "Tree direction", "Top to bottom");
+      await waitForLayout(browser, "Tree");
+      let fitted;
+      await waitUntil(
+        browser,
+        async () => {
+          fitted = (await viewport(browser)).zoom;
+          return fitted !== zoom && (await offCentre(browser, 5)) < 2;
+        },
+        () => `5 wasn't in the middle of the fitted map, at zoom ${fitted}; before: ${zoom}`,
+      );
+      await fitView(browser);
+      assert.ok(Math.abs((await viewport(browser)).zoom - fitted) < 0.01, "it kept the zoom the map was fitted at");
+      assert.ok((await offCentre(browser, 5)) > 20, "and the fitted map isn't centred on it by itself");
     });
   });
 }

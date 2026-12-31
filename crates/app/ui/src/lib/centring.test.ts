@@ -21,6 +21,8 @@ function mapView(reducedMotion = false) {
     held: false,
     /** An update of the map plays. */
     moving: false,
+    /** Where the canvas starts, past a panel on the left. */
+    inset: 0,
     /** Every pan asked for. */
     pans: [] as { to: Viewport; ms: number }[],
   };
@@ -47,7 +49,8 @@ function mapView(reducedMotion = false) {
       viewport: () => state.viewport,
       ready: () => state.ready,
       held: () => state.held,
-      inHand: () => state.held || running !== null,
+      busy: () => state.held || running !== null,
+      inset: () => state.inset,
       moving: () => state.moving,
       pan(to, { ms }) {
         state.pans.push({ to, ms });
@@ -356,6 +359,16 @@ test("switched off, it no longer goes where it was to go", async () => {
   expect(map.state.pans).toEqual([]);
 });
 
+test("switched off during its pan, the view stays put", async () => {
+  const map = await opened();
+  map.jump(B);
+  await map.pass(100);
+  const there = (map.state.viewport = { x: 1, y: 2, zoom: 0.5 });
+  map.shows({ on: false });
+  await map.pass(1_000);
+  expect(map.state.viewport).toEqual(there);
+});
+
 describe("a click", () => {
   test("centres on a card at the zoom there is, with auto-centre off too", async () => {
     const map = mapView();
@@ -401,10 +414,23 @@ describe("a click", () => {
     map.shows({ on: false });
     map.centring.centreOn(B);
     await map.pass(100);
-    map.state.cards[B] = { x: 700, y: 300 };
-    map.interrupt();
+    map.state.inset = 330;
+    // Zoomed out for a moment, as on a long way.
+    map.interrupt({ x: 1, y: 2, zoom: 0.4 });
     await map.pass(1_000);
-    map.centredOn(B);
+    map.centredOn(B, 0.5);
+  });
+
+  test("gives way to the user, even if the card has moved meanwhile", async () => {
+    const map = mapView();
+    map.shows({ on: false });
+    map.centring.centreOn(B);
+    await map.pass(100);
+    map.state.cards[B] = { x: 700, y: 300 };
+    const fitted = { x: 3, y: 4, zoom: 0.3 };
+    map.interrupt(fitted);
+    await map.pass(1_000);
+    expect(map.state.viewport).toEqual(fitted);
   });
 });
 

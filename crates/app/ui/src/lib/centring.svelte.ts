@@ -3,7 +3,8 @@
 
 import type { Viewport } from "@xyflow/svelte";
 import { Choice } from "./choice.svelte";
-import { page, type Stage } from "./playback.svelte";
+import type { FollowedCard } from "./follow";
+import { pageStage, type Stage } from "./playback.svelte";
 
 /** Whether auto-centre is on: one switch for every map of this installation.
  * The centre button switches it. */
@@ -35,7 +36,9 @@ export interface CentredView {
   /** Whether the user is dragging, pinching or using the wheel, a press included. */
   held(): boolean;
   /** Whether the map is held, or a pan or zoom still runs. */
-  inHand(): boolean;
+  busy(): boolean;
+  /** How far a panel on the left moves the canvas's left edge, in px. */
+  inset(): number;
   /** Whether an update of the map is playing, which can move the view. */
   moving(): boolean;
   /** Pans in `ms`, at once if that is 0. `level` keeps the zoom the same on the
@@ -43,12 +46,15 @@ export interface CentredView {
   pan(to: Viewport, how: { ms: number; level: boolean }): Promise<boolean>;
 }
 
+/** What is used of the page. */
+type Frames = Pick<Stage, "frame" | "cancelFrame" | "reducedMotion">;
+
 /** What the map shows, for auto-centre. */
 export interface Shown {
   /** Whether auto-centre is on. */
   on: boolean;
   /** The followed character and its card, if that is on the canvas. */
-  followed: { card: string; name: string } | null;
+  followed: FollowedCard | null;
   /** Another number for each canvas: a rebuilt one counts as a map that opens. */
   canvas: number;
   /** Whether there is no picture to show yet. */
@@ -60,13 +66,15 @@ interface Goal {
   /** Whether auto-centre set it, and not a click. */
   auto: boolean;
   ms: number;
+  /** The zoom to get there with, if it isn't the one there is. */
+  zoom?: number;
   /** Whether the pan is done. It stays the goal until the map is at rest. */
   arrived: boolean;
 }
 
 export class Centring {
   readonly #view: CentredView;
-  readonly #stage: Pick<Stage, "frame" | "cancelFrame" | "reducedMotion">;
+  readonly #stage: Frames;
   /** The card it is on its way to, or waits to go to. */
   #goal: Goal | null = $state.raw(null);
   /** The pan that runs. */
@@ -78,7 +86,7 @@ export class Centring {
   /** The followed character and its system as last shown. */
   #followed: Shown["followed"] = null;
 
-  constructor(view: CentredView, stage: Pick<Stage, "frame" | "cancelFrame" | "reducedMotion"> = page) {
+  constructor(view: CentredView, stage: Frames = pageStage) {
     this.#view = view;
     this.#stage = stage;
   }
@@ -106,7 +114,10 @@ export class Centring {
     }
     const was = this.#followed;
     this.#followed = followed;
-    if (this.#goal?.auto && (!on || this.#goal.card !== followed?.card)) this.#goal = null;
+    if (this.#goal?.auto && (!on || this.#goal.card !== followed?.card)) {
+      this.#goal = null;
+      if (!on && this.#running?.goal.auto) this.#halt();
+    }
     if (on && followed !== null && (was?.card !== followed.card || was.name !== followed.name)) {
       const ms = this.#opens || this.#stage.reducedMotion() ? 0 : PAN_MS;
       this.#goal = { card: followed.card, auto: true, ms, arrived: false };
@@ -128,6 +139,12 @@ export class Centring {
     this.#frame = null;
   }
 
+  /** Ends auto-centre's pan where it is. */
+  #halt(): void {
+    this.#running = null;
+    void this.#view.pan(this.#view.viewport(), { ms: 0, level: true });
+  }
+
   /** Looks again in the next frame. By then the page has all of an update: the
    * canvas's new size, and where the view was taken along with a card. */
   #wait(): void {
@@ -140,7 +157,7 @@ export class Centring {
   #look(): void {
     const goal = this.#goal;
     if (goal === null) return;
-    if (!this.#view.ready() || this.#view.inHand() || (goal.arrived && this.#view.moving())) return this.#wait();
+    if (!this.#view.ready() || this.#view.busy() || (goal.arrived && this.#view.moving())) return this.#wait();
     if (goal.arrived && this.#off(goal.card) < 0.5) this.#goal = null;
     else this.#pan();
   }
@@ -148,28 +165,36 @@ export class Centring {
   #pan(): void {
     const goal = this.#goal!;
     // A pan that runs can be zoomed out for a moment.
-    const { zoom } = this.#running?.to ?? this.#view.viewport();
+    const zoom = goal.zoom ?? (this.#running?.to ?? this.#view.viewport()).zoom;
     const to = this.#view.aim(goal.card, zoom);
     if (to === null) {
       this.#goal = null;
       return;
     }
     const run = (this.#running = { goal, to });
+    const inset = this.#view.inset();
     void this.#view.pan(to, { ms: goal.ms, level: goal.auto }).then((there) => {
       if (this.#running !== run) return;
       this.#running = null;
-      if (this.#goal === goal) this.#ended(goal, to, there);
+      if (this.#goal !== goal) return;
+      if (there) this.#arrived(goal, to);
+      // A panel that comes or goes on the left cuts a pan short too.
+      else if (this.#view.inset() !== inset) this.#again({ ...goal, zoom: to.zoom });
+      else if (goal.auto && this.#view.held()) this.#again({ ...goal, zoom: undefined });
+      else this.#goal = null;
     });
   }
 
-  #ended(goal: Goal, to: Viewport, there: boolean): void {
+  /** The pan to `to` is done. It goes on if the middle or the card's final place
+   * has changed since it began, and looks once more when the map is at rest. */
+  #arrived(goal: Goal, to: Viewport): void {
     const aim = this.#view.aim(goal.card, to.zoom);
-    // A panel that comes or goes cuts a pan short too, and moves the middle.
-    const elsewhere = aim !== null && apart(aim, to) > 0;
-    if (there || elsewhere || (goal.auto && this.#view.held())) {
-      this.#goal = { ...goal, arrived: there && !elsewhere };
-      this.#wait();
-    } else this.#goal = null;
+    this.#again({ ...goal, arrived: aim !== null && apart(aim, to) === 0 });
+  }
+
+  #again(goal: Goal): void {
+    this.#goal = goal;
+    this.#wait();
   }
 
   /** How far `card` is from the middle, in px on screen. */
