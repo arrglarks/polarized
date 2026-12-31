@@ -2,8 +2,8 @@
 // a second or more after the page sets a value, and a restart before that
 // loses the value, so a test waits for it here.
 
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { waitUntil, WRITE_TIMEOUT } from "./waitUntil.js";
@@ -14,13 +14,28 @@ const FILE = join(
   "io.github.arrglarks.polarized/localstorage/tauri_localhost_0.localstorage",
 );
 
-/** Each key the app has on disk, without its "polarized.", and its value.
- * `null` if they can't be read now, as while the webview writes. */
-function written() {
-  if (!existsSync(FILE)) return {};
+/**
+ * Each key the app has on disk, without its "polarized.", and its value.
+ * `null` if they can't be read now, as while the webview writes.
+ *
+ * This reads a copy, as SQLite would lock the webview's own file. WebKit
+ * doesn't wait for a lock: if it meets one as it creates the file, it drops
+ * the value it was about to write, and never tries again (#725).
+ */
+export function written(file = FILE) {
+  if (!existsSync(file)) return {};
+  const dir = mkdtempSync(join(tmpdir(), "polarized-e2e-storage-"));
   let db;
   try {
-    db = new DatabaseSync(FILE, { readOnly: true });
+    // Commits are in the log (`-wal`) until SQLite moves them to the file and
+    // empties the log. If the log is the same before and after the file is
+    // read, the two belong together.
+    const log = logOf(file);
+    const copy = join(dir, "copy");
+    writeFileSync(copy, readFileSync(file));
+    if (!log.equals(logOf(file))) return null;
+    writeFileSync(`${copy}-wal`, log);
+    db = new DatabaseSync(copy);
     const rows = db.prepare("SELECT key, value FROM ItemTable").all();
     return Object.fromEntries(
       rows.map(({ key, value }) => [key.replace(/^polarized\./, ""), Buffer.from(value).toString("utf16le")]),
@@ -29,7 +44,14 @@ function written() {
     return null;
   } finally {
     db?.close();
+    rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** What is in SQLite's log for `file`; nothing if there is none. */
+function logOf(file) {
+  const log = `${file}-wal`;
+  return existsSync(log) ? readFileSync(log) : Buffer.alloc(0);
 }
 
 /** Waits until each of `values`' keys is on disk with its value, or, for
