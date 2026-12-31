@@ -12,7 +12,7 @@ use polarized_core::{
     Removal, Removed, Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup,
     SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses,
     SystemId, TargetClass, Timestamp, Unpinned, cascade_removal, merge, missing_cascade,
-    parse_scan, should_map_jump, signature_cascade, stands_alone,
+    parse_scan, should_map_jump, signature_cascade,
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, KillNews, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES,
@@ -1203,33 +1203,6 @@ impl Member {
         self.edit(move |doc| doc.undo_unpin(&unpinned)).await
     }
 
-    /// Removes `system`, which must be on the map, by itself: it is marked
-    /// removed and keeps its signatures, as in a cascade removal (ADR 0011).
-    /// `None`, writing nothing, unless it [`stands_alone`] on the map as it
-    /// is when the edit runs, so a connection a peer added never goes with it.
-    /// Returns what was written, for [`Member::undo_removal`].
-    pub async fn remove_system(
-        &self,
-        system: SystemId,
-        at: Timestamp,
-    ) -> Result<Option<Removed>, MemberError> {
-        self.edit(move |doc| {
-            let state = read(doc)?;
-            if !state.systems.contains_key(&system) {
-                return Err(EditError::UnknownSystem(system));
-            }
-            if !stands_alone(&state, system) {
-                return Ok(None);
-            }
-            let removal = Removal {
-                systems: BTreeSet::from([system]),
-                ..Removal::default()
-            };
-            doc.remove(&removal, at).map(Some)
-        })
-        .await
-    }
-
     /// Sets the label of a system on the map, leaving its notes and pin.
     /// An unchanged label writes nothing.
     pub async fn set_label(
@@ -1280,6 +1253,20 @@ impl Member {
         wormhole: polarized_core::Wormhole,
     ) -> Result<(), MemberError> {
         self.edit(move |doc| doc.force_wormhole(id, system, &wormhole))
+            .await
+    }
+
+    /// Test fixture: marks a system on the map removed, as versions before
+    /// #745 did. Nothing in the app does any more. See
+    /// [`MapDocument::mark_system_removed`]. Built only with the `fixtures`
+    /// feature (#115).
+    #[cfg(feature = "fixtures")]
+    pub async fn mark_system_removed(
+        &self,
+        system: SystemId,
+        at: Timestamp,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.mark_system_removed(system, at))
             .await
     }
 
