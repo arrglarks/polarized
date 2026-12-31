@@ -368,7 +368,7 @@ pub use polarized_core::{
     is_listed, is_on_map, jump_candidates, jumps_from, listed_as, looks_like_scanner_paste,
     merged_connection, merged_twin, missing_removal, narrow, narrow_connection, narrow_signature,
     open_connections, pair_info, repoint_cascade, signature_estimate, signature_expires_at,
-    signature_removal, stands_alone, unknown_systems,
+    signature_removal, unknown_systems,
 };
 pub use polarized_core::{Acl, InvalidSnapshot};
 pub use polarized_net::{

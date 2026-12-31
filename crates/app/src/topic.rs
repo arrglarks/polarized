@@ -842,9 +842,6 @@ pub enum UndoAction {
     /// An Unpin took the system named `system` off the view: "Unpinned
     /// Jita".
     Unpinned { system: String },
-    /// The system named `system`, which stood alone, was removed by itself
-    /// (#582): "Removed Jita".
-    RemovedSystem { system: String },
     /// Unclaimed signatures deleted at once, from a row or by a paste
     /// offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
     DeletedSignatures { sig_ids: Vec<String> },
@@ -1530,6 +1527,10 @@ pub struct MapView {
     /// Wormhole-group signature of a system showing that no connection has
     /// claimed (ADR 0009). Worked out here, never stored.
     pub unknowns: Vec<UnknownSystem>,
+    /// Whether at least one chain of two or more systems is hidden, for the
+    /// hint on a map where nothing shows (D49 of #745). A hidden system
+    /// without connections doesn't count.
+    pub has_hidden_chains: bool,
     /// The selected system: where a scanner paste goes. Only ever one of
     /// [`MapView::systems`], or `null`.
     pub selected: Option<u32>,
@@ -1747,10 +1748,6 @@ pub struct SystemCard {
     /// on the map at it is imported, and it isn't a home, a pin or a hub.
     /// Dimmed with the imports (spec #131 §12.2).
     pub import_only: bool,
-    /// Whether `remove_system` can remove it: it is on the map, isn't a home
-    /// or pinned, and has no connection on the map (#582). An online
-    /// character in it keeps its card even then (#607).
-    pub can_remove: bool,
     /// The system's signatures, ordered by sig ID.
     pub signatures: Vec<SignatureLine>,
     /// The signatures the last scan pasted here didn't contain, offered for

@@ -235,34 +235,34 @@ async fn an_occupied_system_keeps_its_card_when_its_connection_is_removed() {
     let shown = pushed(a, "the card alone in A", alone).await;
     assert_eq!(shown.selected, Some(J105443), "it hasn't left the view");
     pushed(b, "the card alone in B", alone).await;
-
     pair.shutdown().await;
 }
 
+/// Its connection has no mark of its own, as when a member mapped it without
+/// having seen the removal. So it tells whether the system is back on the map.
 #[tokio::test]
-async fn an_edit_restores_an_occupied_system_removed_before_the_update() {
+async fn a_system_removed_before_the_update_stays_removed_until_an_edit_there_adds_it_again() {
     let pair = Pair::new().await;
     let (a, b, map) = (&pair.a, &pair.b, &pair.map);
+    a.connect(map.clone(), J123555, J105443).await.unwrap();
     pair.log_in(ARR, "Arr Glarks", J105443).await;
     a.paste_scan(map.clone(), None, SCAN.into()).await.unwrap();
     a.mark_system_removed(map.clone(), J105443).await.unwrap();
-    for shell in [a, b] {
-        pushed(shell, "its card", |v| is_scanned(v, J105443)).await;
-    }
+    pair.set_online(ARR, false).await;
+    let gone = |v: &MapView| card(v, J105443).is_none();
+    pushed(a, "the removed system gone in A", gone).await;
+    pushed(b, "the removed system gone in B", gone).await;
 
-    // An edit of what the removed system still has.
+    pair.set_online(ARR, true).await;
+    let alone = |v: &MapView| is_scanned(v, J105443) && v.connections.is_empty();
+    pushed(a, "the card alone in A", alone).await;
+    pushed(b, "the card alone in B", alone).await;
+
     let rename = a.set_signature_name(map.clone(), J105443, "DEF-456".into(), Some("Gas".into()));
     rename.await.unwrap();
-
-    let renamed = |v: &MapView| {
-        card(v, J105443)
-            .is_some_and(|c| (c.signatures.iter()).any(|s| s.name.as_deref() == Some("Gas")))
-    };
-    for shell in [a, b] {
-        pushed(shell, "the name", renamed).await;
-    }
-    // Only a system in the map can be unpinned.
-    b.unpin_system(map.clone(), J105443).await.unwrap();
+    let restored = |v: &MapView| is_scanned(v, J105443) && v.connections.len() == 1;
+    pushed(a, "the restored system in A", restored).await;
+    pushed(b, "the restored system in B", restored).await;
     pair.shutdown().await;
 }
 

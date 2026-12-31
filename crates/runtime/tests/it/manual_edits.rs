@@ -192,8 +192,7 @@ async fn an_edit_in_a_system_that_is_not_on_the_map_can_add_it_in_the_same_commi
     assert_eq!(state.signatures.len(), 1);
 
     // Removed, it is restored the same way, with what it had.
-    let removed = member.remove_system(A, Timestamp(6)).await.unwrap();
-    assert!(removed.is_some(), "it stood alone");
+    member.mark_system_removed(A, Timestamp(6)).await.unwrap();
     (member.adding(A, Timestamp(7)))
         .set_label(A, Some("Staging".into()))
         .await
@@ -205,7 +204,7 @@ async fn an_edit_in_a_system_that_is_not_on_the_map_can_add_it_in_the_same_commi
     assert_eq!(state.signatures.len(), 1);
 
     // By a scan too, even one that finds nothing new.
-    member.remove_system(A, Timestamp(8)).await.unwrap();
+    member.mark_system_removed(A, Timestamp(8)).await.unwrap();
     let applied = (member.adding(A, Timestamp(9)))
         .apply_scan(A, scan.into(), Timestamp(9))
         .await

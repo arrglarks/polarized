@@ -590,17 +590,6 @@ pub async fn unpin_system(
     shell.unpin_system(map_id, system_id).await
 }
 
-/// Removes `system_id`, which must stand alone (`SystemCard::can_remove`).
-#[tauri::command]
-#[specta::specta]
-pub async fn remove_system(
-    shell: AppShell<'_>,
-    map_id: UiMapId,
-    system_id: u32,
-) -> Result<(), CommandError> {
-    shell.remove_system(map_id, system_id).await
-}
-
 /// Sets a system's label, leaving its notes; blank or `null` clears it.
 #[tauri::command]
 #[specta::specta]

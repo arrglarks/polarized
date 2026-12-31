@@ -39,7 +39,6 @@ mod paste_removal;
 mod peer_presence;
 mod peer_removes_selected;
 mod presence;
-mod remove_system;
 mod repoint_founding;
 mod report_undo;
 mod sharing;
