@@ -567,7 +567,7 @@ async fn a_held_jump_goes_through_a_hole_that_dies_during_the_hold() {
     time.run_to(&shell, time.secs() + 5).await;
     let new = view(&shell).await.connections[0].clone();
     assert_eq!(new.id, hole.id);
-    assert!(i64::from(new.first_seen.0) > expires_at);
+    assert!(new.first_seen.0 > expires_at);
     assert_eq!(new.reported.eol, None);
     shell.shutdown().await;
 }
