@@ -18,6 +18,11 @@ export function logStatusText(status: LogStatus): string {
   }
 }
 
+/** Whether `status` means that no logs can be read. */
+export function isLogTrouble(status: LogStatus | null): boolean {
+  return status?.kind === "NotFound" || status?.kind === "CantRead";
+}
+
 /** What a character's row says its jumps come from, and why if not the logs. */
 export function jumpSourceText(source: JumpSource): { text: string; reason: string | null } {
   switch (source.kind) {

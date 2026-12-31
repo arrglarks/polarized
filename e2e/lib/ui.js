@@ -1118,9 +1118,40 @@ export async function openSettings(browser) {
   return panel;
 }
 
+/** Opens Settings if it is closed, shows `group` ("Map view") in it, from the
+ * list or from the select that a narrow panel has instead, and returns the
+ * element with its settings. */
+export async function openSettingsGroup(browser, group) {
+  const panel = await openSettings(browser);
+  const select = await panel.$("select[aria-label='Settings group']");
+  if (await select.isExisting()) {
+    const value = await browser.execute(
+      (el, group) => [...el.options].find((o) => o.textContent.startsWith(group)).value,
+      select,
+      group,
+    );
+    await select.selectByAttribute("value", value);
+  } else {
+    await (await panel.$(`.//nav//button[starts-with(normalize-space(.), "${group}")]`)).click();
+  }
+  const shown = await panel.$(`[role=group][aria-label="${group}"]`);
+  await shown.waitForDisplayed();
+  return shown;
+}
+
+/** What the settings groups are set to, as the list in the open Settings
+ * panel says it: "Kills: Off". */
+export function groupValues(browser) {
+  return browser.execute(() =>
+    [...document.querySelectorAll(".settings-panel nav button")].map((button) =>
+      [...button.childNodes].map((n) => n.textContent.trim()).filter(Boolean).join(": "),
+    ),
+  );
+}
+
 /** Presses − or + until text size reads `percent`, and closes Settings. */
 export async function setTextSize(browser, percent) {
-  const panel = await openSettings(browser);
+  const panel = await openSettingsGroup(browser, "Appearance");
   const shown = async () => Number.parseInt(await (await panel.$("output")).getText(), 10);
   while ((await shown()) !== percent) {
     const label = (await shown()) < percent ? "Increase text size" : "Decrease text size";
@@ -1161,20 +1192,61 @@ export async function restoringSettings(app, body) {
   }
 }
 
+/** Each select in Settings by its accessible name: the group it is in and,
+ * if Rust keeps the setting, where `get_installation` has it. */
+const SELECTS = {
+  Theme: { group: "Appearance" },
+  Layout: { group: "Map view" },
+  "Tree direction": { group: "Map view" },
+  "Side panel": { group: "Map view" },
+  Notifications: { group: "Map view" },
+  "Prefer routes that are": { group: "Routes", kept: ["routes", "preference"] },
+  "End-of-life connections that routes use": { group: "Routes", kept: ["routes", "eol"] },
+  "Low-mass connections that routes use": { group: "Routes", kept: ["routes", "mass"] },
+  "Smallest hole for routes": { group: "Routes", kept: ["routes", "smallest_hole"] },
+  "Kills from zKillboard": { group: "Kills", kept: ["kills", "choice"] },
+};
+
+/** The select for `setting`, with its group showing in Settings. */
+export async function settingSelect(browser, setting) {
+  const group = await openSettingsGroup(browser, SELECTS[setting].group);
+  return group.$(`.//select[@aria-label="${setting}" or @id=//label[normalize-space(.)="${setting}"]/@for]`);
+}
+
+/** The selects of the group that shows in Settings, by accessible name:
+ * their options, with the picked one in brackets. */
+export function shownSelects(browser) {
+  return browser.execute(() =>
+    Object.fromEntries(
+      [...document.querySelectorAll(".settings-panel [role=group] select")].map((select) => [
+        select.getAttribute("aria-label") ?? select.labels[0].textContent,
+        [...select.options].map((o) => (o.selected ? `[${o.textContent}]` : o.textContent)).join(", "),
+      ]),
+    ),
+  );
+}
+
 /**
- * Picks `option` for `setting` in the Settings panel, and closes it once it
- * is picked: Rust keeps some settings, and says so once they are on disk.
+ * Picks `option` for `setting` in the Settings panel, and closes it once the
+ * app has taken it. A select shows it before that, so for a setting that Rust
+ * keeps this waits for what Rust says.
  */
 export async function pickSetting(browser, setting, option) {
-  const panel = await openSettings(browser);
-  const chip = await panel.$(`[role=radiogroup][aria-label="${setting}"]`).$(`button=${option}`);
-  await chip.click();
-  await browser.waitUntil(async () => (await chip.getAttribute("aria-checked")) === "true", {
-    timeout: WRITE_TIMEOUT,
-    timeoutMsg: `${setting} was never ${option}`,
-  });
+  const select = await settingSelect(browser, setting);
+  await select.selectByVisibleText(option);
+  const { kept } = SELECTS[setting];
+  if (kept) {
+    const want = await select.getValue();
+    await browser.waitUntil(
+      async () => {
+        const installation = await browser.execute(() => window.__TAURI_INTERNALS__.invoke("get_installation"));
+        return installation[kept[0]][kept[1]] === want;
+      },
+      { timeout: WRITE_TIMEOUT, timeoutMsg: `${setting} was never ${option}` },
+    );
+  }
   await (await gear(browser)).click();
-  await panel.waitForExist({ reverse: true });
+  await (await browser.$(".settings-panel")).waitForExist({ reverse: true });
 }
 
 /**

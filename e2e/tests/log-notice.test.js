@@ -7,11 +7,11 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { appTest } from "../lib/harness.js";
-import { assert, createMap, openSettings, waitForNotice, waitForText } from "../lib/ui.js";
+import { assert, createMap, groupValues, openSettingsGroup, waitForNotice, waitForText } from "../lib/ui.js";
 
 const noticeCount = (browser) => browser.execute(() => document.querySelectorAll(".notices li").length);
 const focused = (browser) => browser.execute(() => document.activeElement?.tagName.toLowerCase());
-const settingsLogs = async (browser) => (await openSettings(browser)).$(".eve-logs");
+const settingsLogs = async (browser) => (await openSettingsGroup(browser, "EVE's logs")).$(".eve-logs");
 
 /** Waits until Settings says `status` of EVE's logs, and closes it. */
 async function waitForStatus(browser, status) {
@@ -64,6 +64,17 @@ appTest(
     await waitForNotice(browser, cannotRead(other));
     browser = await app.restart();
     await waitForStatus(browser, `Can't read ${other}`);
+    // The list says so while another group shows (#766).
+    await openSettingsGroup(browser, "Routes");
+    assert.ok((await groupValues(browser)).includes("EVE's logs: Can't read"));
+    const [trouble, value] = await browser.execute(() =>
+      ["EVE's logs", "Kills"].map((group) => {
+        const buttons = [...document.querySelectorAll(".settings-panel nav button")];
+        return getComputedStyle(buttons.find((b) => b.textContent.includes(group)).querySelector("small")).color;
+      }),
+    );
+    assert.notEqual(trouble, value, "the trouble doesn't stand out");
+    await app.shot("list");
   },
   { eveLogs: true, logNoticeAfter: 1 },
 );

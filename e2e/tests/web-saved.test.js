@@ -11,8 +11,9 @@ import {
   assertFitted,
   createMap,
   gear,
-  openSettings,
   restoringSettings,
+  settingSelect,
+  shownSelects,
   switchTo,
   viewport,
   waitForCard,
@@ -37,21 +38,16 @@ const placesIn = ({ cards }) => Object.fromEntries(Object.entries(cards).map(([i
 appTest("choosing Web hides Tree direction, and a restart brings the same picture back", "web-restart", async (app, browser) => {
   await restoringSettings(app, async () => {
     await createParts(browser, "Kept");
-    /** The settings on offer from the layout on, and what is said under its chips. */
-    const offered = () =>
-      browser.execute(() => {
-        const labels = [...document.querySelectorAll(".settings-panel [role=radiogroup]")].map((g) => g.getAttribute("aria-label"));
-        const layout = document.querySelector(".settings-panel [role=radiogroup][aria-label=Layout]");
-        const note = document.getElementById(layout.getAttribute("aria-describedby"))?.textContent ?? null;
-        return [...labels.slice(labels.indexOf("Layout")).slice(0, 2), note];
-      });
-    const settings = await openSettings(browser);
-    assert.deepEqual(await offered(), ["Layout", "Tree direction", null]);
-    await (await settings.$("[role=radiogroup][aria-label=Layout]").$("button=Web")).click();
-    const [layout, next, note] = await offered();
-    assert.equal(layout, "Layout");
-    assert.notEqual(next, "Tree direction");
-    assert.equal(note, "Fewer crossing lines. Other members may see the map arranged differently.");
+    const layout = await settingSelect(browser, "Layout");
+    const offered = async () => Object.keys(await shownSelects(browser));
+    /** What is said under the layout. */
+    const note = () =>
+      browser.execute((el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent ?? null, layout);
+    assert.deepEqual(await offered(), ["Layout", "Tree direction", "Side panel", "Notifications"]);
+    assert.equal(await note(), null);
+    await layout.selectByVisibleText("Web");
+    assert.deepEqual(await offered(), ["Layout", "Side panel", "Notifications"]);
+    assert.equal(await note(), "Fewer crossing lines. Other members may see the map arranged differently.");
     await app.shot("settings");
     await (await gear(browser)).click();
     await waitForLayout(browser, "Web");
