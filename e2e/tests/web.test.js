@@ -272,6 +272,34 @@ appTest("each of three connections between neighbours on the tree opens by its l
   });
 });
 
+// #724: with this many labels below one card, the last two of the three used to be on top of each other.
+appTest("top to bottom, each of three connections between a hub and its child opens by its label", "tree-hub-label-clicks", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await createParts(browser, "Hub");
+    const map = await partsOf(browser);
+    const children = [2, 3, 4, 5, 6, 7, 8, 9, 10];
+    const three = [["AAA-111", "S"], ["BBB-222", "L"], ["CCC-333", "XL"]];
+    const reported = { ...map.connections[0].reported, mass: { mass: "Reduced", at: Date.now() } };
+    const to = (b, sig, size) => (
+      { id: `1:${b}@1/${sig}`, a: 1, b, size, reported, a_wormhole: { ...map.connections[0].a_wormhole, system: 1, sig_id: sig } }
+    );
+    const connections = children.flatMap((b) =>
+      b === 6 ? three.map(([sig, size]) => to(b, sig, size)) : [to(b, `YYY-${b}`, "M"), to(b, `ZZZ-${b}`, "M")]);
+    await showMap(browser, standIn(map, { systems: [1, ...children], connections }), [1, ...children]);
+    await pickSetting(browser, "Tree direction", "Top to bottom");
+    await waitForRest(browser);
+    await fitView(browser);
+    // The marks of what is new, which take clicks too, have gone.
+    await waitForGone(browser, ".svelte-flow__edge.marked");
+    await app.shot("labels");
+    for (const [sig, size] of three) {
+      await clickMiddleOf(browser, await label(browser, `${size} · reduced`));
+      await waitForClaim(browser, "Connection S1 to S6", sig);
+      await closePanel(browser);
+    }
+  });
+});
+
 appTest("the web's gaps follow the picked route, and a line pointed at glows whole", "web-gaps", async (app, browser) => {
   await restoringSettings(app, async () => {
     await createParts(browser, "Gaps");
