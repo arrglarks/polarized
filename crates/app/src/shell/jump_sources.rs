@@ -165,6 +165,7 @@ impl<S: Sink> Shared<S> {
         }
         let statuses = statuses || self.jump_sources_shown(&model) != shown_before;
         let settled = (outcomes.iter()).any(|(_, o)| matches!(o, Outcome::Settled { .. }));
+        self.renew_waits(&mut model, Some(timestamp(at)));
         let polled = Change::Polled {
             statuses,
             moved,

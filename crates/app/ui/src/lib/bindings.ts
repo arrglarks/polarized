@@ -1241,6 +1241,24 @@ export type KeepChoice = {
 	kept: number | null,
 };
 
+/**  What keeps a [`KeptChain`]. If several things do, the one to name. */
+export type KeptBy = 
+/**
+ *  Its last online character left less than five minutes ago. Rust pushes
+ *  a view without it at `hides_at`.
+ */
+{ kind: "Wait"; hides_at: UtcMillis };
+
+/**
+ *  A chain that nothing anchors but that this installation keeps on its own
+ *  view (D7 to D11 of #745).
+ */
+export type KeptChain = {
+	/**  Its systems, as in [`SystemCard::id`], ordered by ID. */
+	systems: number[],
+	by: KeptBy,
+};
+
 /**
  *  How the active map gets its kills from zKillboard's feed, in the
  *  [`Kills`] topic, and whether the Network menu shows that as a danger.
@@ -1582,9 +1600,10 @@ export type MapView = {
 	may_edit_homes: boolean,
 	/**
 	 *  The systems showing, ordered by ID: those of every chain that a home,
-	 *  a pinned system or an online character anchors (#745), and every
-	 *  J-space system with an online character in it, whether or not the map
-	 *  has it (#607). Any other chain is hidden: it stays on the map.
+	 *  a pinned system or an online character anchors (#745) or that is one of
+	 *  [`MapView::kept_chains`], and every J-space system with an online
+	 *  character in it, whether or not the map has it (#607). Any other chain
+	 *  is hidden: it stays on the map.
 	 */
 	systems: SystemCard[],
 	/**  Every connection between them, ordered by ID, collapsed ones included. */
@@ -1651,6 +1670,11 @@ export type MapView = {
 	 *  like pan and zoom, which changes nothing in the map.
 	 */
 	dead_ends: DeadEnds[],
+	/**
+	 *  The chains showing that nothing anchors, ordered by lowest system ID.
+	 *  This installation alone keeps them, for a while.
+	 */
+	kept_chains: KeptChain[],
 	/**
 	 *  The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
 	 *  menu's checkbox, and the Network menu reads "off" while it is off.

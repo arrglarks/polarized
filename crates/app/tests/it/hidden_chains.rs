@@ -3,49 +3,50 @@
 //! for what is tested in `core`. D numbers are those of #745.
 
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use crate::changes::settle;
 use crate::common::kill_world::{KillWorld, MINUTE};
 use crate::common::timeline::Timeline;
 use crate::common::{Recorder, eventually, invite, map_history, offline_login, open_on_network};
 use polarized_app::topic::{
-    ActiveMapView, CharacterId, Kills, MapView, Notice, Presence, PresenceShown, RemovalChoice,
-    ShipShown, UiMapId,
+    ActiveMapView, CharacterId, KeptBy, Kills, MapView, Notice, Presence, PresenceShown,
+    RemovalChoice, ShipShown, UiMapId,
 };
 use polarized_app::{ErrorKind, Network, OpenOptions, Shell, TorStatus};
 use tokio::sync::watch;
 
-const ARR: u64 = 2112625428;
-const BEE: u64 = 2112625429;
+pub const ARR: u64 = 2112625428;
+pub const BEE: u64 = 2112625429;
 
 /// The map's home, which nothing is connected to.
-const HOME: u32 = 31000709;
+pub const HOME: u32 = 31000709;
 /// The chain A – B – JITA, which nothing anchors by itself.
-const A: u32 = 31000007;
-const B: u32 = 31000023;
-const JITA: u32 = 30000142;
+pub const A: u32 = 31000007;
+pub const B: u32 = 31000023;
+pub const JITA: u32 = 30000142;
 /// Not on the map.
-const AMARR: u32 = 30002187;
+pub const AMARR: u32 = 30002187;
 const THERA: u32 = 31000005;
 
 const SCAN: &str =
     "ABC-123\tCosmic Signature\tGas Site\tBarren Perimeter Reservoir\t100.0%\t1 AU\n";
 
 /// The timeline, and a network with a second member.
-struct Setup {
-    time: Timeline,
-    world: KillWorld,
+pub struct Setup {
+    pub time: Timeline,
+    pub world: KillWorld,
 }
 
 /// Our installation, a peer that has the same map open, and the map.
-struct Pair {
-    ours: Shell<Recorder>,
-    peer: Shell<Recorder>,
-    map: UiMapId,
+pub struct Pair {
+    pub ours: Shell<Recorder>,
+    pub peer: Shell<Recorder>,
+    pub map: UiMapId,
 }
 
 impl Setup {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         Self {
             time: Timeline::new().await,
             world: KillWorld::new().await,
@@ -53,7 +54,7 @@ impl Setup {
     }
 
     /// An installation with a map that has HOME and the hidden chain.
-    async fn with_hidden_chain(&self) -> (Shell<Recorder>, UiMapId) {
+    pub async fn with_hidden_chain(&self) -> (Shell<Recorder>, UiMapId) {
         let (shell, map) = self.with_only_the_hidden_chain().await;
         shell.add_home(map.clone(), HOME).await.unwrap();
         (shell, map)
@@ -69,7 +70,7 @@ impl Setup {
     }
 
     /// The same with a peer on the map.
-    async fn pair(&self) -> Pair {
+    pub async fn pair(&self) -> Pair {
         let (ours, map) = self.with_hidden_chain().await;
         let network = &self.world.network;
         let peer = open_on_network(&self.world.dir("peer"), network, offline_login()).await;
@@ -79,47 +80,47 @@ impl Setup {
     }
 
     /// Logs a character in, online in space in `system`.
-    async fn log_in(&self, shell: &Shell<Recorder>, id: u64, name: &str, system: u32) {
+    pub async fn log_in(&self, shell: &Shell<Recorder>, id: u64, name: &str, system: u32) {
         self.time.log_in(shell, id, name, system).await;
         self.pass(shell, 5).await;
     }
 
-    async fn fly(&self, shell: &Shell<Recorder>, id: u64, system: u32) {
+    pub async fn fly(&self, shell: &Shell<Recorder>, id: u64, system: u32) {
         (self.time.sso).update_character(id, |c| c.solar_system_id = system);
         self.pass(shell, 10).await;
     }
 
     /// Character `id` logs off in the game. ESI is asked for that less often
     /// than for the location.
-    async fn log_off(&self, shell: &Shell<Recorder>, id: u64) {
+    pub async fn log_off(&self, shell: &Shell<Recorder>, id: u64) {
         self.time.sso.update_character(id, |c| c.online = false);
         self.pass(shell, 65).await;
     }
 
-    async fn pass(&self, shell: &Shell<Recorder>, secs: u64) {
+    pub async fn pass(&self, shell: &Shell<Recorder>, secs: u64) {
         self.time.run_to(shell, self.time.secs() + secs).await;
     }
 }
 
 impl Pair {
-    async fn both_show(&self, what: &str, systems: &[u32]) {
+    pub async fn both_show(&self, what: &str, systems: &[u32]) {
         shows(&self.ours, what, systems).await;
         shows(&self.peer, what, systems).await;
     }
 
-    async fn shutdown(self) {
+    pub async fn shutdown(self) {
         self.ours.shutdown().await;
         self.peer.shutdown().await;
     }
 }
 
 /// What the active map shows.
-async fn view(shell: &Shell<Recorder>) -> MapView {
+pub async fn view(shell: &Shell<Recorder>) -> MapView {
     shell.get_active_map_view().await.unwrap().map.unwrap()
 }
 
 /// The systems `view` shows. Nothing else on it may be of any other.
-fn drawn(view: &MapView) -> Vec<u32> {
+pub fn drawn(view: &MapView) -> Vec<u32> {
     let systems: Vec<u32> = view.systems.iter().map(|s| s.id).collect();
     for c in &view.connections {
         assert!(systems.contains(&c.a) && systems.contains(&c.b), "{c:?}");
@@ -129,12 +130,24 @@ fn drawn(view: &MapView) -> Vec<u32> {
 
 /// Waits until `shell` was pushed a view of just `systems`, in the order of
 /// their IDs.
-async fn shows(shell: &Shell<Recorder>, what: &str, systems: &[u32]) -> MapView {
+pub async fn shows(shell: &Shell<Recorder>, what: &str, systems: &[u32]) -> MapView {
     eventually(&format!("{what}: {systems:?}"), || async {
         let pushed = shell.sink().last::<ActiveMapView>()?.map?;
         (drawn(&pushed) == systems).then_some(pushed)
     })
     .await
+}
+
+/// Waits until `shell` was pushed a chain that stays for a while after its last
+/// character left (D7), and lets that time pass.
+pub async fn waits_over(shell: &Shell<Recorder>) {
+    let KeptBy::Wait { hides_at } = eventually("a chain that waits", || async {
+        let pushed = shell.sink().last::<ActiveMapView>()?.map?;
+        Some(pushed.kept_chains.first()?.by)
+    })
+    .await;
+    let since_1970 = Duration::from_millis(hides_at.0.try_into().unwrap());
+    shell.end_waits_at(SystemTime::UNIX_EPOCH + since_1970);
 }
 
 /// The system our character `id` is shown in on the active map.
@@ -173,6 +186,8 @@ async fn a_character_logging_in_brings_its_whole_chain_back_for_everyone_and_wri
     assert_eq!(shown.connections.len(), 2);
 
     setup.log_off(&pair.ours, ARR).await;
+    waits_over(&pair.ours).await;
+    waits_over(&pair.peer).await;
     pair.both_show("the chain gone", &[HOME]).await;
     assert!(map_history(&setup.world.dir("peer")) == before);
     pair.shutdown().await;
@@ -200,6 +215,7 @@ async fn a_chain_leaves_the_view_with_its_last_character_pin_or_home() {
     let further = [JITA, AMARR, A, B, HOME];
     assert_eq!(drawn(&view(&shell).await), further);
     setup.log_off(&shell, ARR).await;
+    waits_over(&shell).await;
     shows(&shell, "the chain gone", &[HOME]).await;
     shell.shutdown().await;
 }
@@ -340,6 +356,7 @@ async fn a_hidden_location_shows_its_chain_on_its_own_installation_only() {
         .await
         .unwrap();
 
+    waits_over(&pair.peer).await;
     shows(&pair.peer, "the chain gone", &[HOME]).await;
     assert_eq!(drawn(&view(&pair.ours).await), all);
     pair.shutdown().await;
@@ -366,6 +383,7 @@ async fn a_stale_character_counts_and_one_whose_login_expired_does_not() {
     setup.pass(&shell, 65).await;
     let arr = &shell.get_presence().characters[0];
     assert!(arr.stale && arr.online, "as last seen: {arr:?}");
+    waits_over(&shell).await;
     shows(&shell, "the chain gone", &[HOME]).await;
     shell.shutdown().await;
 }

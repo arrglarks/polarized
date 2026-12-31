@@ -17,6 +17,7 @@ import {
   withLeaving,
   withMarks,
   withOutline,
+  withKept,
   withRemoval,
   withRoute,
   type ConnectionPath,
@@ -106,6 +107,7 @@ const view: MapView = {
   classes: [],
   sizes: [],
   dead_ends: [],
+  kept_chains: [],
   eve_scout_import: { on: true, changed_at: null },
 };
 
@@ -391,6 +393,54 @@ describe("withOutline", () => {
 
     expect(nodes.some((n) => n.class === "outlined")).toBe(false);
     expect(edges.map((e) => e.class)).toEqual(graph.edges.map((e) => e.class));
+  });
+});
+
+describe("withKept", () => {
+  test("dims all of a chain that nothing anchors, and only that", () => {
+    const ghost = { system: JITA, sig_id: "ABC-123" } as UnknownSystem;
+    const apart = 31000100;
+    const graph = drawn({
+      ...view,
+      systems: [...view.systems, card(apart)],
+      unknowns: [ghost],
+    });
+    const chain = { systems: [JITA, NEXT, HOME], by: { kind: "Wait", hides_at: 0 } as const };
+    const kept = withKept(graph.nodes, graph.edges, [chain]);
+
+    const dimmed = (n: { class?: unknown }) => String(n.class ?? "").split(" ").includes("kept");
+    expect(kept.nodes.filter((n) => !dimmed(n)).map((n) => n.id)).toEqual([String(apart)]);
+    expect(kept.edges).toHaveLength(3);
+    expect(kept.edges.every(dimmed)).toBe(true);
+    // Labels are drawn apart from their lines.
+    expect(kept.edges.every((e) => e.data!.kept)).toBe(true);
+
+    const anchored = withKept(kept.nodes, kept.edges, []);
+    expect([...anchored.nodes, ...anchored.edges].some(dimmed)).toBe(false);
+    expect(anchored.edges.some((e) => e.data!.kept)).toBe(false);
+  });
+
+  test("the topmost card of each says why, whatever kind of card that is", () => {
+    const by = { kind: "Wait", hides_at: 0 } as const;
+    const node = (type: string, id: string, x: number, y: number, data: object) =>
+      ({ type, id, position: { x, y }, data }) as MapNode;
+    const system = (id: number, x: number, y: number) => node("system", String(id), x, y, { card: { id } });
+    const nodes = [
+      system(1, 0, 50),
+      node("unknown", "unknown:2/ABC-123", 200, 40, { unknown: { system: 2 } }),
+      system(2, 0, 100),
+      system(3, 90, 300),
+      system(4, 0, 300),
+      node("deadEnds", "group:4", 200, 280, { group: { hub: 4, systems: [5, 6] } }),
+      system(7, 0, 0),
+    ];
+    const saying = (...chains: number[][]) =>
+      withKept(nodes, [], chains.map((systems) => ({ systems, by })))
+        .nodes.filter((n) => n.data.keptBy === by)
+        .map((n) => n.id);
+    expect(saying([1, 2], [3], [4, 5, 6])).toEqual(["unknown:2/ABC-123", "3", "group:4"]);
+    expect(saying([3, 4]), "the first of two at the same height").toEqual(["4"]);
+    expect(saying([8]), "none of its cards is drawn yet").toEqual([]);
   });
 });
 

@@ -1,11 +1,11 @@
 //! Which chains show on a member's view, and why, worked out from the map and
 //! who is online through `chains`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use polarized_core::{
-    ActorId, Chains, ConnectionId, EolStage, Homes, MapDocument, MapId, MapName, Reason, SystemId,
-    Timestamp, anchored, chains,
+    ActorId, Chains, ConnectionId, EolStage, Homes, Kept, MapDocument, MapId, MapName, Reason,
+    SystemId, Timestamp, anchored, chains,
 };
 
 // J-space, Thera included, but for K and L.
@@ -259,6 +259,63 @@ fn a_character_keeps_its_j_space_system_whatever_the_map_says_of_it() {
     assert!([A, B, C].iter().all(|s| chains.is_kept_by_character(*s)));
     assert!(!chains.is_kept_by_character(K), "K-space");
     assert!(!chains.is_kept_by_character(H), "nobody is in it");
+}
+
+// The wait after a chain's last character left (D7).
+
+/// `chains` with a wait in each of these systems, to this time.
+fn waiting(chains: Chains, waits: &[(SystemId, i64)]) -> Chains {
+    let until = |millis| Timestamp::from_unix_millis(millis);
+    let waits: BTreeMap<_, _> = (waits.iter()).map(|(s, at)| (*s, until(*at))).collect();
+    chains.with_kept(&Kept { waits })
+}
+
+fn waits(until: i64) -> Reason {
+    Reason::Wait {
+        until: Timestamp::from_unix_millis(until),
+    }
+}
+
+#[test]
+fn a_wait_keeps_the_whole_chain_of_its_system_and_the_last_to_end_counts() {
+    let map = Map::new().link(A, B).link(B, K).link(C, L);
+    let chains = waiting(map.chains(&[]), &[(K, 5_000), (A, 7_000), (B, 6_000)]);
+    assert_eq!(
+        all(&chains),
+        [(vec![K, A, B], vec![waits(7_000)]), (vec![L, C], vec![])]
+    );
+    assert!(chains.is_showing(A) && !chains.is_showing(C));
+}
+
+#[test]
+fn a_wait_says_nothing_of_a_chain_with_an_anchor() {
+    let map = Map::new().home(H).link(H, A).link(C, L);
+    let chains = waiting(map.chains(&[L]), &[(A, 5_000), (C, 5_000)]);
+    assert_eq!(
+        all(&chains),
+        [
+            (vec![L, C], vec![Reason::Character]),
+            (vec![H, A], vec![Reason::Home]),
+        ]
+    );
+}
+
+#[test]
+fn once_the_chain_is_cut_a_wait_keeps_only_the_piece_with_its_system() {
+    let map = Map::new().link(A, B).removed(B, C).link(C, K);
+    let chains = waiting(map.chains(&[]), &[(K, 5_000)]);
+    assert_eq!(
+        all(&chains),
+        [(vec![K, C], vec![waits(5_000)]), (vec![A, B], vec![])]
+    );
+}
+
+#[test]
+fn a_wait_shows_no_system_that_is_not_on_the_map() {
+    let map = Map::new().link(A, B).off(A);
+    let chains = waiting(map.chains(&[]), &[(A, 5_000), (C, 5_000)]);
+    assert_eq!(all(&chains), [(vec![B], vec![])]);
+    assert!(!chains.is_showing(A) && !chains.is_showing(C));
 }
 
 // What counts for imports (D38): the anchors alone.

@@ -85,6 +85,9 @@ pub(super) enum Change {
     /// isn't any more, by whether EVE's logs are read. Who is logged in and
     /// switched on stays the same.
     CharacterDetails,
+    /// The time that a chain on the map stays after its last character left is
+    /// over, so it is hidden, or a part of it (D7 of #745).
+    WaitOver(MapId),
     /// Our characters were polled, their Local chat logs told something, or
     /// their logins were checked, at start-up or for a gated map.
     Polled {
@@ -252,6 +255,14 @@ impl<S: Sink> Shared<S> {
             Change::SignedHomes(map) => {
                 self.held_jumps_may_show(model);
                 self.wake_waiting_scans(model);
+                self.wake_destinations_of(model, map);
+                if model.active == Some(map) {
+                    self.wakes.kills.notify_one();
+                }
+            }
+            Change::WaitOver(map) => {
+                self.held_jumps_may_show(model);
+                self.wake_view_of(model, map);
                 self.wake_destinations_of(model, map);
                 if model.active == Some(map) {
                     self.wakes.kills.notify_one();
