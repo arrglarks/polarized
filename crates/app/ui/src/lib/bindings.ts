@@ -1598,6 +1598,12 @@ export type MapView = {
 	 */
 	unknowns: UnknownSystem[],
 	/**
+	 *  Whether at least one chain of two or more systems is hidden, for the
+	 *  hint on a map where nothing shows (D49 of #745). A hidden system
+	 *  without connections doesn't count.
+	 */
+	has_hidden_chains: boolean,
+	/**
 	 *  The selected system: where a scanner paste goes. Only ever one of
 	 *  [`MapView::systems`], or `null`.
 	 */

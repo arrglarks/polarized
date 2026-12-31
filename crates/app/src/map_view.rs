@@ -132,6 +132,9 @@ pub(crate) fn build(
         systems,
         connections,
         unknowns,
+        has_hidden_chains: chains
+            .iter()
+            .any(|chain| !chain.is_showing() && chain.systems.len() > 1),
         selected: shown.selected.map(|id| id.0),
         picks: 0,
         followed: shown.followed.clone(),
@@ -1202,6 +1205,24 @@ mod tests {
         assert_eq!(links(&v), [(C.0, B.0), (A.0, HOME.0)]);
         assert_eq!(unknowns(&v), [(B.0, "ABC-123")]);
         assert_eq!(v.selected, Some(B.0));
+    }
+
+    /// D49 of #745.
+    #[test]
+    fn the_view_says_whether_a_chain_of_two_or_more_systems_is_hidden() {
+        let mut doc = chain();
+        assert!(!view(&doc, None).has_hidden_chains, "all of it shows");
+        doc.mark_connection_removed(id(B, C), T).unwrap();
+        let v = view(&doc, None);
+        assert_eq!(shown(&v), [A.0, B.0, HOME.0]);
+        assert!(!v.has_hidden_chains, "C has no connections");
+
+        doc.mark_connection_removed(id(HOME, A), T).unwrap();
+        let v = view(&doc, None);
+        assert_eq!(shown(&v), [HOME.0]);
+        assert!(v.has_hidden_chains, "A and B are hidden");
+        let v = view_with(&doc, None, None, &[B]);
+        assert!(!v.has_hidden_chains, "a character shows them");
     }
 
     #[test]
