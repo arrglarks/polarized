@@ -8,6 +8,7 @@ import { bezier, type Ends } from "./bezier";
 import {
   centred,
   clearSpot,
+  coversAny,
   labelBox,
   LABEL_BOX,
   LABEL_GAP,
@@ -230,18 +231,20 @@ const TRIES = 20;
 /**
  * A spot for the label of each of `lines`, placed in that order. Below a hub
  * with several connections to several systems the spots can run out (#724).
- * Then that hub's parallel lines have their labels packed closer, those that
- * found no spot first, until all fit or `TRIES` are up. All other labels stay
- * where they are.
+ * Then the labels of that hub's parallel lines are packed closer, and with them
+ * any other that is covered. Those that found no spot go first, until all fit
+ * or `TRIES` are up. All other labels stay where they are.
  */
 function uncovered(cards: Cards, lines: readonly Bare[], taken: readonly Box[]): Map<Bare, LabelSpot> {
   const { spots, failed } = place(cards, lines, taken, clearSpot);
   if (failed.length === 0) return spots;
   const hubs = new Set(failed.map((line) => line.source));
   const parallel = (line: Bare) => line.out !== null && !isArc(line, cards, "top-to-bottom");
-  const moves = (line: Bare) => failed.includes(line) || (parallel(line) && hubs.has(line.source));
+  const boxOf = (line: Bare) => labelBox(spots.get(line)!);
+  const inTheWay = failed.map(boxOf);
+  const moves = (line: Bare) => (parallel(line) && hubs.has(line.source)) || coversAny(boxOf(line), inTheWay);
   const others = lines.filter((line) => !moves(line));
-  const kept = [...taken, ...others.map((line) => labelBox(spots.get(line)!))];
+  const kept = [...taken, ...others.map(boxOf)];
 
   let order = lines.filter(moves);
   let best: Placed = { spots, failed };

@@ -244,6 +244,13 @@ describe("labels top to bottom", () => {
     }
   });
 
+  test("a covered label of an arc makes room for the others", () => {
+    const row = map([HOME], [HOME, A, B, C], [[HOME, A], [HOME, B], [HOME, C]]);
+    const arcs: [number, number][] = [[A, C], [A, C], [B, C], [B, C], [B, C]];
+    row.connections.push(...arcs.map(([a, b], i) => ({ id: `arc ${i}`, a, b, collapsed: false })));
+    expect(overlaps(row)).toEqual([]);
+  });
+
   test("where labels are not covered they stay, whatever goes on at another hub", () => {
     // Beside the hub, a chain of its own with a second connection, a loop and arcs between neighbours.
     const chain = map([HOME2], [HOME2, A, B, C], [[HOME2, A], [HOME2, B], [A, C], [B, C], [A, B]]);

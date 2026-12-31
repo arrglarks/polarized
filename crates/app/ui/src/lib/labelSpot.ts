@@ -101,11 +101,12 @@ export const packedSpot: FindSpot = (ends, taken) => {
 
 /** The first of `spots` where a label is clear of every box in `taken`. */
 function firstClear(spots: readonly LabelSpot[], taken: readonly Box[]): LabelSpot | null {
-  const clear = (spot: LabelSpot) => {
-    const [left, top, right, bottom] = labelBox(spot);
-    return !taken.some(([l, t, r, b]) => left < r && l < right && top < b && t < bottom);
-  };
-  return spots.find(clear) ?? null;
+  return spots.find((spot) => !coversAny(labelBox(spot), taken)) ?? null;
+}
+
+/** Whether `box` and any of `others` overlap. */
+export function coversAny([left, top, right, bottom]: Box, others: readonly Box[]): boolean {
+  return others.some(([l, t, r, b]) => left < r && l < right && top < b && t < bottom);
 }
 
 /** Which way a label reaches from a card's side: out from it, along the line. */
