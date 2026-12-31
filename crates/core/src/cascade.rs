@@ -301,10 +301,11 @@ pub struct Removed {
     /// (spec #100 §8), a switch of founding signature replaced (#397), or
     /// that lost a conflicting claim on its founding signature (§9.5),
     /// empty for any other removal. Undo writes back or clears the claims
-    /// below, and takes off what it added, only if it clears one of their
-    /// marks: if another op holds them too (the same edit made
+    /// below, takes off what it added and brings back the dead connections a
+    /// re-point replaced (its other marks, and `signatures`) only if it clears
+    /// one of their marks: if another op holds them too (the same edit made
     /// concurrently), the old hole stays removed, and everything else the
-    /// edit wrote but its other marks stays too (ADR 0011).
+    /// edit wrote stays too (ADR 0011).
     pub old_hole: Vec<ConnectionId>,
     /// The hole that took the old one's place: a re-point's new hole, or
     /// what a switch of founding signature replaced it with. `None` if it
@@ -376,7 +377,8 @@ pub enum AddedFrom {
     /// Removed at this time (ADR 0011). Undo marks it with the same time.
     Removed(Timestamp),
     /// On the map: the edit only started it afresh (switching a founding
-    /// signature to none, #397). Undo writes no mark.
+    /// signature to none, #397, or re-pointing one to a new hole with the ID
+    /// of a dead connection it replaces). Undo writes no mark.
     OnMap,
 }
 

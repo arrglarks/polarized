@@ -11,6 +11,8 @@ use polarized_core::{
     Timestamp, Wormhole, chains, founded_on, is_claimed, repoint_removal, unknown_systems,
 };
 
+use crate::no_data::NoData;
+
 const H: SystemId = SystemId(31000001);
 const S: SystemId = SystemId(31000002);
 const T: SystemId = SystemId(31000003);
@@ -122,7 +124,7 @@ fn re_pointing_removes_the_old_hole_keeps_the_signature_and_names_the_new_system
 
     let removed = c
         .doc
-        .repoint_founding(&c.abc, to(X), t(9_000))
+        .repoint_founding(&c.abc, to(X), t(9_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -145,7 +147,7 @@ fn choosing_unknown_removes_the_old_hole_and_brings_the_unknown_system_back() {
     let mut c = chain();
 
     c.doc
-        .repoint_founding(&c.abc, Repoint::Unknown, t(9_000))
+        .repoint_founding(&c.abc, Repoint::Unknown, t(9_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -182,7 +184,7 @@ fn undoing_a_re_point_brings_the_old_hole_back_and_removes_the_new_one() {
     let mut c = chain();
     let removed = c
         .doc
-        .repoint_founding(&c.abc, to(X), t(9_000))
+        .repoint_founding(&c.abc, to(X), t(9_000), &NoData)
         .unwrap()
         .unwrap();
     let before = c.doc.heads();
@@ -211,7 +213,7 @@ fn after_undoing_a_re_point_unknown_still_brings_the_unknown_system_back() {
     let mut c = chain();
     let removed = c
         .doc
-        .repoint_founding(&c.abc, to(X), t(9_000))
+        .repoint_founding(&c.abc, to(X), t(9_000), &NoData)
         .unwrap()
         .unwrap();
     c.doc.undo_removal(&removed).unwrap();
@@ -225,7 +227,7 @@ fn after_undoing_a_re_point_unknown_still_brings_the_unknown_system_back() {
     );
 
     c.doc
-        .repoint_founding(&c.abc, Repoint::Unknown, t(10_000))
+        .repoint_founding(&c.abc, Repoint::Unknown, t(10_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -239,7 +241,7 @@ fn undoing_unknown_restores_the_cleared_claim() {
     let mut c = chain();
     let removed = c
         .doc
-        .repoint_founding(&c.abc, Repoint::Unknown, t(9_000))
+        .repoint_founding(&c.abc, Repoint::Unknown, t(9_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -264,7 +266,7 @@ fn re_pointing_onto_an_open_hole_claims_it_and_undo_gives_it_up() {
 
     let removed = c
         .doc
-        .repoint_founding(&c.abc, onto, t(9_000))
+        .repoint_founding(&c.abc, onto, t(9_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -301,7 +303,7 @@ fn undoing_a_re_point_onto_an_open_hole_puts_back_the_eol_report_its_claim_repla
 
     let removed = c
         .doc
-        .repoint_founding(&c.abc, onto, t(9_000))
+        .repoint_founding(&c.abc, onto, t(9_000), &NoData)
         .unwrap()
         .unwrap();
     let claimed = &c.doc.state().unwrap().connections[&open];
@@ -331,7 +333,7 @@ fn undoing_a_re_point_keeps_an_eol_report_made_on_the_hole_since() {
     };
     let removed = c
         .doc
-        .repoint_founding(&c.abc, onto, t(9_000))
+        .repoint_founding(&c.abc, onto, t(9_000), &NoData)
         .unwrap()
         .unwrap();
     c.doc.report_eol(open, EolStage::Eol4h, t(9_500)).unwrap();
@@ -354,7 +356,7 @@ fn re_pointing_onto_a_hole_that_is_not_open_writes_nothing() {
     };
 
     assert_eq!(
-        c.doc.repoint_founding(&c.abc, onto, t(9_000)),
+        c.doc.repoint_founding(&c.abc, onto, t(9_000), &NoData),
         Err(EditError::NotOpen {
             connection: elsewhere,
             system: S,
@@ -370,7 +372,7 @@ fn re_pointing_to_the_system_it_already_leads_to_writes_nothing() {
 
     let removed = c
         .doc
-        .repoint_founding(&c.abc, to(T), t(9_000))
+        .repoint_founding(&c.abc, to(T), t(9_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -385,7 +387,8 @@ fn a_signature_no_shown_connection_was_founded_on_is_not_re_pointed() {
     c.doc.upsert_signature(&wormhole_sig(def, 2_000)).unwrap();
 
     assert_eq!(
-        c.doc.repoint_founding(&def, Repoint::Unknown, t(9_000)),
+        c.doc
+            .repoint_founding(&def, Repoint::Unknown, t(9_000), &NoData),
         Ok(Err(CascadeError::NotClaimed { system: S }))
     );
 }
@@ -393,7 +396,7 @@ fn a_signature_no_shown_connection_was_founded_on_is_not_re_pointed() {
 /// Re-points ABC-123 from T to a new hole to `target`, at 9 000.
 fn repoint_to(c: &mut Chain, target: SystemId) -> Removed {
     c.doc
-        .repoint_founding(&c.abc, to(target), t(9_000))
+        .repoint_founding(&c.abc, to(target), t(9_000), &NoData)
         .unwrap()
         .unwrap()
 }
@@ -503,7 +506,7 @@ fn undoing_a_re_point_another_member_made_too_onto_a_new_hole_leaves_the_new_hol
     let mut c = chain();
     let mut b = second_member(&mut c);
     let removed = repoint_to(&mut c, X);
-    b.repoint_founding(&c.abc, to(X), t(9_100))
+    b.repoint_founding(&c.abc, to(X), t(9_100), &NoData)
         .unwrap()
         .unwrap();
     sync(&mut c.doc, &mut b);
@@ -531,10 +534,12 @@ fn undoing_a_re_point_another_member_made_too_onto_an_open_hole_leaves_its_claim
     let mut b = second_member(&mut c);
     let removed = c
         .doc
-        .repoint_founding(&c.abc, onto, t(9_000))
+        .repoint_founding(&c.abc, onto, t(9_000), &NoData)
         .unwrap()
         .unwrap();
-    b.repoint_founding(&c.abc, onto, t(9_100)).unwrap().unwrap();
+    b.repoint_founding(&c.abc, onto, t(9_100), &NoData)
+        .unwrap()
+        .unwrap();
     sync(&mut c.doc, &mut b);
 
     c.doc.undo_removal(&removed).unwrap();
@@ -554,6 +559,7 @@ fn claim_far_end(doc: &mut MapDocument, sig: SignatureKey) {
             S,
             polarized_core::ConnectionChoice::Existing(new),
             t(9_500),
+            &NoData,
         )
         .unwrap();
     assert_eq!(led, polarized_core::LedTo::Claimed(new));
@@ -587,7 +593,7 @@ fn undoing_a_re_point_again_keeps_the_new_hole_s_first_mark() {
     c.doc.undo_removal(&first).unwrap();
     let again = c
         .doc
-        .repoint_founding(&c.abc, to(X), t(10_000))
+        .repoint_founding(&c.abc, to(X), t(10_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -630,6 +636,7 @@ fn brought_back() -> BroughtBack {
             S,
             polarized_core::ConnectionChoice::Existing(c.founded),
             t(3_500),
+            &NoData,
         )
         .unwrap();
     assert_eq!(led, polarized_core::LedTo::Claimed(c.founded));
@@ -644,7 +651,7 @@ fn brought_back() -> BroughtBack {
         .unwrap();
     c.doc.mark_collapsed(c.founded, t(3_800)).unwrap();
     c.doc
-        .repoint_founding(&c.abc, to(X), t(5_000))
+        .repoint_founding(&c.abc, to(X), t(5_000), &NoData)
         .unwrap()
         .unwrap();
     let was = c.doc.state().unwrap().connections[&c.founded].clone();
@@ -776,7 +783,7 @@ fn undoing_a_re_point_back_onto_a_hole_it_was_moved_off_leaves_that_hole_without
     // only the second claims it again.
     let mut c = chain();
     c.doc
-        .repoint_founding(&c.abc, to(X), t(5_000))
+        .repoint_founding(&c.abc, to(X), t(5_000), &NoData)
         .unwrap()
         .unwrap();
     let removed = repoint_to(&mut c, T);
@@ -813,7 +820,7 @@ fn assert_leads_only_to(c: &Chain, target: SystemId) {
 
 fn repoint_at(c: &mut Chain, repoint: Repoint, at: i64) -> Removed {
     c.doc
-        .repoint_founding(&c.abc, repoint, t(at))
+        .repoint_founding(&c.abc, repoint, t(at), &NoData)
         .unwrap()
         .unwrap()
 }
@@ -844,7 +851,7 @@ fn undoing_a_re_point_leaves_a_later_re_point_back_to_the_same_system() {
         let removed = repoint_to(&mut c, X);
         sync(&mut c.doc, &mut b);
         for (target, at) in [(Z, 9_100), (X, 9_200)] {
-            b.repoint_founding(&c.abc, to(target), t(at))
+            b.repoint_founding(&c.abc, to(target), t(at), &NoData)
                 .unwrap()
                 .unwrap();
         }
@@ -940,7 +947,7 @@ fn undoing_a_re_point_onto_an_open_hole_leaves_the_signature_where_it_was_moved_
     let mut c = chain();
     let (open, removed) = repoint_onto_open(&mut c);
     c.doc
-        .lead_to(&c.abc, Z, ConnectionChoice::Decide, t(9_100))
+        .lead_to(&c.abc, Z, ConnectionChoice::Decide, t(9_100), &NoData)
         .unwrap();
 
     c.doc.undo_removal(&removed).unwrap();
@@ -1063,7 +1070,7 @@ fn a_signature_re_pointed_onto_an_open_hole_can_be_led_to_another_open_hole() {
 
     let led = c
         .doc
-        .lead_to(&c.abc, Z, ConnectionChoice::Decide, t(9_100))
+        .lead_to(&c.abc, Z, ConnectionChoice::Decide, t(9_100), &NoData)
         .unwrap();
 
     assert_eq!(led, polarized_core::LedTo::Claimed(other));
@@ -1093,7 +1100,7 @@ fn keeping_neither_of_two_members_re_points_brings_the_unknown_system_back() {
     let mut c = chain();
     let mut b = second_member(&mut c);
     repoint_to(&mut c, X);
-    b.repoint_founding(&c.abc, to(Z), t(9_100))
+    b.repoint_founding(&c.abc, to(Z), t(9_100), &NoData)
         .unwrap()
         .unwrap();
     sync(&mut c.doc, &mut b);

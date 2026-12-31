@@ -129,12 +129,14 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Connects systems `a` and `b`, adding either to the map if needed.
+    /// Connects systems `a` and `b`, adding either to the map if needed. The
+    /// new hole replaces any dead ones between them. If one isn't dead, nothing
+    /// changes.
     pub async fn connect(&self, map_id: UiMapId, a: u32, b: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let a = args::known_system(a)?;
         let b = args::known_system(b)?;
-        member.connect(a, b, now()).await?;
+        member.connect(a, b, now(), Sde::embedded()).await?;
         Ok(())
     }
 
@@ -485,7 +487,8 @@ impl<S: Sink> Shell<S> {
     /// later is re-pointed: un-claimed where it is, then, as `pick` says,
     /// claimed onto a connection to `target` whose end in `system` is open,
     /// or written as a new hole founded on it, with `target` added if it is
-    /// missing and what was seen on the signature carried over. With
+    /// missing and what was seen on the signature carried over. A dead
+    /// connection has no open end: the new hole replaces it. With
     /// several open ends and [`ConnectionPick::Decide`], nothing is written and
     /// the open holes are returned to pick from. On a founding signature,
     /// nothing is written either: the map previews removing its connection,
@@ -518,7 +521,7 @@ impl<S: Sink> Shell<S> {
                 .await;
         }
         let editing = self.shared.editing_in(&member, key.system_id);
-        match editing.lead_to(key, target, choice, now()).await? {
+        match (editing.lead_to(key, target, choice, now(), Sde::embedded())).await? {
             LedTo::Claimed(_) | LedTo::Founded(_) => Ok(topic::LeadsTo::Done),
             LedTo::Choose(ids) => Ok(choose(&member.state().await?, key, ids)),
         }
@@ -544,7 +547,14 @@ impl<S: Sink> Shell<S> {
         }
         let onto = match choice {
             ConnectionChoice::Decide => {
-                match polarized_runtime::open_connections(state, key.system_id, target)[..] {
+                match polarized_runtime::open_connections(
+                    state,
+                    key.system_id,
+                    target,
+                    now(),
+                    Sde::embedded(),
+                )[..]
+                {
                     [] => None,
                     [one] => Some(one),
                     ref several => return Ok(choose(state, key, several.to_vec())),

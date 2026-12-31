@@ -9,6 +9,8 @@ use polarized_core::{
     Wormhole, merged_connection,
 };
 
+use crate::no_data::NoData;
+
 const MAP: MapId = MapId([7; 16]);
 const HOME: SystemId = SystemId(31000005);
 const OUT: SystemId = SystemId(30000142);
@@ -1761,7 +1763,7 @@ fn naming_claims_onto_the_one_connection_whose_end_is_open() {
     doc.set_signature_hole(&abc, Some(&h296())).unwrap();
 
     assert_eq!(
-        doc.lead_to(&abc, OUT, ConnectionChoice::Decide, t(9_000)),
+        doc.lead_to(&abc, OUT, ConnectionChoice::Decide, t(9_000), &NoData),
         Ok(LedTo::Claimed(id))
     );
 
@@ -1794,7 +1796,7 @@ fn with_several_open_ends_nothing_is_written_until_the_member_picks() {
     let before = doc.heads();
 
     let led = doc
-        .lead_to(&abc, OUT, ConnectionChoice::Decide, t(9_500))
+        .lead_to(&abc, OUT, ConnectionChoice::Decide, t(9_500), &NoData)
         .unwrap();
 
     let mut expected = vec![bare, from_out];
@@ -1803,7 +1805,13 @@ fn with_several_open_ends_nothing_is_written_until_the_member_picks() {
     assert_eq!(doc.heads(), before, "nothing written");
 
     assert_eq!(
-        doc.lead_to(&abc, OUT, ConnectionChoice::Existing(from_out), t(9_500)),
+        doc.lead_to(
+            &abc,
+            OUT,
+            ConnectionChoice::Existing(from_out),
+            t(9_500),
+            &NoData
+        ),
         Ok(LedTo::Claimed(from_out))
     );
     let state = doc.state().unwrap();
@@ -1825,7 +1833,7 @@ fn a_new_hole_can_be_picked_over_open_ends() {
     let (mut doc, abc, bare, from_out) = with_two_open_ends();
 
     let led = doc
-        .lead_to(&abc, OUT, ConnectionChoice::New, t(9_500))
+        .lead_to(&abc, OUT, ConnectionChoice::New, t(9_500), &NoData)
         .unwrap();
 
     let LedTo::Founded(id) = led else {
@@ -1851,7 +1859,13 @@ fn a_connection_whose_end_is_not_open_cannot_be_picked() {
     let before = doc.heads();
 
     assert_eq!(
-        doc.lead_to(&abc, OUT, ConnectionChoice::Existing(bare), t(9_000)),
+        doc.lead_to(
+            &abc,
+            OUT,
+            ConnectionChoice::Existing(bare),
+            t(9_000),
+            &NoData
+        ),
         Err(EditError::NotOpen {
             connection: bare,
             system: HOME,
@@ -1868,7 +1882,7 @@ fn with_no_open_end_naming_adds_a_new_hole_even_if_already_connected() {
     doc.claim_signature(bare, &key(HOME, "DEF-456")).unwrap();
 
     let led = doc
-        .lead_to(&abc, OUT, ConnectionChoice::Decide, t(9_000))
+        .lead_to(&abc, OUT, ConnectionChoice::Decide, t(9_000), &NoData)
         .unwrap();
 
     let LedTo::Founded(id) = led else {
@@ -1884,7 +1898,7 @@ fn a_removed_connection_is_no_open_end() {
     doc.mark_connection_removed(bare, t(6_000)).unwrap();
 
     let led = doc
-        .lead_to(&abc, OUT, ConnectionChoice::Decide, t(9_000))
+        .lead_to(&abc, OUT, ConnectionChoice::Decide, t(9_000), &NoData)
         .unwrap();
 
     assert!(matches!(led, LedTo::Founded(_)), "{led:?}");
@@ -1899,7 +1913,7 @@ fn naming_the_far_sides_k162_claims_it_onto_the_hole_already_named() {
     let xyz = key(OUT, "XYZ-999");
 
     assert_eq!(
-        doc.lead_to(&xyz, HOME, ConnectionChoice::Decide, t(10_000)),
+        doc.lead_to(&xyz, HOME, ConnectionChoice::Decide, t(10_000), &NoData),
         Ok(LedTo::Claimed(founded))
     );
 
@@ -1921,7 +1935,7 @@ fn a_merged_hole_is_one_open_end_and_the_claim_goes_to_both_entries() {
     let xyz = key(OUT, "XYZ-999");
 
     assert_eq!(
-        doc.lead_to(&xyz, HOME, ConnectionChoice::Decide, t(10_000)),
+        doc.lead_to(&xyz, HOME, ConnectionChoice::Decide, t(10_000), &NoData),
         Ok(LedTo::Claimed(founded))
     );
 
@@ -1942,7 +1956,7 @@ fn leads_to_on_a_sig_claimed_later_re_points_it() {
     doc.put_system(&System::new(THIRD, t(1_000))).unwrap();
 
     let led = doc
-        .lead_to(&abc, THIRD, ConnectionChoice::Decide, t(9_000))
+        .lead_to(&abc, THIRD, ConnectionChoice::Decide, t(9_000), &NoData)
         .unwrap();
 
     let LedTo::Founded(id) = led else {
@@ -1965,7 +1979,7 @@ fn leads_to_on_a_sig_claimed_later_can_claim_it_back_onto_the_same_hole() {
     doc.claim_signature(bare, &abc).unwrap();
 
     assert_eq!(
-        doc.lead_to(&abc, OUT, ConnectionChoice::Decide, t(9_000)),
+        doc.lead_to(&abc, OUT, ConnectionChoice::Decide, t(9_000), &NoData),
         Ok(LedTo::Claimed(bare)),
         "its own end is open once it is un-claimed"
     );
@@ -1980,7 +1994,7 @@ fn leads_to_on_a_founding_signature_is_refused_here() {
     let before = doc.heads();
 
     assert_eq!(
-        doc.lead_to(&abc, THIRD, ConnectionChoice::Decide, t(9_500)),
+        doc.lead_to(&abc, THIRD, ConnectionChoice::Decide, t(9_500), &NoData),
         Err(EditError::FoundingSide {
             connection: founded,
             system: HOME,
@@ -2003,7 +2017,7 @@ fn re_pointing_a_later_claim_leaves_a_removed_claimant_its_claim() {
     let fourth = SystemId(31000200);
 
     let led = doc
-        .lead_to(&abc, fourth, ConnectionChoice::Decide, t(9_000))
+        .lead_to(&abc, fourth, ConnectionChoice::Decide, t(9_000), &NoData)
         .unwrap();
 
     let LedTo::Founded(id) = led else {
@@ -2032,7 +2046,7 @@ fn re_pointing_a_later_claim_on_a_merged_hole_un_claims_both_entries() {
     let bare = doc.add_connection(HOME, OUT, t(3_000)).unwrap();
     doc.claim_signature(bare, &abc).unwrap();
 
-    doc.lead_to(&abc, THIRD, ConnectionChoice::Decide, t(9_000))
+    doc.lead_to(&abc, THIRD, ConnectionChoice::Decide, t(9_000), &NoData)
         .unwrap();
 
     let state = doc.state().unwrap();
@@ -2056,7 +2070,7 @@ fn leads_to_on_a_conflicted_sig_is_refused() {
     let before = doc.heads();
 
     assert_eq!(
-        doc.lead_to(&abc, OUT, ConnectionChoice::Decide, t(9_000)),
+        doc.lead_to(&abc, OUT, ConnectionChoice::Decide, t(9_000), &NoData),
         Err(EditError::Conflicting(abc)),
         "the conflict's picker settles it, not \"Leads to\""
     );
@@ -2451,7 +2465,7 @@ fn a_signature_never_leads_to_an_abyssal_system() {
     let before = doc.heads();
 
     assert_eq!(
-        doc.lead_to(&abc, abyssal, ConnectionChoice::Decide, t(9_000)),
+        doc.lead_to(&abc, abyssal, ConnectionChoice::Decide, t(9_000), &NoData),
         Err(EditError::Abyssal(abyssal))
     );
     assert_eq!(

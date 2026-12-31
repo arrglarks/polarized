@@ -13,6 +13,8 @@ use polarized_core::{
     Wormhole, estimate, eve_scout_actor,
 };
 
+use crate::no_data::NoData;
+
 const MAP: MapId = MapId([9; 16]);
 /// The systems with an online character in them, while there are none.
 static NOBODY: BTreeSet<SystemId> = BTreeSet::new();
@@ -991,6 +993,7 @@ fn after_a_members_re_point_the_entry_is_skipped() {
             onto: None,
         },
         t(2_500),
+        &NoData,
     )
     .unwrap()
     .unwrap();
@@ -1029,6 +1032,7 @@ fn undoing_a_members_re_point_resumes_following() {
                 onto: None,
             },
             t(2_500),
+            &NoData,
         )
         .unwrap()
         .unwrap();

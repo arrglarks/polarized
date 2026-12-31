@@ -1,7 +1,7 @@
 //! Undoing a removal (#84 §7, #91): one commit that syncs to every
 //! member like any edit.
 
-use crate::common::{Dirs, converge, shared_map};
+use crate::common::{Dirs, NoGates, converge, shared_map};
 use polarized_core::{SystemId, Timestamp};
 use polarized_runtime::{MemoryNetwork, Status};
 
@@ -15,8 +15,8 @@ async fn an_undo_is_one_commit_and_a_second_member_sees_the_restore_after_sync()
     let dirs = Dirs::new();
     let (a, map_a, b, map_b) = shared_map(&network, &dirs).await;
     map_a.add_home(H, Timestamp(1)).await.unwrap();
-    map_a.connect(H, A, Timestamp(1)).await.unwrap();
-    let start = map_a.connect(A, B, Timestamp(1)).await.unwrap();
+    map_a.connect(H, A, Timestamp(1), &NoGates).await.unwrap();
+    let start = map_a.connect(A, B, Timestamp(1), &NoGates).await.unwrap();
     let removed = map_a
         .remove_connection(start, Timestamp(9))
         .await

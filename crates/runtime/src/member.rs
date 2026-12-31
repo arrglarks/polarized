@@ -1126,27 +1126,22 @@ impl Member {
             .await
     }
 
-    /// Connects two systems, first adding either one that isn't on the map
-    /// yet (with `at` as its `added_at`). `at` is also the connection's
-    /// `first_seen` if it is new. One edit: a single [`Status::Changed`].
+    /// Connects two systems by hand, first adding either one that isn't on the
+    /// map yet (with `at` as its `added_at`): see [`MapDocument::connect`].
+    /// `at` is also the connection's `first_seen` if it is new. One edit: a
+    /// single [`Status::Changed`].
     ///
     /// Add or restore (ADR 0011): a removed system or connection is brought
-    /// back, the connection as a new hole (see
-    /// [`MapDocument::add_connection`]). A jump over a connection that
-    /// exists and isn't removed writes nothing.
+    /// back, the connection as a new hole, which also replaces any dead ones
+    /// between the two. If one of theirs isn't dead, nothing is written.
     pub async fn connect(
         &self,
         a: SystemId,
         b: SystemId,
         at: Timestamp,
+        data: &'static (impl HoleTypes + HoleSpawns + SystemClasses + Sync),
     ) -> Result<ConnectionId, MemberError> {
-        self.edit(move |doc| {
-            ConnectionId::new(a, b).map_err(EditError::SelfConnection)?;
-            doc.add_system(a, at)?;
-            doc.add_system(b, at)?;
-            doc.add_connection(a, b, at)
-        })
-        .await
+        self.edit(move |doc| doc.connect(a, b, at, data)).await
     }
 
     /// Auto-mapping: a character on this map moved from `from` to `to` at
@@ -1398,16 +1393,17 @@ impl Member {
 
     /// Says wormhole signature `key` leads to `target` ("Leads to", spec
     /// #100 §5), in one commit: see [`MapDocument::lead_to`]. Re-points a
-    /// sig claimed later; claims onto an open end or adds a new hole as
-    /// `choice` says.
+    /// sig claimed later; claims onto an open end or adds a new hole, in place
+    /// of any dead ones between the two, as `choice` says.
     pub async fn lead_to(
         &self,
         key: SignatureKey,
         target: SystemId,
         choice: ConnectionChoice,
         at: Timestamp,
+        data: &'static (impl HoleTypes + HoleSpawns + SystemClasses + Sync),
     ) -> Result<LedTo, MemberError> {
-        self.edit(move |doc| doc.lead_to(&key, target, choice, at))
+        self.edit(move |doc| doc.lead_to(&key, target, choice, at, data))
             .await
     }
 
@@ -1534,16 +1530,18 @@ impl Member {
 
     /// Corrects founding signature `key` ("Leads to" on its row, spec #100
     /// §8): removes only the connection founded on it, which keeps the
-    /// signature, and writes, as `repoint` says, the new place it leads or
-    /// "Unknown", in one commit (see [`MapDocument::repoint_founding`]).
+    /// signature, and writes, as `repoint` says, the new place it leads (a new
+    /// hole there in place of any dead ones) or "Unknown", in one commit (see
+    /// [`MapDocument::repoint_founding`]).
     /// Returns what was written, for undo.
     pub async fn repoint_founding(
         &self,
         key: SignatureKey,
         repoint: Repoint,
         at: Timestamp,
+        data: &'static (impl HoleTypes + HoleSpawns + SystemClasses + Sync),
     ) -> Result<Result<Removed, CascadeError>, MemberError> {
-        self.edit(move |doc| doc.repoint_founding(&key, repoint, at))
+        self.edit(move |doc| doc.repoint_founding(&key, repoint, at, data))
             .await
     }
 

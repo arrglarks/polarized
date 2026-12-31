@@ -13,6 +13,8 @@ use polarized_core::{
     SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole, claimed_by, is_claimed,
 };
 
+use crate::no_data::NoData;
+
 const MAP: MapId = MapId([9; 16]);
 /// The systems with an online character in them, while there are none.
 static NOBODY: BTreeSet<SystemId> = BTreeSet::new();
@@ -360,9 +362,14 @@ fn two_members_retiring_the_same_import_converge() {
 #[test]
 fn an_import_a_member_set_to_unknown_stays_away() {
     let (mut a, _, e) = two_members();
-    a.repoint_founding(&e.hub_key(), polarized_core::Repoint::Unknown, t(7_000))
-        .unwrap()
-        .unwrap();
+    a.repoint_founding(
+        &e.hub_key(),
+        polarized_core::Repoint::Unknown,
+        t(7_000),
+        &NoData,
+    )
+    .unwrap()
+    .unwrap();
     let before = a.heads();
 
     a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, IMPORTED)

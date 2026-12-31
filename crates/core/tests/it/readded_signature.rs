@@ -9,6 +9,8 @@ use polarized_core::{
     SystemId, Timestamp, is_claimed, signature_removal, unknown_systems,
 };
 
+use crate::no_data::NoData;
+
 const H: SystemId = SystemId(31000001);
 const S: SystemId = SystemId(31000002);
 const T: SystemId = SystemId(31000003);
@@ -100,7 +102,7 @@ fn leads_to_on_the_signature_added_again_brings_the_connection_back() {
 
     let led = r
         .doc
-        .lead_to(&r.abc, T, ConnectionChoice::Decide, t(6_000))
+        .lead_to(&r.abc, T, ConnectionChoice::Decide, t(6_000), &NoData)
         .unwrap();
 
     assert_eq!(led, LedTo::Founded(r.founded));

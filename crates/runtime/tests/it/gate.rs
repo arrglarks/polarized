@@ -14,8 +14,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::common;
 use crate::common::{
-    Dirs, FakePeer, Kind, PATIENCE, ScriptedFeed, add_system, address, converge, eventually,
-    kill_at, listed, name, systems, wait_for_peer,
+    Dirs, FakePeer, Kind, NoGates, PATIENCE, ScriptedFeed, add_system, address, converge,
+    eventually, kill_at, listed, name, systems, wait_for_peer,
 };
 use polarized_core::{SystemId, Timestamp};
 use polarized_net::{Invite, OnlineEntry, PeerMsg, Presence};
@@ -4099,8 +4099,14 @@ async fn homes_written_straight_into_the_document_change_nothing_for_updated_mem
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
     map_a.add_home(HOME, Timestamp(1)).await.unwrap();
-    map_a.connect(HOME, SECOND, Timestamp(1)).await.unwrap();
-    let last = map_a.connect(SECOND, THIRD, Timestamp(1)).await.unwrap();
+    map_a
+        .connect(HOME, SECOND, Timestamp(1), &NoGates)
+        .await
+        .unwrap();
+    let last = map_a
+        .connect(SECOND, THIRD, Timestamp(1), &NoGates)
+        .await
+        .unwrap();
     let map_b = join(&b, &map_a, &[BEE]).await;
     converge(&[&map_a, &map_b]).await;
     wait_for_homes(&[&map_b], &[HOME]).await;

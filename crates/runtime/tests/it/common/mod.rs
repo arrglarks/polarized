@@ -2,6 +2,7 @@
 
 mod fake_peer;
 mod kills;
+mod no_gates;
 mod scripted_feed;
 mod transport;
 
@@ -19,6 +20,7 @@ use tokio::sync::broadcast;
 
 pub use fake_peer::{FakePeer, SelfReport, listed};
 pub use kills::{ids, kill_at, news, next_kills, now};
+pub use no_gates::NoGates;
 pub use scripted_feed::ScriptedFeed;
 pub use transport::TestTransport;
 

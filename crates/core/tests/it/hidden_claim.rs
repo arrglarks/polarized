@@ -3,14 +3,13 @@
 //! jump or a claim by hand can take. Its stored claim stays, so it claims
 //! the signature again once it is shown again.
 
-use std::time::Duration;
-
 use polarized_core::{
-    ActorId, ConnectionChoice, ConnectionId, EolStage, HoleSpawns, HoleType, HoleTypeInfo,
-    HoleTypes, Homes, LedTo, MapDocument, MapId, MapName, MassState, PeerSyncState, Removal,
-    Removed, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SpawnClass, SystemClasses,
-    SystemId, TargetClass, Timestamp, claimants, is_claimed, is_conflicting, unknown_systems,
+    ActorId, ConnectionChoice, ConnectionId, EolStage, Homes, LedTo, MapDocument, MapId, MapName,
+    MassState, PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature, SignatureGroup,
+    SignatureKey, SystemId, Timestamp, claimants, is_claimed, is_conflicting, unknown_systems,
 };
+
+use crate::no_data::NoData;
 
 const H: SystemId = SystemId(31000001);
 const J: SystemId = SystemId(31000002);
@@ -42,40 +41,6 @@ fn wormhole_sig(key: SignatureKey, at: i64) -> Signature {
         size: None,
         eol: None,
         mass: None,
-    }
-}
-
-/// Static data that knows no hole type and no class, so every unknown system
-/// may be the one a jump went through.
-struct NoData;
-
-impl HoleTypes for NoData {
-    fn lookup(&self, _: &HoleType) -> Option<HoleTypeInfo> {
-        None
-    }
-
-    fn longest_lifetime(&self) -> Duration {
-        Duration::from_secs(48 * 3600)
-    }
-}
-
-impl HoleSpawns for NoData {
-    fn hole_type_codes(&self) -> Vec<HoleType> {
-        Vec::new()
-    }
-
-    fn spawn_classes(&self, _: &HoleType) -> Option<Vec<SpawnClass>> {
-        None
-    }
-
-    fn statics_of(&self, _: SystemId) -> Vec<HoleType> {
-        Vec::new()
-    }
-}
-
-impl SystemClasses for NoData {
-    fn class_of(&self, _: SystemId) -> Option<TargetClass> {
-        None
     }
 }
 
@@ -171,7 +136,7 @@ fn leads_to_names_where_it_goes_or_claims_it_for_an_open_end() {
     c.doc.add_system(J, t(5_000)).unwrap();
     let led = c
         .doc
-        .lead_to(&c.def, X, ConnectionChoice::Decide, t(6_000))
+        .lead_to(&c.def, X, ConnectionChoice::Decide, t(6_000), &NoData)
         .unwrap();
     let founded = ConnectionId::founded(J, X, c.def).unwrap();
     assert_eq!(led, LedTo::Founded(founded));
@@ -183,7 +148,7 @@ fn leads_to_names_where_it_goes_or_claims_it_for_an_open_end() {
     let open = c.doc.add_connection(J, X, t(5_000)).unwrap();
     let led = c
         .doc
-        .lead_to(&c.def, X, ConnectionChoice::Decide, t(6_000))
+        .lead_to(&c.def, X, ConnectionChoice::Decide, t(6_000), &NoData)
         .unwrap();
     assert_eq!(led, LedTo::Claimed(open));
     assert_eq!(claimed_for(&c.doc, c.def), [open]);
@@ -228,7 +193,7 @@ fn undoing_the_removal_after_leads_to_is_a_conflicting_claim() {
         let (mut c, removed) = removed_chain();
         c.doc.add_system(J, t(5_000)).unwrap();
         c.doc
-            .lead_to(&c.def, target, ConnectionChoice::Decide, t(6_000))
+            .lead_to(&c.def, target, ConnectionChoice::Decide, t(6_000), &NoData)
             .unwrap();
 
         c.doc.undo_removal(&removed).unwrap();
@@ -245,7 +210,7 @@ fn undoing_the_removal_while_another_member_uses_leads_to_is_a_conflicting_claim
 
     c.doc.undo_removal(&removed).unwrap();
     b.add_system(J, t(5_000)).unwrap();
-    b.lead_to(&c.def, X, ConnectionChoice::Decide, t(6_000))
+    b.lead_to(&c.def, X, ConnectionChoice::Decide, t(6_000), &NoData)
         .unwrap();
     sync(&mut c.doc, &mut b);
 

@@ -14,6 +14,8 @@ use polarized_core::{
     is_claimed, unknown_systems,
 };
 
+use crate::no_data::NoData;
+
 const MAP: MapId = MapId([9; 16]);
 /// The systems with an online character in them, while there are none.
 static NOBODY: BTreeSet<SystemId> = BTreeSet::new();
@@ -438,7 +440,7 @@ fn a_restored_import_claims_its_hub_signature_even_if_that_was_set_to_unknown_si
     a.add_connection(HOME, THERA, t(10)).unwrap();
     a.set_eve_scout_import(false, OFF).unwrap();
     a.name_unknown_system(&e.hub_key(), J2, OFF).unwrap();
-    a.repoint_founding(&e.hub_key(), Repoint::Unknown, OFF)
+    a.repoint_founding(&e.hub_key(), Repoint::Unknown, OFF, &NoData)
         .unwrap()
         .unwrap();
     assert!(!is_claimed(&a.state().unwrap(), &e.hub_key()));
