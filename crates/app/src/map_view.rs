@@ -4,22 +4,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use polarized_runtime::{
-    Cascade, CascadeError, Chains, Connection, ConnectionId, EndNarrowing, HoleType, HoleTypes,
-    MapId, MapState, Narrowing, PairFacts, Provenance, SigId, Signature, SignatureGroup,
-    SignatureKey, Space, SystemId, TargetClass, Timestamp, Wormhole, chains, check_lead_to,
-    claimants, claimed_by, classify, conflict_cascade, connection_removal, connections_on_map,
-    entry_of, eve_scout_actor, hole_of, hole_type_matches, is_claimed, is_conflicting, is_on_map,
-    missing_removal, narrow_connection, narrow_signature, open_connections, repoint_cascade,
-    signature_expires_at, signature_removal, unknown_systems,
+    Cascade, CascadeError, Chain, Chains, Connection, ConnectionId, EndNarrowing, HoleType,
+    HoleTypes, Kept, MapId, MapState, Narrowing, PairFacts, Provenance, Reason, SigId, Signature,
+    SignatureGroup, SignatureKey, Space, SystemId, TargetClass, Timestamp, Wormhole, chains,
+    check_lead_to, claimants, claimed_by, classify, conflict_cascade, connection_removal,
+    connections_on_map, entry_of, eve_scout_actor, hole_of, hole_type_matches, is_claimed,
+    is_conflicting, is_on_map, missing_removal, narrow_connection, narrow_signature,
+    open_connections, repoint_cascade, signature_expires_at, signature_removal, unknown_systems,
 };
 use polarized_sde::{EffectKind, Sde};
 
 use crate::topic::{
     Claimant, ConnectionLine, DeadEnds, EolReport, EstimateTimes, EveScoutImport, FarEnd,
-    FarSystem, FollowedCharacter, HoleTypeDetails, Kilograms, MapView, MassReport, OpenConnection,
-    PastePreview, PossibleHoleType, RemovalOffer, RemovalPreview, RemovalTrigger, RepointPreview,
-    Reported, RouteConnection, SeenReports, SignatureLine, Size, Static, SystemCard, SystemHit,
-    UnknownSystem, UtcMillis, WormholeLine,
+    FarSystem, FollowedCharacter, HoleTypeDetails, KeptBy, KeptChain, Kilograms, MapView,
+    MassReport, OpenConnection, PastePreview, PossibleHoleType, RemovalOffer, RemovalPreview,
+    RemovalTrigger, RepointPreview, Reported, RouteConnection, SeenReports, SignatureLine, Size,
+    Static, SystemCard, SystemHit, UnknownSystem, UtcMillis, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -30,9 +30,17 @@ const SEARCH_LIMIT: usize = 20;
 pub(crate) struct FromPresence {
     /// The systems with an online character in them.
     pub(crate) online: BTreeSet<SystemId>,
+    /// What keeps chains without an anchor.
+    pub(crate) kept: Kept,
     /// The selected system, which can be that of the followed character.
     pub(crate) selected: Option<SystemId>,
     pub(crate) followed: Option<FollowedCharacter>,
+}
+
+impl FromPresence {
+    fn chains(&self, state: &MapState) -> Chains {
+        chains(state, &self.online).with_kept(&self.kept)
+    }
 }
 
 /// The view of the map `map_id` in `state`: its chains that show with
@@ -47,7 +55,7 @@ pub(crate) fn build(
     presence: &FromPresence,
     offers: &BTreeMap<SystemId, RemovalOffer>,
 ) -> (MapView, Built) {
-    let chains = chains(state, &presence.online);
+    let chains = presence.chains(state);
     let homes: Vec<SystemId> = state
         .homes
         .as_ref()
@@ -141,6 +149,7 @@ pub(crate) fn build(
         classes: TargetClass::all().map(TargetClass::short_name).collect(),
         sizes: polarized_runtime::Size::all().map(Size::from).to_vec(),
         dead_ends,
+        kept_chains: shown.kept.clone(),
         eve_scout_import: EveScoutImport {
             on: state.eve_scout_import.on,
             changed_at: state.eve_scout_import.changed_at.map(UtcMillis::from),
@@ -168,7 +177,7 @@ impl Built {
     /// logs in there, doesn't, unless it enters or leaves a dead end or is
     /// followed.
     pub(crate) fn is_outdated(&self, state: &MapState, presence: &FromPresence) -> bool {
-        let chains = chains(state, &presence.online);
+        let chains = presence.chains(state);
         Shown::of(&chains, presence, &self.dead_ends) != self.shown
     }
 }
@@ -178,6 +187,8 @@ impl Built {
 struct Shown {
     /// The systems showing, dead ends too.
     systems: BTreeSet<SystemId>,
+    /// The chains showing that nothing anchors.
+    kept: Vec<KeptChain>,
     /// The dead ends with a card of their own, as an online character is in
     /// them (#400).
     unfolded: BTreeSet<SystemId>,
@@ -189,17 +200,31 @@ impl Shown {
     fn of(chains: &Chains, presence: &FromPresence, dead_ends: &BTreeSet<SystemId>) -> Self {
         let FromPresence {
             online,
+            kept: _,
             selected,
             followed,
         } = presence;
         let followed = followed.clone();
         Self {
             systems: chains.showing().collect(),
+            kept: chains.iter().filter_map(kept_chain).collect(),
             unfolded: dead_ends.intersection(online).copied().collect(),
             selected: selected.filter(|system| chains.is_showing(*system)),
             followed: followed.filter(|f| chains.is_showing(SystemId(f.system))),
         }
     }
+}
+
+/// `chain` if it shows although nothing anchors it, with why.
+fn kept_chain(chain: &Chain) -> Option<KeptChain> {
+    let by = match chain.reasons.first()? {
+        Reason::Home | Reason::Pin | Reason::Character => return None,
+        Reason::Wait { until } => KeptBy::Wait {
+            hides_at: (*until).into(),
+        },
+    };
+    let systems = chain.systems.iter().map(|s| s.0).collect();
+    Some(KeptChain { systems, by })
 }
 
 /// The preview of removing connection `start` by hand: only that connection
@@ -1084,6 +1109,7 @@ mod tests {
             online: present.iter().copied().collect(),
             selected,
             followed,
+            ..FromPresence::default()
         };
         build(state.meta.id, &state, &presence, &BTreeMap::new()).0
     }
@@ -2341,6 +2367,56 @@ mod tests {
         assert!(is_outdated(&doc, &[OFF_MAP], &[]));
     }
 
+    /// Characters online in `online`, and `system`'s chain waiting until
+    /// `until`.
+    fn waiting(system: SystemId, until: i64, online: &[SystemId]) -> FromPresence {
+        FromPresence {
+            online: online.iter().copied().collect(),
+            kept: Kept {
+                waits: BTreeMap::from([(system, Timestamp(until))]),
+            },
+            ..FromPresence::default()
+        }
+    }
+
+    #[test]
+    fn a_chain_without_an_anchor_comes_with_why_it_shows() {
+        let mut doc = chain();
+        doc.mark_connection_removed(id(A, B), T).unwrap();
+        let state = doc.state().unwrap();
+        let view = |presence: &FromPresence| {
+            let (view, _) = build(state.meta.id, &state, presence, &BTreeMap::new());
+            (shown(&view), view.kept_chains)
+        };
+        let all = vec![C.0, A.0, B.0, HOME.0];
+        let kept = KeptChain {
+            systems: vec![C.0, B.0],
+            by: KeptBy::Wait {
+                hides_at: UtcMillis(5_000),
+            },
+        };
+        assert_eq!(view(&waiting(B, 5_000, &[])), (all.clone(), vec![kept]));
+        assert_eq!(view(&waiting(B, 5_000, &[C])), (all, vec![]));
+        assert_eq!(view(&FromPresence::default()).1, vec![], "it is hidden");
+    }
+
+    #[test]
+    fn a_chain_that_shows_for_another_reason_changes_the_view() {
+        let mut doc = fanned();
+        doc.mark_connection_removed(id(A, B), T).unwrap();
+        let state = doc.state().unwrap();
+        let (_, built) = build(
+            state.meta.id,
+            &state,
+            &waiting(B, 5_000, &[]),
+            &BTreeMap::new(),
+        );
+        assert!(!built.is_outdated(&state, &waiting(B, 5_000, &[A])));
+        assert!(built.is_outdated(&state, &waiting(B, 5_000, &[C])));
+        assert!(built.is_outdated(&state, &waiting(B, 6_000, &[])));
+        assert!(built.is_outdated(&state, &FromPresence::default()));
+    }
+
     #[test]
     fn a_character_that_enters_or_leaves_a_dead_end_changes_the_view() {
         let doc = fanned();
@@ -2360,6 +2436,7 @@ mod tests {
                 system: system.0,
                 name: "Arr Glarks".into(),
             }),
+            ..FromPresence::default()
         };
         let (_, built) = build(state.meta.id, &state, &following(A), &BTreeMap::new());
         assert!(!built.is_outdated(&state, &following(A)));

@@ -40,6 +40,7 @@ mod sharing;
 mod undo;
 mod updates;
 mod waiting_scans;
+mod waits;
 mod web_picture;
 
 pub use alerts::ALERT_WINDOW;
@@ -131,8 +132,8 @@ use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
 use polarized_releases::{Releases, ReleasesConfig, Version};
 use polarized_runtime::{
-    Chains, Character, ConnectionChoice, EditError, FeedTurns, Installation, LedTo, MapId, MapName,
-    MapState, Member, MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature,
+    Chains, Character, ConnectionChoice, EditError, FeedTurns, Installation, Kept, LedTo, MapId,
+    MapName, MapState, Member, MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature,
     SigningPublicKey, Status, SwitchError, SystemId, Timestamp, chains, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
@@ -144,6 +145,7 @@ use tokio::task::JoinHandle;
 use self::changes::{Change, PartsChanged, Reread};
 use self::jump_sources::{HeldJump, LastJump};
 use self::presence::Placed;
+use self::waits::{Stay, Waits};
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
@@ -341,6 +343,9 @@ struct Model {
     /// The held jump of each character that has one, from when it was read
     /// until it is settled. In memory only (H7 of #541).
     held: BTreeMap<u64, HeldJump>,
+    /// The chains that stay for a while as their last online character has
+    /// left (see [`waits`]).
+    waits: Waits,
     /// The scans that wait for a held jump, in the order they were pasted
     /// (see [`waiting_scans`]).
     waiting_scans: Vec<waiting_scans::WaitingScan>,
@@ -529,6 +534,7 @@ impl Model {
             heard: _,
             shown_sources: _,
             held: _,
+            waits,
             waiting_scans,
             scans_waited: _,
             last_jump: _,
@@ -562,6 +568,7 @@ impl Model {
         offers.retain(|(map, _), _| *map != id);
         removals.remove(&id);
         prompts.remove(&id);
+        waits.forget(id);
         waiting_scans.retain(|scan| !scan.is_for(id));
         undo.take_if(|record| record.is_for(id));
         gate_checks.retain(|(map, _), _| *map != id);
@@ -1142,6 +1149,7 @@ impl<S: Sink> Shared<S> {
             renamed: model.names.get(&id) != Some(&name),
         };
         model.names.insert(id, name);
+        self.renew_waits(&mut model, None);
         self.changed(&model, Change::Document(id, reread));
     }
 
@@ -1163,6 +1171,7 @@ impl<S: Sink> Shared<S> {
         {
             kept.homes = state.homes;
             kept.map_destinations = state.map_destinations;
+            self.renew_waits(&mut model, None);
             self.changed(&model, Change::SignedHomes(id));
         }
     }
@@ -1230,7 +1239,7 @@ fn watch<S: Sink>(
             match received {
                 Ok(Status::Changed { .. }) => shared.map_changed(&member).await,
                 Ok(status @ Status::CharacterSwitchedOff { .. }) => {
-                    shared.changed(&shared.model(), switched);
+                    shared.characters_changed(switched);
                     shared.gate_status(&member, &status);
                 }
                 Ok(
@@ -1245,7 +1254,7 @@ fn watch<S: Sink>(
                 // included.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     shared.map_changed(&member).await;
-                    shared.changed(&shared.model(), switched);
+                    shared.characters_changed(switched);
                 }
                 Ok(Status::RolesChanged) => {
                     shared.signed_homes_changed(&member).await;

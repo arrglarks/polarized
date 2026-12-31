@@ -4,6 +4,7 @@ mod acl;
 mod asked_after_logs;
 mod auto_mapping;
 mod bindings;
+mod chain_waits;
 mod changes;
 mod characters;
 mod clipboard;

@@ -37,6 +37,6 @@
   line={drawn}
   {label}
   onclick={() => open(id)}
-  class={["connection-label", "opens", "life-" + life]}
+  class={["connection-label", "opens", "life-" + life, data!.kept && "kept"]}
   bind:hovered
 />

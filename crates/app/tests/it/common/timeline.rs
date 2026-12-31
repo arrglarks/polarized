@@ -167,12 +167,14 @@ impl Timeline {
         self.now.set(secs);
     }
 
-    /// Lets time pass until `secs` after the start. The shell reads the logs
-    /// and polls ESI now and at every second up to then.
+    /// Lets time pass until `secs` after the start. The shell reads the logs,
+    /// polls ESI and hides the chains that everyone left for long enough, now
+    /// and at every second up to then.
     pub async fn run_to(&self, shell: &Shell<Recorder>, secs: u64) {
         loop {
             shell.read_logs_at(self.now()).await;
             shell.poll_characters_at(self.now()).await;
+            shell.end_waits_at(self.now());
             if self.now.get() >= secs {
                 break;
             }

@@ -39,6 +39,7 @@
     keepMeasured,
     withCharacters,
     withImports,
+    withKept,
     withKills,
     withLeaving,
     withMarks,
@@ -57,6 +58,7 @@
   import { centreButton, centreTarget } from "./follow";
   import GroupCard from "./GroupCard.svelte";
   import GroupPathLine from "./GroupPath.svelte";
+  import KeptChains from "./KeptChains.svelte";
   import { killsBySystem, warningsOf } from "./kills";
   import KillWarnings from "./KillWarnings.svelte";
   import MapCorners from "./MapCorners.svelte";
@@ -467,7 +469,8 @@
   $effect(() => {
     const arranged = arrangement;
     const graph = flowGraph(drawn, picture, selected, openGhost);
-    const near = withImports(graph.nodes, graph.edges, selected);
+    const kept = withKept(graph.nodes, graph.edges, shown.view.kept_chains);
+    const near = withImports(kept.nodes, kept.edges, selected);
     const scene = { map: shown.view, picture };
     untrack(() => {
       // Without a pan and zoom from before, the canvas fits the map by itself.
@@ -932,6 +935,7 @@
           onedgeclick={({ edge }) => clickLine(edge.id)}
         >
           <Background gap={24} />
+          <KeptChains {nodes} />
           <Controls showLock={false} fitViewOptions={FIT_VIEW} position={controlsCorner}>
             <CentreButton button={centre} onclick={clickCentre} bind:this={centreControl} />
             {#if showsWeb}
@@ -1267,6 +1271,18 @@
   .canvas :global(.connection-label.imported:hover),
   .canvas :global(.svelte-flow__node.import-only:hover) {
     opacity: var(--opacity, 1);
+  }
+
+  /* A chain that nothing anchors any more is dimmed as a whole (D11 of #745),
+     selected, near the selected system or imported as well: hence `kept` twice. */
+  .canvas :global(.svelte-flow__node.kept.kept),
+  .canvas :global(.connection-label.kept.kept) {
+    --dim: 1;
+    opacity: calc(0.45 * var(--opacity, 1));
+  }
+
+  .canvas :global(.svelte-flow__edge.kept.kept) {
+    opacity: 0.45;
   }
 
   /* The line to a hub's folded dead ends: thick, in EVE-Scout's blue, and

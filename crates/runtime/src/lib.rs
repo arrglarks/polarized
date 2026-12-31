@@ -354,7 +354,7 @@ pub use polarized_core::{
     AccessPolicy, Cascade, CascadeError, Chain, Chains, Connection, ConnectionChoice, ConnectionId,
     EditError, EndFacts, EndNarrowing, Entered, Entry, EntryAction, EntryId, EolStage, Epoch,
     Estimate, GateGraph, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch,
-    InvalidConnectionId, InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kill,
+    InvalidConnectionId, InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kept, Kill,
     KillmailId, LastHome, LedTo, Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark,
     MarkOp, Marked, MassState, Narrowing, Note, Ownership, PairFacts, Possible, Preference,
     Provenance, RECENT_KILL, Reason, Removal, Removed, RemovedMapDestination, Repoint, Report,

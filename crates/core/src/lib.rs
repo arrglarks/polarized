@@ -44,7 +44,7 @@ pub use cascade::{
     conflict_losers, connection_removal, founded_on, is_on_map, missing_removal, removal_of,
     repoint_cascade, retirement_cascade, signature_removal,
 };
-pub use chains::{Chain, Chains, Reason, anchored, chains};
+pub use chains::{Chain, Chains, Kept, Reason, anchored, chains};
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
     Report, SelfConnection, SourceMarkers, Wormhole,

@@ -92,6 +92,7 @@ const view: MapView = {
   classes: [],
   sizes: [],
   dead_ends: [turnur, thera],
+  kept_chains: [],
   eve_scout_import: { on: true, changed_at: null },
 };
 
