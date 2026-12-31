@@ -6,7 +6,14 @@
 // `viewChanged` from one of its own.
 
 import { untrack } from "svelte";
-import type { ConnectionLine, MapId, MapView, SystemCard, UnknownSystem } from "./bindings";
+import type {
+  ConnectionLine,
+  MapId,
+  MapView,
+  OnScreen,
+  SystemCard,
+  UnknownSystem,
+} from "./bindings";
 import { ConnectionClaims } from "./connectionClaims.svelte";
 import { Selection } from "./selection.svelte";
 
@@ -79,8 +86,13 @@ type Claiming = {
 /** The Connection panel open over the System panel. */
 type Over = { id: string; opening: number };
 
+/** The connection whose panel each map has open, for when the map shows again
+ * after another one. The selected system is in Rust. */
+const openConnections = new Map<MapId, string>();
+
 export class OpenPanel {
   readonly #host: PanelHost;
+  readonly #openConnections: Map<MapId, string>;
   /** The selected system. Only systems are selected in Rust, since only
    * they take pastes; what is open over their panel is local. */
   readonly #selection: Selection;
@@ -122,8 +134,22 @@ export class OpenPanel {
     return this.card && { kind: "system", card: this.card };
   });
 
-  constructor(host: PanelHost) {
+  /** The same as Rust hears of it, since it keeps its chain on the view (D8 of
+   * #745): of a panel over the System panel, only that one. */
+  readonly onScreen = $derived.by((): OnScreen["panel"] => {
+    const showing = this.showing;
+    if (showing === null) return null;
+    return showing.kind === "system"
+      ? { kind: "System", system_id: showing.card.id }
+      : { kind: "Connection", connection_id: showing.line.id };
+  });
+
+  /** `connections` is given in tests only. */
+  constructor(host: PanelHost, connections = openConnections) {
     this.#host = host;
+    this.#openConnections = connections;
+    const left = connections.get(host.view().map_id);
+    if (left !== undefined) this.#over = { id: left, opening: ++this.#openings };
     this.#selection = new Selection(() => host.view());
   }
 
@@ -170,6 +196,8 @@ export class OpenPanel {
       this.#host.moveFocus({ kind: "heading" });
     }
     this.#drawn = this.showing;
+    if (this.#over) this.#openConnections.set(view.map_id, this.#over.id);
+    else this.#openConnections.delete(view.map_id);
   }
 
   /** Whether the panel on the page goes because what it shows isn't in `view`

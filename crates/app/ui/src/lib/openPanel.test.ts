@@ -30,7 +30,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve));
  * c2. Rust takes a selection at once and pushes it with the next `push`,
  * unless a test says otherwise.
  */
-function setUp(start: Partial<PanelView> = {}) {
+function setUp(start: Partial<PanelView> = {}, left = new Map<string, string>()) {
   let view: PanelView = {
     map_id: "map",
     selected: null,
@@ -72,7 +72,7 @@ function setUp(start: Partial<PanelView> = {}) {
     focusIn: () => page.focusIn,
     moveFocus: (to) => seen.focus.push(to),
     onError: (e) => seen.errors.push(e),
-  });
+  }, left);
   /** The panel showing, in a word. */
   const showing = () => {
     const now = panel.showing;
@@ -210,6 +210,56 @@ describe("a panel over the System panel", () => {
     expect(opening()).toBe(first);
     await panel.openConnection("c2");
     expect(opening()).not.toBe(first);
+  });
+});
+
+describe("the panel on screen, which keeps its chain (D8 of #745)", () => {
+  const jita = { kind: "System", system_id: JITA };
+  const c1 = { kind: "Connection", connection_id: "c1" };
+
+  test("is the one that shows, not one that lies under it", async () => {
+    const { panel } = setUp({ selected: JITA });
+    expect(panel.onScreen).toEqual(jita);
+    await panel.openConnection("c1");
+    expect(panel.onScreen).toEqual(c1);
+    await panel.close();
+    expect(panel.onScreen).toEqual(jita);
+    await panel.close();
+    expect(panel.onScreen).toBeNull();
+  });
+
+  test("is the one an unfinished edit holds after the selection has moved on", () => {
+    const { panel, push } = setUp({ selected: JITA });
+    panel.editing = true;
+    push({ selected: AMARR });
+    expect(panel.onScreen).toEqual(jita);
+    panel.editing = false;
+    expect(panel.onScreen).toEqual({ ...jita, system_id: AMARR });
+  });
+});
+
+describe("a map that shows again after another one", () => {
+  test("has its Connection panel open, if it was left open", async () => {
+    const left = new Map<string, string>();
+    const before = setUp({ selected: JITA }, left);
+    await before.panel.openConnection("c1");
+    before.push({});
+    expect(setUp({ map_id: "other", selected: JITA }, left).showing()).toBe(JITA);
+
+    const again = setUp({ selected: JITA }, left);
+    expect(again.showing()).toBe("c1");
+    await again.panel.close();
+    again.push({});
+    expect(setUp({ selected: JITA }, left).showing()).toBe(JITA);
+  });
+
+  test("doesn't if the connection has gone meanwhile", async () => {
+    const left = new Map([["map", "c1"]]);
+    const { push, showing } = setUp({ selected: JITA, connections: [] }, left);
+    expect(showing()).toBe(JITA);
+    push({});
+    push({ connections: [line("c1")] });
+    expect(showing()).toBe(JITA);
   });
 });
 

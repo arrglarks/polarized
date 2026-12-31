@@ -344,9 +344,8 @@ impl<S: Sink> Shell<S> {
 
     /// Switches the founding signature of `founded`, which is shown as
     /// connection `shown_as`, to `to`, or to none, on `member`'s map, which is
-    /// `state`, and keeps it for undo. Returns the ID
-    /// the connection that took its place is listed under, or `None` if `to`
-    /// is the signature it has.
+    /// `state`, and keeps it for undo. Returns the ID the connection that took
+    /// its place is listed under, or `None` if `to` is the signature it has.
     async fn switch_founding(
         &self,
         member: &Member,
