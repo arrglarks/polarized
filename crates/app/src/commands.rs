@@ -557,7 +557,8 @@ pub async fn add_home(
     shell.add_home(map_id, system_id).await
 }
 
-/// Takes `system_id` off the map's home list (not the only home).
+/// Takes `system_id` off the map's home list (not the only home). An
+/// `Undoable` notice follows if that was its chain's last home or pin.
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_home(
@@ -579,7 +580,8 @@ pub async fn pin_system(
     shell.pin_system(map_id, system_id).await
 }
 
-/// Unpins `system_id`.
+/// Unpins `system_id`. An `Undoable` notice follows if that was its chain's
+/// last home or pin.
 #[tauri::command]
 #[specta::specta]
 pub async fn unpin_system(

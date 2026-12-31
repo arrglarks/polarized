@@ -236,6 +236,20 @@ impl<S: Sink> Shared<S> {
         (self.chains(model, member, after)).hidden_since(&self.chains(model, member, before))
     }
 
+    /// [`Shared::hidden_by`], and clears the selection of `member`'s map if
+    /// the selected system is one of them.
+    pub(super) fn hide(
+        &self,
+        model: &mut Model,
+        member: &Member,
+        before: &MapState,
+        after: &MapState,
+    ) -> BTreeSet<SystemId> {
+        let hidden = self.hidden_by(model, member, before, after);
+        self.deselect_hidden(model, member, after, |system| hidden.contains(&system));
+        hidden
+    }
+
     /// What the view of `member`'s map, now `map`, takes from presence.
     pub(super) fn view_presence(
         &self,

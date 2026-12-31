@@ -11,6 +11,26 @@ describe("toastText", () => {
     );
   });
 
+  test("says of a chain with only online characters left when it shows", () => {
+    const left = { system: "J150401", only_while_online: true };
+    expect(toastText({ action: { kind: "Unpinned", ...left }, hidden: 0 })).toBe(
+      "Unpinned J150401. Its chain now shows only while a character is online in it.",
+    );
+    expect(toastText({ action: { kind: "RemovedHome", ...left }, hidden: 0 })).toBe(
+      "Removed home J150401. Its chain now shows only while a character is online in it.",
+    );
+  });
+
+  test("counts what an Unpin and a removed home hid the same way", () => {
+    const gone = { system: "J150401", only_while_online: false };
+    expect(toastText({ action: { kind: "Unpinned", ...gone }, hidden: 12 })).toBe(
+      "Unpinned J150401. 12 systems are now hidden.",
+    );
+    expect(toastText({ action: { kind: "RemovedHome", ...gone }, hidden: 12 })).toBe(
+      "Removed home J150401. 12 systems are now hidden.",
+    );
+  });
+
   test("says only what was done if it hid none", () => {
     expect(toastText({ action: { kind: "Removed", connections: 1 }, hidden: 0 })).toBe(
       "Removed the connection",
@@ -68,8 +88,13 @@ describe("undoText", () => {
     );
   });
 
-  test("an Unpin that took the system off the view names it", () => {
-    expect(undoText({ kind: "Unpinned", system: "Jita" })).toBe("Unpinned Jita");
+  test("an Unpin and a removed home name the system", () => {
+    expect(undoText({ kind: "Unpinned", system: "Jita", only_while_online: false })).toBe(
+      "Unpinned Jita",
+    );
+    expect(undoText({ kind: "RemovedHome", system: "J150401", only_while_online: false })).toBe(
+      "Removed home J150401",
+    );
   });
 
   test("one deleted signature is named, several are counted", () => {

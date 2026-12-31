@@ -17,7 +17,9 @@
 //! [`UndoAction`] a variant for its toast's wording, and call
 //! `keep_for_undo` once the action has written.
 
-use polarized_runtime::{EditError, Removed, RemovedMapDestination, ReportWritten, Unpinned};
+use polarized_runtime::{
+    EditError, Removed, RemovedHome, RemovedMapDestination, ReportWritten, Unpinned,
+};
 
 use super::*;
 use crate::topic::UndoAction;
@@ -27,8 +29,10 @@ use crate::topic::UndoAction;
 pub(super) enum Undoable {
     /// A removal (ADR 0011), also one that only deletes signatures.
     Removal(Removed),
-    /// An Unpin that took its system off the view (spec #316 §3.1).
+    /// An Unpin that took its chain's last home or pin (D22 of #745).
     Unpin(Unpinned),
+    /// A Remove home that did.
+    RemoveHome(RemovedHome),
     /// A Seen in game report: Mass reduced, Mass critical or Collapsed
     /// (#336).
     Report(ReportWritten),
@@ -50,6 +54,7 @@ impl Undoable {
         let undone = match self {
             Self::Removal(removed) => member.undo_removal(removed).await,
             Self::Unpin(unpinned) => member.undo_unpin(unpinned).await,
+            Self::RemoveHome(removed) => member.undo_remove_home(removed).await,
             Self::Report(written) => member.undo_report(written).await,
             Self::MapDestination(removed) => member.undo_remove_map_destination(removed).await,
             Self::PrivateDestination(system) => {

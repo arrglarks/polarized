@@ -1,7 +1,7 @@
 //! Edits to a map's contents: homes, pins, labels, connections, signatures
 //! and wormholes. Each names its map (ADR 0008) and mirrors a `Member` edit.
 
-use polarized_runtime::{ConnectionId, Repoint, ReportWritten, SignatureKey};
+use polarized_runtime::{Chain, ConnectionId, Repoint, ReportWritten, SignatureKey};
 
 use crate::topic::{Size, UndoAction};
 
@@ -38,12 +38,13 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Takes `system` off the map's home list. The map's only home can't be
-    /// removed. If nothing else anchors its chain, the chain is hidden, and
-    /// the selection is cleared if it was in it.
+    /// removed. If that took its chain's last home or pin, it can be undone:
+    /// see [`Shell::after_unanchoring`].
     pub async fn remove_home(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
-        member.remove_home(system).await?.map_err(|last| {
+        let before = member.state().await?;
+        let removed = member.remove_home(system).await?.map_err(|last| {
             CommandError::new(
                 ErrorKind::InvalidArgument,
                 format!(
@@ -52,14 +53,14 @@ impl<S: Sink> Shell<S> {
                 ),
             )
         })?;
-        let state = member.state().await?;
-        let mut model = self.model();
-        (self.shared).stop_waiting_in(&mut model, member.map_id(), &state, system);
-        if (self.shared.chains(&model, &member, &state)).is_showing(system) {
-            return Ok(());
+        if let Some(removed) = removed {
+            let action = |system, only_while_online| UndoAction::RemovedHome {
+                system,
+                only_while_online,
+            };
+            let undoable = undo::Undoable::RemoveHome(removed);
+            (self.after_unanchoring(&member, &before, system, action, undoable)).await;
         }
-        (self.shared).deselect_hidden(&mut model, &member, &state, |gone| gone == system);
-        self.shared.changed(&model, Change::Shown(member.map_id()));
         Ok(())
     }
 
@@ -71,28 +72,66 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Unpins `system`. If nothing else anchors its chain, the chain is
-    /// hidden: the selection is cleared if it was in it, and the Unpin gets
-    /// the undo toast (spec #316 §3.1): a [`Notice::Undoable`] carries its
-    /// token (see [`Shell::undo`]).
+    /// Unpins `system`. If that took its chain's last home or pin, it can be
+    /// undone: see [`Shell::after_unanchoring`].
     pub async fn unpin_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
+        let before = member.state().await?;
         let unpinned = member.unpin_system(system).await?;
-        let state = member.state().await?;
+        let action = |system, only_while_online| UndoAction::Unpinned {
+            system,
+            only_while_online,
+        };
+        let undoable = undo::Undoable::Unpin(unpinned);
+        (self.after_unanchoring(&member, &before, system, action, undoable)).await;
+        Ok(())
+    }
+
+    /// Follows up on a home or a pin taken off `system` in `member`'s map,
+    /// which was `before` until then (D22 of #745). If its chain has another,
+    /// nothing changes on the map and nothing is said. Otherwise the undo toast
+    /// says what it did, worded from `action`, which is given the system's name
+    /// and whether only online characters are left to anchor the chain. If none
+    /// are, the chain hides, and the selection is cleared if it was in it.
+    async fn after_unanchoring(
+        &self,
+        member: &Member,
+        before: &MapState,
+        system: SystemId,
+        action: impl FnOnce(String, bool) -> UndoAction,
+        undoable: undo::Undoable,
+    ) {
+        // It is written, so nothing here may fail any more.
+        let Ok(after) = member.state().await else {
+            return;
+        };
         let id = member.map_id();
         let mut model = self.model();
-        (self.shared).stop_waiting_in(&mut model, id, &state, system);
-        if (self.shared.chains(&model, &member, &state)).is_showing(system) {
-            return Ok(());
+        let has_home_or_pin =
+            |chains: &Chains| chains.of(system).is_some_and(Chain::has_home_or_pin);
+        let left = self.shared.chains(&model, member, &after);
+        if !has_home_or_pin(&self.shared.chains(&model, member, before)) || has_home_or_pin(&left) {
+            return;
         }
-        (self.shared).deselect_hidden(&mut model, &member, &state, |gone| gone == system);
-        let action = topic::UndoAction::Unpinned {
-            system: map_view::system_name(system),
-        };
-        model.keep_for_undo(self.sink(), id, action, undo::Undoable::Unpin(unpinned));
+        (self.shared).stop_waiting_in(&mut model, id, &after, system);
+        let mut hidden = self.shared.hide(&mut model, member, before, &after);
+        let chain = left.of(system).filter(|chain| chain.systems.len() > 1);
+        if chain.is_none() {
+            // The toast has named the only one.
+            hidden.clear();
+        }
+        // An earlier version removed the system of such a home, so its undo
+        // would do nothing.
+        let has_old_mark = (before.systems.get(&system)).is_some_and(|s| s.removed_at.is_some());
+        if !has_old_mark {
+            let action = action(
+                map_view::system_name(system),
+                chain.is_some_and(Chain::is_anchored),
+            );
+            model.keep_hiding_for_undo(self.sink(), id, action, &hidden, undoable);
+        }
         self.shared.changed(&model, Change::Shown(id));
-        Ok(())
     }
 
     /// Sets the label of `system`, which must be on the map or show

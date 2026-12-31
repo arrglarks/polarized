@@ -9,12 +9,17 @@ import { plural } from "./plural";
 /** Rust's notice of an undoable action. */
 export type Undoable = Extract<Notice, { kind: "Undoable" }>;
 
-/** What the toast says: what was done, and how many systems that hid (D24 of
- * #745). */
+/** What the toast says: what was done, and then how many systems that hid, or
+ * that only online characters still show the chain (D24 of #745). */
 export function toastText({ action, hidden }: Pick<Undoable, "action" | "hidden">): string {
   const done = undoText(action);
-  if (hidden === 0) return done;
-  return `${done}. ${plural(hidden, "system")} ${hidden === 1 ? "is" : "are"} now hidden.`;
+  if (hidden > 0) {
+    return `${done}. ${plural(hidden, "system")} ${hidden === 1 ? "is" : "are"} now hidden.`;
+  }
+  if ("only_while_online" in action && action.only_while_online) {
+    return `${done}. Its chain now shows only while a character is online in it.`;
+  }
+  return done;
 }
 
 /**
@@ -40,6 +45,8 @@ export function undoText(action: UndoAction): string {
       return `Kept ${action.sig_id} as the hole to ${action.to}`;
     case "Unpinned":
       return `Unpinned ${action.system}`;
+    case "RemovedHome":
+      return `Removed home ${action.system}`;
     case "DeletedSignatures":
       if (action.sig_ids.length === 1) return `Deleted signature ${action.sig_ids[0]}`;
       return `Deleted ${plural(action.sig_ids.length, "signature")}`;
