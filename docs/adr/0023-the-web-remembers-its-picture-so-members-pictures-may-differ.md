@@ -6,11 +6,12 @@ A picture without crossings has no order that the map dictates, as the tree has.
 
 ## What is remembered, and where
 
-- **Each installation saves its own picture of each map**, as the file `web.json` in the map's directory ([ADR 0005](0005-plain-files-no-sqlite-secret-on-disk.md)): each card's place, which systems were connected, and for each unfolded hub which cards made way. It is saved whenever the UI takes over a new picture, whatever that came from.
+- **Each installation saves its own picture of each map**, as the file `web.json` in the map's directory ([ADR 0005](0005-plain-files-no-sqlite-secret-on-disk.md)): each card's place, which systems were connected, for each unfolded hub which cards made way, and the places of what has gone from view. It is saved whenever the UI takes over a new picture, whatever that came from.
+- **The places of what has gone from view are saved too**, for the 1,000 cards that went last ([#745](https://github.com/arrglarks/polarized/issues/745)). A chain hides when its last anchor goes and shows again days later ([ADR 0024](0024-a-chain-shows-while-something-anchors-it.md)), and by then the app has often been restarted. Without its places it would be new to the web each time. With each place go the connections the card left with, by ID and first seen: a card goes back only if one of those holes is back. The file has all cards that have gone, those of removed connections included, as the UI can't tell them from a hidden chain's and needn't: a removed hole doesn't come back by itself. The limit keeps the file small, and is a guess.
 - **Places never go into the map or to a peer.** Every write there is permanent ([ADR 0002](0002-rebase-into-epochs-never-delete.md)), and one change can move many cards.
 - **It is in the map's directory, not in the webview's storage**, because it lists the map's systems: leaving the map deletes it.
 - **Rust stores it without reading it** ([ADR 0008](0008-ui-contract-state-topics-typed-events.md)). The UI alone knows what is in it and gives it a format version. A missing, unreadable or newer file counts as none, and the map is drawn from scratch.
-- **What an installation missed** while the app was closed, or showed another map or the tree, is one update of the last picture. If fewer than half of the systems shown were in that, the map is drawn from scratch.
+- **What an installation missed** while the app was closed, or showed another map or the tree, is one update of the last picture. If fewer than half of the systems shown were in that, the map is drawn from scratch. A system whose place is saved counts as one that was, also if it had gone from view: otherwise the map would be drawn from scratch when most chains were hidden the last time and show at the next start. Drawing from scratch, as a **tidy up** does, forgets the places of everything that isn't showing.
 
 ## Work is counted in tries, never in time
 
@@ -28,5 +29,6 @@ The search for a picture stops after a number of tries, not of milliseconds. The
 - Members can't describe a system to each other by where it is. Names and labels are for that.
 - A picture can collect crossings that one drawn from scratch wouldn't have. A **tidy up** draws it from scratch, for the one who asks for it only.
 - A new version that places cards better changes no map that has a picture until the next update or tidy up. A new version of the file's format has to go on reading the old one, or every member's maps are drawn from scratch once.
+- A chain that was hidden during a tidy up is placed as new when it shows again.
 - An older app takes a newer file for none, and saves its own over it.
 - Switching to the tree and back, or between maps, isn't a way to tidy up: the web goes on from the picture it had.
