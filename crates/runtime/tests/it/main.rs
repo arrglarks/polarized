@@ -13,6 +13,7 @@ mod offline;
 mod online_list;
 mod presence;
 mod removal;
+mod remove_home_undo;
 mod roster;
 mod roster_dials;
 mod session_limits;
