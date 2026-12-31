@@ -488,8 +488,8 @@ impl<S: Sink> Shell<S> {
     /// missing and what was seen on the signature carried over. With
     /// several open ends and [`ConnectionPick::Decide`], nothing is written and
     /// the open holes are returned to pick from. On a founding signature,
-    /// nothing is written either: the map previews the cascade removal
-    /// that re-points it (spec #100 §8), written by `confirm_removal`.
+    /// nothing is written either: the map previews removing its connection,
+    /// which re-points it (spec #100 §8), written by `confirm_removal`.
     /// Refuses `system` itself and Abyssal systems.
     pub async fn lead_to(
         &self,
@@ -525,7 +525,7 @@ impl<S: Sink> Shell<S> {
     }
 
     /// "Leads to" on founding signature `key`, whose connection is
-    /// `founded` (spec #100 §8): previews the cascade removal from it that
+    /// `founded` (spec #100 §8): previews removing only that one, which
     /// points the signature at `target` instead, on the hole `choice` says.
     /// With several open ends and [`ConnectionChoice::Decide`], nothing is
     /// previewed yet and the holes come back to pick from. Pointing it where
@@ -562,8 +562,8 @@ impl<S: Sink> Shell<S> {
 
     /// "Unknown" on wormhole signature `sig_id`'s row in `system`: it leads
     /// nowhere known any more, so its unknown system comes back. A founding
-    /// signature previews the cascade removal from its connection that
-    /// keeps the signature (spec #100 §8.2), writing nothing until Remove.
+    /// signature previews removing only its connection, which keeps the
+    /// signature (spec #100 §8.2), writing nothing until Remove.
     /// A sig claimed later is un-claimed at once, as a plain edit (§6.4). An
     /// unclaimed one is left as it is.
     pub async fn lead_to_unknown(

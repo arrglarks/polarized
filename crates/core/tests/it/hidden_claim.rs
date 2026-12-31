@@ -104,8 +104,7 @@ fn chain() -> Chain {
     Chain { doc, abc, def, hj }
 }
 
-/// [`chain`] with H – J removed as earlier versions did, which takes J and
-/// deletes ABC-123, but not DEF-456.
+/// [`chain`] with H – J removed, and ABC-123, but not DEF-456.
 fn removed_chain() -> (Chain, Removed) {
     let mut c = chain();
     let removed = remove_from_home(&mut c);
@@ -114,7 +113,6 @@ fn removed_chain() -> (Chain, Removed) {
 
 fn remove_from_home(c: &mut Chain) -> Removed {
     let removal = Removal {
-        systems: [J].into(),
         connections: [c.hj].into(),
         signatures: [c.abc].into(),
     };
@@ -155,6 +153,10 @@ fn sync(a: &mut MapDocument, b: &mut MapDocument) {
 fn a_signature_only_a_removed_connection_claims_is_an_unknown_system() {
     let (mut c, _) = removed_chain();
     assert!(is_unknown(&c.doc, c.def), "at once");
+
+    // As earlier versions left it.
+    c.doc.mark_system_removed(J, t(4_000)).unwrap();
+    assert!(is_unknown(&c.doc, c.def), "while J is removed too");
 
     c.doc.add_system(J, t(5_000)).unwrap();
     assert!(is_unknown(&c.doc, c.def), "once J is back");

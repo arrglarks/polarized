@@ -83,13 +83,9 @@ impl PendingRemoval {
                     sig_id: key.sig_id.to_string(),
                 },
             },
-            _ => {
-                let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-                Told::Removed {
-                    systems: count(removed.systems_marked()),
-                    connections: count(removed.connections_marked()),
-                }
-            }
+            _ => Told::Removed {
+                connections: u32::try_from(removed.marks.len()).unwrap_or(u32::MAX),
+            },
         })
     }
 
@@ -171,8 +167,8 @@ impl<S: Sink> Shell<S> {
     /// `map_id` (spec #100 §9.5): keeps the claim of connection `keep` (its
     /// ID, as in `ConnectionLine::id`), or with `null` none ("Neither
     /// (unknown)"). If a claimant founded on the signature loses, it
-    /// previews the cascade removal from it that keeps the signature (in
-    /// the view's `removal`, replacing any other), written by
+    /// previews removing only that one, which keeps the signature (in the
+    /// view's `removal`, replacing any other), written by
     /// `confirm_removal` with the rest of the fix. Otherwise the losers are
     /// un-claimed at once, with no preview, and kept for undo ("Kept
     /// ABC-123 as the hole to J123456", or with `null` "Set ABC-123 back
@@ -338,15 +334,6 @@ impl<S: Sink> Shell<S> {
 pub(super) fn cannot_remove(e: CascadeError) -> CommandError {
     let message = match e {
         CascadeError::NotOnMap(id) => format!("connection {id} isn't on the map"),
-        CascadeError::NoHomeReached { ends: [a, b] } => format!(
-            "neither {} nor {} reaches a home: choose which to keep",
-            map_view::system_name(a),
-            map_view::system_name(b)
-        ),
-        CascadeError::NotAnEnd { system, .. } => format!(
-            "{} isn't an end of the connection",
-            map_view::system_name(system)
-        ),
         CascadeError::NotClaimed { system } => format!(
             "no connection claims that signature in {}",
             map_view::system_name(system)

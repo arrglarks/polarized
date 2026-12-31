@@ -5,17 +5,15 @@
 //! shows while something anchors it ([`chains`](crate::chains())). Each
 //! trigger has a function that works out from a [`MapState`] what it takes:
 //! [`connection_removal`], [`signature_removal`], [`missing_removal`] and, for
-//! the dead connections that a new hole replaces, [`dead_removal`]. It goes by
-//! the map alone, never by what is showing or who is online, so every member
-//! writes the same.
-//!
-//! Correcting where a hole leads still takes what lies beyond as well, as a
-//! [`Cascade`]: everything that no home reaches any more.
+//! the dead connections that a new hole replaces, [`dead_removal`].
+//! Correcting where a hole leads takes no signature: [`repoint_removal`] and
+//! [`conflict_removal`]. All of it goes by the map alone, never by what is
+//! showing or who is online, so every member writes the same.
 //!
 //! What a trigger writes is a [`Removal`], applied in one commit by
 //! [`MapDocument::remove`](crate::MapDocument::remove).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::connection::{Connection, ConnectionId, EolStage, Report};
@@ -27,34 +25,11 @@ use crate::system::SystemId;
 use crate::time::Timestamp;
 use crate::wormhole::{HoleSpawns, HoleTypes, SystemClasses};
 
-/// What a cascade removal starting from [`Cascade::starts`] takes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Cascade {
-    /// The starting connection, with its merged twin, or several to remove
-    /// together.
-    pub starts: BTreeSet<ConnectionId>,
-    /// The systems taken. Empty when only R goes.
-    pub systems: BTreeSet<SystemId>,
-    /// The connections taken: the starting ones, plus every connection with
-    /// an end among [`Cascade::systems`].
-    pub connections: BTreeSet<ConnectionId>,
-    /// Pinned systems the removal leaves with no connection on the map.
-    pub lone_pins: BTreeSet<SystemId>,
-}
-
 /// Why nothing can be removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CascadeError {
     /// The connection isn't on the map ([`is_on_map`]).
     NotOnMap(ConnectionId),
-    /// Neither end of the connection reaches a home over open connections,
-    /// and no end was chosen to keep. The user picks one of `ends`.
-    NoHomeReached { ends: [SystemId; 2] },
-    /// The end to keep isn't an end of the connection.
-    NotAnEnd {
-        connection: ConnectionId,
-        system: SystemId,
-    },
     /// No connection on the map claims the signature in `system`, so
     /// removing it takes none.
     NotClaimed { system: SystemId },
@@ -64,12 +39,6 @@ impl fmt::Display for CascadeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotOnMap(id) => write!(f, "connection {id} isn't on the map"),
-            Self::NoHomeReached { .. } => {
-                f.write_str("neither end reaches a home: choose which end to keep")
-            }
-            Self::NotAnEnd { connection, system } => {
-                write!(f, "system {system} isn't an end of connection {connection}")
-            }
             Self::NotClaimed { system } => {
                 write!(f, "no connection claims the signature in system {system}")
             }
@@ -78,113 +47,6 @@ impl fmt::Display for CascadeError {
 }
 
 impl std::error::Error for CascadeError {}
-
-/// What a cascade removal starting from `start` takes in `state` (#84 §2).
-///
-/// Connections that aren't on the map ([`is_on_map`]) are ignored throughout.
-/// The anchors are the homes. If neither end of `start` reaches a home over
-/// open connections, `keep` (an end of `start`) is the anchor too; without it
-/// the result is [`CascadeError::NoHomeReached`]. `keep` changes nothing when a
-/// home is reached. If the view shows `start` as one hole with a twin
-/// ([`merged_twin`](crate::merged_twin)), the twin is a starting connection
-/// too.
-///
-/// - **Survivors** are the systems an anchor reaches over open (not
-///   collapsed) connections, without `start`, plus every pinned system. A
-///   pin survives but anchors nothing beyond it.
-/// - **Systems taken** are those reachable from either end of `start` over
-///   any connection, collapsed included, without `start`, that aren't
-///   survivors. The walk passes through pins and stops at survivors.
-/// - **Connections taken** are `start` plus every connection with an end
-///   among the systems taken.
-pub fn cascade_removal(
-    state: &MapState,
-    start: ConnectionId,
-    keep: Option<SystemId>,
-) -> Result<Cascade, CascadeError> {
-    // A connection recorded as a bare entry and its signature-keyed twin is
-    // one connection: both are the starting connection (ADR 0010, #84 §1).
-    let starts = with_merged_twins(state, [start]);
-    cascade_removal_from(state, &starts, keep)
-}
-
-/// What one cascade removal from several starting connections at once
-/// takes in `state`: the rules of [`cascade_removal`], with all of `starts`
-/// left out of the walks and the walk going from all their ends. Removing
-/// them together can take more than removing each alone: two connections
-/// whose far ends are linked each leave the other as a way round, but not
-/// both.
-///
-/// `keep` must be an end of every starting connection. It is an anchor too
-/// when no end of any of them reaches a home. No starting connection takes
-/// nothing.
-pub fn cascade_removal_from(
-    state: &MapState,
-    starts: &BTreeSet<ConnectionId>,
-    keep: Option<SystemId>,
-) -> Result<Cascade, CascadeError> {
-    let graph = Graph::new(state, starts)?;
-    if let Some(system) = keep
-        && let Some(&connection) = starts
-            .iter()
-            .find(|c| c.low() != system && c.high() != system)
-    {
-        return Err(CascadeError::NotAnEnd { connection, system });
-    }
-    let ends: BTreeSet<SystemId> = starts.iter().flat_map(|c| [c.low(), c.high()]).collect();
-    let homes: Vec<SystemId> = state
-        .homes
-        .as_ref()
-        .map(|h| h.as_slice().to_vec())
-        .unwrap_or_default();
-
-    let mut anchored = graph.reach(homes.iter().copied(), Walk::Open, |_| false);
-    if let Some(first) = starts.first()
-        && !ends.iter().any(|e| anchored.contains(e))
-    {
-        let kept = keep.ok_or(CascadeError::NoHomeReached {
-            ends: [first.low(), first.high()],
-        })?;
-        anchored.extend(graph.reach([kept], Walk::Open, |_| false));
-    }
-    let pinned = |s: SystemId| state.systems.get(&s).is_some_and(|s| s.pinned);
-
-    let reached = graph.reach(ends.iter().copied(), Walk::Any, |s| anchored.contains(&s));
-    let systems: BTreeSet<SystemId> = reached
-        .iter()
-        .copied()
-        .filter(|s| !anchored.contains(s) && !pinned(*s))
-        .collect();
-
-    let mut connections = starts.clone();
-    connections.extend(
-        graph
-            .edges
-            .iter()
-            .filter(|c| systems.contains(&c.id.low()) || systems.contains(&c.id.high()))
-            .map(|c| c.id),
-    );
-
-    // A pin the walk reached keeps none of its connections.
-    let lone_pins = reached
-        .into_iter()
-        .filter(|s| pinned(*s) && !anchored.contains(s))
-        .filter(|s| {
-            graph
-                .edges
-                .iter()
-                .filter(|c| c.id.low() == *s || c.id.high() == *s)
-                .all(|c| connections.contains(&c.id))
-        })
-        .collect();
-
-    Ok(Cascade {
-        starts: starts.clone(),
-        systems,
-        connections,
-        lone_pins,
-    })
-}
 
 /// The connection that claims signature `key`: the one on the map whose
 /// wormhole in the signature's system has its sig ID. A signature claimed
@@ -222,31 +84,31 @@ pub fn conflict_losers(
 }
 
 /// What fixing conflicting claim `key` by keeping `keep` (`None`: neither)
-/// takes (spec #100 §9.5): the cascade removal from every losing claimant
-/// founded on `key`, anchored on the signature's system if no home is
-/// reached, which keeps the signature, as re-pointing it would (§8). The
-/// other losers only give the sig up, as a plain edit.
+/// takes (spec #100 §9.5): every losing claimant founded on `key`, with its
+/// merged twin, and no signature, as re-pointing it would
+/// ([`repoint_removal`]). The other losers only give the sig up, as a plain
+/// edit.
 ///
 /// [`CascadeError::NotClaimed`] if no loser was founded on `key`: there is
 /// nothing to preview. [`CascadeError::NotOnMap`] with `keep` if it isn't
 /// one of `key`'s claimants.
-pub fn conflict_cascade(
+pub fn conflict_removal(
     state: &MapState,
     key: &SignatureKey,
     keep: Option<ConnectionId>,
-) -> Result<Cascade, CascadeError> {
+) -> Result<Removal, CascadeError> {
     let losers = conflict_losers(state, key, keep)
         .ok_or_else(|| CascadeError::NotOnMap(keep.expect("only a kept one can be missing")))?;
     let founding = losers
         .into_iter()
         .filter(|id| id.founding_signature() == Some(key));
-    let starts = with_merged_twins(state, founding);
-    if starts.is_empty() {
+    let removal = connections_only(state, founding);
+    if removal.connections.is_empty() {
         return Err(CascadeError::NotClaimed {
             system: key.system_id,
         });
     }
-    cascade_removal_from(state, &starts, Some(key.system_id))
+    Ok(removal)
 }
 
 /// The connection on the map founded on signature `key` (ADR 0010) that still
@@ -264,46 +126,30 @@ pub fn founded_on(state: &MapState, key: &SignatureKey) -> Option<ConnectionId> 
         .map(|c| c.id)
 }
 
-/// What correcting founding signature `key` takes (spec #100 §8): the
-/// cascade removal from the connection founded on it, with the signature's
-/// system as the anchor if no home is reached. When it is re-pointed to
-/// `target`, the signature's system is always an anchor, and the walk goes
-/// as if it and `target` were already joined by an open connection, so
-/// both, and everything they reach, survive; `None` is "Unknown", with no
-/// new connection.
+/// What correcting founding signature `key` takes (spec #100 §8), wherever it
+/// leads from now on: the connection founded on it, with its merged twin. No
+/// signature goes, not even the one at the far end (D14 of #745): that one
+/// becomes an unknown system, as its hole may be a live one.
+///
 /// [`CascadeError::NotClaimed`] if no connection on the map is founded on
 /// `key`.
-pub fn repoint_cascade(
-    state: &MapState,
-    key: &SignatureKey,
-    target: Option<SystemId>,
-) -> Result<Cascade, CascadeError> {
-    let start = founded_on(state, key).ok_or(CascadeError::NotClaimed {
+pub fn repoint_removal(state: &MapState, key: &SignatureKey) -> Result<Removal, CascadeError> {
+    let founded = founded_on(state, key).ok_or(CascadeError::NotClaimed {
         system: key.system_id,
     })?;
-    let Some(target) = target.filter(|&t| t != key.system_id) else {
-        return cascade_removal(state, start, Some(key.system_id));
-    };
-    let mut ahead = state.clone();
-    if let Some(system) = ahead.systems.get_mut(&target) {
-        system.removed_at = None;
+    Ok(connections_only(state, [founded]))
+}
+
+/// The removal of `connections`, each with its merged twin, that keeps the
+/// signatures at both ends.
+fn connections_only(
+    state: &MapState,
+    connections: impl IntoIterator<Item = ConnectionId>,
+) -> Removal {
+    Removal {
+        connections: with_merged_twins(state, connections),
+        ..Removal::default()
     }
-    // The signature's system stays, even when only the old hole reached
-    // it (an imported Thera, say): it holds the signature, and the new hole
-    // starts there.
-    if let Some(homes) = ahead.homes.as_mut() {
-        homes.add(key.system_id);
-    }
-    let new = ConnectionId::founded(key.system_id, target, *key)
-        .expect("two different systems, and the signature is in one of them");
-    if new != start {
-        let mut open = state.connections[&start].clone();
-        open.id = new;
-        open.removed_at = None;
-        open.collapsed = None;
-        ahead.connections.insert(new, open);
-    }
-    cascade_removal(&ahead, start, Some(key.system_id))
 }
 
 /// What removing `connections` takes (D12 and D13 of #745): each of them with
@@ -327,7 +173,6 @@ pub fn removal_of(
     Removal {
         connections,
         signatures,
-        ..Removal::default()
     }
 }
 
@@ -430,12 +275,11 @@ fn claims(c: &Connection) -> impl Iterator<Item = SignatureKey> {
         })
 }
 
-/// What a removal writes, in one commit: a `removed_at` mark on each system and
-/// connection, and the deletion of each signature the map has. Removing a
-/// connection or a signature marks no system.
+/// What a removal writes, in one commit: a `removed_at` mark on each
+/// connection, and the deletion of each signature the map has. It marks no
+/// system.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Removal {
-    pub systems: BTreeSet<SystemId>,
     pub connections: BTreeSet<ConnectionId>,
     pub signatures: BTreeSet<SignatureKey>,
 }
@@ -495,10 +339,6 @@ pub struct Removed {
     /// (re-pointing a founding signature to a new hole, §8.1, or switching
     /// it, #397). Undo takes each back to what it was (ADR 0011).
     pub added: Vec<AddedConnection>,
-    /// Systems it put on the map (the target of a re-point onto a new hole,
-    /// §8.3) that were absent or removed before. Undo marks each removed
-    /// again, unless it has been used since (#114).
-    pub added_systems: Vec<AddedSystem>,
 }
 
 /// A connection's EOL report that a claim replaced with its signature's.
@@ -509,18 +349,6 @@ pub struct ReplacedEol {
     pub was: Report<EolStage>,
     /// The signature's report the claim wrote over it.
     pub carried: Report<EolStage>,
-}
-
-/// A system an edit put on the map, for undo to take off again.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AddedSystem {
-    pub system: SystemId,
-    /// What it was before the edit.
-    pub was: AddedFrom,
-    /// The document just after the edit, to tell what has changed in the
-    /// system since: what it had then, kept from before it was removed,
-    /// isn't a use.
-    pub after: Heads,
 }
 
 /// A connection an edit added, for undo to take off again.
@@ -540,7 +368,7 @@ pub struct AddedConnection {
     pub after: Heads,
 }
 
-/// What a system or connection an edit put on the map was before it.
+/// What a connection an edit put on the map was before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddedFrom {
     /// Not in the map at all.
@@ -566,44 +394,20 @@ impl AddedFrom {
 }
 
 impl Removed {
-    /// How many systems it marked removed.
-    pub fn systems_marked(&self) -> usize {
-        self.marks
-            .iter()
-            .filter(|m| matches!(m.target, Marked::System(_)))
-            .count()
-    }
-
-    /// How many connections it marked removed.
-    pub fn connections_marked(&self) -> usize {
-        self.marks
-            .iter()
-            .filter(|m| matches!(m.target, Marked::Connection(_)))
-            .count()
-    }
-
-    /// Whether it marked `system` removed.
-    pub fn marked_system(&self, system: SystemId) -> bool {
-        self.marks
-            .iter()
-            .any(|m| m.target == Marked::System(system))
+    /// Whether it marked connection `id` removed.
+    pub fn marked(&self, id: ConnectionId) -> bool {
+        self.marks.iter().any(|m| m.connection == id)
     }
 }
 
 /// One `removed_at` written by a removal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mark {
-    pub target: Marked,
+    /// The connection it is on.
+    pub connection: ConnectionId,
     /// The Automerge op that wrote the mark. Undo clears the mark only if
     /// the key still holds exactly this op.
     pub op: MarkOp,
-}
-
-/// The system or connection a [`Mark`] is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Marked {
-    System(SystemId),
-    Connection(ConnectionId),
 }
 
 /// Whether connection `c` is on the map: not removed, and neither end
@@ -618,77 +422,4 @@ pub fn is_on_map(state: &MapState, c: &Connection) -> bool {
             .is_some_and(|s| s.removed_at.is_some())
     };
     c.removed_at.is_none() && !removed(c.id.low()) && !removed(c.id.high())
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Walk {
-    /// Over open connections only.
-    Open,
-    /// Over every connection, collapsed included.
-    Any,
-}
-
-/// The connections on the map other than the starting ones.
-struct Graph<'a> {
-    edges: Vec<&'a Connection>,
-    neighbours: BTreeMap<SystemId, Vec<(SystemId, bool)>>,
-}
-
-impl<'a> Graph<'a> {
-    fn new(state: &'a MapState, starts: &BTreeSet<ConnectionId>) -> Result<Self, CascadeError> {
-        if let Some(&off_map) = starts.iter().find(|start| {
-            !state
-                .connections
-                .get(start)
-                .is_some_and(|c| is_on_map(state, c))
-        }) {
-            return Err(CascadeError::NotOnMap(off_map));
-        }
-        let edges: Vec<&Connection> = state
-            .connections
-            .values()
-            .filter(|c| !starts.contains(&c.id) && is_on_map(state, c))
-            .collect();
-        let mut neighbours: BTreeMap<SystemId, Vec<(SystemId, bool)>> = BTreeMap::new();
-        for c in &edges {
-            let open = !c.is_collapsed();
-            neighbours
-                .entry(c.id.low())
-                .or_default()
-                .push((c.id.high(), open));
-            neighbours
-                .entry(c.id.high())
-                .or_default()
-                .push((c.id.low(), open));
-        }
-        Ok(Self { edges, neighbours })
-    }
-
-    /// Every system reached from `from` (included), not walking on from a
-    /// system for which `stop` holds.
-    fn reach(
-        &self,
-        from: impl IntoIterator<Item = SystemId>,
-        walk: Walk,
-        stop: impl Fn(SystemId) -> bool,
-    ) -> BTreeSet<SystemId> {
-        let mut seen: BTreeSet<SystemId> = BTreeSet::new();
-        let mut queue: VecDeque<SystemId> = VecDeque::new();
-        for s in from {
-            if seen.insert(s) {
-                queue.push_back(s);
-            }
-        }
-        while let Some(s) = queue.pop_front() {
-            if stop(s) {
-                continue;
-            }
-            for &(next, open) in self.neighbours.get(&s).into_iter().flatten() {
-                if (open || walk == Walk::Any) && seen.insert(next) {
-                    queue.push_back(next);
-                }
-            }
-        }
-        seen
-    }
 }

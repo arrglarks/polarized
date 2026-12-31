@@ -10,8 +10,9 @@ use crate::common::kill_world::{KillWorld, MINUTE};
 use crate::common::timeline::Timeline;
 use crate::common::{Recorder, eventually, invite, map_history, offline_login, open_on_network};
 use polarized_app::topic::{
-    ActiveMapView, CharacterId, KeptBy, Kills, MapView, MassState, Notice, Presence, PresenceShown,
-    RemovalChoice, ScanGroup, ShipShown, SignatureGroup, UiMapId, UndoAction, UtcMillis,
+    ActiveMapView, CharacterId, ConnectionPick, KeptBy, Kills, LeadsTo, MapView, MassState, Notice,
+    Presence, PresenceShown, RemovalChoice, ScanGroup, ShipShown, SignatureGroup, UiMapId,
+    UndoAction, UtcMillis,
 };
 use polarized_app::{ErrorKind, Network, OpenOptions, Shell, TorStatus};
 use tokio::sync::watch;
@@ -285,6 +286,12 @@ async fn remove_connection(
     let connection = format!("{}:{}", a.min(b), a.max(b));
     let preview = shell.preview_connection_removal(map.clone(), connection);
     preview.await.unwrap();
+    confirm_removal(shell, map).await
+}
+
+/// Confirms the previewed removal, and returns the undo toast's token and
+/// words.
+async fn confirm_removal(shell: &Shell<Recorder>, map: &UiMapId) -> (u32, UndoAction) {
     let confirm = shell.confirm_removal(map.clone(), RemovalChoice::Remove);
     confirm.await.unwrap();
     match shell.sink().last::<Notice>() {
@@ -342,14 +349,10 @@ async fn has_connections(shell: &Shell<Recorder>, what: &str, count: usize) -> M
     .await
 }
 
-/// D16: what a removal takes doesn't depend on who is online where. Only
-/// `ours` knows of Arr, whose location is hidden, in what lies beyond.
-#[tokio::test]
-async fn members_who_know_of_different_characters_remove_the_same() {
-    let setup = Setup::new().await;
-    let pair = setup.pair().await;
-    let (ours, peer, map) = (&pair.ours, &pair.peer, &pair.map);
-    ours.connect(map.clone(), HOME, B).await.unwrap();
+/// Logs Arr in, whose location is hidden, in A. Only `ours` ever knows of Arr
+/// there.
+async fn log_in_unseen_by_the_peer(setup: &Setup, pair: &Pair) {
+    let (ours, map) = (&pair.ours, &pair.map);
     setup.log_in(ours, ARR, "Arr Glarks", HOME).await;
     let hidden = PresenceShown {
         location: false,
@@ -358,13 +361,24 @@ async fn members_who_know_of_different_characters_remove_the_same() {
     (ours.set_presence_shown(CharacterId(ARR), map.clone(), hidden))
         .await
         .unwrap();
-    // Only then does it go beyond, so that the peer never saw it there.
+    // Only then does it go to A, so that the peer never saw it there.
     setup.log_off(ours, ARR).await;
     setup.time.sso.update_character(ARR, |arr| {
         arr.online = true;
         arr.solar_system_id = A;
     });
     setup.pass(ours, 65).await;
+}
+
+/// D16: what a removal takes doesn't depend on who is online where. Only
+/// `ours` knows of Arr in what lies beyond.
+#[tokio::test]
+async fn members_who_know_of_different_characters_remove_the_same() {
+    let setup = Setup::new().await;
+    let pair = setup.pair().await;
+    let (ours, peer, map) = (&pair.ours, &pair.peer, &pair.map);
+    ours.connect(map.clone(), HOME, B).await.unwrap();
+    log_in_unseen_by_the_peer(&setup, &pair).await;
     for shell in [ours, peer] {
         has_connections(shell, "the way to B", 3).await;
     }
@@ -390,6 +404,51 @@ async fn members_who_know_of_different_characters_remove_the_same() {
         removals.push((action, theirs));
     }
     assert_eq!(removals[0], removals[1]);
+    pair.shutdown().await;
+}
+
+/// D16 again: nor does what correcting where a hole leads takes. Everything
+/// beyond the old hole stays.
+#[tokio::test]
+async fn members_who_know_of_different_characters_correct_a_hole_the_same() {
+    let setup = Setup::new().await;
+    let pair = setup.pair().await;
+    let (ours, peer, map) = (&pair.ours, &pair.peer, &pair.map);
+    let abc = || "ABC-123".to_string();
+    let wormhole = (ScanGroup::Signature, SignatureGroup::Wormhole);
+    (ours.add_signature(map.clone(), HOME, abc(), wormhole.0, wormhole.1, None))
+        .await
+        .unwrap();
+    (ours.lead_to(map.clone(), HOME, abc(), B, ConnectionPick::Decide))
+        .await
+        .unwrap();
+    log_in_unseen_by_the_peer(&setup, &pair).await;
+    for shell in [ours, peer] {
+        has_connections(shell, "the way to B", 3).await;
+    }
+
+    // Each points it at Amarr in turn, and undoes that.
+    let mut corrections = Vec::new();
+    for (corrector, other) in [(ours, peer), (peer, ours)] {
+        let led = corrector.lead_to(map.clone(), HOME, abc(), AMARR, ConnectionPick::Decide);
+        assert_eq!(led.await.unwrap(), LeadsTo::Previewing);
+        let (token, action) = confirm_removal(corrector, map).await;
+        shows(peer, "nothing beyond the old hole", &[AMARR, HOME]).await;
+        let all = [JITA, AMARR, A, B, HOME];
+        shows(ours, "what lies beyond, for Arr", &all).await;
+        // The pin shows the peer what is left there.
+        other.pin_system(map.clone(), JITA).await.unwrap();
+        let mut theirs = has_connections(peer, "what is left", 3).await;
+        theirs.selected = None;
+        other.unpin_system(map.clone(), JITA).await.unwrap();
+        shows(peer, "nothing beyond again", &[AMARR, HOME]).await;
+        corrector.undo(map.clone(), token).await.unwrap();
+        for shell in [ours, peer] {
+            shows(shell, "the way to B again", &[JITA, A, B, HOME]).await;
+        }
+        corrections.push((action, theirs));
+    }
+    assert_eq!(corrections[0], corrections[1]);
     pair.shutdown().await;
 }
 

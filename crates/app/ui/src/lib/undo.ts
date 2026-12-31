@@ -13,7 +13,6 @@ import { plural } from "./removal";
 export function undoText(action: UndoAction): string {
   switch (action.kind) {
     case "Removed":
-      if (action.systems > 0) return `Removed ${plural(action.systems, "system")}`;
       if (action.connections === 1) return "Removed the connection";
       return `Removed ${plural(action.connections, "connection")}`;
     case "Pointed":

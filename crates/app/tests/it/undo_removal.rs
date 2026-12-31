@@ -103,13 +103,7 @@ async fn confirming_a_removal_sends_a_removed_notice_with_an_undo_token() {
         panic!("no Undoable notice in {notices:?}");
     };
     assert_eq!(map_id, &id);
-    assert_eq!(
-        action,
-        &UndoAction::Removed {
-            systems: 0,
-            connections: 1
-        }
-    );
+    assert_eq!(action, &UndoAction::Removed { connections: 1 });
     shell.shutdown().await;
 }
 

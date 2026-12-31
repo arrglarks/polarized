@@ -44,7 +44,7 @@ pub fn holds_claim(state: &MapState, c: &Connection, key: &SignatureKey) -> bool
 /// map or not: what `c` claims, or would claim once it is back.
 ///
 /// A signature added after `c` went off the map is a new sighting that the old
-/// hole doesn't stand for, so it doesn't count: a cascade removal deleted
+/// hole doesn't stand for, so it doesn't count: a removal deleted
 /// it, say, and it was pasted again.
 pub(crate) fn stores_claim(state: &MapState, c: &Connection, key: &SignatureKey) -> bool {
     let stored = c

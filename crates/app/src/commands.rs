@@ -670,7 +670,7 @@ pub async fn search_hole_types(
 /// open, or adds a new hole founded on it, as `pick` says. With several
 /// open ends and `Decide`, nothing is written and they come back to pick
 /// from. On a founding signature nothing is written yet: the map previews
-/// the cascade removal that re-points it, and `confirm_removal` writes it.
+/// removing its connection, and `confirm_removal` writes it.
 #[tauri::command]
 #[specta::specta]
 pub async fn lead_to(
@@ -685,8 +685,8 @@ pub async fn lead_to(
 }
 
 /// "Unknown" on wormhole signature `sig_id`'s row in `system_id`. A
-/// founding signature previews the cascade removal from its connection that
-/// keeps the signature, written by `confirm_removal`; a sig claimed later is
+/// founding signature previews removing only its connection, which keeps the
+/// signature, written by `confirm_removal`; a sig claimed later is
 /// un-claimed at once.
 #[tauri::command]
 #[specta::specta]
@@ -700,9 +700,8 @@ pub async fn lead_to_unknown(
 }
 
 /// The fix on conflicted signature `sig_id`'s row in `system_id` (spec #100
-/// §9.5): keeps connection `keep`'s claim, or none with `null`. Previews a
-/// cascade removal when a claimant founded on the signature loses;
-/// otherwise un-claims the losers at once.
+/// §9.5): keeps connection `keep`'s claim, or none with `null`. Previews
+/// removing a claimant founded on the signature if one loses; otherwise un-claims the losers at once.
 #[tauri::command]
 #[specta::specta]
 pub async fn resolve_conflict(

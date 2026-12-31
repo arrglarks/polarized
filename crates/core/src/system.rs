@@ -37,8 +37,8 @@ pub struct System {
     pub pinned: bool,
     /// When the system first appeared on the map. Written once, never changed.
     pub added_at: Timestamp,
-    /// When a cascade removal took the system off the map, if it is
-    /// removed (ADR 0011). A removed system isn't deleted, and adding it again
+    /// When a removal by a version before ADR 0024 took the system off the
+    /// map, if it is removed (ADR 0011). A removed system isn't deleted, and adding it again
     /// clears the mark. Last writer wins; no author.
     #[serde(default)]
     pub removed_at: Option<Timestamp>,

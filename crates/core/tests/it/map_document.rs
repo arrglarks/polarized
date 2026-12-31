@@ -3,7 +3,7 @@
 
 use polarized_core::{
     ActorId, Connection, ConnectionChoice, ConnectionId, DocumentId, EditError, EolStage, Epoch,
-    Heads, HoleType, Homes, LedTo, LoadError, MapDocument, MapId, MapName, Marked, MassState,
+    Heads, HoleType, Homes, LedTo, LoadError, MapDocument, MapId, MapName, MassState,
     PeerSyncState, ReadError, Removal, Removed, Report, ScanGroup, SelfConnection, SigId,
     Signature, SignatureGroup, SignatureKey, Size, System, SystemId, TargetClass, Timestamp,
     Wormhole, merged_connection,
@@ -805,10 +805,10 @@ fn an_edit_made_without_seeing_the_mark_stays_behind_it() {
     assert_eq!(state.connections[&conn].removed_at, Some(t(5_000)));
 }
 
-// ----- Writing a cascade removal (#84 §3) -----
+// ----- Writing a removal (#84 §3) -----
 
 #[test]
-fn a_removal_marks_everything_it_takes_and_deletes_its_signatures() {
+fn a_removal_marks_its_connections_and_deletes_its_signatures() {
     let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
     for s in [HOME, OUT, THIRD] {
         doc.add_system(s, t(1_000)).unwrap();
@@ -822,33 +822,23 @@ fn a_removal_marks_everything_it_takes_and_deletes_its_signatures() {
     let before = doc.heads();
 
     let removal = Removal {
-        systems: [OUT, THIRD].into(),
         connections: [start, beyond].into(),
         signatures: [home_sig.key()].into(),
     };
     let removed = doc.remove(&removal, t(9_000)).unwrap();
 
     let state = doc.state().unwrap();
-    assert_eq!(state.systems[&OUT].removed_at, Some(t(9_000)));
-    assert_eq!(state.systems[&THIRD].removed_at, Some(t(9_000)));
-    assert_eq!(state.systems[&HOME].removed_at, None);
+    for s in [HOME, OUT, THIRD] {
+        assert_eq!(state.systems[&s].removed_at, None);
+    }
     assert_eq!(state.connections[&start].removed_at, Some(t(9_000)));
     assert_eq!(state.connections[&beyond].removed_at, Some(t(9_000)));
     assert!(!state.signatures.contains_key(&home_sig.key()));
     assert!(state.signatures.contains_key(&kept_sig.key()));
 
     // What undo needs: one op per mark, and a copy of each deleted signature.
-    let mut marked: Vec<Marked> = removed.marks.iter().map(|m| m.target).collect();
-    marked.sort();
-    assert_eq!(
-        marked,
-        vec![
-            Marked::System(OUT),
-            Marked::System(THIRD),
-            Marked::Connection(start),
-            Marked::Connection(beyond),
-        ]
-    );
+    let marked: Vec<ConnectionId> = removed.marks.iter().map(|m| m.connection).collect();
+    assert_eq!(marked, vec![start, beyond]);
     assert_eq!(removed.signatures, vec![home_sig]);
     // One commit on top of what was there.
     let after = doc.heads();
@@ -864,22 +854,22 @@ fn a_removal_naming_something_not_on_the_map_writes_nothing() {
     let start = doc.add_connection(HOME, OUT, t(1_000)).unwrap();
     let before = doc.state().unwrap();
 
+    let missing = ConnectionId::new(OUT, THIRD).unwrap();
     let removal = Removal {
-        systems: [OUT, THIRD].into(),
-        connections: [start].into(),
+        connections: [start, missing].into(),
         signatures: Default::default(),
     };
     assert_eq!(
         doc.remove(&removal, t(9_000)),
-        Err(EditError::UnknownSystem(THIRD))
+        Err(EditError::UnknownConnection(missing))
     );
     assert_eq!(doc.state().unwrap(), before);
 }
 
-// ----- Undoing a cascade removal (#84 §7) -----
+// ----- Undoing a removal (#84 §7) -----
 
 /// HOME - OUT - THIRD, HOME's signature claimed for the wormhole to OUT,
-/// and a removal of OUT and THIRD that deleted that signature.
+/// and a removal of both connections that deleted that signature.
 struct RemovedChain {
     start: ConnectionId,
     beyond: ConnectionId,
@@ -898,7 +888,6 @@ fn removed_chain(doc: &mut MapDocument) -> RemovedChain {
     doc.force_wormhole(start, HOME, &wormhole("ABC-123", "N062"))
         .unwrap();
     let removal = Removal {
-        systems: [OUT, THIRD].into(),
         connections: [start, beyond].into(),
         signatures: [home_sig.key()].into(),
     };
@@ -920,9 +909,6 @@ fn undo_clears_the_marks_and_writes_back_the_signatures_in_one_commit() {
     doc.undo_removal(&chain.removed).unwrap();
 
     let state = doc.state().unwrap();
-    for s in [OUT, THIRD] {
-        assert_eq!(state.systems[&s].removed_at, None);
-    }
     for c in [chain.start, chain.beyond] {
         assert_eq!(state.connections[&c].removed_at, None);
     }
@@ -942,16 +928,16 @@ fn undo_leaves_a_mark_another_member_wrote_since() {
     let mut b = MapDocument::empty(a.id(), actor(2));
     sync(&mut a, &mut b);
 
-    // B adds OUT back, then removes it again in a removal of its own.
-    b.add_system(OUT, t(10_000)).unwrap();
-    b.mark_system_removed(OUT, t(11_000)).unwrap();
+    // B adds HOME - OUT back, then removes it again in a removal of its own.
+    b.add_connection(HOME, OUT, t(10_000)).unwrap();
+    b.mark_connection_removed(chain.start, t(11_000)).unwrap();
     sync(&mut a, &mut b);
     a.undo_removal(&chain.removed).unwrap();
 
     let state = a.state().unwrap();
-    assert_eq!(state.systems[&OUT].removed_at, Some(t(11_000)));
-    assert_eq!(state.systems[&THIRD].removed_at, None);
-    assert_eq!(state.connections[&chain.start].removed_at, None);
+    let removed_at = |id| state.connections[&id].removed_at;
+    assert_eq!(removed_at(chain.start), Some(t(11_000)));
+    assert_eq!(removed_at(chain.beyond), None);
 }
 
 #[test]
@@ -960,19 +946,20 @@ fn undo_leaves_a_mark_that_holds_a_conflict() {
     for s in [HOME, OUT, THIRD] {
         a.add_system(s, t(1_000)).unwrap();
     }
+    a.add_connection(HOME, OUT, t(1_000)).unwrap();
     let mut b = MapDocument::empty(a.id(), actor(2));
     sync(&mut a, &mut b);
     let chain = removed_chain(&mut a);
 
-    // B removes OUT without having seen A's removal.
-    b.mark_system_removed(OUT, t(9_500)).unwrap();
+    // B removes HOME - OUT without having seen A's removal.
+    b.mark_connection_removed(chain.start, t(9_500)).unwrap();
     sync(&mut a, &mut b);
     a.undo_removal(&chain.removed).unwrap();
     sync(&mut a, &mut b);
 
     let state = a.state().unwrap();
-    assert!(state.systems[&OUT].removed_at.is_some());
-    assert_eq!(state.systems[&THIRD].removed_at, None);
+    assert!(state.connections[&chain.start].removed_at.is_some());
+    assert_eq!(state.connections[&chain.beyond].removed_at, None);
     assert_eq!(b.state().unwrap(), state);
 }
 
@@ -997,7 +984,8 @@ fn undo_is_refused_in_another_epoch() {
         Err(EditError::OtherEpoch)
     );
     assert_eq!(rebased.heads(), before);
-    assert!(rebased.state().unwrap().systems[&OUT].removed_at.is_some());
+    let state = rebased.state().unwrap();
+    assert!(state.connections[&chain.start].removed_at.is_some());
 }
 
 #[test]
@@ -1005,8 +993,6 @@ fn undo_writes_nothing_for_what_was_added_back_since() {
     let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
     let chain = removed_chain(&mut doc);
     // A jump over both connections, and the signature scanned again.
-    doc.add_system(OUT, t(10_000)).unwrap();
-    doc.add_system(THIRD, t(10_000)).unwrap();
     doc.add_connection(HOME, OUT, t(10_000)).unwrap();
     doc.add_connection(OUT, THIRD, t(10_000)).unwrap();
     let rescanned = Signature {
@@ -2176,7 +2162,6 @@ fn clearing_eol_clears_a_removed_twin_that_merges_back_on_undo() {
     let removed = doc
         .remove(
             &Removal {
-                systems: Default::default(),
                 connections: [founded].into(),
                 signatures: Default::default(),
             },
@@ -2346,7 +2331,6 @@ fn clearing_mass_clears_a_removed_twin_that_merges_back_on_undo() {
     let removed = doc
         .remove(
             &Removal {
-                systems: Default::default(),
                 connections: [founded].into(),
                 signatures: Default::default(),
             },
@@ -2633,6 +2617,12 @@ fn a_merged_hole_ranks_its_entries_eol_reports_as_concurrent_ones_are() {
     }
 }
 
+/// The systems showing to a member who knows of no online character.
+fn showing(doc: &MapDocument) -> Vec<SystemId> {
+    let chains = polarized_core::chains(&doc.state().unwrap(), &Default::default());
+    chains.showing().collect()
+}
+
 #[test]
 fn signed_homes_are_the_maps_homes_whatever_the_document_says() {
     let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
@@ -2641,7 +2631,7 @@ fn signed_homes_are_the_maps_homes_whatever_the_document_says() {
         doc.add_system(system, t(1)).unwrap();
     }
     doc.add_connection(HOME, THIRD, t(1)).unwrap();
-    let link = doc.add_connection(THIRD, far, t(1)).unwrap();
+    doc.add_connection(THIRD, far, t(1)).unwrap();
     doc.set_homes(&Homes::new(far)).unwrap();
     let homes = |doc: &MapDocument| doc.state().unwrap().homes.map(Vec::from);
     assert_eq!(homes(&doc), Some(vec![far]));
@@ -2652,9 +2642,8 @@ fn signed_homes_are_the_maps_homes_whatever_the_document_says() {
     // An old client writes the document's homes.
     doc.set_homes(&Homes::new(THIRD)).unwrap();
     assert_eq!(homes(&doc), Some(vec![OUT, HOME]));
-    // What an edit takes away is worked out from the signed ones.
-    let taken = polarized_core::cascade_removal(&doc.state().unwrap(), link, None).unwrap();
-    assert_eq!(taken.systems, [far].into());
+    // What shows is worked out from the signed ones.
+    assert_eq!(showing(&doc), [OUT, HOME, THIRD, far]);
 
     // An empty signed list is no homes; no signed list, the document's.
     doc.set_signed_homes(Some(vec![]));
@@ -2668,12 +2657,11 @@ fn a_signed_home_the_document_lacks_causes_no_error_and_shows_once_it_arrives() 
     let mut doc = MapDocument::create(MAP, name("Home chain"), actor(1));
     doc.add_system(HOME, t(1)).unwrap();
     doc.add_system(OUT, t(1)).unwrap();
-    let link = doc.add_connection(HOME, OUT, t(1)).unwrap();
+    doc.add_connection(HOME, OUT, t(1)).unwrap();
     doc.set_signed_homes(Some(vec![THIRD, HOME]));
     let state = doc.state().unwrap();
     assert!(!state.systems.contains_key(&THIRD));
-    let taken = polarized_core::cascade_removal(&state, link, None).unwrap();
-    assert_eq!(taken.systems, [OUT].into());
+    assert_eq!(showing(&doc), [OUT, HOME]);
     doc.import_eve_scout(&[], &Default::default(), t(2))
         .unwrap();
     doc.add_system(THIRD, t(3)).unwrap();

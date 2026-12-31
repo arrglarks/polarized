@@ -351,23 +351,23 @@ pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
 pub use pace::{MESSAGE_BURST, MESSAGE_INTERVAL, SYNC_BURST, SYNC_INTERVAL};
 pub use polarized_core::{
-    AccessPolicy, Cascade, CascadeError, Chain, Chains, Connection, ConnectionChoice, ConnectionId,
+    AccessPolicy, CascadeError, Chain, Chains, Connection, ConnectionChoice, ConnectionId,
     EditError, EndFacts, EndNarrowing, Entered, Entry, EntryAction, EntryId, EolStage, Epoch,
     Estimate, GateGraph, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch,
     InvalidConnectionId, InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kept, Kill,
     KillmailId, LastHome, LedTo, Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark,
-    MarkOp, Marked, MassState, Narrowing, Note, Ownership, PairFacts, Possible, Preference,
-    Provenance, RECENT_KILL, Reason, Removal, Removed, RemovedMapDestination, Repoint, Report,
-    ReportWritten, Resolved, Retire, Retirement, RoleSnapshots, RosterEntry, Route, RouteSettings,
-    Routes, RoutesTo, ScanGroup, Security, SigId, Signature, SignatureGroup, SignatureKey,
+    MarkOp, MassState, Narrowing, Note, Ownership, PairFacts, Possible, Preference, Provenance,
+    RECENT_KILL, Reason, Removal, Removed, RemovedMapDestination, Repoint, Report, ReportWritten,
+    Resolved, Retire, Retirement, RoleSnapshots, RosterEntry, Route, RouteSettings, Routes,
+    RoutesTo, ScanGroup, Security, SigId, Signature, SignatureGroup, SignatureKey,
     SigningPublicKey, Size, Skip, SkippedLine, Space, Step, SystemClasses, SystemId, TargetClass,
     Timestamp, Unpinned, Wormhole, chains, check_lead_to, claim_suggestions, claimants, claimed_by,
-    classify, conflict_cascade, conflict_losers, connection_removal, connection_size,
+    classify, conflict_losers, conflict_removal, connection_removal, connection_size,
     connections_on_map, end_candidates, entry_of, estimate, eve_scout_actor, founded_in,
     founded_on, hole_of, hole_type_class, hole_type_matches, import_on, is_claimed, is_conflicting,
     is_listed, is_on_map, jump_candidates, jumps_from, listed_as, looks_like_scanner_paste,
     merged_connection, merged_twin, missing_removal, narrow, narrow_connection, narrow_signature,
-    open_connections, pair_info, repoint_cascade, signature_estimate, signature_expires_at,
+    open_connections, pair_info, repoint_removal, signature_estimate, signature_expires_at,
     signature_removal, unknown_systems,
 };
 pub use polarized_core::{Acl, InvalidSnapshot};

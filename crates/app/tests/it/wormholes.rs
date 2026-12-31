@@ -1003,7 +1003,7 @@ async fn leads_to_re_points_a_sig_claimed_later_but_not_a_founding_one() {
     assert_eq!(
         outcome,
         LeadsTo::Previewing,
-        "a founding sig is re-pointed by a cascade removal"
+        "re-pointing a founding sig removes its connection"
     );
     shell.shutdown().await;
 }

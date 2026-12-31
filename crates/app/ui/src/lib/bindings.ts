@@ -255,21 +255,20 @@ export const commands = {
 	 *  open, or adds a new hole founded on it, as `pick` says. With several
 	 *  open ends and `Decide`, nothing is written and they come back to pick
 	 *  from. On a founding signature nothing is written yet: the map previews
-	 *  the cascade removal that re-points it, and `confirm_removal` writes it.
+	 *  removing its connection, and `confirm_removal` writes it.
 	 */
 	leadTo: (mapId: MapId, systemId: number, sigId: string, target: number, pick: ConnectionPick, options?: InvokeOptions) => __TAURI_INVOKE<LeadsTo>("lead_to", { mapId, systemId, sigId, target, pick }, options),
 	/**
 	 *  "Unknown" on wormhole signature `sig_id`'s row in `system_id`. A
-	 *  founding signature previews the cascade removal from its connection that
-	 *  keeps the signature, written by `confirm_removal`; a sig claimed later is
+	 *  founding signature previews removing only its connection, which keeps the
+	 *  signature, written by `confirm_removal`; a sig claimed later is
 	 *  un-claimed at once.
 	 */
 	leadToUnknown: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("lead_to_unknown", { mapId, systemId, sigId }, options),
 	/**
 	 *  The fix on conflicted signature `sig_id`'s row in `system_id` (spec #100
-	 *  §9.5): keeps connection `keep`'s claim, or none with `null`. Previews a
-	 *  cascade removal when a claimant founded on the signature loses;
-	 *  otherwise un-claims the losers at once.
+	 *  §9.5): keeps connection `keep`'s claim, or none with `null`. Previews
+	 *  removing a claimant founded on the signature if one loses; otherwise un-claims the losers at once.
 	 */
 	resolveConflict: (mapId: MapId, systemId: number, sigId: string, keep: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("resolve_conflict", { mapId, systemId, sigId, keep }, options),
 	/**
@@ -2664,10 +2663,10 @@ export type UiAclEdit =
  */
 export type UndoAction = 
 /**
- *  A confirmed removal marked these removed, the starting
- *  connection included: "Removed 4 systems".
+ *  A confirmed removal marked this many connections removed: "Removed the
+ *  connection".
  */
-{ kind: "Removed"; systems: number; connections: number } | 
+{ kind: "Removed"; connections: number } | 
 /**
  *  A founding signature's "Leads to", confirmed: signature `sig_id` now
  *  leads to the system named `to`: "Pointed ABC-123 at J123456".
