@@ -3,7 +3,7 @@
  * at its label end (the end with fewer lines, see `LabelEnd`), so the labels
  * of a hub's fan spread out with its lines, or in the middle when it has
  * none. Top to bottom (#447), where a label is as wide as a card, some lines
- * get a spot of their own instead (`clearSpot`).
+ * get a spot of their own instead (`clearSpot`, `packedSpot`).
  */
 import { bezier, type Ends, type Side } from "./bezier";
 import { pointsOn } from "./lineRoute";
@@ -57,19 +57,20 @@ export function centred(p: Point): LabelSpot {
   return { ...p, shift: [0, 0] };
 }
 
-/** The box of a label centred on `(x, y)`, as big as a label gets. */
-export function labelBox({ x, y }: Point): Box {
-  const [w, h] = [LABEL_BOX.width / 2, LABEL_BOX.height / 2];
-  return [x - w, y - h, x + w, y + h];
+/** The box of a label at `spot`, as big as a label gets. */
+export function labelBox({ x, y, shift }: LabelSpot): Box {
+  const { width, height } = LABEL_BOX;
+  const [left, top] = [x + (shift[0] / 100 - 0.5) * width, y + (shift[1] / 100 - 0.5) * height];
+  return [left, top, left + width, top + height];
 }
 
-/**
- * Where a label centred on the line from `ends`, which leaves a card's
- * bottom, is clear of every box in `taken`: as near the line's middle as it
- * can be, or else under the card the line leaves, below any label there.
- * The middle itself when there is no such place.
- */
-export function clearSpot(ends: Ends, taken: readonly Box[]): Point {
+/** Finds a label on the line from `ends`, which leaves a card's bottom, a spot
+ * clear of every box in `taken`. `null` if it knows none. */
+export type FindSpot = (ends: Ends, taken: readonly Box[]) => LabelSpot | null;
+
+/** As near the line's middle as it can be, or else under the card the line
+ * leaves, below any label there. */
+export const clearSpot: FindSpot = (ends, taken) => {
   const points = pointsOn(bezier(ends), STEPS);
   const middle = STEPS / 2;
   const outwards = points
@@ -80,11 +81,31 @@ export function clearSpot(ends: Ends, taken: readonly Box[]): Point {
     x: ends.source.x,
     y: ends.source.y + (row + 0.5) * (LABEL_BOX.height + 1),
   }));
-  const clear = (p: Point) => {
-    const [left, top, right, bottom] = labelBox(p);
+  return firstClear([...outwards, ...under].map(centred), taken);
+};
+
+/**
+ * As near the line's end as it can be, for many labels between two rows of
+ * cards (#724): placed from there up, more of them fit than from the middle,
+ * and a hub's lines are furthest apart there. If the label can't be centred
+ * on the line, it starts or ends at it.
+ */
+export const packedSpot: FindSpot = (ends, taken) => {
+  const points = pointsOn(bezier(ends), STEPS).reverse();
+  const beside = points.flatMap((p): LabelSpot[] => [
+    { ...p, shift: [-50, 0] },
+    { ...p, shift: [50, 0] },
+  ]);
+  return firstClear([...points.map(centred), ...beside], taken);
+};
+
+/** The first of `spots` where a label is clear of every box in `taken`. */
+function firstClear(spots: readonly LabelSpot[], taken: readonly Box[]): LabelSpot | null {
+  const clear = (spot: LabelSpot) => {
+    const [left, top, right, bottom] = labelBox(spot);
     return !taken.some(([l, t, r, b]) => left < r && l < right && top < b && t < bottom);
   };
-  return [...outwards, ...under].find(clear) ?? points[middle];
+  return spots.find(clear) ?? null;
 }
 
 /** Which way a label reaches from a card's side: out from it, along the line. */

@@ -222,7 +222,63 @@ describe("labels top to bottom", () => {
     expect(overlaps(three)).toEqual([]);
     for (const id of ["1", "2", "3"]) expect(offLine(lines[id].label!, lines[id])).toBeLessThan(0.1);
   });
+
+  // #724: with 8 systems that makes 17 connections. There used to be no spot left for some labels.
+  test("no label covers another below a hub with three connections to one system and two to each other", () => {
+    for (let count = 1; count <= 14; count++) {
+      for (let three = 0; three < count; three++) {
+        expect(overlaps(crowdedHub(count, three)), `${count} systems, three connections to number ${three}`).toEqual([]);
+      }
+    }
+  });
+
+  test("below such a hub, the label of each further connection is on its own line or starts there", () => {
+    const lines = treePicture(crowdedHub(8, 4), "top-to-bottom").lines;
+    const further = lines.filter((l) => !l.id.endsWith(" first"));
+
+    expect(further).toHaveLength(9);
+    for (const line of further) {
+      expect(offLine(line.label!, line), line.id).toBeLessThan(1);
+      expect([-50, 0, 50], line.id).toContain(line.label!.shift[0]);
+      expect(line.label!.shift[1], line.id).toBe(0);
+    }
+  });
+
+  test("where labels are not covered they stay, whatever goes on at another hub", () => {
+    // Beside the hub, a chain of its own with a second connection, a loop and arcs between neighbours.
+    const chain = map([HOME2], [HOME2, A, B, C], [[HOME2, A], [HOME2, B], [A, C], [B, C], [A, B]]);
+    chain.connections.push(
+      { id: "again", a: HOME2, b: A, collapsed: false },
+      { id: "arc", a: A, b: B, collapsed: false },
+    );
+    const labelsBeside = (hub: ShownMap) => {
+      const { cards, lines } = treePicture(
+        {
+          ...chain,
+          homes: [HOME2, HOME],
+          systems: [...chain.systems, ...hub.systems],
+          connections: [...chain.connections, ...hub.connections],
+        },
+        "top-to-bottom",
+      );
+      const own = new Set(chain.connections.map((c) => c.id));
+      expect(cards[HOME2].x).toBeLessThan(cards[HOME].x);
+      return lines.filter((l) => own.has(l.id)).map(({ id, label }) => ({ id, label }));
+    };
+    expect(labelsBeside(crowdedHub(8, 4))).toEqual(labelsBeside(map([HOME], [HOME], [])));
+  });
 });
+
+/** HOME, connected twice to each of `count` systems, and three times to the
+ * one with number `three`. */
+function crowdedHub(count: number, three: number): ShownMap {
+  const ids = [...Array(count).keys()].map((i) => 100 + i);
+  const m = map([HOME], [HOME, ...ids], []);
+  m.connections = ids.flatMap((b, i) =>
+    ["first", "second", "third"].slice(0, i === three ? 3 : 2).map((nth) => ({ id: `${b} ${nth}`, a: HOME, b, collapsed: false })),
+  );
+  return m;
+}
 
 /** Seven systems next to each other, all connected to HOME, with more
  * connections, `ids`, between two of them. The tree has 101 first and A last. */

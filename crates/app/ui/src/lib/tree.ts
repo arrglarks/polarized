@@ -12,6 +12,8 @@ import {
   LABEL_BOX,
   LABEL_GAP,
   labelSpot,
+  packedSpot,
+  type FindSpot,
   type LabelEnd,
 } from "./labelSpot";
 import { layout, type LaidEdge, type TreeDirection } from "./layout";
@@ -168,7 +170,8 @@ function endsOf(line: Bare, cards: Cards, direction: TreeDirection, off: number)
  * the tree comes in there; any other line (a cross-link, or a second
  * connection between the same two systems) gets a spot clear of the cards
  * and of the labels already placed. Arcs beside a row come last, so no other
- * label gives way to theirs (#714).
+ * label gives way to theirs (#714). Where the spots run out, some of them are
+ * placed anew (`uncovered`).
  */
 function labelsAbove(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
   // Each card, with the label above it, which sticks out on both sides.
@@ -179,26 +182,77 @@ function labelsAbove(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
     x + CARD.width + out,
     y + CARD.height,
   ]);
+  const spots = new Map<Bare, LabelSpot>();
   const above = new Set<string>();
-  const spotOf = (line: Bare): LabelSpot => {
-    if (!line.dashed && !above.has(line.target)) {
-      above.add(line.target);
-      const to = cards[line.target];
-      return centred({
-        x: to.x + CARD.width / 2,
-        y: to.y - LABEL_GAP - LABEL_BOX.height / 2,
-      });
-    }
-    // Measured from the cards' edges, not from where the line is drawn.
-    const spot = clearSpot(endsOf(line, cards, "top-to-bottom", 0), taken);
-    taken.push(labelBox(spot));
-    return centred(spot);
-  };
-  const labelled = lines.filter((line) => line.labelled);
-  const last = (line: Bare) => isArc(line, cards, "top-to-bottom");
-  const inTurn = [...labelled.filter((line) => !last(line)), ...labelled.filter(last)];
-  const spots = new Map(inTurn.map((line) => [line, spotOf(line)]));
+  const others = lines.filter((line) => {
+    if (!line.labelled) return false;
+    if (line.dashed || above.has(line.target)) return true;
+    above.add(line.target);
+    const to = cards[line.target];
+    spots.set(line, centred({ x: to.x + CARD.width / 2, y: to.y - LABEL_GAP - LABEL_BOX.height / 2 }));
+    return false;
+  });
+  const arc = (line: Bare) => isArc(line, cards, "top-to-bottom");
+  const inTurn = [...others.filter((line) => !arc(line)), ...others.filter(arc)];
+  for (const [line, spot] of uncovered(cards, inTurn, taken)) spots.set(line, spot);
   return lines.map((line) => spots.get(line) ?? null);
+}
+
+/** Labels put in their places one after another. */
+interface Placed {
+  spots: Map<Bare, LabelSpot>;
+  /** The lines there was no clear spot for: their labels are in the middle. */
+  failed: Bare[];
+}
+
+/** Places the labels of `lines`, in that order, clear of `taken` and of each other. */
+function place(cards: Cards, lines: readonly Bare[], taken: readonly Box[], find: FindSpot): Placed {
+  const boxes = [...taken];
+  const failed: Bare[] = [];
+  const spots = new Map<Bare, LabelSpot>();
+  for (const line of lines) {
+    // Measured from the cards' edges, not from where the line is drawn.
+    const ends = endsOf(line, cards, "top-to-bottom", 0);
+    const clear = find(ends, boxes);
+    if (clear === null) failed.push(line);
+    const spot = clear ?? labelSpot(ends, null);
+    spots.set(line, spot);
+    boxes.push(labelBox(spot));
+  }
+  return { spots, failed };
+}
+
+/** How often `uncovered` places labels anew at most. That is enough for a hub
+ * with two connections to each of 14 systems. With many more there is no room
+ * for all labels, and some still cover each other. */
+const TRIES = 20;
+
+/**
+ * A spot for the label of each of `lines`, placed in that order. Below a hub
+ * with several connections to several systems the spots can run out (#724).
+ * Then that hub's parallel lines have their labels packed closer, those that
+ * found no spot first, until all fit or `TRIES` are up. All other labels stay
+ * where they are.
+ */
+function uncovered(cards: Cards, lines: readonly Bare[], taken: readonly Box[]): Map<Bare, LabelSpot> {
+  const { spots, failed } = place(cards, lines, taken, clearSpot);
+  if (failed.length === 0) return spots;
+  const hubs = new Set(failed.map((line) => line.source));
+  const parallel = (line: Bare) => line.out !== null && !isArc(line, cards, "top-to-bottom");
+  const moves = (line: Bare) => failed.includes(line) || (parallel(line) && hubs.has(line.source));
+  const others = lines.filter((line) => !moves(line));
+  const kept = [...taken, ...others.map((line) => labelBox(spots.get(line)!))];
+
+  let order = lines.filter(moves);
+  let best: Placed = { spots, failed };
+  let last = best;
+  for (let i = 0; i < TRIES && best.failed.length > 0; i++) {
+    const first = last.failed;
+    order = [...first, ...order.filter((line) => !first.includes(line))];
+    last = place(cards, order, kept, packedSpot);
+    if (last.failed.length < best.failed.length) best = last;
+  }
+  return new Map([...spots, ...best.spots]);
 }
 
 /**
