@@ -14,7 +14,7 @@ use polarized_app::topic::{
     ActiveMapView, CharacterId, Kills, MapView, Notice, PresenceShown, RemovalChoice, ShipShown,
     SystemCard, UiMapId,
 };
-use polarized_app::{Clipboard, ErrorKind, Shell};
+use polarized_app::{Clipboard, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
 use polarized_runtime::MemoryNetwork;
 
@@ -211,7 +211,7 @@ async fn being_in_a_system_writes_nothing_and_any_edit_there_adds_it() {
 }
 
 #[tokio::test]
-async fn an_occupied_system_keeps_its_card_when_it_is_removed_and_an_edit_restores_it() {
+async fn an_occupied_system_keeps_its_card_when_its_connection_is_removed() {
     let pair = Pair::new().await;
     let (a, b, map) = (&pair.a, &pair.b, &pair.map);
     a.connect(map.clone(), J123555, J105443).await.unwrap();
@@ -235,47 +235,34 @@ async fn an_occupied_system_keeps_its_card_when_it_is_removed_and_an_edit_restor
     let shown = pushed(a, "the card alone in A", alone).await;
     assert_eq!(shown.selected, Some(J105443), "it hasn't left the view");
     pushed(b, "the card alone in B", alone).await;
-
-    // An edit of what the removed system still has. Only a system that isn't
-    // removed can be.
-    let rename = a.set_signature_name(map.clone(), J105443, "DEF-456".into(), Some("Gas".into()));
-    rename.await.unwrap();
-    let renamed = |v: &MapView| {
-        card(v, J105443)
-            .is_some_and(|c| (c.signatures.iter()).any(|s| s.name.as_deref() == Some("Gas")))
-    };
-    pushed(a, "the restored system in A", renamed).await;
-    pushed(b, "the restored system in B", renamed).await;
     pair.shutdown().await;
 }
 
+/// Its connection has no mark of its own, as when a member mapped it without
+/// having seen the removal. So it tells whether the system is back on the map.
 #[tokio::test]
-async fn a_system_removed_before_the_update_stays_removed_until_it_is_added_again() {
+async fn a_system_removed_before_the_update_stays_removed_until_an_edit_there_adds_it_again() {
     let pair = Pair::new().await;
-    let (a, map) = (&pair.a, &pair.map);
-    let view = async || a.get_active_map_view().await.unwrap().map.unwrap();
+    let (a, b, map) = (&pair.a, &pair.b, &pair.map);
+    a.connect(map.clone(), J123555, J105443).await.unwrap();
     pair.log_in(ARR, "Arr Glarks", J105443).await;
     a.paste_scan(map.clone(), None, SCAN.into()).await.unwrap();
     a.mark_system_removed(map.clone(), J105443).await.unwrap();
-
-    // Someone logging in there sees its card, but doesn't bring it back.
     pair.set_online(ARR, false).await;
-    assert!(card(&view().await, J105443).is_none());
+    let gone = |v: &MapView| card(v, J105443).is_none();
+    pushed(a, "the removed system gone in A", gone).await;
+    pushed(b, "the removed system gone in B", gone).await;
+
     pair.set_online(ARR, true).await;
-    assert!(is_scanned(&view().await, J105443));
-    pair.set_online(ARR, false).await;
-    let label = a.set_label(map.clone(), J105443, Some("Staging".into()));
-    let refused = label.await.unwrap_err();
-    assert_eq!(
-        refused.kind,
-        ErrorKind::InvalidArgument,
-        "it isn't on the map"
-    );
+    let alone = |v: &MapView| is_scanned(v, J105443) && v.connections.is_empty();
+    pushed(a, "the card alone in A", alone).await;
+    pushed(b, "the card alone in B", alone).await;
 
-    a.connect(map.clone(), J123555, J105443).await.unwrap();
-    let added = view().await;
-    assert!(is_scanned(&added, J105443), "with what it had");
-    assert_eq!(added.connections.len(), 1);
+    let rename = a.set_signature_name(map.clone(), J105443, "DEF-456".into(), Some("Gas".into()));
+    rename.await.unwrap();
+    let restored = |v: &MapView| is_scanned(v, J105443) && v.connections.len() == 1;
+    pushed(a, "the restored system in A", restored).await;
+    pushed(b, "the restored system in B", restored).await;
     pair.shutdown().await;
 }
 
