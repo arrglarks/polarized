@@ -1519,12 +1519,12 @@ pub struct MapView {
     /// in a map with an owner key: there, only the owner and the managers
     /// (ADR 0018).
     pub may_edit_homes: bool,
-    /// The systems showing, ordered by ID: every home, every pinned system,
-    /// every system with a connection, and every J-space system with an
-    /// online character in it, whether or not the map has it (#607). A system
-    /// that is none of these stays in the map but isn't showing.
+    /// The systems showing, ordered by ID: those of every chain that a home,
+    /// a pinned system or an online character anchors (#745), and every
+    /// J-space system with an online character in it, whether or not the map
+    /// has it (#607). Any other chain is hidden: it stays on the map.
     pub systems: Vec<SystemCard>,
-    /// Every connection, ordered by ID, collapsed ones included.
+    /// Every connection between them, ordered by ID, collapsed ones included.
     pub connections: Vec<ConnectionLine>,
     /// The unknown systems showing, ordered by system then sig ID: one per
     /// Wormhole-group signature of a system showing that no connection has

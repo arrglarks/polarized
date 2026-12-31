@@ -214,8 +214,9 @@ async fn pinning_keeps_an_unconnected_system_on_the_view() {
     shell.unpin_system(id.clone(), JITA).await.unwrap();
     assert!(view(&shell).await.systems.is_empty());
 
-    // A connected system stays when unpinned.
+    // One in a chain that something else anchors stays when unpinned.
     shell.pin_system(id.clone(), JITA).await.unwrap();
+    shell.add_home(id.clone(), J105443).await.unwrap();
     shell.connect(id.clone(), JITA, J105443).await.unwrap();
     shell.unpin_system(id.clone(), JITA).await.unwrap();
     assert!(!card(&view(&shell).await, JITA).pinned);

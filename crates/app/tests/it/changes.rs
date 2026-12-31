@@ -39,7 +39,7 @@ fn views(shell: &Shell<Recorder>) -> usize {
 ///
 /// A push waits for the map, which answers nobody while it writes to a slow
 /// disk. So the time only counts while the map answers us.
-async fn settle(shell: &Shell<Recorder>) {
+pub async fn settle(shell: &Shell<Recorder>) {
     const QUIET: Duration = Duration::from_millis(2500);
     const HELD_UP: Duration = Duration::from_millis(200);
     let pushed = || shell.sink().0.lock().unwrap().len();

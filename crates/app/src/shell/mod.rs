@@ -143,6 +143,7 @@ use tokio::task::JoinHandle;
 
 use self::changes::{Change, PartsChanged, Reread};
 use self::jump_sources::{HeldJump, LastJump};
+use self::presence::Placed;
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
@@ -332,7 +333,7 @@ struct Model {
     picks: u32,
     /// What each of our characters was last seen doing: from ESI, and in
     /// the system its jump source gives. A map may show it elsewhere: read
-    /// it through [`Model::heard_on`].
+    /// it through [`Shared::placed`].
     heard: BTreeMap<u64, Heard>,
     /// What to show that each of our characters' jumps are taken from, as
     /// its jump source last had it.
@@ -368,9 +369,8 @@ struct Model {
     alerting: BTreeMap<u32, topic::KillWarning>,
     /// What the Destinations list needs to remember.
     destinations: destinations::Kept,
-    /// The cards that the view last built has only from presence, to tell
-    /// when presence changes which those are (#400, #607).
-    presence_cards: Option<PresenceCards>,
+    /// The view last built, to tell when presence changes it.
+    built_view: Option<BuiltView>,
     /// What the view last built took from its map's signed snapshots, to
     /// tell when a change to them changes the view.
     homes_shown: Option<(MapId, HomesShown)>,
@@ -419,39 +419,12 @@ impl HomesShown {
     }
 }
 
-/// The cards a map view has only because an online character is in the
-/// system, as it was built.
+/// What a map view was built from, to tell when presence changes it.
 #[derive(Debug)]
-struct PresenceCards {
+struct BuiltView {
     map: MapId,
-    /// The map the view was built from.
     state: MapState,
-    without_presence: map_view::WithoutPresence,
-    cards: BTreeSet<SystemId>,
-}
-
-impl PresenceCards {
-    fn new(
-        map: MapId,
-        state: MapState,
-        without_presence: map_view::WithoutPresence,
-        present: &BTreeSet<SystemId>,
-    ) -> Self {
-        let cards = without_presence.cards_from(&state, present);
-        Self {
-            map,
-            state,
-            without_presence,
-            cards,
-        }
-    }
-
-    /// Whether the view of the active map `active` has other such cards
-    /// than online characters in `present` give it now.
-    fn is_outdated(&self, active: Option<MapId>, present: &BTreeSet<SystemId>) -> bool {
-        active == Some(self.map)
-            && self.without_presence.cards_from(&self.state, present) != self.cards
-    }
+    built: map_view::Built,
 }
 
 /// A selection picked by hand. It lasts until a character switched on for
@@ -568,7 +541,7 @@ impl Model {
             kill_warnings: _,
             alerting: _,
             destinations: _,
-            presence_cards,
+            built_view,
             homes_shown,
             offers,
             offer_ids: _,
@@ -584,7 +557,7 @@ impl Model {
         selected.remove(&id);
         maps.remove(&id);
         last_seen.retain(|(map, _), _| *map != id);
-        presence_cards.take_if(|cards| cards.map == id);
+        built_view.take_if(|view| view.map == id);
         homes_shown.take_if(|(map, _)| *map == id);
         offers.retain(|(map, _), _| *map != id);
         removals.remove(&id);
@@ -1111,11 +1084,8 @@ impl<S: Sink> Shared<S> {
             .collect();
         // From the map as just read, so that a system and who is in it are
         // always in the same push.
-        let selected = model.selected(&member, Some(&state));
-        let followed = self.followed_character(&model, &member, Some(&state));
-        let present = self.present(&model, &member, Some(&state));
-        let (mut view, without_presence) =
-            map_view::build(id, &state, selected, followed, &offers, &present);
+        let presence = self.view_presence(&model, &member, &state);
+        let (mut view, built) = map_view::build(id, &state, &presence, &offers);
         view.picks = model.picks;
         view.may_edit_homes = homes_shown.may_edit;
         model.homes_shown = Some((id, homes_shown));
@@ -1129,7 +1099,14 @@ impl<S: Sink> Shared<S> {
             }
         }
         view.prompts = prompts::current(&mut model, id, &state);
-        model.presence_cards = Some(PresenceCards::new(id, state, without_presence, &present));
+        // Those in a hidden chain wait until it shows again.
+        let is_showing = |system| view.systems.iter().any(|s| s.id == system);
+        view.prompts.retain(|p| is_showing(p.system_id));
+        model.built_view = Some(BuiltView {
+            map: id,
+            state,
+            built,
+        });
         Ok(topic::ActiveMapView { map: Some(view) })
     }
 

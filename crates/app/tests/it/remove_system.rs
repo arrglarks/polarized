@@ -15,7 +15,8 @@ const A_NAME: &str = "J105443";
 const B: u32 = 31000023;
 
 /// A map with HOME as its home and A left standing alone: its connection to
-/// B was removed, keeping A. A has a label and signature ABC-123.
+/// B was removed, keeping A. A has a label and signature ABC-123. Nothing
+/// anchors it, so it isn't showing.
 async fn map_with_a_alone(dir: &Path) -> (Shell<Recorder>, UiMapId) {
     let shell = Shell::open(dir, Recorder::default(), offline_login())
         .await
@@ -38,9 +39,8 @@ async fn map_with_a_alone(dir: &Path) -> (Shell<Recorder>, UiMapId) {
         )
         .await
         .unwrap();
-    let connection = view(&shell).await.connections[0].id.clone();
     shell
-        .preview_connection_removal(id.clone(), connection, Some(A))
+        .preview_connection_removal(id.clone(), format!("{A}:{B}"), Some(A))
         .await
         .unwrap();
     shell
@@ -73,15 +73,13 @@ fn undoables(shell: &Shell<Recorder>) -> Vec<(u32, UndoAction)> {
 }
 
 #[tokio::test]
-async fn a_system_left_alone_can_be_removed_and_undo_brings_it_back_as_it_was() {
+async fn a_system_left_alone_can_be_removed_and_undone() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = map_with_a_alone(tmp.path()).await;
-    let before = card(&shell, A).await.expect("A stands alone");
-    assert!(before.can_remove);
+    assert_eq!(card(&shell, A).await, None, "it is hidden already");
 
     shell.remove_system(id.clone(), A).await.unwrap();
 
-    assert_eq!(card(&shell, A).await, None);
     let told = undoables(&shell);
     let [(token, action)] = told.as_slice() else {
         panic!("expected one undoable notice, got {told:?}");
@@ -93,24 +91,10 @@ async fn a_system_left_alone_can_be_removed_and_undo_brings_it_back_as_it_was() 
 
     shell.undo(id.clone(), *token).await.unwrap();
 
-    assert_eq!(card(&shell, A).await, Some(before));
-    shell.shutdown().await;
-}
-
-#[tokio::test]
-async fn removing_the_selected_system_clears_the_selection() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (shell, id) = map_with_a_alone(tmp.path()).await;
-    shell.select_system(id.clone(), Some(A)).await.unwrap();
-    assert_eq!(view(&shell).await.selected, Some(A));
-
-    shell.remove_system(id.clone(), A).await.unwrap();
-
-    assert_eq!(view(&shell).await.selected, None);
-    let (token, _) = undoables(&shell)[0].clone();
-    shell.undo(id.clone(), token).await.unwrap();
-    // The panel stays closed until it's opened again (#297).
-    assert_eq!(view(&shell).await.selected, None);
+    shell.pin_system(id.clone(), A).await.unwrap();
+    let back = card(&shell, A).await.unwrap();
+    assert_eq!(back.label.as_deref(), Some("Old static"));
+    assert_eq!(back.signatures.len(), 1);
     shell.shutdown().await;
 }
 
@@ -127,8 +111,8 @@ async fn a_home_a_pin_and_a_connected_system_are_refused() {
     refused(HOME).await;
     shell.pin_system(id.clone(), A).await.unwrap();
     refused(A).await;
-    shell.unpin_system(id.clone(), A).await.unwrap();
     shell.connect(id.clone(), HOME, A).await.unwrap();
+    shell.unpin_system(id.clone(), A).await.unwrap();
     refused(A).await;
 
     assert_eq!(undoables(&shell), []);

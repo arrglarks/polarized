@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use polarized_core::{
-    ActorId, Chains, ConnectionId, Homes, MapDocument, MapId, MapName, Reason, SystemId, Timestamp,
-    chains,
+    ActorId, Chains, ConnectionId, EolStage, Homes, MapDocument, MapId, MapName, Reason, SystemId,
+    Timestamp, chains,
 };
 
 // J-space, Thera included, but for K and L.
@@ -59,13 +59,20 @@ impl Map {
         map
     }
 
+    /// Connects them by a hole that EOL (<1h) was reported on long ago.
+    fn expired(self, a: SystemId, b: SystemId) -> Self {
+        let mut map = self.link(a, b);
+        map.0.report_eol(id(a, b), EolStage::Eol1h, t()).unwrap();
+        map
+    }
+
     fn removed(self, a: SystemId, b: SystemId) -> Self {
         let mut map = self.link(a, b);
         map.0.mark_connection_removed(id(a, b), t()).unwrap();
         map
     }
 
-    /// Marks `s` removed, as a cascade removal does.
+    /// Marks `s` removed: an old mark, from before chains were hidden.
     fn off(mut self, s: SystemId) -> Self {
         self.0.mark_system_removed(s, t()).unwrap();
         self
@@ -96,70 +103,142 @@ fn all(chains: &Chains) -> Vec<(Vec<SystemId>, Vec<Reason>)> {
 }
 
 #[test]
-fn a_chain_is_what_connections_in_any_state_join() {
-    let map = Map::new().home(H).link(H, A).collapsed(A, K).link(B, C);
+fn a_home_anchors_everything_it_reaches_over_connections_in_any_state() {
+    let map = Map::new()
+        .home(H)
+        .link(H, A)
+        .collapsed(A, K)
+        .expired(K, B)
+        .link(C, L);
     assert_eq!(
         all(&map.chains(&[])),
-        [
-            (vec![K, H, A], vec![Reason::Home, Reason::Connection]),
-            (vec![B, C], vec![Reason::Connection]),
-        ]
+        [(vec![K, H, A, B], vec![Reason::Home]), (vec![L, C], vec![]),]
     );
 }
 
 #[test]
-fn a_system_that_nothing_keeps_is_a_chain_that_does_not_show() {
-    let chains = Map::new().home(H).system(A).chains(&[]);
-    assert_eq!(
-        all(&chains),
-        [(vec![H], vec![Reason::Home]), (vec![A], vec![])]
-    );
-    assert!(chains.is_showing(H) && !chains.is_showing(A));
-    assert!(!chains.is_showing(B), "it isn't on the map");
-    assert_eq!(chains.showing().collect::<Vec<_>>(), [H]);
+fn a_pin_anchors_its_whole_chain() {
+    let map = Map::new().link(A, B).link(B, K).pin(K);
+    assert_eq!(all(&map.chains(&[])), [(vec![K, A, B], vec![Reason::Pin])]);
 }
 
 #[test]
-fn a_pin_shows_a_system_without_connections() {
-    let map = Map::new().pin(K);
-    assert_eq!(all(&map.chains(&[])), [(vec![K], vec![Reason::Pin])]);
+fn a_character_anchors_its_whole_chain_from_j_space_and_from_k_space() {
+    let map = Map::new().link(A, K).collapsed(K, B).link(C, L);
+    let anchored = [
+        (vec![K, A, B], vec![Reason::Character]),
+        (vec![L, C], vec![]),
+    ];
+    assert_eq!(all(&map.chains(&[A])), anchored);
+    assert_eq!(all(&map.chains(&[K])), anchored);
 }
 
 #[test]
-fn a_removed_connection_joins_nothing_but_leaves_its_ends_as_islands() {
-    let map = Map::new().link(H, A).removed(A, K);
-    assert_eq!(
-        all(&map.chains(&[])),
-        [
-            (vec![K], vec![Reason::Connection]),
-            (vec![H, A], vec![Reason::Connection]),
-        ]
-    );
-}
-
-#[test]
-fn a_removed_system_is_in_no_chain_and_links_nothing() {
-    let map = Map::new().link(H, A).link(A, B).pin(A).off(A);
+fn a_chain_that_nothing_anchors_is_hidden() {
+    let map = Map::new().home(H).link(A, B).system(K).system(C);
     let chains = map.chains(&[]);
     assert_eq!(
         all(&chains),
         [
-            (vec![H], vec![Reason::Connection]),
-            (vec![B], vec![Reason::Connection]),
+            (vec![K], vec![]),
+            (vec![H], vec![Reason::Home]),
+            (vec![A, B], vec![]),
+            (vec![C], vec![]),
         ]
     );
-    assert!(!chains.is_showing(A), "its pin keeps it nowhere");
+    assert!(chains.is_showing(H) && !chains.is_showing(A));
+    assert!(!chains.is_showing(THERA), "it isn't on the map");
+    assert_eq!(chains.showing().collect::<Vec<_>>(), [H]);
 }
 
 #[test]
-fn a_home_shows_even_if_it_is_removed() {
+fn a_chain_has_every_anchor_as_a_reason() {
+    let map = Map::new().home(H).link(H, A).link(A, B).pin(B);
+    let every = vec![Reason::Home, Reason::Pin, Reason::Character];
+    assert_eq!(all(&map.chains(&[A])), [(vec![H, A, B], every)]);
+}
+
+#[test]
+fn a_connection_to_a_chain_that_shows_shows_all_of_a_hidden_one() {
+    let map = Map::new().home(H).link(A, B).link(B, K);
+    assert!(!map.chains(&[]).is_showing(K));
+    let map = map.link(H, A);
+    assert_eq!(
+        all(&map.chains(&[])),
+        [(vec![K, H, A, B], vec![Reason::Home])]
+    );
+}
+
+#[test]
+fn a_removed_connection_joins_nothing() {
+    let map = Map::new().home(H).removed(H, A).link(A, K);
+    assert_eq!(
+        all(&map.chains(&[])),
+        [(vec![K, A], vec![]), (vec![H], vec![Reason::Home])]
+    );
+}
+
+// Systems without connections (D3).
+
+#[test]
+fn a_home_and_a_pin_show_a_system_without_connections() {
+    let map = Map::new().home(H).pin(K);
+    assert_eq!(
+        all(&map.chains(&[])),
+        [(vec![K], vec![Reason::Pin]), (vec![H], vec![Reason::Home])]
+    );
+}
+
+#[test]
+fn a_character_shows_a_system_without_connections_only_in_j_space() {
+    // K's only connection is removed, so it has none.
+    let map = Map::new().system(A).system(THERA).removed(K, B);
+    let chains = map.chains(&[A, THERA, K]);
+    assert_eq!(
+        all(&chains),
+        [
+            (vec![K], vec![]),
+            (vec![A], vec![Reason::Character]),
+            (vec![B], vec![]),
+            (vec![THERA], vec![Reason::Character]),
+        ]
+    );
+}
+
+// Systems that aren't on the map (D4). Old marks are from before chains were
+// hidden, when a removal took systems too.
+
+#[test]
+fn a_character_shows_a_system_off_the_map_alone_and_only_in_j_space() {
+    // A is removed, and with it its connection to B and what lies beyond.
+    // Neither C nor K is in the map at all, and L is removed.
+    let map = Map::new().link(A, B).link(B, L).off(A).off(L);
+    let chains = map.chains(&[A, C, K, L]);
+    assert_eq!(
+        all(&chains),
+        [
+            (vec![A], vec![Reason::Character]),
+            (vec![B], vec![]),
+            (vec![C], vec![Reason::Character]),
+        ]
+    );
+    assert!(!chains.is_showing(K) && !chains.is_showing(L));
+}
+
+#[test]
+fn a_pin_on_a_removed_system_anchors_nothing() {
+    let map = Map::new().link(H, A).link(A, B).pin(A).off(A);
+    let chains = map.chains(&[]);
+    assert_eq!(all(&chains), [(vec![H], vec![]), (vec![B], vec![])]);
+    assert!(!chains.is_showing(A));
+}
+
+#[test]
+fn a_home_shows_even_if_it_is_removed_but_joins_nothing_then() {
     let map = Map::new().home(H).link(H, A).off(H);
     assert_eq!(
         all(&map.chains(&[])),
-        [
-            (vec![H], vec![Reason::Home]),
-            (vec![A], vec![Reason::Connection]),
-        ]
+        [(vec![H], vec![Reason::Home]), (vec![A], vec![])]
     );
 }
 
@@ -168,50 +247,8 @@ fn a_signed_home_that_has_not_reached_the_document_does_not_show() {
     let mut state = Map::new().link(A, B).0.state().unwrap();
     state.homes = Some(Homes::new(H));
     let without = chains(&state, &BTreeSet::new());
-    assert_eq!(all(&without), [(vec![A, B], vec![Reason::Connection])]);
+    assert_eq!(all(&without), [(vec![A, B], vec![])]);
     assert!(chains(&state, &BTreeSet::from([H])).is_showing(H));
-}
-
-// Online characters (#607).
-
-#[test]
-fn a_character_in_j_space_shows_its_system_alone() {
-    // A is on the map without connections, C is removed, and B and Thera
-    // aren't in the map at all.
-    let map = Map::new().home(H).system(A).link(C, K).pin(C).off(C);
-    let chains = map.chains(&[A, B, C, THERA]);
-    let alone = |s| (vec![s], vec![Reason::Character]);
-    assert_eq!(
-        all(&chains),
-        [
-            (vec![K], vec![Reason::Connection]),
-            (vec![H], vec![Reason::Home]),
-            alone(A),
-            alone(B),
-            alone(C),
-            alone(THERA),
-        ]
-    );
-    assert!([A, B, C, THERA].iter().all(|s| chains.is_showing(*s)));
-}
-
-#[test]
-fn a_character_in_k_space_shows_nothing() {
-    let chains = Map::new().system(K).chains(&[K, L]);
-    assert_eq!(all(&chains), [(vec![K], vec![])]);
-    assert!(!chains.is_showing(L));
-}
-
-#[test]
-fn a_chain_has_every_reason_it_shows_for() {
-    let map = Map::new().home(H).link(H, A).link(A, B).pin(B);
-    let every = vec![
-        Reason::Home,
-        Reason::Pin,
-        Reason::Character,
-        Reason::Connection,
-    ];
-    assert_eq!(all(&map.chains(&[A])), [(vec![H, A, B], every)]);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 # The web remembers its picture, so members' pictures may differ
 
-Until now the same map gave the same picture for every member, as nothing but the map went into it ([#17](https://github.com/arrglarks/polarized/issues/17)). That still holds for the **tree** with one tree direction. In the **web** the next picture is worked out from the map *and* the picture before it, so where a system sits depends on what this installation has shown so far. Two members can see the same map arranged differently, and the setting says so ([spec #688](https://github.com/arrglarks/polarized/issues/688)).
+Until now the same map gave the same picture for every member, as nothing but the map went into it ([#17](https://github.com/arrglarks/polarized/issues/17)). That still holds for the **tree** with one tree direction, among members who know of the same online characters: those decide which chains show ([ADR 0024](0024-a-chain-shows-while-something-anchors-it.md)). In the **web** the next picture is worked out from the map *and* the picture before it, so where a system sits depends on what this installation has shown so far. Two members can see the same map arranged differently, and the setting says so ([spec #688](https://github.com/arrglarks/polarized/issues/688)).
 
 A picture without crossings has no order that the map dictates, as the tree has. One more connection can make quite another arrangement the best one. Worked out from the map alone, the web would then move cards all over, homes included, and nobody would recognise it. Going on from the last picture, homes stay, and other cards move only to undo a crossing or a line behind a card, a few at a time.
 
@@ -18,7 +18,7 @@ The search for a picture stops after a number of tries, not of milliseconds. The
 
 ## Considered options
 
-- **The picture from the map alone**, as in the tree: the same for everyone and nothing to save, but it moves most cards with many changes. Rejected for the web. It is what the tree is for.
+- **The picture from the map alone**, as in the tree: the same for everyone who sees the same chains, and nothing to save, but it moves most cards with many changes. Rejected for the web. It is what the tree is for.
 - **Places in the map, the same for everyone:** members could say "top left" to each other. But every update would add places to a history that can't be shortened, and members who add systems at the same time would each write places that don't go together. Rejected.
 - **One member's picture sent to the others:** no history, but whose counts, and what a member who was offline does with their own, would need rules, and a peer could rearrange everyone's map. Rejected.
 - **The picture only in memory:** nothing on disk, but each start of the app would draw the map from scratch, and it would look different after every restart. Rejected.

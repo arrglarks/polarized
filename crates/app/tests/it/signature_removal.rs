@@ -173,12 +173,14 @@ async fn with_no_home_reached_the_removed_signatures_system_is_the_anchor() {
     assert_eq!((preview.from, preview.to), (C, B));
     assert_eq!(preview.systems, vec![B]);
 
+    // The pin shows what is kept: nothing else anchors it.
+    shell.pin_system(id.clone(), C).await.unwrap();
     shell
         .confirm_removal(id.clone(), RemovalChoice::Remove)
         .await
         .unwrap();
     let after = view(&shell).await;
-    assert!(shown(&after).contains(&C), "the anchor stays, as an island");
+    assert!(shown(&after).contains(&C), "C stays");
     assert!(!shown(&after).contains(&B));
     assert!(signatures(&after, C).is_empty());
     shell.shutdown().await;

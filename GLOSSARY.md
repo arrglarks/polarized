@@ -21,15 +21,23 @@ Merging a member's locally saved changes to a map into a single saved copy. It h
 _Avoid_: Re-base, pruning, tidy up
 
 **Chain**:
-A connected set of systems within a map, usually anchored at a home system. A map can hold several chains that aren't connected to each other.
+A connected set of systems within a map, over connections in any state. It shows while it has an **anchor**. A map can hold several chains that aren't connected to each other.
 _Avoid_: Map (when meaning one connected set)
 
+**Anchor**:
+What keeps a **chain** on the view: a home, a pinned system, or an online character of any member in one of its systems. Each anchors its whole chain, over collapsed and expired connections too. In a system without connections a character counts only in J-space, Thera included.
+_Avoid_: Holder (a **held jump** is something else), root, owner
+
+**Hidden chain**:
+A chain with no **anchor**. It stays on the map unchanged and isn't shown until it has one again. On a member's own view a chain without an anchor can still show for a while: for five minutes after its last online character left, while a panel is open in it, or while the picked **route** goes through it.
+_Avoid_: Removed chain (**removed** is something else), archived chain, dead chain
+
 **Home**:
-A system the map's members live in. A map has a list of homes, and chains are anchored at them. In a gated map with an owner key only the owner and the managers add and remove homes; in any other map every member does.
+A system the map's members live in. A map has a list of homes, and each **anchors** its chain. In a gated map with an owner key only the owner and the managers add and remove homes; in any other map every member does.
 _Avoid_: Pin, staging
 
 **Pin**:
-A mark that keeps a system on the map regardless of whether it's connected.
+A mark on a system that **anchors** its chain, or the system alone if it isn't connected.
 _Avoid_: Home
 
 **Connection**:
@@ -49,7 +57,7 @@ A connection a **route** could use but that you would rather not count on: its e
 _Avoid_: Risky connection, unsafe connection (safety is about a system's security), likely expired (an expired connection is on no route)
 
 **Destination**:
-A system on the Destinations list, which shows whether each one is on the map, whether a **route** leads there and how long it is. A map's homes are destinations for every member. So are its **map-wide destinations**, which can be added and removed by whoever may do that with its homes. A **private destination** belongs to one installation, which has it on every map.
+A system on the Destinations list, which shows whether each one shows on the map, whether a **route** leads there and how long it is. A map's homes are destinations for every member. So are its **map-wide destinations**, which can be added and removed by whoever may do that with its homes. A **private destination** belongs to one installation, which has it on every map.
 _Avoid_: Watchlist (EVE's own is for fleet members), waypoint, target
 
 **Imported connection**:
@@ -219,7 +227,7 @@ What a character's jumps are currently taken from: its **Local chat log** or ESI
 _Avoid_: Leader, leading log, primary
 
 **Held jump**:
-A change of system in the **Local chat log** that may be a **respawn**, so it isn't mapped until ESI settles which it was, or stays silent too long. Meanwhile, on a map without the new system, the character and the **selected system** stay where they were.
+A change of system in the **Local chat log** that may be a **respawn**, so it isn't mapped until ESI settles which it was, or stays silent too long. Meanwhile, on a map where the new system isn't showing, the character and the **selected system** stay where they were.
 _Avoid_: Pending jump, provisional jump, unconfirmed jump
 
 **Peer**:
@@ -279,7 +287,7 @@ The exchange at the start of every connection where both peers prove they hold t
 _Avoid_: Login, authentication (when meaning this exchange specifically)
 
 **Presence**:
-Which character is where, in which ship, and whether online. Members pass it on with the **online list**, so it also reaches those not connected to the character's member. It is short-lived and never part of the map. An online character in J-space, Thera included, keeps its system on the view, even one that isn't on the map or is removed. That writes nothing: the first edit in the system, such as a pasted scan, adds or restores it. Presence from a member that hasn't been heard from recently is stale: still shown, marked with its age, until it is dropped.
+Which character is where, in which ship, and whether online. Members pass it on with the **online list**, so it also reaches those not connected to the character's member. It is short-lived and never part of the map. An online character **anchors** its chain. In J-space, Thera included, its system shows even if it isn't on the map or is removed. That writes nothing: the first edit in the system, such as a pasted scan, adds or restores it. Presence from a member that hasn't been heard from recently is stale: still shown, marked with its age, until it is dropped.
 _Avoid_: Location (when meaning the shared, live state)
 
 **Kill**:
@@ -319,7 +327,7 @@ One result of a layout: the place of every card, the way every line goes, and wh
 _Avoid_: Drawing, layout (that is how a picture comes about), screenshot
 
 **Tree**:
-The layout in which chains grow from their home in one direction, the **tree direction**. It comes out the same for every member who sees the same systems and connections with the same tree direction.
+The layout in which chains grow from their home in one direction, the **tree direction**. It comes out the same for every member who sees the same systems and connections with the same tree direction. Members who know of different online characters can see different chains.
 _Avoid_: Chain (a chain is drawn as a tree, but may contain loops)
 
 **Web**:

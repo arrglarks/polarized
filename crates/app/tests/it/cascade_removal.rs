@@ -212,12 +212,14 @@ async fn with_no_home_reached_each_keep_choice_previews_and_confirms() {
         .unwrap();
     assert_eq!(view(&shell).await.removal.unwrap().systems, vec![f]);
 
+    // The pin shows what is kept: nothing else anchors it.
+    shell.pin_system(id.clone(), e).await.unwrap();
     shell
         .confirm_removal(id.clone(), RemovalChoice::Keep(e))
         .await
         .unwrap();
     let after = view(&shell).await;
-    assert!(shown(&after).contains(&e), "kept end stays, as an island");
+    assert!(shown(&after).contains(&e), "the kept end stays");
     assert!(!shown(&after).contains(&f));
     shell.shutdown().await;
 }
@@ -281,6 +283,8 @@ async fn keep_confirms_the_chosen_end_in_one_call() {
         .preview_connection_removal(id.clone(), link(E, F), None)
         .await
         .unwrap();
+    // The pin shows what is kept: nothing else anchors it.
+    shell.pin_system(id.clone(), F).await.unwrap();
 
     shell
         .confirm_removal(id.clone(), RemovalChoice::Keep(F))
