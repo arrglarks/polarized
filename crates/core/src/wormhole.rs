@@ -365,6 +365,37 @@ fn estimate_with(
     )
 }
 
+/// When `connection` dies: from then on it can no longer exist (D26 of #745).
+/// That is when it expires by its [`estimate`] or, with neither an end-of-life
+/// report nor a known hole type, when it has outlived every hole type.
+///
+/// A collapsed connection is judged as if nobody had reported the collapse, so
+/// the report alone doesn't make it dead. A connection recorded as two entries
+/// is judged as one hole: pass what [`hole_of`](crate::hole_of) or
+/// [`connections_on_map`](crate::connections_on_map) gives.
+pub fn dies_at(
+    connection: &Connection,
+    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+) -> Timestamp {
+    let first_seen = connection.first_seen;
+    let lifetime = pair_info(connection, data).map(|info| info.lifetime);
+    // Its times don't depend on the time it is made for.
+    let estimate = estimate_from(lifetime, first_seen, connection.eol.as_ref(), first_seen);
+    dies_at_with(connection, estimate, data)
+}
+
+/// [`dies_at`] of a connection that isn't collapsed, from its `estimate`.
+pub(crate) fn dies_at_with(
+    connection: &Connection,
+    estimate: Option<Estimate>,
+    hole_types: &impl HoleTypes,
+) -> Timestamp {
+    estimate.map_or_else(
+        || plus(connection.first_seen, hole_types.longest_lifetime()),
+        |estimate| estimate.expires_at,
+    )
+}
+
 /// Estimates the end of life and expiry of the wormhole an unclaimed
 /// signature stands for, as of `now`, the way [`estimate`] does for a
 /// connection: from its pair's lifetime counted from the signature's first

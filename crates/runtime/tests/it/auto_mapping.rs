@@ -4,8 +4,9 @@
 use std::time::Duration;
 
 use polarized_core::{
-    ConnectionId, GateGraph, HoleType, HoleTypeInfo, HoleTypes, MapName, ScanGroup, SigId,
-    SignatureGroup, SignatureKey, SystemClasses, SystemId, TargetClass, Timestamp,
+    ConnectionId, GateGraph, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, MapName, ScanGroup,
+    SigId, SignatureGroup, SignatureKey, SpawnClass, SystemClasses, SystemId, TargetClass,
+    Timestamp,
 };
 use polarized_runtime::{Installation, Member, Offline, Status};
 
@@ -37,6 +38,20 @@ impl GateGraph for Gates {
 impl SystemClasses for Gates {
     fn class_of(&self, _: SystemId) -> Option<TargetClass> {
         None
+    }
+}
+
+impl HoleSpawns for Gates {
+    fn hole_type_codes(&self) -> Vec<HoleType> {
+        Vec::new()
+    }
+
+    fn spawn_classes(&self, _: &HoleType) -> Option<Vec<SpawnClass>> {
+        None
+    }
+
+    fn statics_of(&self, _: SystemId) -> Vec<HoleType> {
+        Vec::new()
     }
 }
 

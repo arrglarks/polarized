@@ -2,7 +2,7 @@
 //! by the map's other members (section 6 of #541). S and rule numbers are
 //! those of #541.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::common::kill_world::KillWorld;
 use crate::common::timeline::Timeline;
@@ -10,7 +10,8 @@ use crate::common::{
     Recorder, eventually, invite, log_in, offline_login, open_on_network, switch_on,
 };
 use polarized_app::topic::{
-    ActiveMapView, CharacterId, Kills, MapView, PolicyIds, Presence, PresenceEntry, UiMapId,
+    ActiveMapView, CharacterId, EolStage, Kills, MapView, PolicyIds, Presence, PresenceEntry,
+    UiMapId,
 };
 use polarized_app::{OpenOptions, Shell};
 use polarized_esi::fake::FakeCharacter;
@@ -528,4 +529,45 @@ async fn a_held_jump_to_thera_shows_nothing_there_until_it_settles_or_another_ch
     assert_eq!(followed(&shown), (Some(THERA), Some(THERA)));
     shell.shutdown().await;
     peer.shutdown().await;
+}
+
+/// D27 of #745: whether the old hole is dead goes by when the jump was, not by
+/// when it is settled and written.
+#[tokio::test]
+async fn a_held_jump_goes_through_a_hole_that_dies_during_the_hold() {
+    let setup = Setup::new().await;
+    let time = &setup.time;
+    let (shell, home) = setup.arr_at_home().await;
+    shell.connect(home.clone(), J123555, JITA).await.unwrap();
+    let hole = view(&shell).await.connections[0].clone();
+    shell
+        .report_eol(home, hole.id.clone(), EolStage::Eol4h)
+        .await
+        .unwrap();
+    let reported = view(&shell).await.connections[0].clone();
+    let expires_at = reported.estimate.as_ref().unwrap().expires_at.0;
+    let since_start = |at: SystemTime| at.duration_since(time.at(0)).unwrap().as_secs();
+    let expiry = SystemTime::UNIX_EPOCH + Duration::from_millis(expires_at.try_into().unwrap());
+
+    // Arr jumps a second or two before the hole dies.
+    time.skip_to(since_start(expiry) - 5);
+    time.run_to(&shell, since_start(expiry) - 1).await;
+    time.log(ARR, "Jita");
+    time.run_to(&shell, since_start(expiry) + 5).await;
+    let held = shell.get_presence();
+    assert_eq!(arr(&held).unwrap().system_id, Some(JITA));
+    time.sso
+        .update_character(ARR, |arr| arr.solar_system_id = JITA);
+    time.run_to(&shell, since_start(expiry) + 40).await;
+
+    assert_eq!(view(&shell).await.connections, vec![reported]);
+
+    // Jumping back is after its death.
+    time.log(ARR, "J123555");
+    time.run_to(&shell, time.secs() + 5).await;
+    let new = view(&shell).await.connections[0].clone();
+    assert_eq!(new.id, hole.id);
+    assert!(new.first_seen.0 > expires_at);
+    assert_eq!(new.reported.eol, None);
+    shell.shutdown().await;
 }
