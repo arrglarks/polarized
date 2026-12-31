@@ -4,9 +4,10 @@
 use std::time::Duration;
 
 use polarized_core::{
-    ActorId, ConnectionId, EolStage, HoleType, HoleTypeInfo, HoleTypes, MapDocument, MapId,
-    MapName, MassState, PeerSyncState, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
-    System, SystemClasses, SystemId, TargetClass, Timestamp, claim_suggestions, jump_candidates,
+    ActorId, Connection, ConnectionId, EolStage, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes,
+    MapDocument, MapId, MapName, MassState, PeerSyncState, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, SpawnClass, System, SystemClasses, SystemId, TargetClass,
+    Timestamp, claim_suggestions, dies_at, hole_of, jump_candidates,
 };
 
 const MAP: MapId = MapId([7; 16]);
@@ -53,6 +54,21 @@ impl HoleTypes for Data {
 
     fn longest_lifetime(&self) -> Duration {
         Duration::from_secs(48 * 3600)
+    }
+}
+
+/// It says of no type where it spawns, so no hole type is ever inferred.
+impl HoleSpawns for Data {
+    fn hole_type_codes(&self) -> Vec<HoleType> {
+        ["H296", "B274", "K162", "Q003"].map(hole).to_vec()
+    }
+
+    fn spawn_classes(&self, _: &HoleType) -> Option<Vec<SpawnClass>> {
+        None
+    }
+
+    fn statics_of(&self, _: SystemId) -> Vec<HoleType> {
+        Vec::new()
     }
 }
 
@@ -415,6 +431,84 @@ fn two_members_in_the_same_state_make_identical_edits_for_the_same_jump() {
     let state = a.state().unwrap();
     assert_eq!(state, b.state().unwrap());
     assert_eq!(state.connections.len(), 1, "one hole after they sync");
+}
+
+// ----- When a connection is dead (D26 of #745) -----
+
+/// A map with the bare connection S–T, first seen at 0, on it.
+fn joined() -> (MapDocument, ConnectionId) {
+    let mut doc = map();
+    doc.put_system(&System::new(T, t(0))).unwrap();
+    let bare = doc.add_connection(S, T, t(0)).unwrap();
+    (doc, bare)
+}
+
+fn connection(doc: &MapDocument, id: ConnectionId) -> Connection {
+    doc.state().unwrap().connections[&id].clone()
+}
+
+#[test]
+fn a_connection_dies_when_its_estimate_or_its_eol_report_says() {
+    let (mut doc, bare) = joined();
+    doc.set_hole_type(bare, S, Some(&hole("H296"))).unwrap();
+    assert_eq!(dies_at(&connection(&doc, bare), &Data), t(24 * HOUR));
+
+    // The report wins over the type, whether that is earlier or later.
+    doc.report_eol(bare, EolStage::Eol4h, t(HOUR)).unwrap();
+    assert_eq!(dies_at(&connection(&doc, bare), &Data), t(5 * HOUR));
+    doc.report_eol(bare, EolStage::Eol1h, t(30 * HOUR)).unwrap();
+    assert_eq!(dies_at(&connection(&doc, bare), &Data), t(31 * HOUR));
+}
+
+#[test]
+fn a_connection_of_unknown_type_dies_once_it_has_outlived_every_type() {
+    let (mut doc, bare) = joined();
+    assert_eq!(dies_at(&connection(&doc, bare), &Data), t(48 * HOUR));
+
+    doc.report_eol(bare, EolStage::Eol4h, t(HOUR)).unwrap();
+    assert_eq!(dies_at(&connection(&doc, bare), &Data), t(5 * HOUR));
+}
+
+#[test]
+fn a_collapsed_connection_dies_when_it_would_have_without_that_report() {
+    let (mut untyped, bare) = joined();
+    untyped.mark_collapsed(bare, t(HOUR)).unwrap();
+    assert_eq!(dies_at(&connection(&untyped, bare), &Data), t(48 * HOUR));
+
+    let (mut typed, bare) = joined();
+    typed.set_hole_type(bare, S, Some(&hole("H296"))).unwrap();
+    typed.mark_collapsed(bare, t(HOUR)).unwrap();
+    assert_eq!(dies_at(&connection(&typed, bare), &Data), t(24 * HOUR));
+
+    let (mut reported, bare) = joined();
+    reported.report_eol(bare, EolStage::Eol4h, t(HOUR)).unwrap();
+    reported.mark_collapsed(bare, t(2 * HOUR)).unwrap();
+    assert_eq!(dies_at(&connection(&reported, bare), &Data), t(5 * HOUR));
+}
+
+#[test]
+fn a_merged_hole_dies_as_the_one_hole_it_is_shown_as() {
+    let (mut doc, bare) = joined();
+    let abc = add_sig(
+        &mut doc,
+        S,
+        "ABC-123",
+        SignatureGroup::Wormhole,
+        Some("H296"),
+        t(10 * HOUR),
+    );
+    let keyed = doc.name_unknown_system(&abc, T, t(10 * HOUR)).unwrap();
+    let dies = |doc: &MapDocument, id| {
+        let state = doc.state().unwrap();
+        dies_at(&hole_of(&state, &state.connections[&id]), &Data)
+    };
+
+    // The type of the one entry, from when the other was first seen.
+    assert_eq!([bare, keyed].map(|id| dies(&doc, id)), [t(24 * HOUR); 2]);
+
+    // Reported on either entry, though merging edits leave it on one.
+    doc.report_eol(bare, EolStage::Eol4h, t(23 * HOUR)).unwrap();
+    assert_eq!([bare, keyed].map(|id| dies(&doc, id)), [t(27 * HOUR); 2]);
 }
 
 // ----- Claim suggestions (§6.5) -----

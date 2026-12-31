@@ -23,7 +23,7 @@ use crate::system::SystemId;
 use crate::time::Timestamp;
 use crate::wormhole::{
     Estimate, GateGraph, HoleSpawns, HoleTypes, LifeStatus, Size, SystemClasses, SystemSecurity,
-    estimate, estimate_and_size, plus,
+    dies_at_with, estimate, estimate_and_size,
 };
 
 /// No route passes through Zarzakh, as its gates would lock the pilot in
@@ -383,11 +383,7 @@ impl Candidate {
         Some(Self {
             doubtful: unknown_size || mass > settings.mass,
             eol: settings.eol,
-            gone_at: match estimate {
-                Some(estimate) => estimate.expires_at,
-                // Of unknown type, it can't outlive every type.
-                None => plus(connection.first_seen, data.longest_lifetime()),
-            },
+            gone_at: dies_at_with(&connection, estimate, data),
             estimate,
             connection,
         })
