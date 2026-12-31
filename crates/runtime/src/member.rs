@@ -662,6 +662,14 @@ impl Member {
         self.net.peer_presence.subscribe()
     }
 
+    /// Whether the last report of the member at `peer` still counts here, also
+    /// one that says it is gone. So once its characters are no longer in
+    /// [`Member::presence`], this tells whether it said so, or was forgotten
+    /// as nothing came from it for too long.
+    pub fn has_report_of(&self, peer: &OnionAddr) -> bool {
+        self.net.online.borrow().holds(peer)
+    }
+
     /// The map's recent kills, wherever in New Eden they happened: those
     /// this installation read from zKillboard and those the map's other
     /// members sent. In memory only: they never reach the map or the disk.

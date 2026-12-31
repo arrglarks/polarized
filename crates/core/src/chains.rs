@@ -9,13 +9,16 @@
 //!
 //! A chain shows while something **anchors** it: a home, a pinned system or an
 //! online character. Any other is **hidden**. It stays on the map unchanged,
-//! and nothing is written when a chain is hidden or comes back.
+//! and nothing is written when a chain is hidden or comes back. On one member's
+//! own view something else can keep such a chain a while longer
+//! ([`Chains::with_kept`]). That decides nothing but what the member sees.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cascade::is_on_map;
 use crate::document::MapState;
 use crate::system::SystemId;
+use crate::time::Timestamp;
 use crate::wormhole::{Space, classify};
 
 /// A connected set of systems, joined by connections on the map in any state,
@@ -32,9 +35,17 @@ impl Chain {
     pub fn is_showing(&self) -> bool {
         !self.reasons.is_empty()
     }
+
+    /// Whether anything anchors it, which is the same for every member who
+    /// knows of the same online characters.
+    pub fn is_anchored(&self) -> bool {
+        self.reasons.iter().any(|reason| reason.is_anchor())
+    }
 }
 
-/// Why a [`Chain`] shows.
+/// Why a [`Chain`] shows: its anchors or, only if it has none, what keeps it
+/// on this member's view. Of the latter the first in this order is the one to
+/// name (D11 of #745).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reason {
     /// One of its systems is a home, removed or not.
@@ -44,6 +55,27 @@ pub enum Reason {
     /// An online character is in one of its systems. One in K-space counts
     /// only if the chain has other systems.
     Character,
+    /// Its last anchor was an online character, which left not long ago. It
+    /// hides at `until`.
+    Wait { until: Timestamp },
+}
+
+impl Reason {
+    fn is_anchor(self) -> bool {
+        match self {
+            Self::Home | Self::Pin | Self::Character => true,
+            Self::Wait { .. } => false,
+        }
+    }
+}
+
+/// What keeps chains without an anchor on one member's view (D7 of #745). It
+/// is never written, and decides nothing that is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// The systems that a chain's last online character left, and until when
+    /// each keeps its chain.
+    pub waits: BTreeMap<SystemId, Timestamp>,
 }
 
 /// A map's chains, as [`chains`] works them out. None by default.
@@ -58,6 +90,26 @@ pub struct Chains {
 }
 
 impl Chains {
+    /// These chains, which show for their anchors alone, with what `kept`
+    /// keeps on this member's view as well. It says nothing of a chain that
+    /// has an anchor, or of a system that isn't on the map.
+    pub fn with_kept(mut self, kept: &Kept) -> Self {
+        let mut waits: BTreeMap<usize, Timestamp> = BTreeMap::new();
+        for (system, &until) in &kept.waits {
+            if let Some(&place) = self.places.get(system) {
+                let last = waits.entry(place).or_insert(until);
+                *last = until.max(*last);
+            }
+        }
+        for (place, until) in waits {
+            let chain = &mut self.chains[place];
+            if !chain.is_anchored() {
+                chain.reasons.insert(Reason::Wait { until });
+            }
+        }
+        self
+    }
+
     /// Every chain, whether it shows or not, ordered by lowest system ID.
     pub fn iter(&self) -> impl Iterator<Item = &Chain> {
         self.chains.iter()
@@ -91,7 +143,7 @@ impl Chains {
     }
 }
 
-/// Every chain of `map`, and what it shows for on the view of a member who
+/// Every chain of `map`, and what anchors it on the view of a member who
 /// knows of online characters in the systems `online`. Whose characters those
 /// are, and where one with a held jump is, is for the caller to say.
 ///
