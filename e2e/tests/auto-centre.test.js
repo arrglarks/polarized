@@ -28,6 +28,7 @@ import {
   waitForSelected,
   waitUntil,
   WRITE_TIMEOUT,
+  zoomOut,
 } from "../lib/ui.js";
 import { createParts, partsOf, pickLayout, showMap, showWeb, standIn, waitForLayout } from "../lib/web.js";
 
@@ -193,6 +194,7 @@ for (const layout of ["Tree", "Web"]) {
       await app.shot("centred");
 
       // A change of layout or direction has the map fitted, and then centred.
+      const out = await zoomOut(browser);
       if (layout === "Web") await pickLayout(browser, "Tree");
       else await pickSetting(browser, "Tree direction", "Top to bottom");
       await waitForLayout(browser, "Tree");
@@ -201,9 +203,9 @@ for (const layout of ["Tree", "Web"]) {
         browser,
         async () => {
           fitted = (await viewport(browser)).zoom;
-          return fitted !== zoom && (await offCentre(browser, 5)) < 2;
+          return fitted !== out.zoom && (await offCentre(browser, 5)) < 2;
         },
-        () => `5 wasn't in the middle of the fitted map, at zoom ${fitted}; before: ${zoom}`,
+        () => `5 wasn't in the middle of the fitted map, at zoom ${fitted}; before: ${out.zoom}`,
       );
       await fitView(browser);
       assert.ok(Math.abs((await viewport(browser)).zoom - fitted) < 0.01, "it kept the zoom the map was fitted at");
