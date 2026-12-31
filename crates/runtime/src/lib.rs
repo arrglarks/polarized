@@ -617,6 +617,12 @@ impl Installation {
         Ok(polarized_store::peek_installation(data_dir)?.characters)
     }
 
+    /// Whether the installation in `data_dir` is in the map `map_id`, found
+    /// out as [`characters_at`](Self::characters_at) reads the characters.
+    pub fn is_in_map_at(data_dir: &Path, map_id: MapId) -> Result<bool, StoreError> {
+        polarized_store::peek_map(data_dir, map_id)
+    }
+
     /// Changes the list of characters with `change` and writes it to disk
     /// before returning. If the write fails, the list is unchanged.
     pub async fn update_characters(
@@ -749,10 +755,17 @@ impl Installation {
     /// peers) before returning, and starts its member, which dials those
     /// addresses.
     ///
+    /// With an invite to a map this installation is in already, adds the
+    /// addresses that are new to the map's known peers instead, and changes
+    /// nothing else ([`JoinOutcome::AddedAddresses`]). They are on disk when
+    /// this returns, and the member dials them as it does its other known
+    /// peers (ADR 0022). An invite that has the map's ID but doesn't
+    /// [match](Member::check_invite) it is refused.
+    ///
     /// The member has no document until a peer accepts it: until then reads
     /// fail with [`MemberError::Read`] and edits with
     /// [`EditError::NotInitialised`]. Characters start switched off.
-    pub async fn join(&self, invite: Invite) -> Result<Member, JoinError> {
+    pub async fn join(&self, invite: Invite) -> Result<Joined, JoinError> {
         self.join_with(invite, &[]).await
     }
 
@@ -767,15 +780,17 @@ impl Installation {
     /// ([`check_to_join`]). The map's ACL can't be checked yet: it arrives
     /// with the first sync, and a character it doesn't list is switched off
     /// then.
+    ///
+    /// For a map this installation is in already, `characters` are neither
+    /// checked nor switched on.
     pub async fn join_switched_on(
         &self,
         invite: Invite,
         characters: &[u64],
-    ) -> Result<Member, JoinError> {
-        if self.member(invite.map_id()).is_some() {
-            return Err(JoinError::AlreadyMember);
-        }
-        if let Some(policy) = invite.policy() {
+    ) -> Result<Joined, JoinError> {
+        if self.member(invite.map_id()).is_none()
+            && let Some(policy) = invite.policy()
+        {
             check_to_join(&*self.gate, policy, characters)
                 .await
                 .map_err(|(character_id, why)| JoinError::Refused { character_id, why })?;
@@ -783,15 +798,14 @@ impl Installation {
         self.join_with(invite, characters).await
     }
 
-    async fn join_with(&self, invite: Invite, characters: &[u64]) -> Result<Member, JoinError> {
+    async fn join_with(&self, invite: Invite, characters: &[u64]) -> Result<Joined, JoinError> {
         let map_id = invite.map_id();
-        let dir = {
-            let state = self.lock();
-            if state.members.contains_key(&map_id) {
-                return Err(JoinError::AlreadyMember);
-            }
-            state.data_dir.clone().ok_or(JoinError::ShutDown)?
-        };
+        if let Some(member) = self.member(map_id) {
+            let added = member.add_addresses(&invite).await?;
+            let outcome = JoinOutcome::AddedAddresses(added);
+            return Ok(Joined { member, outcome });
+        }
+        let dir = (self.lock().data_dir.clone()).ok_or(JoinError::ShutDown)?;
         let record = MapRecord {
             map_id,
             epoch: None,
@@ -820,9 +834,11 @@ impl Installation {
         let files = tokio::task::spawn_blocking(move || data_dir.join_map(&record))
             .await
             .expect("joining a map panicked")?;
-        self.register(doc, files, dir)
-            .await
-            .ok_or(JoinError::ShutDown)
+        let member = self.register(doc, files, dir).await;
+        Ok(Joined {
+            member: member.ok_or(JoinError::ShutDown)?,
+            outcome: JoinOutcome::NewMap,
+        })
     }
 
     /// Starts a new map's member and network and adds it to the running
@@ -977,7 +993,7 @@ fn start(
     let map_id = record.map_id;
     let secret = polarized_net::MapSecret(record.secret.0);
     let heard_of = heard_of::HeardOf::load(record, now());
-    let (member, task) = member::spawn(doc, files, gate, own_kills.clone());
+    let (member, invited, task) = member::spawn(doc, files, gate, own_kills.clone());
     let (closing, closing_rx) = tokio::sync::watch::channel(false);
     // Not waited for: they hold nothing but the member's handle.
     tokio::spawn(switching::keep_admitted(member.clone(), closing_rx.clone()));
@@ -992,6 +1008,7 @@ fn start(
         transport: transport.clone(),
         member: member.clone(),
         heard_of,
+        invited,
         closing: closing_rx,
     };
     let network = tokio::spawn(network.run());
@@ -1272,11 +1289,30 @@ impl fmt::Display for ShutdownError {
 
 impl std::error::Error for ShutdownError {}
 
+/// What [`Installation::join`] did.
+#[derive(Debug)]
+pub struct Joined {
+    /// This installation's member of the map the invite is for.
+    pub member: Member,
+    pub outcome: JoinOutcome,
+}
+
+/// Whether [`Installation::join`] joined a map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinOutcome {
+    /// It did.
+    NewMap,
+    /// This installation was in the map already. This many of the invite's
+    /// addresses weren't known peers yet, and are now.
+    AddedAddresses(usize),
+}
+
 /// Error returned by [`Installation::join`].
 #[derive(Debug)]
 pub enum JoinError {
-    /// This installation is already in the map.
-    AlreadyMember,
+    /// This installation is in the map with the invite's ID, but the invite
+    /// has another secret, access policy or owner key. Nothing was written.
+    Mismatch,
     /// The installation has been shut down.
     ShutDown,
     /// In a gated map, `character_id` can't be switched on
@@ -1297,7 +1333,10 @@ impl From<StoreError> for JoinError {
 impl fmt::Display for JoinError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::AlreadyMember => f.write_str("you are already in this map"),
+            Self::Mismatch => f.write_str(
+                "the invite doesn't match the map you're in: it has the same ID, but another \
+                 secret, access policy or owner key",
+            ),
             Self::ShutDown => f.write_str("the installation has been shut down"),
             Self::Refused { character_id, why } => {
                 write!(f, "character {character_id} can't be switched on: {why}")

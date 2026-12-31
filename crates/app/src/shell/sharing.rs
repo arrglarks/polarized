@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use polarized_net_arti::TorStatus;
 use polarized_runtime::{
-    AFFILIATION_GRACE, Checked, GateReason, JoinError, LeaveError, MapId, Offline, PeerState,
-    RefusalReason, Transport, Verdict,
+    AFFILIATION_GRACE, Checked, GateReason, JoinError, JoinOutcome, LeaveError, MapId, Offline,
+    PeerState, RefusalReason, Transport, Verdict,
 };
 use tokio::sync::watch;
 
@@ -86,18 +86,38 @@ impl<S: Sink> Shell<S> {
     /// it the active map. Its document arrives with the first sync with a
     /// member; until then the `maps` topic shows it as not `arrived` and it
     /// can't be edited. Characters start switched off for it.
+    ///
+    /// If this installation is in the map already, that only adds the
+    /// invite's addresses to the map's known peers, and
+    /// [`Notice::AddressesAdded`] says how many are new.
     pub async fn join_map(&self, invite: String) -> Result<UiMapId, CommandError> {
         let invite = super::gate::parse_invite(&invite)?;
         let name = invite.name().to_string();
         let gated = invite.policy().is_some();
         let _adding = self.adding_or_leaving.lock().await;
-        let member = self
+        let joined = self
             .shared
             .installation
             .join(invite)
             .await
             .map_err(join_error)?;
+        let member = joined.member;
         let id = member.map_id();
+        if let JoinOutcome::AddedAddresses(added) = joined.outcome {
+            let here = {
+                let mut model = self.model();
+                model.set_active(Some(id));
+                self.shared.changed(&model, Change::ActiveMap);
+                model.names.get(&id).cloned()
+            };
+            self.remember_active_or_say("the invite's map").await;
+            self.sink().emit(&Notice::AddressesAdded {
+                map_id: id.into(),
+                name: here.unwrap_or(name),
+                added: count(added),
+            });
+            return Ok(id.into());
+        }
         self.watch(&member);
         {
             let mut model = self.model();
@@ -387,9 +407,9 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-fn join_error(e: JoinError) -> CommandError {
+pub(super) fn join_error(e: JoinError) -> CommandError {
     match e {
-        JoinError::AlreadyMember => CommandError::new(ErrorKind::InvalidArgument, e),
+        JoinError::Mismatch => CommandError::new(ErrorKind::InvalidArgument, e),
         JoinError::ShutDown => CommandError::new(ErrorKind::ShutDown, e),
         JoinError::Refused { why, .. } => why.into(),
         JoinError::Store(e) => e.into(),

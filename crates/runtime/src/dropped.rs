@@ -22,7 +22,9 @@
 //!
 //! A forgotten peer whose address is on the map's roster can still be dialed
 //! for that (ADR 0022), at the earliest [`DROPPED_REDIAL`] after the refusal
-//! or once the ACL changes.
+//! or once the ACL changes. A later invite that lists it makes it a known
+//! peer again (#706), but no sooner dialed, except that nothing is saved of
+//! its wait: that ends with the run.
 //!
 //! None of this keeps anyone out: the gate does. It spares dials and
 //! invitees' dials that would be refused anyway.

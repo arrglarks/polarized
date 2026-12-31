@@ -39,6 +39,15 @@ describe("NoticeList", () => {
     expect(list.shown.map((n) => n.text)).toEqual(["Scan ignored: Jita isn't on the map"]);
   });
 
+  test("what a second invite added goes by itself", () => {
+    vi.useFakeTimers();
+    const list = new NoticeList();
+    list.received({ kind: "AddressesAdded", map_id: "m", name: "Chain", added: 1 });
+    expect(list.shown.map((n) => n.text)).toEqual(["Added 1 address to Chain."]);
+    vi.advanceTimersByTime(INFO_MS);
+    expect(list.shown).toEqual([]);
+  });
+
   test("an undoable action is left to the undo toast", () => {
     const list = new NoticeList();
     list.received({

@@ -433,6 +433,15 @@ pub fn peek_installation(root: &Path) -> Result<InstallationRecord, OpenError> {
     }
 }
 
+/// Whether the data directory at `root` holds the map `map_id`, found out
+/// without taking the lock or writing anything. Another process may join or
+/// leave it right after.
+pub fn peek_map(root: &Path, map_id: MapId) -> Result<bool, StoreError> {
+    let map = root.join(MAPS_DIR).join(map_id.to_string());
+    let path = map.join(map::MAP_FILE);
+    path.try_exists().map_err(|e| StoreError::io(&path, e))
+}
+
 fn read_installation(root: &Path) -> Result<InstallationRecord, OpenError> {
     match read_existing_installation(root)? {
         Some(record) => Ok(record),

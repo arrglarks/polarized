@@ -30,7 +30,7 @@ async fn a_joiner_gets_the_creators_map_and_edits_in_either_converge() {
     let b = Installation::open(dirs.path("b"), network.transport())
         .await
         .unwrap();
-    let map_b = b.join(map_a.invite().await.unwrap()).await.unwrap();
+    let map_b = b.join(map_a.invite().await.unwrap()).await.unwrap().member;
     assert_eq!(map_b.map_id(), map_a.map_id());
     assert!(
         !map_b.is_switched_on(1),
@@ -201,7 +201,7 @@ async fn a_third_member_joins_from_the_second_ones_invite_and_converges_with_bot
     let invite = map_b.invite().await.unwrap();
     assert_eq!(invite.addresses(), [addr_b.clone(), addr_a.clone()]);
     let c = Node::open(&network, &dirs, "c").await;
-    let map_c = c.installation.join(invite).await.unwrap();
+    let map_c = c.installation.join(invite).await.unwrap().member;
     converge(&[&map_a, &map_b, &map_c]).await;
     let addr_c = address(&map_c).await;
     wait_for_peer(&map_c, &addr_a, Kind::Connected).await;
@@ -229,7 +229,8 @@ async fn after_a_restart_an_invite_still_lists_the_members_seen_most_recently_fi
         .installation
         .join(map_a.invite().await.unwrap())
         .await
-        .unwrap();
+        .unwrap()
+        .member;
     converge(&[&map_a, &map_c]).await;
     let addr_c = address(&map_c).await;
     wait_for_peer(&map_a, &addr_c, Kind::Connected).await;
@@ -309,7 +310,7 @@ async fn a_wrong_secret_never_gets_the_document_and_nothing_about_the_peer_is_wr
     let files_of_a = files_under(&dirs.path("a"));
 
     let b = Node::open(&network, &dirs, "b").await;
-    let map_b = b.installation.join(forged).await.unwrap();
+    let map_b = b.installation.join(forged).await.unwrap().member;
     wait_for_peer(&map_b, &addr_a, Kind::Refused).await;
     assert_eq!(
         map_b.peers()[&addr_a].state,
@@ -417,7 +418,8 @@ async fn leaving_deletes_the_map_and_the_others_see_the_peer_as_unreachable() {
         .installation
         .join(map_a.invite().await.unwrap())
         .await
-        .unwrap();
+        .unwrap()
+        .member;
     converge(&[&map_a, &again]).await;
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
@@ -564,7 +566,8 @@ async fn an_invite_with_an_edited_policy_is_refused_as_not_a_member() {
         .installation
         .join_switched_on(edited, &[90_000_001])
         .await
-        .unwrap();
+        .unwrap()
+        .member;
     wait_for_peer(&map_b, &addr_a, Kind::Refused).await;
     assert_eq!(
         map_b.peers()[&addr_a].state,
@@ -604,7 +607,8 @@ async fn an_invite_with_an_edited_owner_key_is_refused_as_not_a_member() {
         .installation
         .join_switched_on(edited, &[90_000_001])
         .await
-        .unwrap();
+        .unwrap()
+        .member;
     wait_for_peer(&map_b, &addr_a, Kind::Refused).await;
     assert_eq!(
         map_b.peers()[&addr_a].state,

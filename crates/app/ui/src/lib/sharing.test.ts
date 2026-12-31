@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { GateCharacterLine, MapEntry } from "./bindings";
 import {
   affiliationText,
+  alreadyInText,
   canJoin,
   gateStandingText,
   mapRefusalText,
@@ -151,6 +152,14 @@ describe("canJoin", () => {
   it("needs some text", () => {
     expect(canJoin("  \n")).toBe(false);
     expect(canJoin("polarized:abc")).toBe(true);
+  });
+});
+
+describe("alreadyInText", () => {
+  it("says that the invite only adds its addresses", () => {
+    expect(alreadyInText("Chain")).toBe(
+      "You're already in Chain. This only adds the invite's addresses.",
+    );
   });
 });
 

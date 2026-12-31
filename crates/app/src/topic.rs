@@ -776,6 +776,13 @@ pub enum Notice {
     /// A gated map was joined. It can't arrive until a character that passes
     /// its access policy is switched on for it.
     GatedMapJoined { map_id: UiMapId, name: String },
+    /// An invite to a map this installation is in already was used: `added` of
+    /// its addresses weren't known peers of the map yet, and are now.
+    AddressesAdded {
+        map_id: UiMapId,
+        name: String,
+        added: u32,
+    },
     /// In gated map `map`, a re-check found that none of a peer's
     /// characters pass any more, so it was dropped (#194).
     PeerDropped {
@@ -910,10 +917,14 @@ pub struct PolicyEntity {
 /// What a pasted invite is for, shown in the join dialog before joining.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct InvitePreview {
-    /// The map's name, as the invite has it.
+    /// The map's name: as the invite has it, or as this installation has it
+    /// if it is in the map.
     pub name: String,
+    /// This installation is in the map, so joining only adds the invite's
+    /// addresses.
+    pub already_in: bool,
     /// What a gated map allows, and how this installation's characters fare;
-    /// `null` for an ungated map.
+    /// `null` for an ungated map, and one it is in already.
     pub gate: Option<GatePreview>,
 }
 

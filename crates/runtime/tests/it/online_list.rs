@@ -59,7 +59,7 @@ impl Map {
             let node = Node::open(network, dirs, &format!("m{i}")).await;
             let invite = invite_to(&this.members[0]).await;
             this.members
-                .push(node.installation.join(invite).await.unwrap());
+                .push(node.installation.join(invite).await.unwrap().member);
             this.nodes.push(node);
         }
         this
@@ -202,7 +202,12 @@ async fn a_joiner_whose_invite_lists_only_a_full_member_gets_the_map_and_finds_a
 
     let joining = Instant::now();
     let node = Node::open(&network, &dirs, "joiner").await;
-    let joiner = node.installation.join(invite_to(full).await).await.unwrap();
+    let joiner = node
+        .installation
+        .join(invite_to(full).await)
+        .await
+        .unwrap()
+        .member;
     wait_for_peer(&joiner, &addresses[0], Kind::Connected).await;
     converge(&[&joiner, full]).await;
     assert!(joining.elapsed() < SURPLUS_GRACE);
@@ -243,7 +248,7 @@ async fn two_separate_groups_join_up_once_one_holds_an_address_of_the_other() {
         for n in 1..11 {
             let node = Node::open(&network, &dirs, &format!("group {i} {n}")).await;
             let invite = invite_to(&group.members[0]).await;
-            (group.members).push(node.installation.join(invite).await.unwrap());
+            (group.members).push(node.installation.join(invite).await.unwrap().member);
             group.nodes.push(node);
         }
         group.all_connected().await;

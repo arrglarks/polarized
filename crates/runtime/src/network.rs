@@ -78,6 +78,9 @@ pub(crate) struct Network {
     pub member: Member,
     /// The addresses saved for the map besides its known peers.
     pub heard_of: HeardOf,
+    /// The addresses of each further invite to the map, which are known peers
+    /// by then.
+    pub invited: mpsc::UnboundedReceiver<Vec<OnionAddr>>,
     /// Turns `true` when the map stops: each session tells its peer that
     /// this member is gone and closes, then the task returns.
     pub closing: watch::Receiver<bool>,
@@ -113,7 +116,8 @@ enum Event {
         id: u64,
         why: Ended,
     },
-    /// The addresses heard of have been saved, or couldn't be.
+    /// The addresses heard of have been saved, or this member's own address
+    /// has been taken off its known peers, or that couldn't be done.
     Saved,
     /// A dial only to fetch signed snapshots ended, either way.
     Fetched,
@@ -287,6 +291,8 @@ impl Network {
         };
         for addr in self.member.known_peers() {
             if addr != me {
+                // An invite may have added it just before the map last stopped.
+                links.heard_of.is_known_now(&addr);
                 let mut peer = Peer {
                     known: true,
                     ..Peer::default()
@@ -310,6 +316,11 @@ impl Network {
         });
 
         let mut tasks: JoinSet<Event> = JoinSet::new();
+        let member = self.member.clone();
+        tasks.spawn(async move {
+            member.forget_own_addr(me).await;
+            Event::Saved
+        });
         let mut next_session = 0u64;
         let mut listening = true;
         let mut relisten_at = None;
@@ -349,6 +360,7 @@ impl Network {
                     return;
                 }
                 Some(news) = news_rx.recv() => self.take_news(&mut links, news),
+                Some(invited) = self.invited.recv() => self.take_invited(&mut links, &invited),
                 () = sleep_until(links.list_changes) => {
                     self.update_list(&mut links, PresenceBook::expire);
                 }
@@ -653,11 +665,23 @@ impl Network {
         dials.next
     }
 
+    /// The known peers that stay dropped until they pass, if they were. Not
+    /// those that were forgotten as they were dropped and are known only from
+    /// a further invite since: nothing is saved of their wait.
+    fn dropped_until_they_pass(&self, links: &Links) -> BTreeSet<OnionAddr> {
+        let drops = self.member.gate_drops();
+        let saved = |addr: &OnionAddr| dropped::retry_at(&drops, addr.as_str()).is_some();
+        let known = links.peers.iter().filter(|(_, p)| p.known);
+        (known.filter(|(addr, p)| p.redial.held.is_none() || saved(addr)))
+            .map(|(addr, _)| addr.clone())
+            .collect()
+    }
+
     /// The ACL has changed, so it may admit those again that this member
-    /// refused and that aren't known peers: they don't wait any longer.
+    /// refused and then forgot, or never knew: they don't wait any longer.
     fn forgive(&self, links: &mut Links) {
-        let known = links.known();
-        let undropped = self.update_list(links, |book| book.undrop(&known, Duration::ZERO));
+        let staying = self.dropped_until_they_pass(links);
+        let undropped = self.update_list(links, |book| book.undrop(&staying, Duration::ZERO));
         for addr in undropped {
             if let Some(peer) = links.peers.get_mut(&addr) {
                 peer.redial.held = None;
@@ -672,17 +696,39 @@ impl Network {
         (links.on_roster).update(&roster, &links.me, |id| self.member.admits(id));
     }
 
+    /// A further invite to the map lists `invited`: those that weren't known
+    /// peers are from now on, and it dials them all as soon as it may.
+    fn take_invited(&self, links: &mut Links, invited: &[OnionAddr]) {
+        let known = self.member.known_peers();
+        let invited = invited.iter();
+        for addr in invited.filter(|addr| **addr != links.me && known.contains(addr)) {
+            if !links.is_known(addr) {
+                links.heard_of.is_known_now(addr);
+            }
+            let saved_wait = self.retry_instant(addr);
+            let peer = links.peers.entry(addr.clone()).or_default();
+            peer.known = true;
+            // One that either side dropped or refused waits as before.
+            peer.redial.held = peer.redial.held.max(saved_wait);
+            peer.redial.refused |= saved_wait.is_some();
+            if peer.live.is_none() && !peer.redial.refused {
+                peer.redial.at_once();
+            }
+        }
+        // Shows those that others say are online.
+        self.update_list(links, |_| ());
+    }
+
     /// The computer has woken up, and [`Instant`] `missed` some of the time.
     fn woke_up(&self, links: &mut Links, missed: Duration) {
         self.update_list(links, |book| book.slept(missed));
         for (addr, peer) in &mut links.peers {
             let held = peer.redial.held;
             peer.redial.at_once();
-            peer.redial.held = match peer.known {
-                true => self.retry_instant(addr),
-                // An hour is an hour, slept or not.
-                false => held.and_then(|at| at.checked_sub(missed)),
-            };
+            // An hour is an hour, slept or not. Only the wait of a peer that
+            // was known when it was dropped is saved.
+            let held = held.and_then(|at| at.checked_sub(missed));
+            peer.redial.held = self.retry_instant(addr).or(held);
         }
     }
 
@@ -690,8 +736,8 @@ impl Network {
     /// it doesn't know was dropped.
     fn forget_old(&self, links: &mut Links) {
         if self.gate.is_some() {
-            let known = links.known();
-            self.update_list(links, |book| book.undrop(&known, DROPPED_REDIAL));
+            let staying = self.dropped_until_they_pass(links);
+            self.update_list(links, |book| book.undrop(&staying, DROPPED_REDIAL));
         }
         links.heard_of.drop_old(self.member.clock());
         let (listed, heard_of) = (&links.listed, &links.heard_of);

@@ -10,10 +10,11 @@ use std::time::{Duration, UNIX_EPOCH};
 use crate::common::kill_world::released;
 use crate::common::{FakeClipboard, Recorder, eventually, invite, offline_login, own_address};
 use polarized_app::topic::{
-    self, MapEntry, PeerLine, PeerRefusal, PolicyIds, TorState, UiMapId, UtcMillis,
+    self, InvitePreview, MapEntry, Notice, PeerLine, PeerRefusal, PolicyIds, TorState, UiMapId,
+    UtcMillis,
 };
 use polarized_app::{ErrorKind, INVITE_TIMEOUT, Network, OpenOptions, Shell, TorStatus};
-use polarized_runtime::{Invite, MapName, MemoryNetwork, OnionAddr};
+use polarized_runtime::{AccessPolicy, Invite, MapName, MemoryNetwork, OnionAddr};
 use tokio::sync::watch;
 
 const J123555: u32 = 31000709;
@@ -199,15 +200,117 @@ async fn the_join_dialog_rejects_what_isnt_an_invite_with_a_reason() {
     assert!(b.get_maps().maps.is_empty());
 }
 
+/// `invite` as someone else would send it: with another name for the map, and
+/// the addresses of the members `nicknames`.
+fn listing(invite: &str, nicknames: &[&str]) -> Invite {
+    let invite: Invite = invite.parse().unwrap();
+    let addresses = nicknames.iter().map(|n| MemoryNetwork::address_of(n));
+    let name = MapName::new("Another name".into()).unwrap();
+    let (id, secret) = (invite.map_id(), invite.secret().clone());
+    Invite::new(id, secret, name, addresses.collect()).unwrap()
+}
+
+/// The last notice of the addresses added to `map`, called `name`.
+fn added(shell: &Shell<Recorder>, map: &UiMapId, name: &str) -> Option<u32> {
+    let Notice::AddressesAdded {
+        map_id,
+        name: called,
+        added,
+    } = shell.sink().last::<Notice>()?
+    else {
+        return None;
+    };
+    assert_eq!((&map_id, called.as_str()), (map, name));
+    Some(added)
+}
+
 #[tokio::test]
-async fn joining_a_map_twice_is_refused() {
+async fn a_second_invite_adds_its_addresses_and_makes_the_map_active() {
     let dir = tempfile::tempdir().unwrap();
     let network = MemoryNetwork::new();
     let (a, _tor) = open(dir.path(), &network).await;
-    let (_map, invite) = create_and_invite(&a).await;
-    let e = a.join_map(invite).await.unwrap_err();
-    assert_eq!(e.kind, ErrorKind::InvalidArgument);
-    assert_eq!(a.get_maps().maps.len(), 1);
+    let (map, invite) = create_and_invite(&a).await;
+    let other = a.create_map("Other".into()).await.unwrap();
+    let second = listing(&invite, &["one", "two", "three"]).to_string();
+
+    let preview = a.preview_invite(second.clone()).await.unwrap();
+    let expected = InvitePreview {
+        name: "Chain".into(),
+        already_in: true,
+        gate: None,
+    };
+    assert_eq!(preview, expected);
+    assert_eq!(a.get_installation().active_map, Some(other));
+
+    assert_eq!(a.join_map(second.clone()).await.unwrap(), map);
+    assert_eq!(added(&a, &map, "Chain"), Some(3));
+    assert_eq!(a.get_installation().active_map, Some(map.clone()));
+    let pushed = a.sink().last::<topic::Installation>().unwrap();
+    assert_eq!(pushed.active_map, Some(map.clone()));
+    let chain = entry(&a, &map).unwrap();
+    assert_eq!((chain.name.as_str(), chain.arrived), ("Chain", true));
+    assert_eq!(chain.known_peers, 3);
+    assert_eq!(a.sink().last::<topic::Maps>().unwrap(), a.get_maps());
+    let peers = a.sink().last::<topic::ActiveMapPeers>().unwrap();
+    assert_eq!(peers.peers.len(), 3);
+    assert_eq!(homes(&a).await, Some(vec![J123555]));
+    a.add_home(map.clone(), J105443).await.unwrap();
+
+    a.join_map(second).await.unwrap();
+    assert_eq!(added(&a, &map, "Chain"), Some(0));
+}
+
+#[tokio::test]
+async fn a_second_invite_to_a_map_that_has_not_arrived_keeps_what_it_is_called_here() {
+    let dir = tempfile::tempdir().unwrap();
+    let network = MemoryNetwork::new();
+    let (a, _tor_a) = open(&dir.path().join("a"), &network).await;
+    let (map, invite) = create_and_invite(&a).await;
+    let b_dir = dir.path().join("b");
+    let (b, _tor_b) = open(&b_dir, &network).await;
+    let gone = listing(&invite, &["gone"]).to_string();
+    b.join_map(gone).await.unwrap();
+    b.shutdown().await;
+    drop(b);
+    released(&b_dir).await;
+    let (b, _tor_b) = open(&b_dir, &network).await;
+    let name = entry(&b, &map).unwrap().name;
+    assert!(name.starts_with("Joined map "), "{name}");
+
+    let second = listing(&invite, &["also gone"]).to_string();
+    assert_eq!(b.preview_invite(second.clone()).await.unwrap().name, name);
+    b.join_map(second).await.unwrap();
+    assert_eq!(added(&b, &map, &name), Some(1));
+    let waiting = entry(&b, &map).unwrap();
+    assert_eq!((waiting.name, waiting.arrived), (name.clone(), false));
+
+    // It arrives once an invite lists a member who is online.
+    b.join_map(invite).await.unwrap();
+    assert_eq!(added(&b, &map, &name), Some(1));
+    eventually("B to hold A's map", || async {
+        let entry = entry(&b, &map)?;
+        (entry.arrived && entry.name == "Chain").then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_invite_that_does_not_match_the_map_is_refused_with_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let network = MemoryNetwork::new();
+    let (a, _tor) = open(dir.path(), &network).await;
+    let (map, invite) = create_and_invite(&a).await;
+    let policy = AccessPolicy::new(vec![109299958], vec![]).unwrap();
+    let gated = listing(&invite, &["one"]).with_policy(policy).to_string();
+
+    let previewed = a.preview_invite(gated.clone()).await.unwrap_err();
+    let joined = a.join_map(gated).await.unwrap_err();
+    for e in [previewed, joined] {
+        assert_eq!(e.kind, ErrorKind::InvalidArgument);
+        assert!(e.message.contains("doesn't match"), "{}", e.message);
+    }
+    assert_eq!(entry(&a, &map).unwrap().known_peers, 0);
+    assert_eq!(added(&a, &map, "Chain"), None);
 }
 
 #[tokio::test]

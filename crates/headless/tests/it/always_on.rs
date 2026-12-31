@@ -15,8 +15,8 @@ use polarized_headless::gate::Eve;
 use polarized_net::{FrameReader, Membership, PeerMsg};
 use polarized_releases::fake::FakeGitHub;
 use polarized_runtime::{
-    FeedTurns, Installation, MapName, Member, MemberError, MemoryNetwork, OnionAddr, PeerState,
-    SystemId, Timestamp, Transport,
+    FeedTurns, Installation, Invite, MapName, Member, MemberError, MemoryNetwork, OnionAddr,
+    PeerState, SystemId, Timestamp, Transport,
 };
 use polarized_zkillboard::Feed;
 use polarized_zkillboard::fake::{FakeKill, FakeZkillboard};
@@ -173,7 +173,7 @@ async fn carries_edits_between_members_never_online_together() {
     let b = Installation::open(tmp.path().join("b"), network.transport())
         .await
         .unwrap();
-    let map_b = b.join(invite.trim().parse().unwrap()).await.unwrap();
+    let map_b = b.join(invite.trim().parse().unwrap()).await.unwrap().member;
     eventually("B to get A's system", || async {
         systems(&map_b).await == [31000001]
     })
@@ -265,6 +265,58 @@ async fn invite_lists_the_box_first() {
     assert_eq!(invite.addresses()[0], box_addr);
     assert_eq!(invite.map_id(), map_a.map_id());
 
+    a.shutdown().await.unwrap();
+    headless.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_invite_reaches_a_member_that_is_online_without_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let network = MemoryNetwork::new();
+    let a = Installation::open(tmp.path().join("a"), network.transport())
+        .await
+        .unwrap();
+    let map_a = a
+        .create_map(MapName::new("Chain".into()).unwrap())
+        .await
+        .unwrap();
+    let invite = map_a.invite().await.unwrap();
+    let headless = Headless::start(&network, tmp.path().join("box")).await;
+    let gone = Invite::new(
+        invite.map_id(),
+        invite.secret().clone(),
+        invite.name().clone(),
+        vec![MemoryNetwork::address_of("gone")],
+    );
+    let first = Request::Join {
+        invite: gone.unwrap().to_string(),
+        character: None,
+    };
+    headless.ask(first).await;
+
+    let map_id = map_a.map_id();
+    let said = headless.ask(join(&map_a).await).await;
+    let added = format!("added 1 address to {map_id} (not arrived yet)\n");
+    assert_eq!(said, added);
+    eventually("A and the box to sync", || async {
+        map_a.peers().values().any(|p| p.synced_at.is_some())
+    })
+    .await;
+    // By now it has the map's name.
+    let again = Request::Join {
+        invite: invite.to_string(),
+        character: None,
+    };
+    eventually("the box to have the map", || async {
+        headless.ask(Request::List).await.contains("Chain")
+    })
+    .await;
+    assert_eq!(
+        headless.ask(again).await,
+        format!(
+            "you already had every address in this invite to {map_id} (Chain); trying them again\n"
+        )
+    );
     a.shutdown().await.unwrap();
     headless.stop().await;
 }
@@ -400,7 +452,7 @@ async fn carries_kills_between_members_never_online_together(box_feed: Option<&F
     let b = Installation::open(tmp.path().join("b"), network.transport())
         .await
         .unwrap();
-    let map_b = b.join(invite.trim().parse().unwrap()).await.unwrap();
+    let map_b = b.join(invite.trim().parse().unwrap()).await.unwrap().member;
     eventually("B to get A's kill", || async {
         kills(&map_b) == (vec![1], Some(first))
     })
@@ -468,7 +520,7 @@ async fn it_reads_the_feed_when_it_is_its_turn_for_those_who_come_later() {
     let b = Installation::open(tmp.path().join("b"), network.transport())
         .await
         .unwrap();
-    let map_b = b.join(invite.trim().parse().unwrap()).await.unwrap();
+    let map_b = b.join(invite.trim().parse().unwrap()).await.unwrap().member;
     eventually("B to get the kill", || async {
         kills(&map_b) == (vec![1], Some(number))
     })

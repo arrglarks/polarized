@@ -79,7 +79,7 @@ async fn a_character_switched_on_before_the_map_arrives_joins_the_roster_once_it
 
     let b = Node::open(&network, &dirs, "b").await;
     log_in(&b.installation, 2, "Bee").await;
-    let map_b = b.installation.join(invite).await.unwrap();
+    let map_b = b.installation.join(invite).await.unwrap().member;
     map_b.set_switch(2, true).await.unwrap();
     assert!(map_b.state().await.is_err(), "nobody to send the map yet");
     b.installation.shutdown().await.unwrap();

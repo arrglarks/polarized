@@ -185,6 +185,11 @@ export function peerCountText(map: MapEntry): string {
   return `${map.reachable_peers}/${map.known_peers} peer${map.known_peers === 1 ? "" : "s"}`;
 }
 
+/** What an invite to `map`, which this installation is in already, does. */
+export function alreadyInText(map: string): string {
+  return `You're already in ${map}. This only adds the invite's addresses.`;
+}
+
 /** Whether `text` is worth sending to `join_map`; Rust says what's wrong. */
 export function canJoin(text: string): boolean {
   return text.trim() !== "";
