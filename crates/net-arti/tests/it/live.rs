@@ -7,8 +7,9 @@
 //! Two installations (each its own Arti client and data directory) are
 //! members of one map. Each brings up its service for the map; each dials
 //! the other through Tor and completes the membership handshake. Prints
-//! how long Tor took to bootstrap and how long each service took to become
-//! reachable (published and answering). Then restarts one installation and
+//! how long Tor took to bootstrap, how long each service took to become
+//! reachable (published and answering) and how long it takes to dial a
+//! service that is already published. Then restarts one installation and
 //! checks its address came back.
 
 use std::path::Path;
@@ -16,7 +17,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use polarized_core::{Epoch, MapId};
-use polarized_net::{Gatekeeper, Listener, MapSecret, Membership, OnionAddr, Transport, dial};
+use polarized_net::{
+    BoxedStream, Gatekeeper, Listener, MapSecret, Membership, OnionAddr, Transport, dial,
+};
 use polarized_net_arti::{ArtiTransport, TorStatus};
 
 const MAP: MapId = MapId([7; 16]);
@@ -27,6 +30,8 @@ const EPOCH: Epoch = Epoch {
 };
 const BOOTSTRAP_LIMIT: Duration = Duration::from_secs(5 * 60);
 const REACHABLE_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// Timed dials to each published service.
+const DIALS: u8 = 3;
 
 struct Installation {
     transport: Arc<ArtiTransport>,
@@ -61,14 +66,13 @@ async fn install(tor_dir: &Path, name: &str, nickname: &str) -> Installation {
     }
 }
 
-/// `from` dials `to` until it gets through (the service may not be
-/// published yet), then both run the handshake. Returns how long it took.
-async fn handshake(from: &Installation, to: &mut Installation) -> Duration {
+/// `from` dials `addr` for `map` until it gets through (the service may not
+/// be published yet). Returns the stream and how long it took.
+async fn reach(from: &Installation, map: MapId, addr: &OnionAddr) -> (BoxedStream, Duration) {
     let started = Instant::now();
-    let addr: OnionAddr = to.listener.onion_addr().clone();
     let stream = tokio::time::timeout(REACHABLE_LIMIT, async {
         loop {
-            match from.transport.dial(MAP, &addr).await {
+            match from.transport.dial(map, addr).await {
                 Ok(stream) => break stream,
                 Err(e) => {
                     println!("  dial {}: {e}; retrying", addr.as_str());
@@ -79,7 +83,14 @@ async fn handshake(from: &Installation, to: &mut Installation) -> Duration {
     })
     .await
     .expect("the service never became reachable");
-    let reachable = started.elapsed();
+    (stream, started.elapsed())
+}
+
+/// `from` reaches `to`, then both run the handshake. Returns how long the
+/// service took to become reachable.
+async fn handshake(from: &Installation, to: &mut Installation) -> Duration {
+    let addr: OnionAddr = to.listener.onion_addr().clone();
+    let (stream, reachable) = reach(from, MAP, &addr).await;
 
     let accept = async {
         let incoming = to.listener.accept().await.expect("the service went down");
@@ -92,6 +103,19 @@ async fn handshake(from: &Installation, to: &mut Installation) -> Duration {
     assert_eq!(dialed.peer, addr);
     assert_eq!(&accepted.peer, from.membership.onion_addr());
     reachable
+}
+
+/// Times dials from `from` to `to`, whose service is already published. Each
+/// is for another map, so Tor can't reuse an earlier dial's circuits: it
+/// looks the service up again and needs new ones, which Arti may have begun
+/// to build in advance.
+async fn time_dials(from: &Installation, to: &mut Installation, name: &str) {
+    for n in 1..=DIALS {
+        let (_stream, took) =
+            reach(from, MapId([MAP.0[0] + n; 16]), to.listener.onion_addr()).await;
+        to.listener.accept().await.expect("the service went down");
+        println!("{name}'s published service dialed in {took:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -111,6 +135,8 @@ async fn two_members_handshake_through_tor_and_keep_their_addresses() {
     println!("A's service reachable (published) after {to_a:?}");
     let to_b = handshake(&a, &mut b).await;
     println!("B's service reachable after {to_b:?} more");
+    time_dials(&b, &mut a, "A").await;
+    time_dials(&a, &mut b, "B").await;
 
     let a_addr = a.listener.onion_addr().clone();
     drop(a);

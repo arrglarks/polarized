@@ -19,6 +19,9 @@ arti-client = { version = "=0.49.0", default-features = false, features = [
     "compression",
     "onion-service-client",
     "onion-service-service",
+    # Arti's onion-service features don't imply it, and without it vanguards
+    # are off, whatever the configuration says.
+    "vanguards",
 ] }
 futures = "0.3"
 # Not used directly: `static` compiles in the liblzma that Arti's compression
