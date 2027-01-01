@@ -46,4 +46,4 @@ tor-rtcompat = { version = "=0.49.0", default-features = false, features = ["tok
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "test-util", "time"] }
