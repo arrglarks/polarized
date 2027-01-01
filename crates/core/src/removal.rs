@@ -158,7 +158,7 @@ fn connections_only(
 /// that this leaves without connections.
 ///
 /// `connections` must be on the map.
-pub fn removal_of(
+pub(crate) fn removal_of(
     state: &MapState,
     connections: impl IntoIterator<Item = ConnectionId>,
 ) -> Removal {
@@ -194,7 +194,7 @@ pub fn connection_removal(state: &MapState, id: ConnectionId) -> Result<Removal,
 /// signature-keyed entry would often be shown as one hole with the earlier
 /// first seen, and the new hole would look expired (ADR 0010). Empty if none is
 /// dead.
-pub fn dead_removal(
+pub(crate) fn dead_removal(
     state: &MapState,
     a: SystemId,
     b: SystemId,

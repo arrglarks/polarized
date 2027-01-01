@@ -54,8 +54,8 @@ pub use eve_scout::{
     plan_switch_off, source_of,
 };
 pub use hole::{
-    connections_on_map, dead_between, founded_in, hole_of, is_listed, listed_as, merged_connection,
-    merged_twin, open_connections, same_connection, with_merged_twin, with_merged_twins,
+    connections_on_map, founded_in, hole_of, is_listed, listed_as, merged_connection, merged_twin,
+    open_connections, same_connection, with_merged_twin, with_merged_twins,
 };
 pub use jumps::jumps_from;
 pub use kill::{Kill, KillmailId, RECENT_KILL};
@@ -67,8 +67,8 @@ pub use narrowing::{
 pub use policy::{AccessPolicy, InvalidAccessPolicy};
 pub use removal::{
     AddedConnection, AddedFrom, Mark, Removal, RemovalError, Removed, ReplacedEol, claimed_by,
-    conflict_losers, conflict_removal, connection_removal, dead_removal, founded_on, is_on_map,
-    missing_removal, removal_of, repoint_removal, signature_removal,
+    conflict_losers, conflict_removal, connection_removal, founded_on, is_on_map, missing_removal,
+    repoint_removal, signature_removal,
 };
 pub use roster::RosterEntry;
 pub use routes::{

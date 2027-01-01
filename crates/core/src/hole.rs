@@ -183,7 +183,7 @@ pub(crate) fn joining(
 /// The entries of every connection between `a` and `b` that is on the map and
 /// dead at `at` ([`dies_at`]), a merged hole judged as one. It goes by the map
 /// and `at` alone, in hidden chains too.
-pub fn dead_between(
+pub(crate) fn dead_between(
     state: &MapState,
     a: SystemId,
     b: SystemId,
