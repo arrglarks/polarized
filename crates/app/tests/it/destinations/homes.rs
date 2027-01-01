@@ -8,7 +8,7 @@ fn home(system_id: u32, system_name: &str) -> Destination {
         system_id,
         system_name: system_name.into(),
         label: None,
-        on_map: true,
+        showing: true,
         home: true,
         map_wide: false,
         private: false,

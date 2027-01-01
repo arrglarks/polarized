@@ -18,7 +18,6 @@
   import EveScoutSource from "./EveScoutSource.svelte";
   import FieldWarning from "./FieldWarning.svelte";
   import HoleTypeField from "./HoleTypeField.svelte";
-  import RemovalQuestion from "./RemovalQuestion.svelte";
   import SeenInGame from "./SeenInGame.svelte";
   import SignatureSelect from "./SignatureSelect.svelte";
   import ValueSelect from "./ValueSelect.svelte";
@@ -236,16 +235,9 @@
   </ul>
 
   <section class="remove">
-    <RemovalQuestion trigger={{ kind: "Connection", connection: line.id }}>
-      {#snippet control()}
-        <button
-          class="danger"
-          onclick={() => run(() => commands.previewConnectionRemoval(mapId, line.id, null))}
-        >
-          Remove…
-        </button>
-      {/snippet}
-    </RemovalQuestion>
+    <button class="danger" onclick={() => run(() => commands.removeConnection(mapId, line.id))}>
+      Remove
+    </button>
   </section>
 </aside>
 

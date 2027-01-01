@@ -133,7 +133,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::remove_home,
             commands::pin_system,
             commands::unpin_system,
-            commands::remove_system,
             commands::set_label,
             commands::set_notes,
             commands::connect,
@@ -144,12 +143,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::lead_to_unknown,
             commands::resolve_conflict,
             commands::select_system,
+            commands::set_on_screen,
             commands::paste_scan,
             commands::add_signature,
             commands::set_signature_kind,
             commands::set_signature_name,
             commands::remove_signatures,
-            commands::preview_missing_removal,
             commands::set_hole_type,
             commands::set_connection_size,
             commands::claim_signature,
@@ -168,10 +167,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::clear_signature_mass,
             commands::mark_collapsed,
             commands::set_first_seen,
-            commands::preview_connection_removal,
+            commands::remove_connection,
             commands::remove_signature,
-            commands::cancel_removal,
-            commands::confirm_removal,
             commands::tidied_up,
             commands::undo,
             commands::forget_undo,
@@ -375,7 +372,8 @@ pub fn run() {
             quit_on_signal(app.handle().clone());
             // Watch the clipboard for scanner pastes, fetch EVE-Scout's
             // and zKillboard's feeds, alert the user to kill warnings, keep
-            // routes right as connections age and check for new versions. Read
+            // routes right as connections age, hide the chains that everyone
+            // has left for a while and check for new versions. Read
             // the characters' Local chat logs, which needs no answer from
             // EVE's servers. Find out which logins still work, without holding
             // up the window, then start polling ESI for the characters'
@@ -389,6 +387,7 @@ pub fn run() {
                 }
                 shell.start_kills();
                 shell.start_ageing_routes();
+                shell.start_ending_waits();
                 shell.start_update_checks();
                 shell.watch_clipboard(SystemClipboard::default());
                 shell.start_reading_logs();

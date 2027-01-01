@@ -1,13 +1,17 @@
 //! Correcting a founding signature (spec #100 §8): re-pointing it to
-//! another system, or back to "Unknown", is a cascade removal from the
-//! connection founded on it that keeps the signature.
+//! another system, or back to "Unknown", removes the connection founded on it
+//! and nothing else.
+
+use std::collections::BTreeSet;
 
 use polarized_core::{
-    ActorId, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError, EolStage,
-    HoleType, Homes, MapDocument, MapId, MapName, MassState, PeerSyncState, Removal, Removed,
-    Repoint, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, System, SystemId,
-    Timestamp, Wormhole, founded_on, is_claimed, repoint_cascade, unknown_systems,
+    ActorId, Connection, ConnectionChoice, ConnectionId, EditError, EolStage, HoleType, Homes,
+    MapDocument, MapId, MapName, MapState, MassState, PeerSyncState, Removal, RemovalError,
+    Removed, Repoint, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, System, SystemId,
+    Timestamp, Wormhole, chains, founded_on, is_claimed, repoint_removal, unknown_systems,
 };
+
+use crate::no_data::NoData;
 
 const H: SystemId = SystemId(31000001);
 const S: SystemId = SystemId(31000002);
@@ -74,27 +78,40 @@ fn id(a: SystemId, b: SystemId) -> ConnectionId {
     ConnectionId::new(a, b).unwrap()
 }
 
-#[test]
-fn re_pointing_takes_what_lay_beyond_the_old_system() {
-    let c = chain();
+/// Asserts that of the whole map only `connections` are marked removed.
+fn assert_took_only(state: &MapState, connections: &[ConnectionId]) {
+    let removed = |c: &&Connection| c.removed_at.is_some();
+    let took: Vec<_> = (state.connections.values().filter(removed))
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(took, connections);
+    assert!(state.systems.values().all(|s| s.removed_at.is_none()));
+}
 
-    let cascade = repoint_cascade(&c.doc.state().unwrap(), &c.abc, Some(X)).unwrap();
-
-    assert_eq!(cascade.starts, [c.founded].into());
-    assert_eq!(cascade.systems, [T, U].into());
-    assert_eq!(cascade.connections, [c.founded, id(T, U)].into());
+/// Claims signature DEF-456 in T for the far end of S – T.
+fn claim_in_t(c: &mut Chain) -> SignatureKey {
+    let def = key(T, "DEF-456");
+    c.doc.upsert_signature(&wormhole_sig(def, 2_000)).unwrap();
+    c.doc.claim_signature(c.founded, &def).unwrap();
+    assert!(is_claimed(&c.doc.state().unwrap(), &def));
+    def
 }
 
 #[test]
-fn what_the_new_system_reaches_survives_as_if_it_were_already_connected() {
-    // Re-pointing ABC-123 from T to U: U is reached over the new hole, and
-    // T over U, so only the old connection goes.
-    let c = chain();
+fn correcting_it_takes_only_the_old_hole_with_its_merged_twin() {
+    let mut c = chain();
+    let taken = |c: &Chain| repoint_removal(&c.doc.state().unwrap(), &c.abc).unwrap();
+    let only = |connections: &[ConnectionId]| Removal {
+        connections: connections.iter().copied().collect(),
+        ..Removal::default()
+    };
 
-    let cascade = repoint_cascade(&c.doc.state().unwrap(), &c.abc, Some(U)).unwrap();
+    assert_eq!(taken(&c), only(&[c.founded]));
 
-    assert!(cascade.systems.is_empty());
-    assert_eq!(cascade.connections, [c.founded].into());
+    let bare = c.doc.add_connection(S, T, t(3_500)).unwrap();
+    force_claim(&mut c, bare);
+
+    assert_eq!(taken(&c), only(&[c.founded, bare]));
 }
 
 fn to(target: SystemId) -> Repoint {
@@ -107,18 +124,14 @@ fn re_pointing_removes_the_old_hole_keeps_the_signature_and_names_the_new_system
 
     let removed = c
         .doc
-        .repoint_founding(&c.abc, to(X), t(9_000))
+        .repoint_founding(&c.abc, to(X), t(9_000), &NoData)
         .unwrap()
         .unwrap();
 
     let state = c.doc.state().unwrap();
     assert!(state.signatures.contains_key(&c.abc), "the sig is kept");
-    for s in [T, U] {
-        assert_eq!(state.systems[&s].removed_at, Some(t(9_000)), "{s}");
-    }
-    for old in [c.founded, id(T, U)] {
-        assert_eq!(state.connections[&old].removed_at, Some(t(9_000)), "{old}");
-    }
+    assert_eq!(state.connections[&c.founded].removed_at, Some(t(9_000)));
+    assert_took_only(&state, &[c.founded]);
     let new = ConnectionId::founded(S, X, c.abc).unwrap();
     let to_x = &state.connections[&new];
     assert_eq!(to_x.removed_at, None);
@@ -130,49 +143,11 @@ fn re_pointing_removes_the_old_hole_keeps_the_signature_and_names_the_new_system
 }
 
 #[test]
-fn re_pointing_a_signature_reached_only_through_its_old_hole_keeps_its_system() {
-    // Home H – T, and S's signature XYZ-789 founds S – T: S is reached only
-    // over the hole being re-pointed. Re-pointing it to X keeps S (it holds
-    // the signature, and the new hole starts there) and takes only the old
-    // hole.
-    let mut doc = MapDocument::create(
-        MapId([3; 16]),
-        MapName::new("Chain".into()).unwrap(),
-        ActorId(vec![1; 16]),
-    );
-    doc.add_system(H, t(1_000)).unwrap();
-    doc.set_homes(&Homes::new(H)).unwrap();
-    doc.add_system(T, t(1_000)).unwrap();
-    doc.add_connection(H, T, t(1_000)).unwrap();
-    doc.add_system(S, t(1_000)).unwrap();
-    let xyz = key(S, "XYZ-789");
-    doc.upsert_signature(&wormhole_sig(xyz, 2_000)).unwrap();
-    let founded = doc.name_unknown_system(&xyz, T, t(3_000)).unwrap();
-
-    let cascade = repoint_cascade(&doc.state().unwrap(), &xyz, Some(X)).unwrap();
-    assert!(cascade.systems.is_empty(), "{:?}", cascade.systems);
-    assert_eq!(cascade.connections, [founded].into());
-
-    doc.repoint_founding(&xyz, to(X), t(9_000))
-        .unwrap()
-        .unwrap();
-
-    let state = doc.state().unwrap();
-    assert_eq!(state.connections[&founded].removed_at, Some(t(9_000)));
-    for s in [H, T, S, X] {
-        assert_eq!(state.systems[&s].removed_at, None, "{s}");
-    }
-    let new = ConnectionId::founded(S, X, xyz).unwrap();
-    assert_eq!(state.connections[&new].removed_at, None);
-    assert_eq!(founded_on(&state, &xyz), Some(new));
-}
-
-#[test]
 fn choosing_unknown_removes_the_old_hole_and_brings_the_unknown_system_back() {
     let mut c = chain();
 
     c.doc
-        .repoint_founding(&c.abc, Repoint::Unknown, t(9_000))
+        .repoint_founding(&c.abc, Repoint::Unknown, t(9_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -186,11 +161,30 @@ fn choosing_unknown_removes_the_old_hole_and_brings_the_unknown_system_back() {
 }
 
 #[test]
+fn the_signature_at_the_old_far_end_stays_as_an_unknown_system() {
+    // D14 of #745: the hole it belongs to may be a live one.
+    for repoint in [to(X), Repoint::Unknown] {
+        let mut c = chain();
+        let def = claim_in_t(&mut c);
+
+        let removed = repoint_at(&mut c, repoint, 9_000);
+
+        let state = c.doc.state().unwrap();
+        assert_took_only(&state, &[c.founded]);
+        assert_unknown(&c.doc, &def);
+
+        c.doc.undo_removal(&removed).unwrap();
+
+        assert!(is_claimed(&c.doc.state().unwrap(), &def));
+    }
+}
+
+#[test]
 fn undoing_a_re_point_brings_the_old_hole_back_and_removes_the_new_one() {
     let mut c = chain();
     let removed = c
         .doc
-        .repoint_founding(&c.abc, to(X), t(9_000))
+        .repoint_founding(&c.abc, to(X), t(9_000), &NoData)
         .unwrap()
         .unwrap();
     let before = c.doc.heads();
@@ -214,12 +208,12 @@ fn undoing_a_re_point_brings_the_old_hole_back_and_removes_the_new_one() {
 
 #[test]
 fn after_undoing_a_re_point_unknown_still_brings_the_unknown_system_back() {
-    // The new hole undo removes gives up the signature: shown again later,
+    // The new hole undo removes gives up the signature: added again later,
     // it doesn't claim it.
     let mut c = chain();
     let removed = c
         .doc
-        .repoint_founding(&c.abc, to(X), t(9_000))
+        .repoint_founding(&c.abc, to(X), t(9_000), &NoData)
         .unwrap()
         .unwrap();
     c.doc.undo_removal(&removed).unwrap();
@@ -233,7 +227,7 @@ fn after_undoing_a_re_point_unknown_still_brings_the_unknown_system_back() {
     );
 
     c.doc
-        .repoint_founding(&c.abc, Repoint::Unknown, t(10_000))
+        .repoint_founding(&c.abc, Repoint::Unknown, t(10_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -247,7 +241,7 @@ fn undoing_unknown_restores_the_cleared_claim() {
     let mut c = chain();
     let removed = c
         .doc
-        .repoint_founding(&c.abc, Repoint::Unknown, t(9_000))
+        .repoint_founding(&c.abc, Repoint::Unknown, t(9_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -272,7 +266,7 @@ fn re_pointing_onto_an_open_hole_claims_it_and_undo_gives_it_up() {
 
     let removed = c
         .doc
-        .repoint_founding(&c.abc, onto, t(9_000))
+        .repoint_founding(&c.abc, onto, t(9_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -309,7 +303,7 @@ fn undoing_a_re_point_onto_an_open_hole_puts_back_the_eol_report_its_claim_repla
 
     let removed = c
         .doc
-        .repoint_founding(&c.abc, onto, t(9_000))
+        .repoint_founding(&c.abc, onto, t(9_000), &NoData)
         .unwrap()
         .unwrap();
     let claimed = &c.doc.state().unwrap().connections[&open];
@@ -339,7 +333,7 @@ fn undoing_a_re_point_keeps_an_eol_report_made_on_the_hole_since() {
     };
     let removed = c
         .doc
-        .repoint_founding(&c.abc, onto, t(9_000))
+        .repoint_founding(&c.abc, onto, t(9_000), &NoData)
         .unwrap()
         .unwrap();
     c.doc.report_eol(open, EolStage::Eol4h, t(9_500)).unwrap();
@@ -362,7 +356,7 @@ fn re_pointing_onto_a_hole_that_is_not_open_writes_nothing() {
     };
 
     assert_eq!(
-        c.doc.repoint_founding(&c.abc, onto, t(9_000)),
+        c.doc.repoint_founding(&c.abc, onto, t(9_000), &NoData),
         Err(EditError::NotOpen {
             connection: elsewhere,
             system: S,
@@ -378,7 +372,7 @@ fn re_pointing_to_the_system_it_already_leads_to_writes_nothing() {
 
     let removed = c
         .doc
-        .repoint_founding(&c.abc, to(T), t(9_000))
+        .repoint_founding(&c.abc, to(T), t(9_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -387,21 +381,22 @@ fn re_pointing_to_the_system_it_already_leads_to_writes_nothing() {
 }
 
 #[test]
-fn a_signature_no_shown_connection_was_founded_on_is_not_re_pointed() {
+fn a_signature_no_connection_on_the_map_was_founded_on_is_not_re_pointed() {
     let mut c = chain();
     let def = key(S, "DEF-456");
     c.doc.upsert_signature(&wormhole_sig(def, 2_000)).unwrap();
 
     assert_eq!(
-        c.doc.repoint_founding(&def, Repoint::Unknown, t(9_000)),
-        Ok(Err(CascadeError::NotClaimed { system: S }))
+        c.doc
+            .repoint_founding(&def, Repoint::Unknown, t(9_000), &NoData),
+        Ok(Err(RemovalError::NotClaimed { system: S }))
     );
 }
 
 /// Re-points ABC-123 from T to a new hole to `target`, at 9 000.
 fn repoint_to(c: &mut Chain, target: SystemId) -> Removed {
     c.doc
-        .repoint_founding(&c.abc, to(target), t(9_000))
+        .repoint_founding(&c.abc, to(target), t(9_000), &NoData)
         .unwrap()
         .unwrap()
 }
@@ -414,33 +409,30 @@ fn on_map(doc: &MapDocument, system: SystemId) -> bool {
         .is_some_and(|s| s.removed_at.is_none())
 }
 
+/// Whether `system` shows to a member who knows of no online character.
+fn shows(doc: &MapDocument, system: SystemId) -> bool {
+    chains(&doc.state().unwrap(), &BTreeSet::new()).is_showing(system)
+}
+
 #[test]
-fn undoing_a_re_point_onto_a_system_not_on_the_map_takes_it_off_again() {
+fn undoing_a_re_point_leaves_the_system_it_put_on_the_map_hidden() {
+    // D21 of #745: undo never marks a system removed.
     let mut c = chain();
     let removed = repoint_to(&mut c, X);
-    assert!(on_map(&c.doc, X));
+    assert!(shows(&c.doc, X));
 
     c.doc.undo_removal(&removed).unwrap();
 
-    assert!(!on_map(&c.doc, X));
+    let new = ConnectionId::founded(S, X, c.abc).unwrap();
+    assert_took_only(&c.doc.state().unwrap(), &[new]);
+    assert!(on_map(&c.doc, X) && !shows(&c.doc, X));
 }
 
-/// X on the map, labelled, noted, pinned and with a signature, then
-/// removed at 5 000.
-fn with_removed_x(c: &mut Chain) {
-    removed_x_with_pin(c, true);
-}
-
-/// [`with_removed_x`], but never pinned.
-fn with_removed_unpinned_x(c: &mut Chain) {
-    removed_x_with_pin(c, false);
-}
-
-fn removed_x_with_pin(c: &mut Chain, pinned: bool) {
+/// X on the map with a signature, then marked removed at 5 000, as earlier
+/// versions did.
+fn with_removed_x(c: &mut Chain, pinned: bool) {
     c.doc
         .put_system(&System {
-            label: Some("staging".into()),
-            notes: Some("quiet".into()),
             pinned,
             ..System::new(X, t(4_000))
         })
@@ -448,33 +440,25 @@ fn removed_x_with_pin(c: &mut Chain, pinned: bool) {
     c.doc
         .upsert_signature(&wormhole_sig(key(X, "XYZ-789"), 4_000))
         .unwrap();
-    c.doc
-        .remove(
-            &Removal {
-                systems: [X].into(),
-                ..Default::default()
-            },
-            t(5_000),
-        )
-        .unwrap();
+    c.doc.mark_system_removed(X, t(5_000)).unwrap();
+    assert!(!shows(&c.doc, X));
 }
 
 #[test]
-fn undoing_a_re_point_onto_a_removed_system_removes_it_again() {
-    // What it had from before it was removed isn't a use since the re-point.
-    let mut c = chain();
-    with_removed_x(&mut c);
-    let removed = repoint_to(&mut c, X);
-    assert!(on_map(&c.doc, X));
+fn undoing_a_re_point_onto_a_removed_system_leaves_it_on_the_map() {
+    // One that still had its pin even shows, as #745 accepts.
+    for pinned in [false, true] {
+        let mut c = chain();
+        with_removed_x(&mut c, pinned);
+        let removed = repoint_to(&mut c, X);
+        assert!(shows(&c.doc, X));
 
-    c.doc.undo_removal(&removed).unwrap();
+        c.doc.undo_removal(&removed).unwrap();
 
-    let x = &c.doc.state().unwrap().systems[&X];
-    assert_eq!(
-        x.removed_at,
-        Some(t(5_000)),
-        "removed when it was, not when it was undone"
-    );
+        assert!(on_map(&c.doc, X), "pinned: {pinned}");
+        assert_eq!(shows(&c.doc, X), pinned);
+        assert_eq!(founded_on(&c.doc.state().unwrap(), &c.abc), Some(c.founded));
+    }
 }
 
 #[test]
@@ -486,134 +470,6 @@ fn undoing_a_re_point_onto_a_system_already_on_the_map_leaves_it() {
     c.doc.undo_removal(&removed).unwrap();
 
     assert!(on_map(&c.doc, X));
-}
-
-/// Re-points onto `X`, which was removed or (with `removed_x` false) not on
-/// the map, applies `use_x`, and undoes: whether X is still shown.
-fn shown_after_undo_once(removed_x: bool, use_x: impl FnOnce(&mut MapDocument)) -> bool {
-    let mut c = chain();
-    if removed_x {
-        with_removed_x(&mut c);
-    }
-    let removed = repoint_to(&mut c, X);
-    use_x(&mut c.doc);
-    c.doc.undo_removal(&removed).unwrap();
-    on_map(&c.doc, X)
-}
-
-/// [`shown_after_undo_once`] with X both removed and not on the map before.
-fn stays_after_undo(use_x: impl Fn(&mut MapDocument)) {
-    for removed_x in [false, true] {
-        assert!(
-            shown_after_undo_once(removed_x, &use_x),
-            "X removed before: {removed_x}"
-        );
-    }
-}
-
-#[test]
-fn a_system_connected_to_since_the_re_point_stays_after_undo() {
-    stays_after_undo(|doc| {
-        doc.add_system(U, t(9_500)).unwrap();
-        doc.add_connection(X, U, t(9_500)).unwrap();
-    });
-}
-
-#[test]
-fn a_system_with_a_connection_restored_since_the_re_point_stays_after_undo() {
-    let mut c = chain();
-    with_removed_x(&mut c);
-    c.doc.add_connection(H, X, t(5_500)).unwrap();
-    c.doc
-        .remove(
-            &Removal {
-                connections: [id(H, X)].into(),
-                ..Default::default()
-            },
-            t(6_000),
-        )
-        .unwrap();
-    let removed = repoint_to(&mut c, X);
-    c.doc.add_connection(H, X, t(9_500)).unwrap();
-
-    c.doc.undo_removal(&removed).unwrap();
-
-    assert!(on_map(&c.doc, X));
-}
-
-#[test]
-fn a_system_with_a_signature_added_since_the_re_point_stays_after_undo() {
-    stays_after_undo(|doc| {
-        doc.upsert_signature(&wormhole_sig(key(X, "NEW-111"), 9_500))
-            .unwrap();
-    });
-}
-
-#[test]
-fn a_system_with_a_signature_changed_since_the_re_point_stays_after_undo() {
-    // Only the removed X had XYZ-789 to change.
-    let changed = shown_after_undo_once(true, |doc| {
-        doc.upsert_signature(&Signature {
-            name: Some("Unstable Wormhole".into()),
-            updated_at: t(9_500),
-            ..wormhole_sig(key(X, "XYZ-789"), 4_000)
-        })
-        .unwrap();
-    });
-    assert!(changed);
-}
-
-/// Writes X's label, notes and pin over what it has now.
-fn annotate_x(doc: &mut MapDocument, annotate: impl Fn(&mut System)) {
-    let mut x = doc.state().unwrap().systems[&X].clone();
-    annotate(&mut x);
-    doc.put_system(&x).unwrap();
-}
-
-#[test]
-fn a_system_relabelled_since_the_re_point_stays_after_undo() {
-    stays_after_undo(|doc| annotate_x(doc, |x| x.label = Some("exit".into())));
-}
-
-#[test]
-fn a_system_with_notes_changed_since_the_re_point_stays_after_undo() {
-    stays_after_undo(|doc| annotate_x(doc, |x| x.notes = Some("busy".into())));
-}
-
-#[test]
-fn a_system_pinned_or_unpinned_since_the_re_point_stays_after_undo() {
-    stays_after_undo(|doc| {
-        let pinned = doc.state().unwrap().systems[&X].pinned;
-        doc.set_pinned(X, !pinned).unwrap();
-    });
-}
-
-#[test]
-fn a_system_whose_end_of_the_new_hole_was_claimed_since_the_re_point_stays_after_undo() {
-    // X's XYZ-789 predates the re-point, so only the claim is new.
-    let stays = shown_after_undo_once(true, |doc| {
-        let new = ConnectionId::founded(S, X, key(S, "ABC-123")).unwrap();
-        let led = doc
-            .lead_to(
-                &key(X, "XYZ-789"),
-                S,
-                polarized_core::ConnectionChoice::Existing(new),
-                t(9_500),
-            )
-            .unwrap();
-        assert_eq!(led, polarized_core::LedTo::Claimed(new));
-    });
-    assert!(stays);
-}
-
-#[test]
-fn a_system_made_a_home_since_the_re_point_stays_after_undo() {
-    // A home always shows (ADR 0011).
-    stays_after_undo(|doc| {
-        let mut homes = Homes::new(H);
-        homes.add(X);
-        doc.set_homes(&homes).unwrap();
-    });
 }
 
 /// Exchanges sync messages both ways until neither member has anything new.
@@ -636,121 +492,6 @@ fn sync(a: &mut MapDocument, b: &mut MapDocument) {
     panic!("sync did not settle");
 }
 
-/// Re-points onto X, prepared by `before`, while a second member who hasn't
-/// received the re-point adds X (as every action that adds a system does)
-/// and applies `use_x`. The two sync, the first member undoes, and they
-/// sync again: whether X is still shown, to both alike (#144).
-fn shown_after_concurrent_use(
-    before: impl FnOnce(&mut Chain),
-    use_x: impl FnOnce(&mut MapDocument),
-) -> bool {
-    let mut c = chain();
-    before(&mut c);
-    let mut b = second_member(&mut c);
-
-    let removed = repoint_to(&mut c, X);
-    b.add_system(X, t(9_500)).unwrap();
-    use_x(&mut b);
-    sync(&mut c.doc, &mut b);
-    c.doc.undo_removal(&removed).unwrap();
-    sync(&mut c.doc, &mut b);
-
-    assert_eq!(on_map(&c.doc, X), on_map(&b, X), "the members agree");
-    on_map(&c.doc, X)
-}
-
-/// [`shown_after_concurrent_use`] with X not on the map before, and with X
-/// removed before by `removed_x`.
-fn stays_after_concurrent_use(removed_x: fn(&mut Chain), use_x: impl Fn(&mut MapDocument)) {
-    assert!(
-        shown_after_concurrent_use(|_| {}, &use_x),
-        "X absent before"
-    );
-    assert!(
-        shown_after_concurrent_use(removed_x, &use_x),
-        "X removed before"
-    );
-}
-
-fn pin_x(doc: &mut MapDocument) {
-    doc.set_pinned(X, true).unwrap();
-}
-
-#[test]
-fn a_system_another_member_pinned_concurrently_stays_after_undo() {
-    stays_after_concurrent_use(with_removed_unpinned_x, pin_x);
-}
-
-#[test]
-fn a_removed_pinned_system_another_member_pinned_concurrently_stays_after_undo() {
-    assert!(shown_after_concurrent_use(with_removed_x, pin_x));
-}
-
-#[test]
-fn a_removed_pinned_system_pinned_again_after_the_re_point_comes_off_after_undo() {
-    // The re-point already put X back, pinned: adding and pinning it writes
-    // nothing, so it isn't a use.
-    let shown = shown_after_undo_once(true, |doc| {
-        doc.add_system(X, t(9_500)).unwrap();
-        pin_x(doc);
-    });
-    assert!(!shown);
-}
-
-#[test]
-fn a_system_another_member_made_a_home_concurrently_stays_after_undo() {
-    stays_after_concurrent_use(with_removed_x, |doc| {
-        let mut homes = Homes::new(H);
-        homes.add(X);
-        doc.set_homes(&homes).unwrap();
-    });
-}
-
-#[test]
-fn a_system_another_member_connected_concurrently_stays_after_undo() {
-    // To H: the re-point takes U, beyond T, off the map.
-    stays_after_concurrent_use(with_removed_x, |doc| {
-        doc.add_connection(H, X, t(9_500)).unwrap();
-    });
-}
-
-#[test]
-fn a_system_another_member_connected_concurrently_to_one_the_re_point_took_stays_after_undo() {
-    // The re-point takes U off the map and undo brings it back, so X – U
-    // is judged as shown once U is.
-    stays_after_concurrent_use(with_removed_x, |doc| {
-        doc.add_connection(X, U, t(9_500)).unwrap();
-    });
-}
-
-#[test]
-fn a_connection_from_before_x_was_removed_is_no_use_when_undo_brings_its_far_end_back() {
-    // X – U hides with X, then is marked removed with U once the re-point
-    // takes U: collapsed, it doesn't link U back to the home through X. Undo
-    // clears that mark and brings U back, but X – U is what X had before,
-    // unchanged since: X comes off again.
-    let mut c = chain();
-    c.doc.add_system(X, t(4_000)).unwrap();
-    let xu = c.doc.add_connection(X, U, t(4_000)).unwrap();
-    c.doc.mark_collapsed(xu, t(4_500)).unwrap();
-    c.doc
-        .remove(
-            &Removal {
-                systems: [X].into(),
-                ..Default::default()
-            },
-            t(5_000),
-        )
-        .unwrap();
-    let removed = repoint_to(&mut c, X);
-    assert!(!on_map(&c.doc, U), "the re-point takes U");
-
-    c.doc.undo_removal(&removed).unwrap();
-
-    assert!(on_map(&c.doc, U));
-    assert!(!on_map(&c.doc, X));
-}
-
 /// A second member, synced with `c`.
 fn second_member(c: &mut Chain) -> MapDocument {
     let mut b = MapDocument::empty(c.doc.id(), ActorId(vec![2; 16]));
@@ -765,7 +506,7 @@ fn undoing_a_re_point_another_member_made_too_onto_a_new_hole_leaves_the_new_hol
     let mut c = chain();
     let mut b = second_member(&mut c);
     let removed = repoint_to(&mut c, X);
-    b.repoint_founding(&c.abc, to(X), t(9_100))
+    b.repoint_founding(&c.abc, to(X), t(9_100), &NoData)
         .unwrap()
         .unwrap();
     sync(&mut c.doc, &mut b);
@@ -793,10 +534,12 @@ fn undoing_a_re_point_another_member_made_too_onto_an_open_hole_leaves_its_claim
     let mut b = second_member(&mut c);
     let removed = c
         .doc
-        .repoint_founding(&c.abc, onto, t(9_000))
+        .repoint_founding(&c.abc, onto, t(9_000), &NoData)
         .unwrap()
         .unwrap();
-    b.repoint_founding(&c.abc, onto, t(9_100)).unwrap().unwrap();
+    b.repoint_founding(&c.abc, onto, t(9_100), &NoData)
+        .unwrap()
+        .unwrap();
     sync(&mut c.doc, &mut b);
 
     c.doc.undo_removal(&removed).unwrap();
@@ -816,6 +559,7 @@ fn claim_far_end(doc: &mut MapDocument, sig: SignatureKey) {
             S,
             polarized_core::ConnectionChoice::Existing(new),
             t(9_500),
+            &NoData,
         )
         .unwrap();
     assert_eq!(led, polarized_core::LedTo::Claimed(new));
@@ -840,7 +584,6 @@ fn undoing_a_re_point_gives_up_a_claim_on_the_new_hole_s_far_end() {
         None,
         "given up, not only lapsed"
     );
-    assert!(on_map(&c.doc, X), "the claim was a use");
 }
 
 #[test]
@@ -850,7 +593,7 @@ fn undoing_a_re_point_again_keeps_the_new_hole_s_first_mark() {
     c.doc.undo_removal(&first).unwrap();
     let again = c
         .doc
-        .repoint_founding(&c.abc, to(X), t(10_000))
+        .repoint_founding(&c.abc, to(X), t(10_000), &NoData)
         .unwrap()
         .unwrap();
 
@@ -893,6 +636,7 @@ fn brought_back() -> BroughtBack {
             S,
             polarized_core::ConnectionChoice::Existing(c.founded),
             t(3_500),
+            &NoData,
         )
         .unwrap();
     assert_eq!(led, polarized_core::LedTo::Claimed(c.founded));
@@ -907,7 +651,7 @@ fn brought_back() -> BroughtBack {
         .unwrap();
     c.doc.mark_collapsed(c.founded, t(3_800)).unwrap();
     c.doc
-        .repoint_founding(&c.abc, to(X), t(5_000))
+        .repoint_founding(&c.abc, to(X), t(5_000), &NoData)
         .unwrap()
         .unwrap();
     let was = c.doc.state().unwrap().connections[&c.founded].clone();
@@ -1014,20 +758,20 @@ fn undoing_a_re_point_onto_a_removed_hole_leaves_its_old_far_end_claim_to_a_remo
 }
 
 #[test]
-fn undoing_a_re_point_onto_a_hole_hidden_only_by_its_removed_end_leaves_the_hole() {
-    // S – X is on the map, unmarked, hidden because X is removed: like a
+fn undoing_a_re_point_onto_a_hole_off_the_map_only_for_its_removed_end_leaves_the_hole() {
+    // S – X is unmarked, and off the map because X is removed: like a
     // connection already on the map, it stays and gives up the claim.
     let mut c = chain();
     c.doc.add_system(X, t(4_000)).unwrap();
-    let hidden = ConnectionId::founded(S, X, c.abc).unwrap();
-    c.doc.add_connection_by_id(hidden, t(4_000)).unwrap();
+    let unmarked = ConnectionId::founded(S, X, c.abc).unwrap();
+    c.doc.add_connection_by_id(unmarked, t(4_000)).unwrap();
     c.doc.mark_system_removed(X, t(5_000)).unwrap();
     let removed = repoint_to(&mut c, X);
 
     c.doc.undo_removal(&removed).unwrap();
 
     let state = c.doc.state().unwrap();
-    let hole = &state.connections[&hidden];
+    let hole = &state.connections[&unmarked];
     assert_eq!(hole.removed_at, None);
     assert_eq!(hole.wormhole_in(S).unwrap().sig_id, None);
     assert_eq!(founded_on(&state, &c.abc), Some(c.founded));
@@ -1039,7 +783,7 @@ fn undoing_a_re_point_back_onto_a_hole_it_was_moved_off_leaves_that_hole_without
     // only the second claims it again.
     let mut c = chain();
     c.doc
-        .repoint_founding(&c.abc, to(X), t(5_000))
+        .repoint_founding(&c.abc, to(X), t(5_000), &NoData)
         .unwrap()
         .unwrap();
     let removed = repoint_to(&mut c, T);
@@ -1057,7 +801,7 @@ fn undoing_a_re_point_back_onto_a_hole_it_was_moved_off_leaves_that_hole_without
 
 const Z: SystemId = SystemId(31000006);
 
-/// Asserts that ABC-123 leads only to `target`, over a shown hole founded on
+/// Asserts that ABC-123 leads only to `target`, over a hole on the map founded on
 /// it, and that its first hole, to T, is still removed.
 fn assert_leads_only_to(c: &Chain, target: SystemId) {
     let state = c.doc.state().unwrap();
@@ -1076,7 +820,7 @@ fn assert_leads_only_to(c: &Chain, target: SystemId) {
 
 fn repoint_at(c: &mut Chain, repoint: Repoint, at: i64) -> Removed {
     c.doc
-        .repoint_founding(&c.abc, repoint, t(at))
+        .repoint_founding(&c.abc, repoint, t(at), &NoData)
         .unwrap()
         .unwrap()
 }
@@ -1090,8 +834,7 @@ fn undoing_a_re_point_leaves_the_signature_where_it_was_re_pointed_since() {
     c.doc.undo_removal(&removed).unwrap();
 
     assert_leads_only_to(&c, Z);
-    assert!(!on_map(&c.doc, X), "the later re-point took X");
-    assert!(on_map(&c.doc, T) && on_map(&c.doc, U), "the rest is undone");
+    assert!(on_map(&c.doc, X), "it stays without its hole");
 }
 
 #[test]
@@ -1108,7 +851,7 @@ fn undoing_a_re_point_leaves_a_later_re_point_back_to_the_same_system() {
         let removed = repoint_to(&mut c, X);
         sync(&mut c.doc, &mut b);
         for (target, at) in [(Z, 9_100), (X, 9_200)] {
-            b.repoint_founding(&c.abc, to(target), t(at))
+            b.repoint_founding(&c.abc, to(target), t(at), &NoData)
                 .unwrap()
                 .unwrap();
         }
@@ -1133,11 +876,11 @@ fn undoing_a_re_point_leaves_the_same_system_named_again_after_unknown() {
 }
 
 #[test]
-fn undoing_a_re_point_leaves_a_later_one_back_onto_a_hole_its_removed_end_hid() {
+fn undoing_a_re_point_leaves_a_later_one_back_onto_a_hole_off_the_map_for_its_removed_end() {
     let mut c = chain();
     c.doc.add_system(X, t(4_000)).unwrap();
-    let hidden = ConnectionId::founded(S, X, c.abc).unwrap();
-    c.doc.add_connection_by_id(hidden, t(4_000)).unwrap();
+    let unmarked = ConnectionId::founded(S, X, c.abc).unwrap();
+    c.doc.add_connection_by_id(unmarked, t(4_000)).unwrap();
     c.doc.mark_system_removed(X, t(5_000)).unwrap();
     let removed = repoint_to(&mut c, X);
     repoint_at(&mut c, to(Z), 9_100);
@@ -1175,7 +918,6 @@ fn undoing_a_re_point_works_once_a_later_one_is_undone() {
     let state = c.doc.state().unwrap();
     assert_eq!(founded_on(&state, &c.abc), Some(c.founded));
     assert_eq!(state.connections[&c.founded].removed_at, None);
-    assert!(!on_map(&c.doc, X));
 }
 
 #[test]
@@ -1187,7 +929,6 @@ fn undoing_unknown_leaves_the_signature_where_it_was_named_since() {
     c.doc.undo_removal(&removed).unwrap();
 
     assert_leads_only_to(&c, X);
-    assert!(on_map(&c.doc, T) && on_map(&c.doc, U), "the rest is undone");
 }
 
 /// Re-points ABC-123 onto the open end of S – X, already on the map.
@@ -1206,7 +947,7 @@ fn undoing_a_re_point_onto_an_open_hole_leaves_the_signature_where_it_was_moved_
     let mut c = chain();
     let (open, removed) = repoint_onto_open(&mut c);
     c.doc
-        .lead_to(&c.abc, Z, ConnectionChoice::Decide, t(9_100))
+        .lead_to(&c.abc, Z, ConnectionChoice::Decide, t(9_100), &NoData)
         .unwrap();
 
     c.doc.undo_removal(&removed).unwrap();
@@ -1329,7 +1070,7 @@ fn a_signature_re_pointed_onto_an_open_hole_can_be_led_to_another_open_hole() {
 
     let led = c
         .doc
-        .lead_to(&c.abc, Z, ConnectionChoice::Decide, t(9_100))
+        .lead_to(&c.abc, Z, ConnectionChoice::Decide, t(9_100), &NoData)
         .unwrap();
 
     assert_eq!(led, polarized_core::LedTo::Claimed(other));
@@ -1359,7 +1100,7 @@ fn keeping_neither_of_two_members_re_points_brings_the_unknown_system_back() {
     let mut c = chain();
     let mut b = second_member(&mut c);
     repoint_to(&mut c, X);
-    b.repoint_founding(&c.abc, to(Z), t(9_100))
+    b.repoint_founding(&c.abc, to(Z), t(9_100), &NoData)
         .unwrap()
         .unwrap();
     sync(&mut c.doc, &mut b);
@@ -1415,7 +1156,7 @@ fn re_pointed_by_an_earlier_version() -> Chain {
 }
 
 #[test]
-fn unknown_makes_hidden_holes_give_the_signature_up_and_undo_gives_it_back_to_them() {
+fn unknown_makes_removed_holes_give_the_signature_up_and_undo_gives_it_back_to_them() {
     let mut c = re_pointed_by_an_earlier_version();
 
     let removed = repoint_at(&mut c, Repoint::Unknown, 9_100);
@@ -1429,7 +1170,7 @@ fn unknown_makes_hidden_holes_give_the_signature_up_and_undo_gives_it_back_to_th
 }
 
 #[test]
-fn undoing_unknown_gives_nothing_back_to_a_hidden_hole_shown_again_since() {
+fn undoing_unknown_gives_nothing_back_to_a_removed_hole_added_again_since() {
     // Added again, S – T is a new hole: claiming ABC-123 beside S – X would
     // be a conflict nobody made.
     let mut c = re_pointed_by_an_earlier_version();

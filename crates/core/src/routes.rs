@@ -12,18 +12,18 @@
 //! any number of destinations.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BTreeSet, BinaryHeap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
 use crate::connection::{Connection, EolStage, MassState};
 use crate::document::MapState;
-use crate::hole::shown_connections;
+use crate::hole::connections_on_map;
 use crate::system::SystemId;
 use crate::time::Timestamp;
 use crate::wormhole::{
-    Estimate, GateGraph, HoleSpawns, HoleTypes, LifeStatus, Size, SystemClasses, SystemSecurity,
-    estimate, estimate_and_size, plus,
+    Estimate, GateGraph, LifeStatus, Size, SystemSecurity, WormholeData, dies_at_with, estimate,
+    estimate_and_size,
 };
 
 /// No route passes through Zarzakh, as its gates would lock the pilot in
@@ -152,7 +152,7 @@ pub enum Entered<'a> {
     Gate,
     /// Through this connection, the best one between the two systems (R10).
     Connection {
-        /// As the map shows it: recorded as two entries, it is the one
+        /// Recorded as two entries, it is the one
         /// [`merged_connection`](crate::merged_connection) of them.
         connection: &'a Connection,
         doubtful: bool,
@@ -173,6 +173,24 @@ impl Route<'_> {
     /// How many jumps it takes: 0 when the destination is the start (R4).
     pub fn jumps(&self) -> u32 {
         self.steps.len() as u32
+    }
+
+    /// The systems whose chains it goes through (D9 of #745): the one it
+    /// starts in, and both ends of every connection it takes. A chain that it
+    /// only enters and leaves by gate isn't, as it needs nothing of that.
+    ///
+    /// The start counts whichever way it leaves, as a chain that the route
+    /// shows can move the start into it: a character whose jump is held is
+    /// shown there then. If that let the chain hide again, the character would
+    /// go back, and so on.
+    pub fn goes_through(&self) -> BTreeSet<SystemId> {
+        let mut systems = BTreeSet::from([self.start]);
+        for step in &self.steps {
+            if let Entered::Connection { connection, .. } = step.entered {
+                systems.extend([connection.id.low(), connection.id.high()]);
+            }
+        }
+        systems
     }
 
     /// What to know before flying it.
@@ -208,17 +226,17 @@ pub struct Routes {
 }
 
 impl Routes {
-    /// Searches from `start` over the stargates and the connections `state`
-    /// shows, as they stand at `at`. The same input always gives the same
+    /// Searches from `start` over the stargates and the connections on the map
+    /// `state`, as they stand at `at`. The same input always gives the same
     /// routes (R11).
     pub fn find(
         state: &MapState,
-        data: &(impl GateGraph + SystemSecurity + HoleTypes + HoleSpawns + SystemClasses),
+        data: &(impl GateGraph + SystemSecurity + WormholeData),
         settings: &RouteSettings,
         start: SystemId,
         at: Timestamp,
     ) -> Self {
-        let connections: Vec<Candidate> = shown_connections(state)
+        let connections: Vec<Candidate> = connections_on_map(state)
             .filter_map(|c| Candidate::new(c, data, settings))
             .collect();
         let leading = best_connections(&connections, at);
@@ -266,6 +284,11 @@ impl Routes {
             stops,
             index,
         }
+    }
+
+    /// Where they start.
+    pub fn start(&self) -> SystemId {
+        self.start
     }
 
     /// The routes to `destination`, on the map or not.
@@ -342,7 +365,7 @@ enum Standing {
     Unusable,
 }
 
-/// A connection the map shows that routes could use at some time, with what
+/// A connection on the map that routes could use at some time, with what
 /// decides its standing at any time.
 #[derive(Debug, Clone)]
 struct Candidate {
@@ -359,11 +382,12 @@ struct Candidate {
 }
 
 impl Candidate {
-    /// `connection`, as the map shows it (C1), or `None` if no route may use
-    /// it at any time: it is collapsed, or known to be too small (C2).
+    /// `connection`, one hole however it is recorded (C1), or `None` if no
+    /// route may use it at any time: it is collapsed, or known to be too small
+    /// (C2).
     fn new(
         connection: Connection,
-        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+        data: &impl WormholeData,
         settings: &RouteSettings,
     ) -> Option<Self> {
         if connection.is_collapsed() {
@@ -382,11 +406,7 @@ impl Candidate {
         Some(Self {
             doubtful: unknown_size || mass > settings.mass,
             eol: settings.eol,
-            gone_at: match estimate {
-                Some(estimate) => estimate.expires_at,
-                // Of unknown type, it can't outlive every type.
-                None => plus(connection.first_seen, data.longest_lifetime()),
-            },
+            gone_at: dies_at_with(&connection, estimate, data),
             estimate,
             connection,
         })

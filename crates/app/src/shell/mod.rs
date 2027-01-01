@@ -5,10 +5,11 @@
 //! The rest is split by concern: which topics each change pushes
 //! (`changes`), map edits (`edits`), the selected system, scanner pastes and
 //! the clipboard (`paste`), the scans that wait for a held jump
-//! (`waiting_scans`), cascade removals and their preview (`removal`),
+//! (`waiting_scans`), removals (`removal`),
 //! characters, their logins and switches (`characters`), gated maps' policy
 //! picker and invite preview (`gate`), names from ESI for the Network menu
-//! (`names`), ESI polling and the `presence` topic (`presence`), reading
+//! (`names`), what the UI has on screen, such as an open panel (`on_screen`),
+//! ESI polling and the `presence` topic (`presence`), reading
 //! EVE's logs (`logs`), what the characters' logs and ESI come to
 //! (`jump_sources`), EVE-Scout's feed (`eve_scout`), zKillboard's kills
 //! (`kills`), the alerts for kill warnings (`alerts`), the Destinations list
@@ -30,6 +31,7 @@ mod kills;
 mod log_notices;
 mod logs;
 mod names;
+mod on_screen;
 mod ownership;
 mod paste;
 mod presence;
@@ -40,6 +42,7 @@ mod sharing;
 mod undo;
 mod updates;
 mod waiting_scans;
+mod waits;
 mod web_picture;
 
 pub use alerts::ALERT_WINDOW;
@@ -131,9 +134,9 @@ use polarized_gate::EsiAffiliations;
 use polarized_gate::EsiGate;
 use polarized_releases::{Releases, ReleasesConfig, Version};
 use polarized_runtime::{
-    Character, ConnectionChoice, EditError, FeedTurns, Installation, LedTo, MapId, MapName,
-    MapState, Member, MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature,
-    SigningPublicKey, Status, SwitchError, SystemId, Timestamp, looks_like_scanner_paste,
+    Chains, Character, ConnectionChoice, EditError, FeedTurns, Installation, Kept, LedTo, MapId,
+    MapName, MapState, Member, MemberError, OffReason, OpenError, RecheckTiming, SigId, Signature,
+    SigningPublicKey, Status, SwitchError, SystemId, Timestamp, chains, looks_like_scanner_paste,
 };
 use polarized_sde::Sde;
 use polarized_zkillboard::ZkillboardConfig;
@@ -143,6 +146,8 @@ use tokio::task::JoinHandle;
 
 use self::changes::{Change, PartsChanged, Reread};
 use self::jump_sources::{HeldJump, LastJump};
+use self::presence::Placed;
+use self::waits::{Stay, Waits};
 use crate::args;
 use crate::clipboard::{CLIPBOARD_POLL, Clipboard, Seen};
 use crate::error::{CommandError, ErrorKind};
@@ -332,7 +337,7 @@ struct Model {
     picks: u32,
     /// What each of our characters was last seen doing: from ESI, and in
     /// the system its jump source gives. A map may show it elsewhere: read
-    /// it through [`Model::heard_on`].
+    /// it through [`Shared::placed`].
     heard: BTreeMap<u64, Heard>,
     /// What to show that each of our characters' jumps are taken from, as
     /// its jump source last had it.
@@ -340,6 +345,11 @@ struct Model {
     /// The held jump of each character that has one, from when it was read
     /// until it is settled. In memory only (H7 of #541).
     held: BTreeMap<u64, HeldJump>,
+    /// The chains that stay for a while as their last online character has
+    /// left (see [`waits`]).
+    waits: Waits,
+    /// What each map has on screen, as the UI last said (see [`on_screen`]).
+    on_screen: BTreeMap<MapId, on_screen::OnScreen>,
     /// The scans that wait for a held jump, in the order they were pasted
     /// (see [`waiting_scans`]).
     waiting_scans: Vec<waiting_scans::WaitingScan>,
@@ -367,10 +377,9 @@ struct Model {
     /// notification, by ID (see [`alerts`]).
     alerting: BTreeMap<u32, topic::KillWarning>,
     /// What the Destinations list needs to remember.
-    destinations: destinations::Kept,
-    /// The cards that the view last built has only from presence, to tell
-    /// when presence changes which those are (#400, #607).
-    presence_cards: Option<PresenceCards>,
+    destinations: destinations::Memory,
+    /// The view last built, to tell when presence changes it.
+    built_view: Option<BuiltView>,
     /// What the view last built took from its map's signed snapshots, to
     /// tell when a change to them changes the view.
     homes_shown: Option<(MapId, HomesShown)>,
@@ -379,14 +388,11 @@ struct Model {
     offers: BTreeMap<(MapId, SystemId), Offer>,
     /// The last offer ID handed out.
     offer_ids: u32,
-    /// The cascade removal each map previews, waiting for the user to
-    /// confirm or cancel it.
-    removals: BTreeMap<MapId, removal::PendingRemoval>,
     /// The signature prompts each map shows on this installation, oldest
     /// first. Never part of the map.
     prompts: BTreeMap<MapId, Vec<prompts::Prompt>>,
-    /// What the latest confirmed cascade removal wrote, for its undo
-    /// toast. In memory only; see [`undo`].
+    /// What the latest undoable action wrote, for its undo toast. In memory
+    /// only; see [`undo`].
     undo: Option<undo::UndoRecord>,
     /// The last undo token handed out.
     undo_tokens: u32,
@@ -419,34 +425,12 @@ impl HomesShown {
     }
 }
 
-/// The cards a map view has only because an online character is in the
-/// system, as it was built.
+/// What a map view was built from, to tell when presence changes it.
 #[derive(Debug)]
-struct PresenceCards {
+struct BuiltView {
     map: MapId,
-    without_presence: map_view::WithoutPresence,
-    cards: BTreeSet<SystemId>,
-}
-
-impl PresenceCards {
-    fn new(
-        map: MapId,
-        without_presence: map_view::WithoutPresence,
-        present: &BTreeSet<SystemId>,
-    ) -> Self {
-        let cards = without_presence.cards_from(present);
-        Self {
-            map,
-            without_presence,
-            cards,
-        }
-    }
-
-    /// Whether the view of the active map `active` has other such cards
-    /// than online characters in `present` give it now.
-    fn is_outdated(&self, active: Option<MapId>, present: &BTreeSet<SystemId>) -> bool {
-        active == Some(self.map) && self.without_presence.cards_from(present) != self.cards
-    }
+    state: MapState,
+    built: map_view::Built,
 }
 
 /// A selection picked by hand. It lasts until a character switched on for
@@ -551,6 +535,8 @@ impl Model {
             heard: _,
             shown_sources: _,
             held: _,
+            waits,
+            on_screen,
             waiting_scans,
             scans_waited: _,
             last_jump: _,
@@ -563,11 +549,10 @@ impl Model {
             kill_warnings: _,
             alerting: _,
             destinations: _,
-            presence_cards,
+            built_view,
             homes_shown,
             offers,
             offer_ids: _,
-            removals,
             prompts,
             undo,
             undo_tokens: _,
@@ -579,11 +564,12 @@ impl Model {
         selected.remove(&id);
         maps.remove(&id);
         last_seen.retain(|(map, _), _| *map != id);
-        presence_cards.take_if(|cards| cards.map == id);
+        built_view.take_if(|view| view.map == id);
         homes_shown.take_if(|(map, _)| *map == id);
         offers.retain(|(map, _), _| *map != id);
-        removals.remove(&id);
         prompts.remove(&id);
+        waits.forget(id);
+        on_screen.remove(&id);
         waiting_scans.retain(|scan| !scan.is_for(id));
         undo.take_if(|record| record.is_for(id));
         gate_checks.retain(|(map, _), _| *map != id);
@@ -914,9 +900,9 @@ impl<S: Sink> Shell<S> {
 
     /// Solar systems that a wormhole signature in `system` can lead to
     /// ("Leads to"), never `system` itself and never an Abyssal system:
-    /// first, as quick picks, its neighbours in map `map_id` whose
-    /// connection's end in `system` is still open (all of them for an empty
-    /// `query`), then up to 20 others whose name starts with `query`.
+    /// first, as quick picks, its neighbours in map `map_id` with a connection
+    /// that isn't dead and whose end in `system` is still open (all of them for
+    /// an empty `query`), then up to 20 others whose name starts with `query`.
     pub async fn search_leads_to(
         &self,
         map_id: UiMapId,
@@ -924,7 +910,12 @@ impl<S: Sink> Shell<S> {
         query: String,
     ) -> Result<Vec<SystemHit>, CommandError> {
         let state = self.member(&map_id)?.state().await?;
-        Ok(map_view::search_leads_to(&state, SystemId(system), &query))
+        Ok(map_view::search_leads_to(
+            &state,
+            SystemId(system),
+            &query,
+            now(),
+        ))
     }
 
     /// The hole types the hole type field at `end` of map `map_id`
@@ -1106,25 +1097,20 @@ impl<S: Sink> Shared<S> {
             .collect();
         // From the map as just read, so that a system and who is in it are
         // always in the same push.
-        let selected = model.selected(&member, Some(&state));
-        let followed = self.followed_character(&model, &member, Some(&state));
-        let present = self.present(&model, &member, Some(&state));
-        let (mut view, without_presence) =
-            map_view::build(id, &state, selected, followed, &offers, &present);
-        model.presence_cards = Some(PresenceCards::new(id, without_presence, &present));
+        let presence = self.view_presence(&model, &member, &state);
+        let (mut view, built) = map_view::build(id, &state, &presence, &offers);
         view.picks = model.picks;
         view.may_edit_homes = homes_shown.may_edit;
         model.homes_shown = Some((id, homes_shown));
-        if let Some(pending) = model.removals.get(&id) {
-            match pending.preview(&state) {
-                Ok(preview) => view.removal = Some(preview),
-                // Its connection is gone, such as removed by another member.
-                Err(_) => {
-                    model.removals.remove(&id);
-                }
-            }
-        }
         view.prompts = prompts::current(&mut model, id, &state);
+        // Those in a hidden chain wait until it shows again.
+        let is_showing = |system| view.systems.iter().any(|s| s.id == system);
+        view.prompts.retain(|p| is_showing(p.system_id));
+        model.built_view = Some(BuiltView {
+            map: id,
+            state,
+            built,
+        });
         Ok(topic::ActiveMapView { map: Some(view) })
     }
 
@@ -1160,7 +1146,7 @@ impl<S: Sink> Shared<S> {
             renamed: model.names.get(&id) != Some(&name),
         };
         model.names.insert(id, name);
-        self.changed(&model, Change::Document(id, reread));
+        self.anchors_changed(&mut model, Change::Document(id, reread), None);
     }
 
     /// `member`'s signed snapshots changed, and with them the homes may
@@ -1181,7 +1167,7 @@ impl<S: Sink> Shared<S> {
         {
             kept.homes = state.homes;
             kept.map_destinations = state.map_destinations;
-            self.changed(&model, Change::SignedHomes(id));
+            self.anchors_changed(&mut model, Change::SignedHomes(id), None);
         }
     }
 }
@@ -1248,7 +1234,7 @@ fn watch<S: Sink>(
             match received {
                 Ok(Status::Changed { .. }) => shared.map_changed(&member).await,
                 Ok(status @ Status::CharacterSwitchedOff { .. }) => {
-                    shared.changed(&shared.model(), switched);
+                    shared.characters_changed(switched);
                     shared.gate_status(&member, &status);
                 }
                 Ok(
@@ -1263,7 +1249,7 @@ fn watch<S: Sink>(
                 // included.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     shared.map_changed(&member).await;
-                    shared.changed(&shared.model(), switched);
+                    shared.characters_changed(switched);
                 }
                 Ok(Status::RolesChanged) => {
                     shared.signed_homes_changed(&member).await;

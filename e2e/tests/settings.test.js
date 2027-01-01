@@ -360,8 +360,7 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
         await browser.execute((top) => (document.querySelector("aside").scrollTop = top), y);
         await app.shot(`${step}-${n}`);
       }
-      // What opens in it: a wormhole's row, the Add form and its kinds, and the
-      // removal question.
+      // What opens in it: a wormhole's row, and the Add form and its kinds.
       const pressed = async (label, as) => {
         await browser.execute((text) => {
           const button = [...document.querySelectorAll("aside button")].find(
@@ -393,9 +392,6 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
         await pressed("Kind of ABC-123: Wormhole", "wormhole-kinds");
         await pressed("Add", "add");
         await pressed("Kind: Unknown", "kinds");
-      } else if (step === "connection") {
-        await pressed("Remove…", "removal");
-        await pressed("Cancel", "removal-cancelled");
       }
     }
     await resetPanelWidth(browser);

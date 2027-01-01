@@ -16,10 +16,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::common;
 use crate::common::{
-    Dirs, FakePeer, Kind, PATIENCE, ScriptedFeed, add_system, address, converge, eventually,
-    kill_at, listed, name, systems, wait_for_peer,
+    Dirs, FakePeer, Kind, NoGates, PATIENCE, ScriptedFeed, add_system, address, converge,
+    eventually, kill_at, listed, name, systems, wait_for_peer,
 };
-use polarized_core::{SystemId, Timestamp};
+use polarized_core::{EditError, SystemId, Timestamp};
 use polarized_net::{Invite, OnlineEntry, PeerMsg, Presence};
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
@@ -4049,7 +4049,7 @@ async fn the_owner_and_a_manager_change_the_homes_and_every_member_sees_it() {
     converge(&[&map_a, &map_b]).await;
     assert!(map_a.state().await.unwrap().systems.contains_key(&SECOND));
 
-    assert_eq!(map_b.remove_home(HOME).await.unwrap(), Ok(()));
+    assert!(map_b.remove_home(HOME).await.unwrap().is_ok());
     wait_for_homes(&[&map_a, &map_b], &[SECOND]).await;
     assert!(
         map_a.remove_home(SECOND).await.unwrap().is_err(),
@@ -4062,6 +4062,90 @@ async fn the_owner_and_a_manager_change_the_homes_and_every_member_sees_it() {
             && map_b.document_homes().await.unwrap() == [SECOND]
     })
     .await;
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+// D23 of #745.
+#[tokio::test]
+async fn undoing_a_removed_signed_home_signs_a_new_list_that_peers_accept() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    make_managers(&map_a, &[&map_b]).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    map_a.add_home(SECOND, Timestamp(1)).await.unwrap();
+    wait_for_homes(&[&map_b], &[HOME, SECOND]).await;
+    let removed = map_b.remove_home(HOME).await.unwrap().unwrap().unwrap();
+    wait_for_homes(&[&map_a, &map_b], &[SECOND]).await;
+    map_a.add_home(THIRD, Timestamp(1)).await.unwrap();
+    wait_for_homes(&[&map_b], &[SECOND, THIRD]).await;
+
+    map_b.undo_remove_home(removed).await.unwrap();
+
+    wait_for_homes(&[&map_a, &map_b], &[SECOND, THIRD, HOME]).await;
+    assert_eq!(homes_signer(&map_a), map_b.own_signing_key());
+
+    // Again it does nothing, as HOME is a home by now.
+    let version = |member: &Member| member.roles().unwrap().homes().unwrap().version();
+    let before = version(&map_b);
+    map_b.undo_remove_home(removed).await.unwrap();
+    assert_eq!(version(&map_b), before);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+// D23 of #745.
+#[tokio::test]
+async fn undoing_a_removed_signed_home_is_refused_once_the_member_may_not_edit_homes() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    let map_b = join(&b, &map_a, &[BEE]).await;
+    converge(&[&map_a, &map_b]).await;
+    make_managers(&map_a, &[&map_b]).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    map_a.add_home(SECOND, Timestamp(1)).await.unwrap();
+    wait_for_homes(&[&map_b], &[HOME, SECOND]).await;
+    let removed = map_b.remove_home(HOME).await.unwrap().unwrap().unwrap();
+    wait_for_homes(&[&map_a], &[SECOND]).await;
+    make_managers(&map_a, &[]).await;
+    eventually("B to stop being a manager", || async {
+        !map_b.may_edit_homes()
+    })
+    .await;
+
+    assert!(is_not_permitted(map_b.undo_remove_home(removed).await));
+
+    assert_eq!(homes(&map_b).await, [SECOND]);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+// As for unsigned homes in `remove_home_undo`, another map stands in for the
+// new epoch.
+#[tokio::test]
+async fn undoing_a_removed_signed_home_is_refused_in_another_epoch() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    map_a.add_home(SECOND, Timestamp(1)).await.unwrap();
+    let removed = map_a.remove_home(HOME).await.unwrap().unwrap().unwrap();
+    let create = (a.installation).create_gated_map_for(name("Chain"), policy(), &[ARR]);
+    let rebased = create.await.unwrap();
+    rebased.add_home(SECOND, Timestamp(1)).await.unwrap();
+    rebased.pin_system(HOME, Timestamp(1)).await.unwrap();
+
+    let refused = rebased.undo_remove_home(removed).await;
+
+    assert!(matches!(
+        refused,
+        Err(MemberError::Edit(EditError::OtherEpoch))
+    ));
+    assert_eq!(homes(&rebased).await, [SECOND]);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }
@@ -4103,9 +4187,14 @@ async fn homes_written_straight_into_the_document_change_nothing_for_updated_mem
     let dirs = Dirs::new();
     let (a, map_a, b) = gated_map(&network, &dirs).await;
     map_a.add_home(HOME, Timestamp(1)).await.unwrap();
-    // HOME - SECOND - THIRD: only from HOME does the last hop lose THIRD.
-    map_a.connect(HOME, SECOND, Timestamp(1)).await.unwrap();
-    let last = map_a.connect(SECOND, THIRD, Timestamp(1)).await.unwrap();
+    map_a
+        .connect(HOME, SECOND, Timestamp(1), &NoGates)
+        .await
+        .unwrap();
+    let last = map_a
+        .connect(SECOND, THIRD, Timestamp(1), &NoGates)
+        .await
+        .unwrap();
     let map_b = join(&b, &map_a, &[BEE]).await;
     converge(&[&map_a, &map_b]).await;
     wait_for_homes(&[&map_b], &[HOME]).await;
@@ -4121,15 +4210,12 @@ async fn homes_written_straight_into_the_document_change_nothing_for_updated_mem
     assert_eq!(homes(&map_a).await, [HOME]);
     assert_eq!(homes(&map_b).await, [HOME]);
 
-    // The removal walks from HOME, and nothing fights the old client.
+    // Nothing fights the old client.
     map_a
-        .remove_connection(last, None, Timestamp(2))
+        .remove_connection(last, Timestamp(2))
         .await
         .unwrap()
         .unwrap();
-    let state = map_a.state().await.unwrap();
-    assert!(state.systems[&THIRD].removed_at.is_some());
-    assert!(state.systems[&SECOND].removed_at.is_none());
     assert_eq!(map_a.document_homes().await.unwrap(), [THIRD]);
 
     // The next signed change writes the whole list over it.
@@ -4236,13 +4322,13 @@ async fn an_edit_to_signed_homes_deletes_the_map_wide_entries_of_those_it_adds_o
     list(&[HOME]).await;
     map_a.add_home(HOME, Timestamp(1)).await.unwrap();
     assert!(map_a.remove_home(HOME).await.unwrap().is_err());
-    assert_eq!(map_a.remove_home(SECOND).await.unwrap(), Ok(()));
+    assert!(map_a.remove_home(SECOND).await.unwrap().is_ok());
     assert_eq!(map_wide(&map_a).await, [HOME, SECOND, THIRD]);
 
     let homes = polarized_core::Homes::try_from(vec![HOME, SECOND]).unwrap();
     map_a.set_homes(homes).await.unwrap();
     assert_eq!(map_wide(&map_a).await, [HOME, THIRD]);
-    assert_eq!(map_a.remove_home(HOME).await.unwrap(), Ok(()));
+    assert!(map_a.remove_home(HOME).await.unwrap().is_ok());
     assert_eq!(map_wide(&map_a).await, [THIRD]);
     a.installation.shutdown().await.unwrap();
 }
@@ -4350,7 +4436,7 @@ async fn a_handover_leaves_the_homes_unchanged_even_before_the_new_owner_signs()
     map_b.add_home(THIRD, Timestamp(1)).await.unwrap();
     wait_for_homes(&[&map_a, &map_c], &[THIRD]).await;
     map_a.add_home(HOME, Timestamp(1)).await.unwrap();
-    assert_eq!(map_a.remove_home(THIRD).await.unwrap(), Ok(()));
+    assert!(map_a.remove_home(THIRD).await.unwrap().is_ok());
     wait_for_homes(&[&map_b, &map_c], &[HOME]).await;
     let heir = map_b.own_signing_key().unwrap();
     let esi_b = b.esi.clone();
@@ -4524,7 +4610,7 @@ async fn in_a_gated_map_without_an_owner_key_any_member_edits_the_homes() {
     map_b.add_home(HOME, Timestamp(1)).await.unwrap();
     map_b.add_home(SECOND, Timestamp(1)).await.unwrap();
     wait_for_homes(&[&map_a], &[HOME, SECOND]).await;
-    assert_eq!(map_a.remove_home(HOME).await.unwrap(), Ok(()));
+    assert!(map_a.remove_home(HOME).await.unwrap().is_ok());
     wait_for_homes(&[&map_a, &map_b], &[SECOND]).await;
     assert!(map_a.role_snapshots().is_none());
     a.installation.shutdown().await.unwrap();
@@ -4612,7 +4698,7 @@ async fn an_inflated_version_blocks_home_edits_only_until_its_manager_is_removed
     map_a.sign_managers(vec![]).await.unwrap();
     assert_eq!(homes(&map_a).await, [HOME, SECOND, THIRD]);
     assert_eq!(map_a.roles().unwrap().homes().unwrap().version(), 3);
-    assert_eq!(map_a.remove_home(SECOND).await.unwrap(), Ok(()));
+    assert!(map_a.remove_home(SECOND).await.unwrap().is_ok());
     assert_eq!(homes(&map_a).await, [HOME, THIRD]);
     a.installation.shutdown().await.unwrap();
 }

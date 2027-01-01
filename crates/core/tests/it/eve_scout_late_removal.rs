@@ -1,18 +1,24 @@
-//! A live import hidden only because an end is removed (#660): another
-//! member's removal of that end, made without this import on view, merged
-//! later. The import adds the end again, and leaves everything else on the
-//! connection as it was.
+//! A live import off the map only because an end is removed (#660): a member
+//! with an app from before #745 removed that end without this import on view,
+//! and it merged later. The import adds the end again, and leaves everything
+//! else on the connection as it was.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
-use polarized_core::cascade::{cascade_removal, is_shown};
+use polarized_core::removal::{connection_removal, is_on_map};
+
+use crate::no_data::NoData;
 use polarized_core::{
     ActorId, Connection, ConnectionId, Entry, EntryAction, EntryId, EolStage, HoleType,
     HoleTypeInfo, HoleTypes, Homes, MapDocument, MapId, MapName, MassState, PeerSyncState, Repoint,
     SigId, Signature, Skip, System, SystemId, Timestamp, claimed_by, eve_scout_actor,
+    plan_retirement,
 };
 
 const MAP: MapId = MapId([9; 16]);
+/// The systems with an online character in them, while there are none.
+static NOBODY: BTreeSet<SystemId> = BTreeSet::new();
 const HOME: SystemId = SystemId(31000123);
 const X: SystemId = SystemId(31000300);
 const Y: SystemId = SystemId(31000400);
@@ -117,7 +123,7 @@ fn two_members(ids: [u8; 2], reached: SystemId) -> (MapDocument, MapDocument) {
     a.set_homes(&Homes::new(HOME)).unwrap();
     a.put_system(&System::new(reached, t(10))).unwrap();
     a.add_connection(HOME, reached, t(10)).unwrap();
-    a.import_eve_scout(&[old()], t(2 * HOUR)).unwrap();
+    a.import_eve_scout(&[old()], &NOBODY, t(2 * HOUR)).unwrap();
     let mut b = MapDocument::empty(a.id(), actor(ids[1]));
     sync(&mut a, &mut b);
     (a, b)
@@ -131,25 +137,43 @@ fn beyond(reached: SystemId) -> SystemId {
 /// A member removing connection `id` by hand at `at`.
 fn remove(doc: &mut MapDocument, id: ConnectionId, at: Timestamp) {
     let state = doc.state().unwrap();
-    let cascade = cascade_removal(&state, id, None).unwrap();
-    doc.remove_dismissing(&cascade.starts, &cascade.removing_connection(&state), at)
-        .unwrap();
+    let removal = connection_removal(&state, id).unwrap();
+    doc.remove(&removal, at).unwrap();
 }
 
-/// B, who hasn't seen the new import, retiring the old one late.
+/// B, who hasn't seen the new import, retiring the old ones late, as earlier
+/// versions did: with the system beyond the last of them, whose signatures
+/// stayed in it.
 fn retire_late(b: &mut MapDocument) {
-    b.retire_eve_scout(&Holes, NOW, None).unwrap();
+    let retired = plan_retirement(&b.state().unwrap(), &Holes, NOW, None);
+    for r in &retired {
+        b.mark_connection_removed(r.connection, r.at).unwrap();
+    }
+    take_beyond(b, retired.last().unwrap().at);
 }
 
-/// B, who hasn't seen the new import, removing the old one by hand.
+/// Marks the system beyond the old import removed, as earlier versions did.
+fn take_beyond(b: &mut MapDocument, at: Timestamp) {
+    let state = b.state().unwrap();
+    let is_reached = |system: &SystemId| {
+        let way_in = ConnectionId::new(HOME, *system).unwrap();
+        state.connections.contains_key(&way_in)
+    };
+    let reached = [THERA, X].into_iter().find(is_reached).unwrap();
+    b.mark_system_removed(beyond(reached), at).unwrap();
+}
+
+/// B, who hasn't seen the new import, removing the old one by hand, with an app
+/// that still takes the system beyond it.
 fn remove_by_hand(b: &mut MapDocument) {
     remove(b, old().connection_id(), NOW);
+    take_beyond(b, NOW);
 }
 
 /// A retires the old import and imports the new hole, while B takes the old
 /// one with `b_removes`. After the sync, the new import has no mark of its
-/// own, but B's on its end beyond `reached` hides it.
-fn hidden_by(
+/// own, but B's on its end beyond `reached` takes it off the map.
+fn taken_off_by(
     ids: [u8; 2],
     reached: SystemId,
     b_removes: impl FnOnce(&mut MapDocument),
@@ -157,8 +181,9 @@ fn hidden_by(
     let (mut a, mut b) = two_members(ids, reached);
     a.retire_eve_scout(&Holes, t(EXPIRES.0 + HOUR), None)
         .unwrap();
-    a.import_eve_scout(&[new()], t(EXPIRES.0 + HOUR)).unwrap();
-    assert!(shown(&a), "A shows the new hole");
+    a.import_eve_scout(&[new()], &NOBODY, t(EXPIRES.0 + HOUR))
+        .unwrap();
+    assert!(on_map(&a), "A has the new hole");
     b_removes(&mut b);
     sync(&mut a, &mut b);
     for doc in [&a, &b] {
@@ -173,9 +198,9 @@ fn connection(doc: &MapDocument) -> Connection {
     doc.state().unwrap().connections[&new().connection_id()].clone()
 }
 
-/// Whether `doc` shows the new import.
-fn shown(doc: &MapDocument) -> bool {
-    is_shown(&doc.state().unwrap(), &connection(doc))
+/// Whether `doc`'s map has the new import.
+fn on_map(doc: &MapDocument) -> bool {
+    is_on_map(&doc.state().unwrap(), &connection(doc))
 }
 
 fn removed(doc: &MapDocument, system: SystemId) -> bool {
@@ -183,18 +208,18 @@ fn removed(doc: &MapDocument, system: SystemId) -> bool {
 }
 
 #[test]
-fn an_import_a_late_removal_hides_shows_again_after_the_next_import() {
+fn an_import_a_late_removal_takes_off_the_map_is_back_after_the_next_import() {
     let removals: [fn(&mut MapDocument); 2] = [retire_late, remove_by_hand];
     for ids in [[1, 2], [2, 1]] {
         for reached in [THERA, X] {
             for removal in removals {
-                let (mut a, mut b) = hidden_by(ids, reached, removal);
+                let (mut a, mut b) = taken_off_by(ids, reached, removal);
 
-                a.import_eve_scout(&[new()], NOW).unwrap();
+                a.import_eve_scout(&[new()], &NOBODY, NOW).unwrap();
                 sync(&mut a, &mut b);
 
                 for doc in [&a, &b] {
-                    assert!(shown(doc), "actors {ids:?}, {reached} reached");
+                    assert!(on_map(doc), "actors {ids:?}, {reached} reached");
                     let state = doc.state().unwrap();
                     for key in [new().hub_key(), new().far_key()] {
                         assert!(state.signatures.contains_key(&key));
@@ -209,9 +234,9 @@ fn an_import_a_late_removal_hides_shows_again_after_the_next_import() {
 /// Imports `entries` into `doc`, and checks that importing the same copy
 /// again writes nothing.
 fn import_once(doc: &mut MapDocument, entries: &[Entry]) -> Vec<EntryAction> {
-    let plan = doc.import_eve_scout(entries, NOW).unwrap();
+    let plan = doc.import_eve_scout(entries, &NOBODY, NOW).unwrap();
     let before = doc.heads();
-    doc.import_eve_scout(entries, NOW).unwrap();
+    doc.import_eve_scout(entries, &NOBODY, NOW).unwrap();
     assert_eq!(doc.heads(), before, "imported once");
     plan.actions
 }
@@ -219,29 +244,29 @@ fn import_once(doc: &mut MapDocument, entries: &[Entry]) -> Vec<EntryAction> {
 /// Imports `entries` into `doc` and checks that this writes nothing.
 fn import_writes_nothing(doc: &mut MapDocument, entries: &[Entry]) -> Vec<EntryAction> {
     let before = doc.heads();
-    let plan = doc.import_eve_scout(entries, NOW).unwrap();
+    let plan = doc.import_eve_scout(entries, &NOBODY, NOW).unwrap();
     assert_eq!(doc.heads(), before, "nothing is written");
     plan.actions
 }
 
 #[test]
-fn with_neither_end_reached_a_hidden_import_stays_hidden() {
-    let (mut a, _) = hidden_by([1, 2], THERA, retire_late);
+fn with_neither_end_in_an_anchored_chain_a_removed_import_stays_removed() {
+    let (mut a, _) = taken_off_by([1, 2], THERA, retire_late);
     let way_in = ConnectionId::new(HOME, THERA).unwrap();
-    a.mark_collapsed(way_in, NOW).unwrap();
+    a.mark_connection_removed(way_in, NOW).unwrap();
 
     let actions = import_writes_nothing(&mut a, &[new()]);
 
     assert_eq!(
         actions,
         [EntryAction::Skip(new().id, Skip::NotTouching)],
-        "a removed end doesn't count as reached"
+        "a removed end joins no chain"
     );
 }
 
 #[test]
-fn what_members_wrote_on_a_hidden_import_is_still_there_once_it_shows() {
-    let (mut a, _) = hidden_by([1, 2], THERA, retire_late);
+fn what_members_wrote_on_an_import_with_a_removed_end_is_still_there_once_it_is_back() {
+    let (mut a, _) = taken_off_by([1, 2], THERA, retire_late);
     let id = new().connection_id();
     a.set_first_seen(id, t(14 * HOUR)).unwrap();
     a.report_eol(id, EolStage::Eol1h, t(NOW.0 - 1_000)).unwrap();
@@ -254,7 +279,7 @@ fn what_members_wrote_on_a_hidden_import_is_still_there_once_it_shows() {
     let actions = import_once(&mut a, &[new()]);
 
     assert_eq!(actions, [EntryAction::ShowAgain(new(), None)]);
-    assert!(shown(&a));
+    assert!(on_map(&a));
     assert_eq!(connection(&a), before);
     assert_eq!(before.first_seen, t(14 * HOUR));
     assert_eq!(before.wormhole_in(THERA).unwrap().hole_type, Some(hole));
@@ -286,13 +311,13 @@ fn a_scouts_changes_are_applied_in_the_import_that_shows_it_again() {
         ..edited.clone()
     };
     for e in [edited, eol, relisted, all] {
-        let (mut a, _) = hidden_by([1, 2], THERA, retire_late);
+        let (mut a, _) = taken_off_by([1, 2], THERA, retire_late);
         a.report_mass(new().connection_id(), MassState::Reduced, NOW)
             .unwrap();
 
         import_once(&mut a, std::slice::from_ref(&e));
 
-        assert!(shown(&a), "{e:?}");
+        assert!(on_map(&a), "{e:?}");
         let c = connection(&a);
         assert_eq!(c.source, Some(format!("eve-scout/{}", e.id)));
         assert_eq!(c.markers.updated_at, Some(e.updated_at));
@@ -307,15 +332,18 @@ fn a_scouts_changes_are_applied_in_the_import_that_shows_it_again() {
 }
 
 #[test]
-fn a_system_shown_again_with_an_import_loses_its_stale_signatures() {
-    let (mut a, _) = hidden_by([1, 2], THERA, |b| {
+fn a_system_back_with_an_import_loses_its_stale_signatures() {
+    let (mut a, _) = taken_off_by([1, 2], THERA, |b| {
         // Two more old imports only B has: a member pastes over the X side
-        // of the second, and pastes a signature nothing claims. The first
-        // expires last, so X goes with it and keeps its signature.
+        // of the second, and pastes a signature nothing claims.
         let third = entry(3, "THE-003", "XXX-003", t(2_000));
         let fourth = entry(4, "THE-004", "XXX-004", t(1_000));
-        b.import_eve_scout(&[old(), third.clone(), fourth.clone()], t(2 * HOUR))
-            .unwrap();
+        b.import_eve_scout(
+            &[old(), third.clone(), fourth.clone()],
+            &NOBODY,
+            t(2 * HOUR),
+        )
+        .unwrap();
         let written = b.state().unwrap().signatures[&third.far_key()].clone();
         for id in ["XXX-004", "XXX-777"] {
             b.upsert_signature(&Signature {
@@ -340,12 +368,12 @@ fn a_system_shown_again_with_an_import_loses_its_stale_signatures() {
 }
 
 #[test]
-fn an_import_shown_again_claims_the_hub_signature_it_gave_up() {
-    // While the import is hidden, a member says THE-002 leads to Y, then
+fn an_import_that_is_back_claims_the_hub_signature_it_gave_up() {
+    // While the import is off the map, a member says THE-002 leads to Y, then
     // that they don't know where it leads.
-    let (mut a, _) = hidden_by([1, 2], THERA, retire_late);
+    let (mut a, _) = taken_off_by([1, 2], THERA, retire_late);
     a.name_unknown_system(&new().hub_key(), Y, NOW).unwrap();
-    a.repoint_founding(&new().hub_key(), Repoint::Unknown, NOW)
+    a.repoint_founding(&new().hub_key(), Repoint::Unknown, NOW, &NoData)
         .unwrap()
         .unwrap();
     assert_eq!(connection(&a).wormhole_in(THERA).unwrap().sig_id, None);
@@ -359,8 +387,8 @@ fn an_import_shown_again_claims_the_hub_signature_it_gave_up() {
 }
 
 #[test]
-fn an_import_shown_again_carries_reach_to_other_entries() {
-    let (mut a, _) = hidden_by([1, 2], X, retire_late);
+fn an_import_that_is_back_carries_reach_to_other_entries() {
+    let (mut a, _) = taken_off_by([1, 2], X, retire_late);
     let into_y = Entry {
         far: Y,
         ..entry(5, "THE-005", "YYY-005", t(15 * HOUR))
@@ -378,8 +406,8 @@ fn an_import_shown_again_carries_reach_to_other_entries() {
 }
 
 #[test]
-fn a_collapsed_import_hidden_by_a_removed_end_stays_hidden() {
-    let (mut a, _) = hidden_by([1, 2], THERA, retire_late);
+fn a_collapsed_import_with_a_removed_end_stays_off_the_map() {
+    let (mut a, _) = taken_off_by([1, 2], THERA, retire_late);
     a.mark_collapsed(new().connection_id(), NOW).unwrap();
     let relisted = Entry {
         id: EntryId(7),
@@ -396,7 +424,7 @@ fn a_collapsed_import_hidden_by_a_removed_end_stays_hidden() {
 
 #[test]
 fn an_entry_under_a_smaller_id_or_claimed_elsewhere_or_expired_shows_nothing_again() {
-    let (mut a, _) = hidden_by([1, 2], THERA, retire_late);
+    let (mut a, _) = taken_off_by([1, 2], THERA, retire_late);
     let smaller = Entry {
         id: EntryId(1),
         ..new()
@@ -423,15 +451,15 @@ fn an_entry_under_a_smaller_id_or_claimed_elsewhere_or_expired_shows_nothing_aga
 #[test]
 fn members_showing_an_import_again_concurrently_converge() {
     for ids in [[1, 2], [2, 1]] {
-        let (mut a, mut b) = hidden_by(ids, THERA, retire_late);
+        let (mut a, mut b) = taken_off_by(ids, THERA, retire_late);
 
-        a.import_eve_scout(&[new()], NOW).unwrap();
-        b.import_eve_scout(&[new()], NOW).unwrap();
+        a.import_eve_scout(&[new()], &NOBODY, NOW).unwrap();
+        b.import_eve_scout(&[new()], &NOBODY, NOW).unwrap();
         sync(&mut a, &mut b);
 
         let state = a.state().unwrap();
         assert_eq!(state, b.state().unwrap());
-        let into_x = state.connections.values().filter(|c| is_shown(&state, c));
+        let into_x = state.connections.values().filter(|c| is_on_map(&state, c));
         let into_x = into_x.filter(|c| c.other_end(X).is_some());
         assert_eq!(
             into_x.map(|c| c.id).collect::<Vec<_>>(),
@@ -444,11 +472,12 @@ fn members_showing_an_import_again_concurrently_converge() {
 }
 
 #[test]
-fn a_hub_shown_again_with_an_import_loses_its_stale_signatures() {
-    let (mut a, _) = hidden_by([1, 2], X, |b| {
-        // An old import only B has, which expires last and takes Thera.
+fn a_hub_back_with_an_import_loses_its_stale_signatures() {
+    let (mut a, _) = taken_off_by([1, 2], X, |b| {
+        // Another old import, which only B has.
         let third = entry(3, "THE-003", "XXX-003", t(2_000));
-        b.import_eve_scout(&[old(), third], t(2 * HOUR)).unwrap();
+        b.import_eve_scout(&[old(), third], &NOBODY, t(2 * HOUR))
+            .unwrap();
         retire_late(b);
     });
     let in_thera = |doc: &MapDocument, e: &Entry| {
@@ -465,10 +494,10 @@ fn a_hub_shown_again_with_an_import_loses_its_stale_signatures() {
 }
 
 #[test]
-fn an_import_shown_again_adds_a_signature_deleted_while_it_was_hidden() {
+fn an_import_that_is_back_adds_a_signature_deleted_meanwhile() {
     // The end still on the map is the one a member can delete it from.
     for reached in [THERA, X] {
-        let (mut a, _) = hidden_by([1, 2], reached, retire_late);
+        let (mut a, _) = taken_off_by([1, 2], reached, retire_late);
         let key = if reached == THERA {
             new().hub_key()
         } else {

@@ -2,21 +2,24 @@
 
 mod access_policy;
 mod acl;
-mod cascade;
+mod chains;
 mod conflict;
+mod dead_connections;
 mod eve_scout;
 mod eve_scout_late_removal;
 mod eve_scout_readd;
 mod eve_scout_retirement;
 mod eve_scout_switch;
-mod hidden_claim;
 mod home_list;
 mod jump;
 mod jumps;
+mod lapsed_claim;
 mod map_destinations;
 mod map_document;
 mod map_roles;
+mod no_data;
 mod readded_signature;
+mod removal;
 mod repoint;
 mod report_undo;
 mod role_snapshots;

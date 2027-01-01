@@ -10,8 +10,8 @@ use std::path::Path;
 
 use crate::common::{Recorder, offline_login};
 use polarized_app::topic::{
-    ConnectionLine, ConnectionPick, LeadsTo, MapView, Notice, RemovalChoice, RemovalTrigger,
-    RepointPreview, ScanGroup, SignatureGroup, SignatureLine, UiMapId, UndoAction,
+    ConnectionLine, ConnectionPick, LeadsTo, MapView, Notice, ScanGroup, SignatureGroup,
+    SignatureLine, UiMapId, UndoAction,
 };
 use polarized_app::{ErrorKind, Shell};
 
@@ -158,7 +158,6 @@ async fn keeping_the_founding_claim_un_claims_the_other_at_once_with_an_undo() {
     resolve(&shell, &id, Some(founded())).await;
 
     let v = view(&shell).await;
-    assert!(v.removal.is_none(), "no preview");
     assert!(row(&v).conflict.is_empty());
     assert_eq!(row(&v).far_end.as_ref().unwrap().system.id, B);
     let l = line(&v, &bare(X));
@@ -228,7 +227,6 @@ async fn keeping_neither_with_no_founding_claimant_sets_it_back_to_unknown_with_
 
     resolve(&shell, &id, None).await;
 
-    assert!(view(&shell).await.removal.is_none(), "no preview");
     assert_eq!(
         undo_actions(&shell).last(),
         Some(&UndoAction::SetUnknown {
@@ -242,43 +240,28 @@ async fn keeping_neither_with_no_founding_claimant_sets_it_back_to_unknown_with_
 }
 
 #[tokio::test]
-async fn keeping_the_later_claim_previews_removing_the_founding_one_then_undoes() {
+async fn keeping_the_later_claim_removes_the_founding_one_with_an_undo() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = conflict(tmp.path()).await;
 
     resolve(&shell, &id, Some(bare(X))).await;
 
     let v = view(&shell).await;
-    let preview = v.removal.clone().expect("the map previews the removal");
-    assert_eq!(
-        preview.trigger,
-        RemovalTrigger::Conflict {
-            system: A,
-            sig_id: "ABC-123".into()
-        },
-        "the question shows on the row's Keep"
-    );
-    assert_eq!(preview.connection, founded());
-    assert_eq!(preview.sig_id.as_deref(), Some("ABC-123"));
-    assert_eq!(preview.systems, vec![C, B], "ordered by ID");
-    assert_eq!(
-        preview.repoint,
-        Some(RepointPreview {
-            to: Some(X),
-            to_name: Some("J160837".into())
-        })
-    );
-    assert_eq!(row(&v).conflict.len(), 2, "nothing written yet");
-
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
-
-    let v = view(&shell).await;
-    assert_eq!(shown(&v), vec![A, X, HOME]);
+    assert_eq!(shown(&v), vec![A, X, HOME], "nothing anchors B and C");
     assert!(row(&v).conflict.is_empty());
     assert_eq!(row(&v).far_end.as_ref().unwrap().system.id, X);
+    let notices = shell.sink().all::<Notice>();
+    assert!(
+        matches!(
+            notices.last(),
+            Some(Notice::Undoable {
+                action: UndoAction::Removed { connections: 1 },
+                hidden: 2,
+                ..
+            })
+        ),
+        "Removed the connection. 2 systems are now hidden.: {notices:?}"
+    );
 
     let token = *removed_notices(&shell).last().expect("an undo toast");
     shell.undo(id.clone(), token).await.unwrap();
@@ -293,20 +276,6 @@ async fn keeping_neither_brings_the_unknown_system_back() {
     let (shell, id) = conflict(tmp.path()).await;
 
     resolve(&shell, &id, None).await;
-
-    let preview = view(&shell).await.removal.unwrap();
-    assert_eq!(
-        preview.repoint,
-        Some(RepointPreview {
-            to: None,
-            to_name: None
-        })
-    );
-
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
 
     let v = view(&shell).await;
     assert_eq!(v.unknowns.len(), 1);
@@ -331,22 +300,12 @@ async fn keeping_a_connection_that_does_not_claim_it_is_refused() {
 }
 
 #[tokio::test]
-async fn removing_a_conflicted_sig_previews_one_cascade_from_every_claimant() {
+async fn removing_a_conflicted_sig_takes_every_connection_that_claims_it() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = conflict(tmp.path()).await;
 
     shell
         .remove_signature(id.clone(), A, "ABC-123".into())
-        .await
-        .unwrap();
-
-    let preview = view(&shell).await.removal.unwrap();
-    assert_eq!(preview.systems, vec![C, X, B], "ordered by ID");
-    assert!(preview.connections.contains(&founded()));
-    assert!(preview.connections.contains(&bare(X)));
-
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
         .await
         .unwrap();
 
@@ -360,11 +319,18 @@ async fn removing_a_conflicted_sig_previews_one_cascade_from_every_claimant() {
             .signatures
             .is_empty()
     );
+    assert_eq!(
+        undo_actions(&shell),
+        [UndoAction::RemovedSignature {
+            sig_id: "ABC-123".into(),
+            to: vec!["J160837".into(), "J222914".into()]
+        }]
+    );
     shell.shutdown().await;
 }
 
 #[tokio::test]
-async fn a_paste_removing_a_conflicted_sig_previews_one_cascade_from_every_claimant() {
+async fn a_paste_removing_a_conflicted_sig_takes_every_connection_that_claims_it() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = conflict(tmp.path()).await;
 
@@ -373,11 +339,13 @@ async fn a_paste_removing_a_conflicted_sig_previews_one_cascade_from_every_claim
         .await
         .unwrap();
 
-    let preview = view(&shell).await.removal.unwrap();
-    assert_eq!(preview.systems, vec![C, X, B], "ordered by ID");
-    assert!(preview.connections.contains(&founded()));
-    assert!(preview.connections.contains(&bare(X)));
-    assert_eq!(preview.sig_id, None, "it doesn't lead to one system");
+    let v = view(&shell).await;
+    let left: Vec<_> = v.connections.iter().map(|c| c.id.clone()).collect();
+    assert_eq!(left, [bare(HOME)]);
+    assert_eq!(
+        undo_actions(&shell),
+        [UndoAction::Removed { connections: 2 }]
+    );
     shell.shutdown().await;
 }
 

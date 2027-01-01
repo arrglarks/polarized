@@ -3,17 +3,22 @@
 //! document. Off retires every live import with `/source_off_at`; on again
 //! restores the ones the switch retired that the feed still lists.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
-use polarized_core::cascade::is_shown;
+use polarized_core::removal::is_on_map;
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
     ImportSwitch, MapDocument, MapId, MapName, PeerSyncState, Repoint, Retire, SigId, Signature,
-    SignatureKey, Size, Skip, System, SystemId, Timestamp, claimants, import_on, is_claimed,
-    unknown_systems,
+    SignatureKey, Size, Skip, System, SystemId, Timestamp, anchored, claimants, import_on,
+    is_claimed, unknown_systems,
 };
 
+use crate::no_data::NoData;
+
 const MAP: MapId = MapId([9; 16]);
+/// The systems with an online character in them, while there are none.
+static NOBODY: BTreeSet<SystemId> = BTreeSet::new();
 const HOME: SystemId = SystemId(31000123);
 const J1: SystemId = SystemId(31000200);
 const J2: SystemId = SystemId(31000300);
@@ -107,7 +112,7 @@ fn two_members() -> (MapDocument, MapDocument, Entry) {
     a.put_system(&System::new(J1, t(10))).unwrap();
     a.add_connection(HOME, J1, t(10)).unwrap();
     let e = entry(1, "THE-001", J1, "JJJ-001");
-    a.import_eve_scout(std::slice::from_ref(&e), IMPORTED)
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, IMPORTED)
         .unwrap();
     let mut b = MapDocument::empty(a.id(), actor(2));
     sync(&mut a, &mut b);
@@ -116,10 +121,6 @@ fn two_members() -> (MapDocument, MapDocument, Entry) {
 
 fn removed_at(doc: &MapDocument, id: ConnectionId) -> Option<Timestamp> {
     doc.state().unwrap().connections[&id].removed_at
-}
-
-fn dismissed_at(doc: &MapDocument, id: ConnectionId) -> Option<Timestamp> {
-    doc.state().unwrap().connections[&id].source_dismissed_at
 }
 
 fn system_removed_at(doc: &MapDocument, id: SystemId) -> Option<Timestamp> {
@@ -138,7 +139,7 @@ const OFF: Timestamp = Timestamp(3 * HOUR);
 fn two_members_two_imports() -> (MapDocument, MapDocument, Entry, Entry) {
     let (mut a, mut b, e1) = two_members();
     let e2 = entry(2, "THE-002", J2, "JJJ-002");
-    a.import_eve_scout(&[e1.clone(), e2.clone()], IMPORTED)
+    a.import_eve_scout(&[e1.clone(), e2.clone()], &NOBODY, IMPORTED)
         .unwrap();
     sync(&mut a, &mut b);
     (a, b, e1, e2)
@@ -174,18 +175,46 @@ fn turning_off_retires_every_live_import_with_the_switch_change_time() {
         let id = e.connection_id();
         assert_eq!(removed_at(&a, id), Some(OFF));
         assert_eq!(off_at(&a, id), Some(OFF));
-        assert_eq!(dismissed_at(&a, id), None, "not a member's judgment");
     }
-    assert_eq!(
-        system_removed_at(&a, THERA),
-        Some(OFF),
-        "ADR 0011's boundary"
-    );
-    assert_eq!(system_removed_at(&a, J1), None, "the home reaches J1");
+    assert!(state.systems.values().all(|s| s.removed_at.is_none()));
+    for e in [&e1, &e2] {
+        for key in [e.hub_key(), e.far_key()] {
+            assert!(state.signatures.contains_key(&key), "{key:?} stays");
+        }
+    }
 
     sync(&mut a, &mut b);
     assert!(!import_on(&b.state().unwrap()));
     assert_eq!(removed_at(&b, e2.connection_id()), Some(OFF));
+}
+
+/// D41 of #745: it reaches hidden chains, and takes nothing members mapped.
+#[test]
+fn turning_off_and_on_again_reaches_a_hidden_chain() {
+    let (mut a, _, e1, e2) = two_members_two_imports();
+    let way_in = ConnectionId::new(HOME, J1).unwrap();
+    a.mark_connection_removed(way_in, t(OFF.0 - 1)).unwrap();
+    let hidden = |doc: &MapDocument| !anchored(&doc.state().unwrap(), &NOBODY).contains(&THERA);
+    assert!(hidden(&a));
+    const BEYOND: SystemId = SystemId(31000400);
+    a.put_system(&System::new(BEYOND, t(10))).unwrap();
+    let mapped = a.add_connection(J2, BEYOND, t(10)).unwrap();
+
+    a.set_eve_scout_import(false, OFF).unwrap();
+
+    for e in [&e1, &e2] {
+        assert_eq!(removed_at(&a, e.connection_id()), Some(OFF));
+    }
+    assert_eq!(removed_at(&a, mapped), None);
+
+    a.set_eve_scout_import(true, t(OFF.0 + HOUR)).unwrap();
+    a.import_eve_scout(&[e1.clone(), e2.clone()], &NOBODY, t(OFF.0 + HOUR))
+        .unwrap();
+
+    for e in [&e1, &e2] {
+        assert_eq!(removed_at(&a, e.connection_id()), None);
+    }
+    assert!(hidden(&a));
 }
 
 #[test]
@@ -194,7 +223,7 @@ fn a_member_seeing_the_switch_off_retires_a_lagging_members_late_adds() {
     a.set_eve_scout_import(false, OFF).unwrap();
     // B hasn't seen the switch yet and imports entry 2 after it went off.
     let e2 = entry(2, "THE-002", J2, "JJJ-002");
-    b.import_eve_scout(&[e1.clone(), e2.clone()], t(OFF.0 + 1_000))
+    b.import_eve_scout(&[e1.clone(), e2.clone()], &NOBODY, t(OFF.0 + 1_000))
         .unwrap();
     sync(&mut a, &mut b);
     assert_eq!(removed_at(&a, e2.connection_id()), None, "live until seen");
@@ -222,7 +251,9 @@ fn while_off_nothing_is_added_or_updated() {
     moved.updated_at = t(OFF.0 + 500);
     moved.far_sig = sig("JJJ-999");
     let e2 = entry(2, "THE-002", J2, "JJJ-002");
-    let plan = a.import_eve_scout(&[moved, e2], t(OFF.0 + 1_000)).unwrap();
+    let plan = a
+        .import_eve_scout(&[moved, e2], &NOBODY, t(OFF.0 + 1_000))
+        .unwrap();
 
     assert!(
         plan.actions
@@ -242,25 +273,36 @@ fn on_again_restores_switch_retired_imports_still_listed() {
     b.set_eve_scout_import(true, t(OFF.0 + HOUR)).unwrap();
     // Entry 2 has left the feed meanwhile.
     let plan = b
-        .import_eve_scout(std::slice::from_ref(&e1), t(OFF.0 + HOUR + 1_000))
+        .import_eve_scout(std::slice::from_ref(&e1), &NOBODY, t(OFF.0 + HOUR + 1_000))
         .unwrap();
 
     assert_eq!(plan.actions, vec![EntryAction::Restore(e1.clone())]);
     let id = e1.connection_id();
     assert_eq!(removed_at(&b, id), None);
     assert_eq!(off_at(&b, id), None);
-    assert_eq!(
-        system_removed_at(&b, THERA),
-        None,
-        "its removed end comes back"
-    );
+    for key in [e1.hub_key(), e1.far_key()] {
+        assert_eq!(claimants(&b.state().unwrap(), &key), [id]);
+    }
     assert_eq!(removed_at(&b, e2.connection_id()), Some(OFF), "not listed");
-    assert_eq!(system_removed_at(&b, J2), Some(OFF));
     assert!(import_on(&b.state().unwrap()));
 }
 
 #[test]
-fn a_restore_carries_no_reach_through_an_end_that_stays_removed() {
+fn a_restored_import_brings_back_an_end_an_earlier_version_switched_off_with_it() {
+    let (mut a, _, e1) = two_members();
+    a.set_eve_scout_import(false, OFF).unwrap();
+    a.mark_system_removed(THERA, OFF).unwrap();
+    a.set_eve_scout_import(true, t(OFF.0 + HOUR)).unwrap();
+
+    a.import_eve_scout(std::slice::from_ref(&e1), &NOBODY, t(OFF.0 + HOUR))
+        .unwrap();
+
+    let state = a.state().unwrap();
+    assert!(is_on_map(&state, &state.connections[&e1.connection_id()]));
+}
+
+#[test]
+fn a_restored_import_joins_no_chain_through_an_end_that_stays_removed() {
     let (mut a, _, e1) = two_members();
     a.set_eve_scout_import(false, OFF).unwrap();
     // Thera's mark is no longer the switch's: restoring entry 1 leaves it
@@ -270,7 +312,7 @@ fn a_restore_carries_no_reach_through_an_end_that_stays_removed() {
 
     let e2 = entry(2, "THE-002", J2, "JJJ-002");
     let plan = a
-        .import_eve_scout(&[e1.clone(), e2.clone()], t(OFF.0 + HOUR + 1_000))
+        .import_eve_scout(&[e1.clone(), e2.clone()], &NOBODY, t(OFF.0 + HOUR + 1_000))
         .unwrap();
 
     assert_eq!(
@@ -285,12 +327,12 @@ fn a_restore_carries_no_reach_through_an_end_that_stays_removed() {
 
     // Restored, entry 1's import has no mark of its own: as J1 is reached,
     // the next import adds Thera again for it, and then entry 2 touches.
-    a.import_eve_scout(&[e1.clone(), e2.clone()], t(OFF.0 + HOUR + 2_000))
+    a.import_eve_scout(&[e1.clone(), e2.clone()], &NOBODY, t(OFF.0 + HOUR + 2_000))
         .unwrap();
 
     let state = a.state().unwrap();
     for e in [&e1, &e2] {
-        assert!(is_shown(&state, &state.connections[&e.connection_id()]));
+        assert!(is_on_map(&state, &state.connections[&e.connection_id()]));
     }
 }
 
@@ -299,18 +341,13 @@ fn on_again_leaves_out_imports_removed_before_the_switch_went_off() {
     let (mut a, _, e1) = two_members();
     let id = e1.connection_id();
     let state = a.state().unwrap();
-    let cascade = polarized_core::cascade::cascade_removal(&state, id, None).unwrap();
-    a.remove_dismissing(
-        &cascade.starts,
-        &cascade.removing_connection(&state),
-        t(OFF.0 - 1_000),
-    )
-    .unwrap();
+    let removal = polarized_core::connection_removal(&state, id).unwrap();
+    a.remove(&removal, t(OFF.0 - 1_000)).unwrap();
     a.set_eve_scout_import(false, OFF).unwrap();
     a.set_eve_scout_import(true, t(OFF.0 + HOUR)).unwrap();
 
     let plan = a
-        .import_eve_scout(std::slice::from_ref(&e1), t(OFF.0 + HOUR + 1_000))
+        .import_eve_scout(std::slice::from_ref(&e1), &NOBODY, t(OFF.0 + HOUR + 1_000))
         .unwrap();
 
     assert_eq!(plan.actions, vec![EntryAction::Skip(e1.id, Skip::Removed)]);
@@ -396,20 +433,20 @@ fn concurrent_fetches_converge_on_one_time() {
 #[test]
 fn a_restored_import_claims_its_hub_signature_even_if_that_was_set_to_unknown_since() {
     // Thera is on the map without the import, so a member can correct
-    // THE-001 while the import is off. "Unknown" makes the hidden import
+    // THE-001 while the import is off. "Unknown" makes the removed import
     // give it up; restored without it, the hole would show beside its own
     // unknown system.
     let (mut a, _, e) = two_members();
     a.add_connection(HOME, THERA, t(10)).unwrap();
     a.set_eve_scout_import(false, OFF).unwrap();
     a.name_unknown_system(&e.hub_key(), J2, OFF).unwrap();
-    a.repoint_founding(&e.hub_key(), Repoint::Unknown, OFF)
+    a.repoint_founding(&e.hub_key(), Repoint::Unknown, OFF, &NoData)
         .unwrap()
         .unwrap();
     assert!(!is_claimed(&a.state().unwrap(), &e.hub_key()));
 
     a.set_eve_scout_import(true, t(4 * HOUR)).unwrap();
-    a.import_eve_scout(std::slice::from_ref(&e), t(4 * HOUR))
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, t(4 * HOUR))
         .unwrap();
 
     assert_eq!(removed_at(&a, e.connection_id()), None);

@@ -111,6 +111,39 @@ fn pilots(snapshot: &SelfReport) -> Vec<u64> {
     snapshot.characters.iter().map(|c| c.character_id).collect()
 }
 
+/// A member whose characters are no longer listed either said so or has not
+/// been heard from for too long.
+#[tokio::test(start_paused = true)]
+async fn a_member_that_said_goodbye_is_still_heard_of_and_one_that_fell_silent_is_not() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a) = lone_member(&network, &dirs).await;
+    let quits = Node::open(&network, &dirs, "quits").await;
+    let invite = map_a.invite().await.unwrap();
+    let map_quits = quits.installation.join(invite).await.unwrap().member;
+    map_quits.set_presence(vec![pilot(1, "Alpha", Some(31000001))]);
+    wait_seen(&map_a, 1, Some(Some(31000001))).await;
+    let mut crashes = FakePeer::connect(&network, &map_a, "crashes").await;
+    crashes
+        .send_presence(vec![pilot(7, "Gamma", Some(31000005))])
+        .await;
+    wait_seen(&map_a, 7, Some(Some(31000005))).await;
+    let (quit, crashed) = (address(&map_quits).await, crashes.addr.clone());
+
+    quits.installation.shutdown().await.unwrap();
+    wait_seen(&map_a, 1, None).await;
+    assert!(map_a.has_report_of(&quit));
+
+    let _ = crashes.writer.shutdown().await;
+    drop(crashes);
+    wait_for_peer(&map_a, &crashed, Kind::Unreachable).await;
+    assert!(map_a.has_report_of(&crashed));
+    tokio::time::sleep(Duration::from_secs(601)).await;
+    assert!(entry(&map_a, 7).is_none());
+    assert!(!map_a.has_report_of(&crashed));
+    a.installation.shutdown().await.unwrap();
+}
+
 /// A member with one map and no peers yet.
 async fn lone_member(network: &MemoryNetwork, dirs: &Dirs) -> (Node, Member) {
     let a = Node::open(network, dirs, "a").await;

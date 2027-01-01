@@ -1,17 +1,15 @@
-//! A connection that isn't shown claims nothing (#611): a signature it
+//! A removed connection claims nothing (#611): a signature it
 //! leaves behind stands for an unknown system again, which "Leads to", a
 //! jump or a claim by hand can take. Its stored claim stays, so it claims
-//! the signature again once it is shown again.
-
-use std::time::Duration;
+//! the signature again once it is back on the map.
 
 use polarized_core::{
-    ActorId, ConnectionChoice, ConnectionId, EolStage, HoleType, HoleTypeInfo, HoleTypes, Homes,
-    LedTo, MapDocument, MapId, MapName, MassState, PeerSyncState, Removal, Removed, ScanGroup,
-    SigId, Signature, SignatureGroup, SignatureKey, SystemClasses, SystemId, TargetClass,
-    Timestamp, cascade_removal, claimants, is_claimed, is_conflicting, signature_cascade,
-    unknown_systems,
+    ActorId, ConnectionChoice, ConnectionId, EolStage, Homes, LedTo, MapDocument, MapId, MapName,
+    MassState, PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature, SignatureGroup,
+    SignatureKey, SystemId, Timestamp, claimants, is_claimed, is_conflicting, unknown_systems,
 };
+
+use crate::no_data::NoData;
 
 const H: SystemId = SystemId(31000001);
 const J: SystemId = SystemId(31000002);
@@ -46,26 +44,6 @@ fn wormhole_sig(key: SignatureKey, at: i64) -> Signature {
     }
 }
 
-/// Static data that knows no hole type and no class, so every unknown system
-/// may be the one a jump went through.
-struct NoData;
-
-impl HoleTypes for NoData {
-    fn lookup(&self, _: &HoleType) -> Option<HoleTypeInfo> {
-        None
-    }
-
-    fn longest_lifetime(&self) -> Duration {
-        Duration::from_secs(48 * 3600)
-    }
-}
-
-impl SystemClasses for NoData {
-    fn class_of(&self, _: SystemId) -> Option<TargetClass> {
-        None
-    }
-}
-
 /// Home H – J, founded on H's ABC-123, with J's return signature DEF-456
 /// claimed for it.
 struct Chain {
@@ -91,22 +69,19 @@ fn chain() -> Chain {
     Chain { doc, abc, def, hj }
 }
 
-/// [`chain`] with H – J removed by hand, which takes J and deletes ABC-123.
+/// [`chain`] with H – J removed, and ABC-123, but not DEF-456.
 fn removed_chain() -> (Chain, Removed) {
     let mut c = chain();
-    let cascade = cascade_removal(&c.doc.state().unwrap(), c.hj, None).unwrap();
-    let removed = c
-        .doc
-        .remove(
-            &Removal {
-                systems: cascade.systems,
-                connections: cascade.connections,
-                signatures: [c.abc].into(),
-            },
-            t(4_000),
-        )
-        .unwrap();
+    let removed = remove_from_home(&mut c);
     (c, removed)
+}
+
+fn remove_from_home(c: &mut Chain) -> Removed {
+    let removal = Removal {
+        connections: [c.hj].into(),
+        signatures: [c.abc].into(),
+    };
+    c.doc.remove(&removal, t(4_000)).unwrap()
 }
 
 fn is_unknown(doc: &MapDocument, key: SignatureKey) -> bool {
@@ -144,6 +119,10 @@ fn a_signature_only_a_removed_connection_claims_is_an_unknown_system() {
     let (mut c, _) = removed_chain();
     assert!(is_unknown(&c.doc, c.def), "at once");
 
+    // As earlier versions left it.
+    c.doc.mark_system_removed(J, t(4_000)).unwrap();
+    assert!(is_unknown(&c.doc, c.def), "while J is removed too");
+
     c.doc.add_system(J, t(5_000)).unwrap();
     assert!(is_unknown(&c.doc, c.def), "once J is back");
 
@@ -157,7 +136,7 @@ fn leads_to_names_where_it_goes_or_claims_it_for_an_open_end() {
     c.doc.add_system(J, t(5_000)).unwrap();
     let led = c
         .doc
-        .lead_to(&c.def, X, ConnectionChoice::Decide, t(6_000))
+        .lead_to(&c.def, X, ConnectionChoice::Decide, t(6_000), &NoData)
         .unwrap();
     let founded = ConnectionId::founded(J, X, c.def).unwrap();
     assert_eq!(led, LedTo::Founded(founded));
@@ -169,7 +148,7 @@ fn leads_to_names_where_it_goes_or_claims_it_for_an_open_end() {
     let open = c.doc.add_connection(J, X, t(5_000)).unwrap();
     let led = c
         .doc
-        .lead_to(&c.def, X, ConnectionChoice::Decide, t(6_000))
+        .lead_to(&c.def, X, ConnectionChoice::Decide, t(6_000), &NoData)
         .unwrap();
     assert_eq!(led, LedTo::Claimed(open));
     assert_eq!(claimed_for(&c.doc, c.def), [open]);
@@ -214,7 +193,7 @@ fn undoing_the_removal_after_leads_to_is_a_conflicting_claim() {
         let (mut c, removed) = removed_chain();
         c.doc.add_system(J, t(5_000)).unwrap();
         c.doc
-            .lead_to(&c.def, target, ConnectionChoice::Decide, t(6_000))
+            .lead_to(&c.def, target, ConnectionChoice::Decide, t(6_000), &NoData)
             .unwrap();
 
         c.doc.undo_removal(&removed).unwrap();
@@ -231,7 +210,7 @@ fn undoing_the_removal_while_another_member_uses_leads_to_is_a_conflicting_claim
 
     c.doc.undo_removal(&removed).unwrap();
     b.add_system(J, t(5_000)).unwrap();
-    b.lead_to(&c.def, X, ConnectionChoice::Decide, t(6_000))
+    b.lead_to(&c.def, X, ConnectionChoice::Decide, t(6_000), &NoData)
         .unwrap();
     sync(&mut c.doc, &mut b);
 
@@ -240,30 +219,9 @@ fn undoing_the_removal_while_another_member_uses_leads_to_is_a_conflicting_claim
 }
 
 #[test]
-fn the_signature_a_loop_keeps_at_the_far_end_is_an_unknown_system() {
-    // H – J a second way, so J stays when ABC-123 is removed with its ×.
-    let mut c = chain();
-    c.doc.add_system(X, t(2_000)).unwrap();
-    c.doc.add_connection(H, X, t(2_000)).unwrap();
-    c.doc.add_connection(X, J, t(2_000)).unwrap();
-    let cascade = signature_cascade(&c.doc.state().unwrap(), &c.abc).unwrap();
-    assert!(cascade.systems.is_empty());
-    let removed = c
-        .doc
-        .remove(&cascade.removing_signature(c.abc), t(4_000))
-        .unwrap();
-
-    assert!(is_unknown(&c.doc, c.def));
-
-    c.doc.undo_removal(&removed).unwrap();
-    assert!(!is_unknown(&c.doc, c.def));
-    assert_eq!(claimed_for(&c.doc, c.def), [c.hj]);
-}
-
-#[test]
-fn a_jump_leaves_a_signature_claimed_by_a_connection_it_shows_again() {
-    // Hidden only by an end's mark, as concurrent edits can leave it, a
-    // connection shows again once the jump puts that end back.
+fn a_jump_leaves_a_signature_claimed_by_a_connection_it_brings_back() {
+    // Off the map only for an end's mark, as concurrent edits can leave it, a
+    // connection is back once the jump puts that end back.
     let k = SystemId(31000004);
     for (to, removed_end) in [(X, J), (k, k)] {
         let (mut c, _) = removed_chain();
@@ -283,7 +241,7 @@ fn a_jump_leaves_a_signature_claimed_by_a_connection_it_shows_again() {
 }
 
 #[test]
-fn clearing_a_report_clears_the_copy_a_hidden_twin_carried_but_no_later_one() {
+fn clearing_a_report_clears_the_copy_a_removed_twin_carried_but_no_later_one() {
     // DEF-456 was reported before H – J claimed it. H – J is removed and
     // jumped again, which adds the pair's bare connection: the two would
     // show as one if the removal were undone.
@@ -297,10 +255,7 @@ fn clearing_a_report_clears_the_copy_a_hidden_twin_carried_but_no_later_one() {
             .report_signature_mass(&c.def, MassState::Reduced, t(2_600))
             .unwrap();
         c.doc.claim_signature(c.hj, &c.def).unwrap();
-        let cascade = cascade_removal(&c.doc.state().unwrap(), c.hj, None).unwrap();
-        c.doc
-            .remove(&cascade.removing_signature(c.abc), t(4_000))
-            .unwrap();
+        remove_from_home(&mut c);
         c.doc.add_system(J, t(5_000)).unwrap();
         let bare = c.doc.add_connection(H, J, t(5_000)).unwrap();
         if reported_since {

@@ -14,14 +14,18 @@
  *   make the chain jump.
  * - Each unknown system is a leaf child of its system, laid out like a system
  *   card (#102). A single system with unknown systems is a small tree.
- * - Systems no home reaches go in a group below the chains: connected ones as
- *   their own small trees, single pinned systems in rows.
+ * - What no home reaches goes below the homes' chains, those that something
+ *   is pinned in first: chains with a pin, single pinned systems, other
+ *   chains, other single systems (#745 D43). So a chain that shows only while
+ *   a character is there moves no home and nothing pinned. Each of the four is
+ *   in the order of the lowest system IDs, chains as their own small trees and
+ *   single systems in rows.
  * - Everything is sorted by system ID (and unknown systems by sig ID) before
  *   dagre runs, so input order never matters.
  *
  * Top to bottom (#447) is the same with the axes swapped: homes on top, each
- * step from them a new row, chains side by side and the group right of them, its
- * single systems in columns.
+ * step from them a new row, chains side by side in the same order, and single
+ * systems in columns.
  */
 import dagre from "@dagrejs/dagre";
 import { CARD, unknownKey, type Point, type UnknownRef } from "./picture";
@@ -32,7 +36,8 @@ export type TreeDirection = "left-to-right" | "top-to-bottom";
 export interface LayoutInput {
   /** Home systems in the map's home-list order. */
   homes: number[];
-  systems: { id: number }[];
+  /** A card with a hub's folded dead ends is one too, with those in `folded`. */
+  systems: { id: number; pinned?: boolean; folded?: readonly number[] }[];
   connections: { id: string; a: number; b: number; collapsed: boolean }[];
   /** Unknown systems; those of a system not in `systems` are left out. */
   unknowns: UnknownRef[];
@@ -71,9 +76,9 @@ const DAGRE = {
   "left-to-right": { rankdir: "LR", nodesep: NODE_SEP, ranksep: 150 },
   "top-to-bottom": { rankdir: "TB", nodesep: 28, ranksep: 100 },
 } as const;
-/** Gap between chains and before the group after them. */
+/** Gap between chains, and before and after single systems. */
 const GROUP_GAP = 40;
-/** Single systems per row (or column) in the group after the chains. */
+/** Single systems per row (or column). */
 const ROW_LENGTH = 6;
 
 interface Tree {
@@ -132,10 +137,16 @@ export function layout(
   };
 
   const chains = [...homes].map(spanningTree).map(withLeaves);
+  const folded = new Map(input.systems.flatMap((s) => (s.folded ? [[s.id, s.folded] as const] : [])));
   const others: Tree[] = [];
   for (const id of ids) {
-    if (!visited.has(id)) others.push(withLeaves(spanningTree(id)));
+    // A card with folded dead ends comes with its hub's chain.
+    if (!visited.has(id) && !folded.has(id)) others.push(withLeaves(spanningTree(id)));
   }
+  // Folded systems count, so that a chain stays where it is when a character
+  // in a dead end takes it out of its group.
+  const lowest = (t: Tree) => Math.min(...t.members.flatMap((id) => folded.get(id) ?? [id]));
+  others.sort((p, q) => lowest(p) - lowest(q));
   const isSingle = (t: Tree) => t.members.length === 1 && t.leaves.length === 0;
 
   const positions: Record<number, Point> = {};
@@ -145,7 +156,7 @@ export function layout(
   let offset = 0;
   const past = (by: number, p: Point): Point =>
     down ? { x: p.x + by, y: p.y } : { x: p.x, y: p.y + by };
-  const place = (tree: Tree) => {
+  const placeChain = (tree: Tree) => {
     const placed = layoutTree(tree, direction);
     let size = 0;
     const put = (p: Point): Point => {
@@ -156,17 +167,26 @@ export function layout(
     for (const [key, p] of placed.unknowns) unknownPositions[key] = put(p);
     offset += size + GROUP_GAP;
   };
-  chains.forEach(place);
-  others.filter((t) => !isSingle(t)).forEach(place);
-  const singles = others.filter(isSingle).map((t) => t.members[0]);
-  singles.forEach((id, i) => {
-    const [along, row] = [i % ROW_LENGTH, Math.floor(i / ROW_LENGTH)];
-    const [column, line] = down ? [row, along] : [along, row];
-    positions[id] = past(offset, {
-      x: column * (CARD.width + NODE_SEP),
-      y: line * (CARD.height + NODE_SEP),
+  const placeSingles = (trees: Tree[]) => {
+    if (trees.length === 0) return;
+    trees.forEach(({ members: [id] }, i) => {
+      const [along, row] = [i % ROW_LENGTH, Math.floor(i / ROW_LENGTH)];
+      const [column, line] = down ? [row, along] : [along, row];
+      positions[id] = past(offset, {
+        x: column * (CARD.width + NODE_SEP),
+        y: line * (CARD.height + NODE_SEP),
+      });
     });
-  });
+    const rows = Math.ceil(trees.length / ROW_LENGTH);
+    offset += rows * ((down ? CARD.width : CARD.height) + NODE_SEP) - NODE_SEP + GROUP_GAP;
+  };
+  chains.forEach(placeChain);
+  const pins = new Set(input.systems.filter((s) => s.pinned).map((s) => s.id));
+  const hasPin = (t: Tree) => t.members.some((id) => pins.has(id));
+  for (const group of [others.filter(hasPin), others.filter((t) => !hasPin(t))]) {
+    group.filter((t) => !isSingle(t)).forEach(placeChain);
+    placeSingles(group.filter(isSingle));
+  }
 
   const edges = connections.map((c): LaidEdge => {
     const common = { id: c.id, collapsed: c.collapsed };

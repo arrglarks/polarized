@@ -1,9 +1,8 @@
-// #110: correcting a founding signature. Re-pointing it with "Leads to"
-// previews the removal of its connection and what goes with it; Remove
-// writes it and the new connection, and Undo restores the old one. Setting
-// it to "Unknown" removes the connection and brings the ghost back, and
-// Ctrl+Z undoes that from the keyboard (#323). The Connection panel's Sig
-// picker switches the founding signature itself (#397).
+// #110, #754: correcting a founding signature. Re-pointing it with "Leads to"
+// removes its connection and writes the new one at once, and Undo restores the
+// old one. Setting it to "Unknown" removes the connection and brings the ghost
+// back, and Ctrl+Z undoes that from the keyboard (#323). The Connection panel's
+// Sig picker switches the founding signature itself (#397).
 
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, paste, wormholeScan } from "../lib/scans.js";
@@ -46,20 +45,8 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   const row = await signatureRow(browser, "ABC-123");
   await waitForLeadsTo(browser, "ABC-123", "J214534");
 
-  // Re-pointing to Amarr previews J214534's removal first.
+  // Re-pointed to Amarr, it leaves J214534, which nothing else reaches.
   await leadToFromRow(browser, "ABC-123", "Amarr");
-  // Its question takes the search's place in the row (#337).
-  const bar = await row.$(".ask[role=group]");
-  await bar.waitForDisplayed({ timeoutMsg: "re-pointing showed no removal question" });
-  assert.match(await bar.getText(), /Point ABC-123 at Amarr\?/);
-  assert.match(
-    await bar.getText(),
-    /Pointing ABC-123 at Amarr instead of J214534 hides 1 system and 1 connection/,
-  );
-  await fitView(browser);
-  await app.shot("repoint-preview");
-  await (await bar.$("button=Point at Amarr")).click();
-  await bar.waitForExist({ reverse: true });
   await waitForConnection(browser, JITA, AMARR, { via: VIA });
   await waitForConnection(browser, JITA, J214534, { via: VIA, gone: true });
   await waitForCardGone(browser, J214534);
@@ -70,7 +57,7 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   // Undo brings J214534 back and takes the new connection away.
   const toast = await browser.$(".toast");
   await toast.waitForDisplayed();
-  await waitForText(browser, toast, /Pointed ABC-123 at Amarr/);
+  await waitForText(browser, toast, /^Pointed ABC-123 at Amarr\. 1 system is now hidden\./);
   // It sits beside the panel, never over it.
   const [toastBox, panelBox] = await boxes(browser, ".toast", "aside[aria-label='System Jita']");
   assert.ok(toastBox.right <= panelBox.left, "the toast covers the panel");
@@ -97,10 +84,6 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   // "Unknown": the connection goes, and the ghost comes back.
   await openLeadsTo(browser, "ABC-123");
   await (await row.$("button=Unknown")).click();
-  await bar.waitForDisplayed({ timeoutMsg: "Unknown showed no removal question" });
-  assert.match(await bar.getText(), /Set ABC-123 back to unknown\?/);
-  await (await bar.$("button=Set back to unknown")).click();
-  await bar.waitForExist({ reverse: true });
   await waitForConnection(browser, JITA, J214534, { via: VIA, gone: true });
   await waitForCardGone(browser, J214534);
   await waitForGhosts(browser, [`${JITA}/ABC-123`]);
@@ -108,7 +91,7 @@ appTest("a founding signature is re-pointed, undone and set to unknown", "foundi
   await app.shot("unknown-again");
 
   // Ctrl+Z presses the toast's Undo: J214534 comes back.
-  await waitForText(browser, toast, /Set ABC-123 back to unknown/);
+  await waitForText(browser, toast, /^Set ABC-123 back to unknown\. 1 system is now hidden\./);
   await browser.keys(["Control", "z"]);
   await toast.waitForExist({ reverse: true });
   await waitForConnection(browser, JITA, J214534, { via: VIA });

@@ -8,9 +8,10 @@ import type { Edge, Node } from "@xyflow/svelte";
 import type {
   ConnectionLine,
   DeadEnds,
+  KeptBy,
+  KeptChain,
   MapView,
   PresenceEntry,
-  RemovalPreview,
   SystemCard,
   SystemKills,
   UnknownSystem,
@@ -34,22 +35,31 @@ import type { RouteMarks } from "./routeMarks";
 /** The tags where the picked route leaves this card by gate (`withRoute`). */
 type RouteExits = { exits?: readonly string[] };
 
+/** On the topmost card of a chain that nothing anchors, what keeps the chain
+ * (`withKept`): the text goes above that card. */
+type Topmost = { keptBy?: KeptBy };
+
 /** A system card, with the characters in it (see `withCharacters`) and its kills (`withKills`). */
 export type SystemNode = Node<
-  { card: SystemCard; characters?: PresenceEntry[]; kills?: CardKills | null } & RouteExits,
+  { card: SystemCard; characters?: PresenceEntry[]; kills?: CardKills | null } & RouteExits & Topmost,
   "system"
 >;
 /** An unknown system's ghost card (#102). */
-export type UnknownNode = Node<{ unknown: UnknownSystem }, "unknown">;
+export type UnknownNode = Node<{ unknown: UnknownSystem } & Topmost, "unknown">;
 /** One hub's dead ends folded into a card (spec #131 §12.3), with all their kills. */
 export type GroupNode = Node<
-  { group: DeadEnds; kills?: CardKills | null } & RouteExits,
+  { group: DeadEnds; kills?: CardKills | null } & RouteExits & Topmost,
   "deadEnds"
 >;
 export type MapNode = SystemNode | UnknownNode | GroupNode;
 
 /** How a line is drawn, as the layout says: its route and its label's spot. */
-type Drawn = { route: LineRoute; label: LabelSpot | null };
+type Drawn = {
+  route: LineRoute;
+  label: LabelSpot | null;
+  /** In a chain that nothing anchors (`withKept`), so its label is dimmed. */
+  kept?: boolean;
+};
 
 export type ConnectionPath = Edge<
   Drawn & {
@@ -223,37 +233,39 @@ export function withOutline(
   };
 }
 
+/** The higher up of `p` and `q`; at the same height the one further left. */
+function higher(p: MapNode, q: MapNode): MapNode {
+  const lower = q.position.y - p.position.y || q.position.x - p.position.x;
+  return lower < 0 ? q : p;
+}
+
 /**
- * `nodes` and `edges` with a previewed cascade removal on them: what it
- * takes is `removing` (struck out), and a pin it leaves alone is
- * `lone-pin`. The unknown systems of a system it takes go with it, and a
- * group card with any of its dead ends. `null` clears both. Leaves the layout and other classes alone.
+ * `nodes` and `edges` with those of the `chains` that nothing anchors `kept`,
+ * which dims them (D11 of #745), and nothing else. The topmost card of each
+ * says why. Leaves the layout and other classes alone.
  */
-export function withRemoval(
+export function withKept(
   nodes: MapNode[],
   edges: MapEdge[],
-  removal: RemovalPreview | null,
+  chains: readonly KeptChain[],
 ): { nodes: MapNode[]; edges: MapEdge[] } {
-  const systems = new Set(removal?.systems ?? []);
-  const pins = new Set(removal?.lone_pins ?? []);
-  const connections = new Set(removal?.connections ?? []);
+  const systems = new Set(chains.flatMap((c) => c.systems));
+  const isKept = (n: MapNode | MapEdge) => systemsOf(n).some((id) => systems.has(id));
+  const topmost = new Map(
+    chains.flatMap(({ systems, by }) => {
+      const cards = nodes.filter((n) => systemsOf(n).some((id) => systems.includes(id)));
+      return cards.length > 0 ? [[cards.reduce(higher).id, by] as const] : [];
+    }),
+  );
   return {
     nodes: nodes.map((n) => {
-      const ids = systemsOf(n);
-      const removing = toggled(n.class, "removing", ids.some((id) => systems.has(id)));
-      const lonePin = n.type === "system" && pins.has(ids[0]);
-      return { ...n, class: toggled(removing, "lone-pin", lonePin) };
+      const data = { ...n.data, keptBy: topmost.get(n.id) };
+      return { ...n, class: toggled(n.class, "kept", isKept(n)), data } as MapNode;
     }),
-    edges: edges.map((e) => ({
-      ...e,
-      class: toggled(
-        e.class,
-        "removing",
-        e.type === "connection"
-          ? connections.has(e.id)
-          : systemsOf(e).some((id) => systems.has(id)),
-      ),
-    })),
+    edges: edges.map((e) => {
+      const kept = e.type === "connection" ? systems.has(e.data!.line.a) : isKept(e);
+      return { ...e, class: toggled(e.class, "kept", kept), data: { ...e.data!, kept } } as MapEdge;
+    }),
   };
 }
 

@@ -24,7 +24,6 @@ function card(id: number): SystemCard {
     pinned: false,
     hub: id === THERA || id === TURNUR,
     import_only: false,
-    can_remove: false,
     signatures: [],
     offered_for_removal: null,
   };
@@ -84,14 +83,15 @@ const view: MapView = {
     { system: D, sig_id: "ABC-123" } as MapView["unknowns"][number],
     { system: A, sig_id: "DEF-456" } as MapView["unknowns"][number],
   ],
+  has_hidden_chains: false,
   selected: null,
   picks: 0,
   followed: null,
-  removal: null,
   prompts: [],
   classes: [],
   sizes: [],
   dead_ends: [turnur, thera],
+  kept_chains: [],
   eve_scout_import: { on: true, changed_at: null },
 };
 

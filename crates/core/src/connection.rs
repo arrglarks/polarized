@@ -338,9 +338,9 @@ pub struct Connection {
     pub size: Option<Size>,
     /// When and by whom the connection was reported collapsed. Written once.
     pub collapsed: Option<Report>,
-    /// When a cascade removal took the connection off the map, if it is
-    /// removed (ADR 0011). A removed connection is hidden, not deleted. It
-    /// keeps its fields but claims no signature until it is shown again
+    /// When a removal took the connection off the map, if it is
+    /// removed (ADR 0011). A removed connection isn't deleted. It keeps
+    /// its fields but claims no signature until it is on the map again
     /// ([`holds_claim`](crate::holds_claim)). Last writer wins; no author.
     #[serde(default)]
     pub removed_at: Option<Timestamp>,
@@ -348,12 +348,6 @@ pub struct Connection {
     /// EVE-Scout entry (spec #131 §4.2). `None` for a member's own.
     #[serde(default)]
     pub source: Option<String>,
-    /// When a cascade removal that started from this imported connection
-    /// took it off the map: a member's or a retirement's (spec #131 §7.1).
-    /// Equal to `removed_at` while that removal stands, so the import won't
-    /// add the connection again (§8.2).
-    #[serde(default)]
-    pub source_dismissed_at: Option<Timestamp>,
     /// The change time of the switch that retired this imported connection
     /// when a member turned the import off (`/source_off_at`, spec #131
     /// §9.2). Turning it on again restores the ones carrying it that the
@@ -406,7 +400,6 @@ impl Connection {
             collapsed: None,
             removed_at: None,
             source: None,
-            source_dismissed_at: None,
             source_off_at: None,
             markers: SourceMarkers::default(),
             source_eol_at: None,

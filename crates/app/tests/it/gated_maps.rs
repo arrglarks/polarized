@@ -607,8 +607,8 @@ async fn a_character_switched_off_in_a_burst_of_statuses_still_shows_as_off() {
     let setup = Setup::new().await;
     let (shell, map) = night_ops_with_two_characters(&setup, dir.path()).await;
 
-    // Bursts of more than the status stream holds, from before BEE is
-    // switched off until after, so the shell misses the report of it.
+    // More than the status stream holds, so the shell misses what came
+    // before.
     let burst = || {
         for _ in 0..1_000 {
             shell.report_status(
@@ -619,13 +619,23 @@ async fn a_character_switched_off_in_a_burst_of_statuses_still_shows_as_off() {
             );
         }
     };
+    // The first has the shell read the map again, and while it can't, it
+    // takes nothing else from the stream. So the second comes between the
+    // report that BEE was switched off and the shell.
+    let held = shell.hold_rereading().await;
     burst();
+    let mut statuses = shell.statuses(&map);
     shell.sign_acl_fixture(&map, true, vec![ARR]).await;
-    while is_on(&shell, BEE, &map) {
-        burst();
-        tokio::task::yield_now().await;
+    loop {
+        let status = statuses.recv().await.unwrap();
+        if matches!(status, Status::CharacterSwitchedOff { character_id, .. } if character_id == BEE)
+        {
+            break;
+        }
     }
+    assert!(!is_on(&shell, BEE, &map));
     burst();
+    drop(held);
 
     for _ in 0..400 {
         let shown = shell.sink().all::<Characters>().pop();

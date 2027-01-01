@@ -71,7 +71,7 @@ impl<S: Sink> Shared<S> {
     /// way through space: it is never recorded, but the selection still
     /// follows it. A change that may be either is held: it is recorded once
     /// it is settled as a jump, and until then each map decides where it
-    /// shows the character (see [`Model::heard_on`]).
+    /// shows the character (see [`Shared::placed`]).
     ///
     /// `outcomes` are by character ID, in the order they happened, and
     /// `sources` are the locked jump sources they came from. `statuses` says
@@ -170,7 +170,7 @@ impl<S: Sink> Shared<S> {
             moved,
             settled,
         };
-        self.changed(&model, polled);
+        self.anchors_changed(&mut model, polled, Some(timestamp(at)));
     }
 
     /// Records character `id`'s jump from `from` to `to` at `at` in every
@@ -206,15 +206,18 @@ impl<S: Sink> Shared<S> {
 }
 
 impl Model {
-    /// The held jump that character `id` waits for on `map`, still shown in
-    /// the system it left. `None` once the new system is on the map, or if a
-    /// new log file has moved the character elsewhere, which settles nothing
-    /// (J2 of #541).
-    pub(super) fn held_off(&self, id: u64, map: Option<&MapState>) -> Option<HeldJump> {
-        let held = *self.held.get(&id)?;
-        let is_there = self.heard.get(&id)?.presence.solar_system_id == Some(held.to.0);
-        let is_on_map = map.is_some_and(|map| presence::is_on_map(map, held.to));
-        (is_there && !is_on_map).then_some(held)
+    /// The held jump of each of our characters that has one and is switched on
+    /// for `member`'s map, by character ID. Not that of a character which a
+    /// new log file has moved elsewhere, which settles nothing (J2 of #541).
+    pub(super) fn held_jumps(&self, member: &Member) -> BTreeMap<u64, HeldJump> {
+        let is_there = |id: &u64, held: &HeldJump| {
+            let heard = self.heard.get(id);
+            heard.is_some_and(|h| h.presence.solar_system_id == Some(held.to.0))
+        };
+        (self.held.iter())
+            .filter(|(id, held)| member.is_switched_on(**id) && is_there(id, held))
+            .map(|(id, held)| (*id, *held))
+            .collect()
     }
 
     /// `character`'s held jump to `system` turned out as `how`, and has been

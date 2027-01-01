@@ -7,26 +7,28 @@
 
 use std::collections::BTreeSet;
 
-use crate::cascade::is_shown;
 use crate::connection::{Connection, ConnectionId, Report, Wormhole};
 use crate::document::MapState;
+use crate::removal::is_on_map;
 use crate::system::SystemId;
+use crate::time::Timestamp;
+use crate::wormhole::{WormholeData, dies_at};
 
 /// The entry shown as one connection with `id`, if any: for a pair's bare
-/// connection, its only shown signature-keyed one; for that signature-keyed
-/// one, the bare one. Both must be shown and not have different sigs claimed
-/// on the same side.
+/// connection, its only signature-keyed one on the map; for that
+/// signature-keyed one, the bare one. Both must be on the map and not have
+/// different sigs claimed on the same side.
 pub fn merged_twin(state: &MapState, id: &ConnectionId) -> Option<ConnectionId> {
-    let shown = |id: &ConnectionId| state.connections.get(id).filter(|c| is_shown(state, c));
-    let this = shown(id)?;
-    let bare = shown(&ConnectionId::new(id.low(), id.high()).ok()?)?;
+    let on_map = |id: &ConnectionId| state.connections.get(id).filter(|c| is_on_map(state, c));
+    let this = on_map(id)?;
+    let bare = on_map(&ConnectionId::new(id.low(), id.high()).ok()?)?;
     // A pair's entries are next to each other, the bare one first.
     let mut keyed = state
         .connections
         .range(bare.id..)
         .map(|(_, c)| c)
         .take_while(|c| c.id.same_pair(id))
-        .filter(|c| c.id.founding_signature().is_some() && is_shown(state, c));
+        .filter(|c| c.id.founding_signature().is_some() && is_on_map(state, c));
     let only = keyed.next()?;
     if keyed.next().is_some() || !agree(bare, only) {
         return None;
@@ -40,20 +42,20 @@ pub fn with_merged_twin(state: &MapState, id: ConnectionId) -> Vec<ConnectionId>
     std::iter::once(id).chain(merged_twin(state, &id)).collect()
 }
 
-/// The hidden entries that would show as one connection with `id` if they
-/// were shown again, as undoing their removal does (ADR 0011): entries of
-/// its pair that [`merged_twin`] would pair with it then.
-pub(crate) fn hidden_twins(state: &MapState, id: ConnectionId) -> Vec<ConnectionId> {
+/// The entries off the map that would be one connection with `id` if they came
+/// back, as undoing their removal does (ADR 0011): entries of its pair that
+/// [`merged_twin`] would pair with it then.
+pub(crate) fn removed_twins(state: &MapState, id: ConnectionId) -> Vec<ConnectionId> {
     state
         .connections
         .values()
-        .filter(|c| c.id != id && c.id.same_pair(&id) && !is_shown(state, c))
+        .filter(|c| c.id != id && c.id.same_pair(&id) && !is_on_map(state, c))
         .filter(|c| {
-            let mut shown = state.clone();
-            if let Some(twin) = shown.connections.get_mut(&c.id) {
+            let mut restored = state.clone();
+            if let Some(twin) = restored.connections.get_mut(&c.id) {
                 twin.removed_at = None;
             }
-            merged_twin(&shown, &id) == Some(c.id)
+            merged_twin(&restored, &id) == Some(c.id)
         })
         .map(|c| c.id)
         .collect()
@@ -100,49 +102,96 @@ pub fn is_listed(state: &MapState, id: &ConnectionId) -> bool {
     listed_as(state, *id) == *id
 }
 
-/// The connection that entry `c` is shown as: [`merged_connection`] of it and
-/// its [`merged_twin`] if it has one, else `c` itself.
-pub fn shown_as(state: &MapState, c: &Connection) -> Connection {
+/// The hole that entry `c` records, as one connection: [`merged_connection`] of
+/// it and its [`merged_twin`] if it has one, else `c` itself.
+pub fn hole_of(state: &MapState, c: &Connection) -> Connection {
     match merged_twin(state, &c.id).and_then(|twin| state.connections.get(&twin)) {
         Some(twin) => merged_connection(c, twin),
         None => c.clone(),
     }
 }
 
-/// Every connection the view shows, as it shows it: not removed, and one
-/// recorded as two entries once. In ID order. Routes go by these too, so that
-/// they and the map agree.
-pub fn shown_connections(state: &MapState) -> impl Iterator<Item = Connection> {
-    shown_of(state, state.connections.values())
+/// Every connection on the map, with one recorded as two entries listed once,
+/// as one hole. In ID order. The view and routes both go by these, so that they
+/// agree.
+pub fn connections_on_map(state: &MapState) -> impl Iterator<Item = Connection> {
+    listed_of(state, state.connections.values())
 }
 
-/// Those of `entries` that the view lists, each as it is shown.
-fn shown_of<'a>(
+/// Those of `entries` that are on the map and listed ([`is_listed`]), each as
+/// one hole.
+fn listed_of<'a>(
     state: &'a MapState,
     entries: impl Iterator<Item = &'a Connection>,
 ) -> impl Iterator<Item = Connection> {
     entries
-        .filter(|c| is_shown(state, c) && is_listed(state, &c.id))
-        .map(|c| shown_as(state, c))
+        .filter(|c| is_on_map(state, c) && is_listed(state, &c.id))
+        .map(|c| hole_of(state, c))
 }
 
 /// The connections between `system` and `target` that "Leads to" from a
-/// signature in `system` can claim (spec #100 §5.2): shown connections of
-/// that pair whose end in `system` has no sig claimed and holds no founding
-/// signature. A merged connection is listed once, by its signature-keyed
-/// ID. In ID order.
-pub fn open_connections(state: &MapState, system: SystemId, target: SystemId) -> Vec<ConnectionId> {
+/// signature in `system` can claim at `at` (spec #100 §5.2): connections on the
+/// map of that pair whose end in `system` has no sig claimed and holds no
+/// founding signature. A dead one isn't among them, as a new hole replaces it
+/// (D29 of #745); a collapsed one is. A merged connection is listed once, by
+/// its signature-keyed ID. In ID order.
+pub fn open_connections(
+    state: &MapState,
+    system: SystemId,
+    target: SystemId,
+    at: Timestamp,
+    data: &impl WormholeData,
+) -> Vec<ConnectionId> {
+    let mut open = open_ends(state, system, target);
+    if !open.is_empty() {
+        let dead = dead_between(state, system, target, at, data);
+        open.retain(|id| !dead.contains(id));
+    }
+    open
+}
+
+/// [`open_connections`], dead ones included.
+pub(crate) fn open_ends(state: &MapState, system: SystemId, target: SystemId) -> Vec<ConnectionId> {
     let Ok(pair) = ConnectionId::new(system, target) else {
         return Vec::new();
     };
     let of_pair = (state.connections.values()).filter(|c| c.id.same_pair(&pair));
-    shown_of(state, of_pair)
+    listed_of(state, of_pair)
         .filter(|c| {
             c.wormhole_in(system).is_some_and(|w| w.sig_id.is_none())
                 && c.id
                     .founding_signature()
                     .is_none_or(|f| f.system_id != system)
         })
+        .map(|c| c.id)
+        .collect()
+}
+
+/// Every entry on the map that joins `a` and `b`, in ID order, so the pair's
+/// bare one first.
+pub(crate) fn joining(
+    state: &MapState,
+    a: SystemId,
+    b: SystemId,
+) -> impl Iterator<Item = &Connection> {
+    let pair = ConnectionId::new(a, b).ok();
+    (state.connections.values())
+        .filter(move |c| pair.is_some_and(|pair| c.id.same_pair(&pair)))
+        .filter(|c| is_on_map(state, c))
+}
+
+/// The entries of every connection between `a` and `b` that is on the map and
+/// dead at `at` ([`dies_at`]), a merged hole judged as one. It goes by the map
+/// and `at` alone, in hidden chains too.
+pub(crate) fn dead_between(
+    state: &MapState,
+    a: SystemId,
+    b: SystemId,
+    at: Timestamp,
+    data: &impl WormholeData,
+) -> BTreeSet<ConnectionId> {
+    joining(state, a, b)
+        .filter(|c| at >= dies_at(&hole_of(state, c), data))
         .map(|c| c.id)
         .collect()
 }
@@ -181,7 +230,6 @@ pub fn merged_connection(a: &Connection, b: &Connection) -> Connection {
         },
         removed_at: None,
         source: keyed.source.clone().or_else(|| bare.source.clone()),
-        source_dismissed_at: keyed.source_dismissed_at.or(bare.source_dismissed_at),
         source_off_at: keyed.source_off_at.or(bare.source_off_at),
         markers: if keyed.source.is_some() || bare.source.is_none() {
             keyed.markers.clone()

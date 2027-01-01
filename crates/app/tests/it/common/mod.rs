@@ -2,6 +2,7 @@
 //! at least three test files use it with the same meaning; a file that needs
 //! a variant keeps its own.
 
+pub mod hidden_chain;
 pub mod kill_world;
 pub mod timeline;
 
@@ -13,7 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use automerge::Automerge;
-use polarized_app::topic::{CharacterId, SwitchOutcome, UiMapId};
+use polarized_app::topic::{
+    CharacterId, MapView, Notice, ScanGroup, SignatureGroup, SwitchOutcome, UiMapId, UndoAction,
+};
 use polarized_app::{Clipboard, Login, Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_esi::fake::{FakeSso, MemoryKeychain, NoBrowser};
 use polarized_esi::{EsiConfig, Keychain, SsoConfig};
@@ -198,4 +201,51 @@ pub async fn eventually<T, F: Future<Output = Option<T>>>(
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// What the active map shows.
+pub async fn view(shell: &Shell<Recorder>) -> MapView {
+    shell.get_active_map_view().await.unwrap().map.unwrap()
+}
+
+/// The ID of connection `a`-`b`, as the view has it.
+pub fn link(a: u32, b: u32) -> String {
+    format!("{}:{}", a.min(b), a.max(b))
+}
+
+/// Adds `sig`, a wormhole, to `system` by hand.
+pub async fn add_signature(shell: &Shell<Recorder>, id: &UiMapId, system: u32, sig: &str) {
+    shell
+        .add_signature(
+            id.clone(),
+            system,
+            sig.into(),
+            ScanGroup::Signature,
+            SignatureGroup::Wormhole,
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+/// Claims `sig` in `system` for `system`'s wormhole of connection
+/// `system`-`other`.
+pub async fn claim(shell: &Shell<Recorder>, id: &UiMapId, system: u32, other: u32, sig: &str) {
+    add_signature(shell, id, system, sig).await;
+    shell
+        .claim_signature(id.clone(), link(system, other), system, Some(sig.into()))
+        .await
+        .unwrap();
+}
+
+/// What each undo toast said, in order: its action, and how many systems it
+/// hid.
+pub fn undo_toasts(shell: &Shell<Recorder>) -> Vec<(UndoAction, u32)> {
+    let toasts = shell.sink().all::<Notice>().into_iter();
+    toasts
+        .filter_map(|notice| match notice {
+            Notice::Undoable { action, hidden, .. } => Some((action, hidden)),
+            _ => None,
+        })
+        .collect()
 }

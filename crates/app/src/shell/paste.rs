@@ -5,10 +5,9 @@ use super::*;
 
 impl<S: Sink> Shell<S> {
     /// Selects `system` in map `map_id`, or clears the selection. The
-    /// system must be on the map or have an online character's card. One
-    /// system per map is selected at a time.
-    /// The choice lasts until a character switched on for the map jumps;
-    /// the selection then follows that character again.
+    /// system must be showing. One system per
+    /// map is selected at a time. The choice lasts until a character switched
+    /// on for the map jumps; the selection then follows that character again.
     ///
     /// Returns the [`picks`](topic::MapView::picks) of the first view that
     /// includes this selection.
@@ -23,10 +22,9 @@ impl<S: Sink> Shell<S> {
         let id = member.map_id();
         let mut model = self.model();
         if let Some(system) = system
-            && !state.systems.contains_key(&system)
-            && !(self.shared).gives_card(&model, &member, Some(&state), system)
+            && !(self.shared.chains(&model, &member, &state)).is_showing(system)
         {
-            return Err(not_on_map(system));
+            return Err(not_showing(system));
         }
         let selection = system.map_or(Selection::Cleared, Selection::Picked);
         model.selected.insert(id, selection);
@@ -48,7 +46,7 @@ impl<S: Sink> Shell<S> {
     /// With no system given, the scan goes into the map's selected system:
     /// the one picked by hand or, unless the selection was cleared, the
     /// system of the character it follows. A scan never goes into a system
-    /// that isn't on the view, such as one another member took off it.
+    /// that isn't showing, such as one another member removed.
     ///
     /// `system` can be what the UI still shows from before a jump. It counts
     /// only if it was picked by hand since the last one, or if no character
@@ -72,9 +70,8 @@ impl<S: Sink> Shell<S> {
 
     /// Dismisses `offer` (its [`topic::RemovalOffer::id`]) to remove the
     /// signatures a scan of `system` didn't contain, in map `map_id`,
-    /// removing none. Its removal's preview, if one is shown, goes with it.
-    /// Dismissing one that isn't shown, such as one a newer scan has
-    /// replaced, does nothing.
+    /// removing none. Dismissing one that isn't shown, such as one a newer
+    /// scan has replaced, does nothing.
     pub async fn dismiss_removal_offer(
         &self,
         map_id: UiMapId,
@@ -88,7 +85,7 @@ impl<S: Sink> Shell<S> {
         if model.offers.get(&(id, system)).map(|o| o.id) != Some(offer) {
             return Ok(());
         }
-        model.withdraw_offer(id, system);
+        model.offers.remove(&(id, system));
         self.shared.changed(&model, Change::Shown(id));
         Ok(())
     }
@@ -158,20 +155,6 @@ impl<S: Sink> Shell<S> {
     }
 }
 
-impl Model {
-    /// Withdraws the offer to remove signatures of `system` in map `map`,
-    /// if there is one, with the preview of its removal: that would take
-    /// what is no longer offered.
-    fn withdraw_offer(&mut self, map: MapId, system: SystemId) {
-        self.offers.remove(&(map, system));
-        if let Some(removal::PendingRemoval::Paste { system: asked, .. }) = self.removals.get(&map)
-            && *asked == system
-        {
-            self.removals.remove(&map);
-        }
-    }
-}
-
 /// How a scan was pasted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pasted {
@@ -199,7 +182,7 @@ impl<S: Sink> Shared<S> {
     /// Handles the scanner paste `text` into `member`'s map. During a held
     /// jump it may have to wait (see [`Shared::awaited_jump`]); otherwise it
     /// goes into the system that `pasted` says. A selection cleared by hand
-    /// takes no pastes, and neither does a system that isn't on the view.
+    /// takes no pastes, and neither does a system that isn't showing.
     pub(super) async fn paste(
         &self,
         member: &Member,
@@ -210,26 +193,29 @@ impl<S: Sink> Shared<S> {
         // Those before this one go in first.
         self.release_scans().await;
         let state = member.state().await?;
-        let (system, present) = {
+        let (system, chains) = {
             let mut model = self.model();
             if let Some((character, jump)) = self.awaited_jump(&model, member, &state) {
                 self.keep_waiting(&mut model, member.map_id(), character, jump, text);
                 return Ok(());
             }
-            let present = self.present(&model, member, Some(&state));
-            let selected = self.paste_target(&model, member, &state, &present);
+            let placed = self.placed(&model, member, Some(&state));
+            let chains = placed.chains();
+            // A system picked by hand that has gone from view since, as
+            // another member's edit or presence can make it, doesn't count: the
+            // view shows nothing selected.
+            let is_picked = model.selected.contains_key(&member.map_id());
+            let selected = (placed.selected()).filter(|s| !is_picked || chains.is_showing(*s));
             let system = match pasted {
                 // The UI's selection counts if it was made by hand. Otherwise
                 // it can be from before the latest jump (P4 of #541).
-                Pasted::Keys(Some(shown)) if model.selected.contains_key(&member.map_id()) => {
-                    Some(shown)
-                }
+                Pasted::Keys(Some(shown)) if is_picked => Some(shown),
                 Pasted::Keys(shown) => selected.or(shown),
                 Pasted::Clipboard => selected,
             };
             if pasted == Pasted::Clipboard
                 && let Some(system) = system
-                && !model.has_character_in(member, Some(&state), system)
+                && !placed.has_character_in(system)
             {
                 self.ignore_paste(format!(
                     "no character of yours is in {}; press Ctrl+V to add it anyway",
@@ -237,14 +223,14 @@ impl<S: Sink> Shared<S> {
                 ));
                 return Ok(());
             }
-            (system, present)
+            (system, chains)
         };
         let Some(system) = system else {
             self.ignore_paste("select a system first");
             return Ok(());
         };
-        if !map_view::on_view(&state, &present, system) {
-            self.ignore_paste(not_on_map(system));
+        if !chains.is_showing(system) {
+            self.ignore_paste(not_showing(system));
             return Ok(());
         }
         self.add_scan(member, system, text).await
@@ -281,7 +267,7 @@ impl<S: Sink> Shared<S> {
         self.ask_after_paste(member, system, at).await?;
         let id = member.map_id();
         let mut model = self.model();
-        model.withdraw_offer(id, system);
+        model.offers.remove(&(id, system));
         if !applied.missing.is_empty() {
             model.offer_ids = model.offer_ids.wrapping_add(1);
             let offer = Offer {
@@ -302,24 +288,6 @@ impl<S: Sink> Shared<S> {
         });
         self.changed(&model, Change::Shown(id));
         Ok(())
-    }
-
-    /// The system of `member`'s map, now `state` with online characters in
-    /// `present`, that a paste naming none goes into: the selected one. A
-    /// system picked by hand that has left the view since, as another
-    /// member's edit can make it, doesn't count: the view shows nothing
-    /// selected.
-    fn paste_target(
-        &self,
-        model: &Model,
-        member: &Member,
-        state: &MapState,
-        present: &BTreeSet<SystemId>,
-    ) -> Option<SystemId> {
-        match model.selected.get(&member.map_id()) {
-            Some(Selection::Picked(system)) if !map_view::on_view(state, present, *system) => None,
-            _ => model.selected(member, Some(state)),
-        }
     }
 
     /// Handles a scanner paste from the clipboard: into the active map's
@@ -409,7 +377,15 @@ pub(super) fn poll_clipboard<S: Sink>(
     }
 }
 
-pub(super) fn not_on_map(system: SystemId) -> CommandError {
+/// `system` isn't showing: in a hidden chain, or not on the map at all.
+pub(super) fn not_showing(system: SystemId) -> CommandError {
+    CommandError::new(
+        ErrorKind::InvalidArgument,
+        format!("{} isn't showing on the map", map_view::system_name(system)),
+    )
+}
+
+fn not_on_map(system: SystemId) -> CommandError {
     CommandError::new(
         ErrorKind::InvalidArgument,
         format!("{} isn't on the map", map_view::system_name(system)),

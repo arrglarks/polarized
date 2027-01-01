@@ -6,11 +6,13 @@ use std::collections::BTreeSet;
 
 use polarized_releases::Version;
 use polarized_runtime::{
-    ConnectionId, HoleType, MAX_WARNING_RANGE, SigId, SignatureKey, SystemId, TargetClass,
+    ConnectionId, HoleType, MAX_WARNING_RANGE, OpenPanel, SigId, SignatureKey, SystemId,
+    TargetClass,
 };
 use polarized_sde::Sde;
 
 use crate::error::{CommandError, ErrorKind};
+use crate::topic;
 
 /// `id` as a system ID, if static data knows the system.
 pub(crate) fn known_system(id: u32) -> Result<SystemId, CommandError> {
@@ -71,6 +73,16 @@ pub(crate) fn sig_ids(ids: &[String]) -> Result<BTreeSet<SigId>, CommandError> {
 pub(crate) fn connection_id(text: &str) -> Result<ConnectionId, CommandError> {
     text.parse()
         .map_err(|e| CommandError::new(ErrorKind::InvalidArgument, e))
+}
+
+/// `panel` with its system or connection.
+pub(crate) fn open_panel(panel: topic::OpenPanel) -> Result<OpenPanel, CommandError> {
+    Ok(match panel {
+        topic::OpenPanel::System { system_id } => OpenPanel::System(known_system(system_id)?),
+        topic::OpenPanel::Connection { connection_id: id } => {
+            OpenPanel::Connection(connection_id(&id)?)
+        }
+    })
 }
 
 /// `text` as a version of Polarized, such as `0.11.0`.

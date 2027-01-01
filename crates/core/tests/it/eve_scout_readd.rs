@@ -1,11 +1,12 @@
-//! Bringing imports back (spec #131 §8, #239): collateral imports come back
-//! once reached again, a re-listing under a greater `id` is adopted or added
-//! again, a removed hub or far system is added again and loses its stale
+//! Bringing imports back (spec #131 §8, #239; D40 of #745): only a re-listing
+//! under a greater `id` adds a removed import again, and it is adopted by one
+//! on the map. A removed hub or far system is added again and loses its stale
 //! signatures (#658), and members holding different stale copies converge.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
-use polarized_core::cascade::cascade_removal;
+use polarized_core::removal::{connection_removal, is_on_map};
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
     Listings, MapDocument, MapId, MapName, MassState, PeerSyncState, ScanGroup, SigId, Signature,
@@ -13,6 +14,8 @@ use polarized_core::{
 };
 
 const MAP: MapId = MapId([9; 16]);
+/// The systems with an online character in them, while there are none.
+static NOBODY: BTreeSet<SystemId> = BTreeSet::new();
 const HOME: SystemId = SystemId(31000123);
 const J1: SystemId = SystemId(31000200);
 const J2: SystemId = SystemId(31000300);
@@ -79,11 +82,6 @@ fn sync(a: &mut MapDocument, b: &mut MapDocument) {
     panic!("sync did not settle");
 }
 
-/// The way into the chain: HOME–J1, a member's hole.
-fn way_in() -> ConnectionId {
-    ConnectionId::new(HOME, J1).unwrap()
-}
-
 /// A map whose home HOME has an open hole into J1, with `entries`
 /// imported.
 fn imported(entries: &[Entry]) -> MapDocument {
@@ -92,17 +90,32 @@ fn imported(entries: &[Entry]) -> MapDocument {
     a.set_homes(&Homes::new(HOME)).unwrap();
     a.put_system(&System::new(J1, t(10))).unwrap();
     a.add_connection(HOME, J1, t(10)).unwrap();
-    a.import_eve_scout(entries, NOW).unwrap();
+    a.import_eve_scout(entries, &NOBODY, NOW).unwrap();
     a
 }
 
-/// A member's cascade removal starting from `start` at `at`, as the
-/// Connection panel's Remove writes it.
+/// A member's removal of connection `start` at `at`, as the Connection
+/// panel's Remove writes it.
 fn remove(doc: &mut MapDocument, start: ConnectionId, at: Timestamp) {
     let state = doc.state().unwrap();
-    let cascade = cascade_removal(&state, start, None).unwrap();
-    doc.remove_dismissing(&cascade.starts, &cascade.removing_connection(&state), at)
-        .unwrap();
+    let removal = connection_removal(&state, start).unwrap();
+    doc.remove(&removal, at).unwrap();
+}
+
+/// Marks everything on the map but the systems `stay` and what joins them, as
+/// earlier versions did when a member removed the connection that led there.
+fn remove_as_before(doc: &mut MapDocument, stay: &[SystemId], at: Timestamp) {
+    let state = doc.state().unwrap();
+    let stays = |system: &SystemId| stay.contains(system);
+    for c in state.connections.values().filter(|c| is_on_map(&state, c)) {
+        if !(stays(&c.id.low()) && stays(&c.id.high())) {
+            doc.mark_connection_removed(c.id, at).unwrap();
+        }
+    }
+    let on_map = state.systems.values().filter(|s| s.removed_at.is_none());
+    for system in on_map.map(|s| s.id).filter(|id| !stays(id)) {
+        doc.mark_system_removed(system, at).unwrap();
+    }
 }
 
 /// A member jumping HOME → J1 again after the way in was removed.
@@ -129,23 +142,26 @@ fn system_removed_at(doc: &MapDocument, id: SystemId) -> Option<Timestamp> {
 }
 
 #[test]
-fn collateral_imports_come_back_once_reached_again() {
+fn imports_an_earlier_version_took_along_stay_away_until_listed_again() {
     let feed = fan();
     let mut a = imported(&feed);
-    remove(&mut a, way_in(), t(3_000));
-    for e in &feed {
-        assert_eq!(removed_at(&a, e.connection_id()), Some(t(3_000)));
-    }
+    remove_as_before(&mut a, &[HOME], t(3_000));
+    jump_back_in(&mut a, t(4_000));
+
+    let plan = a.import_eve_scout(&feed, &NOBODY, NOW).unwrap();
+
+    let stays = |e: &Entry| EntryAction::Skip(e.id, Skip::Removed);
+    assert_eq!(plan.actions, feed.each_ref().map(stays));
     assert_eq!(system_removed_at(&a, THERA), Some(t(3_000)));
 
-    jump_back_in(&mut a, t(4_000));
-    a.import_eve_scout(&feed, NOW).unwrap();
+    let again = [relisted(&feed[0], 7), relisted(&feed[1], 8)];
+    a.import_eve_scout(&again, &NOBODY, NOW).unwrap();
 
     let state = a.state().unwrap();
     for system in [THERA, J2] {
         assert_eq!(state.systems[&system].removed_at, None, "{system}");
     }
-    for e in &feed {
+    for e in &again {
         let c = &state.connections[&e.connection_id()];
         assert_eq!(c.removed_at, None, "{}", e.id);
         assert_eq!(c.source, Some(format!("eve-scout/{}", e.id)));
@@ -156,18 +172,18 @@ fn collateral_imports_come_back_once_reached_again() {
     }
     // Brought back once: the next pass writes nothing.
     let before = a.heads();
-    a.import_eve_scout(&feed, NOW).unwrap();
+    a.import_eve_scout(&again, &NOBODY, NOW).unwrap();
     assert_eq!(a.heads(), before);
 }
 
 #[test]
-fn an_import_a_member_removed_directly_or_one_retired_does_not_come_back() {
+fn an_import_a_member_removed_or_one_retired_does_not_come_back() {
     let into_j3 = entry(3, "THE-003", J3, "JJJ-003");
     let [into_j1, into_j2] = fan();
     let feed = [into_j1, into_j2, into_j3];
     let mut a = imported(&feed);
-    // A member removes the import into J2 itself, and the one into J3 is
-    // retired: its entry left a newer copy.
+    // A member removes the import into J2, and the one into J3 is retired:
+    // its entry left a newer copy.
     remove(&mut a, feed[1].connection_id(), t(2_500));
     let mut listings = Listings::default();
     listings.record(t(2_550), &feed);
@@ -175,22 +191,49 @@ fn an_import_a_member_removed_directly_or_one_retired_does_not_come_back() {
     a.retire_eve_scout(&NoHoles, t(2_600), Some((t(2_600), &listings)))
         .unwrap();
     assert_eq!(removed_at(&a, feed[2].connection_id()), Some(t(2_600)));
-    // Then everything goes with the way in, and the member jumps back.
-    remove(&mut a, way_in(), t(3_000));
-    jump_back_in(&mut a, t(4_000));
 
-    let plan = a.import_eve_scout(&feed, NOW).unwrap();
+    let plan = a.import_eve_scout(&feed, &NOBODY, NOW).unwrap();
 
     assert_eq!(
-        plan.actions[1..],
+        plan.actions,
         [
+            EntryAction::Skip(EntryId(1), Skip::Imported),
             EntryAction::Skip(EntryId(2), Skip::Removed),
             EntryAction::Skip(EntryId(3), Skip::Removed),
         ]
     );
-    assert_eq!(removed_at(&a, feed[0].connection_id()), None);
     assert_eq!(removed_at(&a, feed[1].connection_id()), Some(t(2_500)));
     assert_eq!(removed_at(&a, feed[2].connection_id()), Some(t(2_600)));
+}
+
+/// What versions before #745 wrote on an import removed by itself.
+#[test]
+fn a_dismissal_an_earlier_version_wrote_changes_nothing() {
+    use automerge::transaction::Transactable;
+    use automerge::{AutoCommit, ROOT, ReadDoc};
+    let [e, _] = fan();
+    let id = e.connection_id();
+    let mut a = imported(std::slice::from_ref(&e));
+    remove(&mut a, id, t(3_000));
+    let as_removed = a.state().unwrap();
+    let mut raw = AutoCommit::load(&a.save_incremental()).unwrap();
+    let (_, connections) = raw.get(ROOT, "connections").unwrap().unwrap();
+    raw.put(&connections, format!("{id}/source_dismissed_at"), 3_000_i64)
+        .unwrap();
+
+    a.load_incremental(&raw.save_incremental()).unwrap();
+    assert_eq!(a.state().unwrap(), as_removed);
+    let mut b = MapDocument::empty(a.id(), actor(2));
+    sync(&mut a, &mut b);
+    assert_eq!(b.state().unwrap(), as_removed);
+
+    let before = b.heads();
+    b.import_eve_scout(std::slice::from_ref(&e), &NOBODY, NOW)
+        .unwrap();
+    assert_eq!(b.heads(), before, "the same `id`");
+    b.import_eve_scout(&[relisted(&e, 7)], &NOBODY, NOW)
+        .unwrap();
+    assert_eq!(removed_at(&b, id), None);
 }
 
 /// Static data that knows no hole type: nothing expires by the clock.
@@ -217,12 +260,14 @@ fn relisted(e: &Entry, id: u64) -> Entry {
 }
 
 #[test]
-fn a_shown_import_adopts_a_relisting_under_a_greater_id() {
+fn an_import_on_the_map_adopts_a_relisting_under_a_greater_id() {
     let [e, _] = fan();
     let mut a = imported(std::slice::from_ref(&e));
     let id = e.connection_id();
 
-    let plan = a.import_eve_scout(&[relisted(&e, 7)], NOW).unwrap();
+    let plan = a
+        .import_eve_scout(&[relisted(&e, 7)], &NOBODY, NOW)
+        .unwrap();
 
     assert!(matches!(plan.actions[..], [EntryAction::Adopt(..)]));
     let c = &a.state().unwrap().connections[&id];
@@ -230,7 +275,8 @@ fn a_shown_import_adopts_a_relisting_under_a_greater_id() {
     assert_eq!(c.first_seen, t(1_000), "adopting doesn't make a new hole");
     assert_eq!(c.markers.updated_at, Some(t(5_000)));
     let before = a.heads();
-    a.import_eve_scout(&[relisted(&e, 7)], NOW).unwrap();
+    a.import_eve_scout(&[relisted(&e, 7)], &NOBODY, NOW)
+        .unwrap();
     assert_eq!(a.heads(), before);
 }
 
@@ -240,7 +286,9 @@ fn a_smaller_id_changes_nothing() {
     let mut a = imported(&[relisted(&e, 7)]);
     let before = a.heads();
 
-    let plan = a.import_eve_scout(std::slice::from_ref(&e), NOW).unwrap();
+    let plan = a
+        .import_eve_scout(std::slice::from_ref(&e), &NOBODY, NOW)
+        .unwrap();
 
     assert_eq!(
         plan.actions,
@@ -258,10 +306,12 @@ fn a_removed_import_is_added_again_under_a_greater_id_as_a_new_hole() {
     remove(&mut a, id, t(3_000));
     let before = a.heads();
     // The same `id` leaves it removed.
-    a.import_eve_scout(std::slice::from_ref(&e), NOW).unwrap();
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, NOW)
+        .unwrap();
     assert_eq!(a.heads(), before);
 
-    a.import_eve_scout(&[relisted(&e, 7)], NOW).unwrap();
+    a.import_eve_scout(&[relisted(&e, 7)], &NOBODY, NOW)
+        .unwrap();
 
     let state = a.state().unwrap();
     let c = &state.connections[&id];
@@ -282,40 +332,16 @@ fn a_removed_import_is_added_again_under_a_greater_id_as_a_new_hole() {
     assert_eq!(state.systems[&THERA].removed_at, None);
 }
 
-/// A map with the import into J2 gone in one removal and J2 itself, which a
-/// member had pinned, in a later one: its mark isn't the import's.
-fn j2_removed_after(feed: &[Entry], remove_import: impl FnOnce(&mut MapDocument)) -> MapDocument {
-    let mut a = imported(feed);
-    a.set_pinned(J2, true).unwrap();
-    remove_import(&mut a);
-    assert_eq!(system_removed_at(&a, J2), None, "pinned");
-    a.set_pinned(J2, false).unwrap();
-    a.mark_system_removed(J2, t(3_500)).unwrap();
-    a
-}
-
 #[test]
 fn a_relisting_comes_back_whatever_removed_its_far_system() {
     let feed = fan();
     let into_j2 = feed[1].connection_id();
-    let mut a = j2_removed_after(&feed, |a| remove(a, into_j2, t(3_000)));
+    let mut a = imported(&feed);
+    remove(&mut a, into_j2, t(3_000));
+    a.mark_system_removed(J2, t(3_500)).unwrap();
 
-    a.import_eve_scout(&[feed[0].clone(), relisted(&feed[1], 7)], NOW)
+    a.import_eve_scout(&[feed[0].clone(), relisted(&feed[1], 7)], &NOBODY, NOW)
         .unwrap();
-
-    assert_eq!(removed_at(&a, into_j2), None);
-    assert_eq!(system_removed_at(&a, J2), None);
-}
-
-#[test]
-fn a_collateral_import_comes_back_whatever_removed_its_far_system() {
-    let feed = fan();
-    let into_j2 = feed[1].connection_id();
-    let mut a = j2_removed_after(&feed, |a| remove(a, way_in(), t(3_000)));
-    assert_eq!(removed_at(&a, into_j2), Some(t(3_000)));
-    jump_back_in(&mut a, t(4_000));
-
-    a.import_eve_scout(&feed, NOW).unwrap();
 
     assert_eq!(removed_at(&a, into_j2), None);
     assert_eq!(system_removed_at(&a, J2), None);
@@ -372,7 +398,7 @@ fn a_far_side_touch_adds_a_removed_hub_again_and_cleans_its_stale_signatures() {
     // Thera side of the one into J2.
     let into_j2 = entry(8, "THE-008", J2, "JJJ-008");
     let into_j3 = entry(9, "THE-009", J3, "JJJ-009");
-    a.import_eve_scout(&[into_j2.clone(), into_j3.clone()], NOW)
+    a.import_eve_scout(&[into_j2.clone(), into_j3.clone()], &NOBODY, NOW)
         .unwrap();
     a.upsert_signature(&Signature {
         name: Some("Unstable Wormhole".into()),
@@ -380,9 +406,9 @@ fn a_far_side_touch_adds_a_removed_hub_again_and_cleans_its_stale_signatures() {
         ..as_imported("THE-008")
     })
     .unwrap();
-    // The member removes their hole into Thera: Thera and everything
-    // beyond it go. Entries 8 and 9 then leave the feed.
-    remove(&mut a, mine, t(3_000));
+    // The member's removal of their hole into Thera took Thera and everything
+    // beyond it. Entries 8 and 9 then leave the feed.
+    remove_as_before(&mut a, &[HOME, J1], t(3_000));
     assert_eq!(system_removed_at(&a, THERA), Some(t(3_000)));
 
     // A new entry into J1 touches from the far side, and brings in one
@@ -391,7 +417,7 @@ fn a_far_side_touch_adds_a_removed_hub_again_and_cleans_its_stale_signatures() {
     let into_j4 = entry(6, "THE-006", SystemId(31000500), "JJJ-006");
     let into_j3 = entry(7, "THE-007", J3, "JJJ-007");
     let feed = [into_j1, into_j4, into_j3];
-    a.import_eve_scout(&feed, NOW).unwrap();
+    a.import_eve_scout(&feed, &NOBODY, NOW).unwrap();
 
     let state = a.state().unwrap();
     assert_eq!(state.systems[&THERA].removed_at, None);
@@ -411,8 +437,7 @@ fn a_far_side_touch_adds_a_removed_hub_again_and_cleans_its_stale_signatures() {
 fn members_holding_different_stale_copies_converge_without_flapping() {
     let [into_j1, into_j2] = fan();
     let mut a = imported(&[into_j1.clone(), into_j2.clone()]);
-    remove(&mut a, way_in(), t(3_000));
-    jump_back_in(&mut a, t(4_000));
+    remove(&mut a, into_j1.connection_id(), t(3_000));
     let mut b = MapDocument::empty(a.id(), actor(2));
     sync(&mut a, &mut b);
     // A holds an old copy; B a newer one, where a scout re-listed the hole
@@ -429,8 +454,8 @@ fn members_holding_different_stale_copies_converge_without_flapping() {
 
     let mut rounds = Vec::new();
     for _ in 0..4 {
-        a.import_eve_scout(&old, NOW).unwrap();
-        b.import_eve_scout(&newer, NOW).unwrap();
+        a.import_eve_scout(&old, &NOBODY, NOW).unwrap();
+        b.import_eve_scout(&newer, &NOBODY, NOW).unwrap();
         sync(&mut a, &mut b);
         assert_eq!(a.state().unwrap(), b.state().unwrap());
         rounds.push(a.heads());
@@ -450,14 +475,14 @@ fn members_holding_different_stale_copies_converge_without_flapping() {
 fn while_the_import_is_off_nothing_comes_back() {
     let [into_j1, into_j2] = fan();
     let mut a = imported(&[into_j1.clone(), into_j2.clone()]);
-    // Collateral: both imports and Thera go with the way in.
-    remove(&mut a, way_in(), t(3_000));
+    // Both imports and Thera went with the way in.
+    remove_as_before(&mut a, &[HOME], t(3_000));
     a.set_eve_scout_import(false, t(3_500)).unwrap();
     jump_back_in(&mut a, t(4_000));
     let before = a.heads();
 
-    // The collateral imports, a re-listing of one, and a new entry whose
-    // far side touches and would add Thera again.
+    // An entry already imported, a re-listing of the other, and a new entry
+    // whose far side touches and would add Thera again.
     let plan = a
         .import_eve_scout(
             &[
@@ -465,6 +490,7 @@ fn while_the_import_is_off_nothing_comes_back() {
                 relisted(&into_j2, 7),
                 entry(5, "THE-005", J1, "JJJ-005"),
             ],
+            &NOBODY,
             NOW,
         )
         .unwrap();
@@ -485,12 +511,12 @@ fn while_the_import_is_off_nothing_comes_back() {
 fn j2_with_old_signatures() -> MapDocument {
     let mut a = imported(&[]);
     a.add_system(THERA, t(10)).unwrap();
-    let into_thera = a.add_connection(HOME, THERA, t(10)).unwrap();
+    a.add_connection(HOME, THERA, t(10)).unwrap();
     let old = [
         entry(1, "THE-001", J2, "JJJ-001"),
         entry(2, "THE-002", J2, "JJJ-002"),
     ];
-    a.import_eve_scout(&old, NOW).unwrap();
+    a.import_eve_scout(&old, &NOBODY, NOW).unwrap();
     a.upsert_signature(&Signature {
         name: Some("Unstable Wormhole".into()),
         updated_at: t(2_500),
@@ -502,7 +528,7 @@ fn j2_with_old_signatures() -> MapDocument {
         ..as_imported_in(J2, "JJJ-777")
     })
     .unwrap();
-    remove(&mut a, into_thera, t(3_000));
+    remove_as_before(&mut a, &[HOME], t(3_000));
     assert_eq!(system_removed_at(&a, J2), Some(t(3_000)));
     a.add_system(THERA, t(4_000)).unwrap();
     a.add_connection(HOME, THERA, t(4_000)).unwrap();
@@ -520,7 +546,7 @@ fn signatures_in(doc: &MapDocument, system: SystemId) -> Vec<String> {
 fn a_far_system_added_again_loses_its_stale_signatures() {
     let mut a = j2_with_old_signatures();
 
-    a.import_eve_scout(&[entry(3, "THE-003", J2, "JJJ-003")], NOW)
+    a.import_eve_scout(&[entry(3, "THE-003", J2, "JJJ-003")], &NOBODY, NOW)
         .unwrap();
 
     assert_eq!(system_removed_at(&a, J2), None);
@@ -531,14 +557,15 @@ fn a_far_system_added_again_loses_its_stale_signatures() {
 fn a_far_system_a_re_point_adds_again_loses_its_stale_signatures() {
     let mut a = j2_with_old_signatures();
     let e = entry(3, "THE-003", J3, "JJJ-003");
-    a.import_eve_scout(std::slice::from_ref(&e), NOW).unwrap();
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, NOW)
+        .unwrap();
 
     let moved = Entry {
         far: J2,
         updated_at: t(4_000),
         ..e
     };
-    a.import_eve_scout(&[moved], NOW).unwrap();
+    a.import_eve_scout(&[moved], &NOBODY, NOW).unwrap();
 
     assert_eq!(system_removed_at(&a, J2), None);
     assert_eq!(signatures_in(&a, J2), ["JJJ-002", "JJJ-003", "JJJ-777"]);
@@ -549,13 +576,13 @@ fn imports_restored_beside_a_new_one_keep_their_signatures() {
     let feed = fan();
     let mut a = imported(&feed);
     a.set_eve_scout_import(false, t(3_000)).unwrap();
-    assert_eq!(system_removed_at(&a, THERA), Some(t(3_000)));
     a.set_eve_scout_import(true, t(4_000)).unwrap();
 
     // A new hole into J2 was listed meanwhile.
     let [into_j1, into_j2] = feed;
     let new = entry(3, "THE-003", J2, "JJJ-003");
-    a.import_eve_scout(&[into_j1, into_j2, new], NOW).unwrap();
+    a.import_eve_scout(&[into_j1, into_j2, new], &NOBODY, NOW)
+        .unwrap();
 
     assert_eq!(signatures_in(&a, THERA), ["THE-001", "THE-002", "THE-003"]);
     assert_eq!(signatures_in(&a, J2), ["JJJ-002", "JJJ-003"]);
@@ -568,8 +595,10 @@ fn members_adding_a_far_system_again_concurrently_converge() {
     sync(&mut a, &mut b);
     let new = entry(3, "THE-003", J2, "JJJ-003");
 
-    a.import_eve_scout(std::slice::from_ref(&new), NOW).unwrap();
-    b.import_eve_scout(std::slice::from_ref(&new), NOW).unwrap();
+    a.import_eve_scout(std::slice::from_ref(&new), &NOBODY, NOW)
+        .unwrap();
+    b.import_eve_scout(std::slice::from_ref(&new), &NOBODY, NOW)
+        .unwrap();
     sync(&mut a, &mut b);
 
     let state = a.state().unwrap();
@@ -583,7 +612,8 @@ fn members_adding_a_far_system_again_concurrently_converge() {
         [new.connection_id()]
     );
     let before = a.heads();
-    a.import_eve_scout(std::slice::from_ref(&new), NOW).unwrap();
+    a.import_eve_scout(std::slice::from_ref(&new), &NOBODY, NOW)
+        .unwrap();
     assert_eq!(a.heads(), before);
 }
 
@@ -593,7 +623,7 @@ fn a_far_system_added_again_keeps_a_signature_whose_size_a_member_set() {
     a.set_signature_size(&key(J2, "JJJ-001"), Some(Size::M))
         .unwrap();
 
-    a.import_eve_scout(&[entry(3, "THE-003", J2, "JJJ-003")], NOW)
+    a.import_eve_scout(&[entry(3, "THE-003", J2, "JJJ-003")], &NOBODY, NOW)
         .unwrap();
 
     assert!(signatures_in(&a, J2).contains(&"JJJ-001".to_string()));

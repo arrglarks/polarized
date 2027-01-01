@@ -9,6 +9,8 @@ use polarized_core::{
     merged_twin, unknown_systems,
 };
 
+use crate::no_data::NoData;
+
 const S: SystemId = SystemId(31000002);
 const T: SystemId = SystemId(31000003);
 const U: SystemId = SystemId(31000004);
@@ -119,7 +121,7 @@ fn bare() -> ConnectionId {
     ConnectionId::new(S, T).unwrap()
 }
 
-/// What a member sees of the map: undo may leave hidden entries behind.
+/// What a member sees of the map: undo may leave removed entries behind.
 fn assert_same_view(now: &MapState, before: &MapState) {
     let shown = |s: &MapState| {
         s.connections
@@ -351,7 +353,7 @@ fn undoing_a_switch_leaves_a_later_re_point_of_the_new_signature() {
     for (target, at) in [(X, 9_100), (T, 9_200)] {
         let repoint = Repoint::To { target, onto: None };
         c.doc
-            .repoint_founding(&c.right, repoint, t(at))
+            .repoint_founding(&c.right, repoint, t(at), &NoData)
             .unwrap()
             .unwrap();
     }
@@ -390,7 +392,7 @@ fn undoing_a_switch_leaves_the_far_signature_where_it_was_moved_since() {
         .switch_founding(c.old, S, Some(c.right.sig_id), t(9_000))
         .unwrap();
     c.doc
-        .lead_to(&c.far, X, ConnectionChoice::Decide, t(9_100))
+        .lead_to(&c.far, X, ConnectionChoice::Decide, t(9_100), &NoData)
         .unwrap();
 
     c.doc.undo_removal(&removed.unwrap()).unwrap();

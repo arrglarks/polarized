@@ -3,10 +3,9 @@
 //! conflict exists only on read, until a member keeps one claim or none.
 
 use polarized_core::{
-    ActorId, CascadeError, ConnectionId, EditError, MapDocument, MapId, MapName, PeerSyncState,
-    Removal, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SystemId, Timestamp,
-    claimants, conflict_cascade, is_claimed, is_conflicting, merged_twin, missing_cascade,
-    signature_cascade, unknown_systems,
+    ActorId, ConnectionId, EditError, MapDocument, MapId, MapName, PeerSyncState, Removal,
+    RemovalError, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SystemId, Timestamp,
+    claimants, conflict_removal, is_claimed, is_conflicting, merged_twin, unknown_systems,
 };
 
 const H: SystemId = SystemId(31000001);
@@ -122,7 +121,6 @@ fn a_sig_claimed_for_two_connections_has_both_as_claimants() {
 fn only_visible_claimants_count_and_one_that_comes_back_brings_the_conflict_back() {
     let mut c = conflict();
     let removal = Removal {
-        systems: Default::default(),
         connections: [id(S, Y)].into(),
         signatures: Default::default(),
     };
@@ -141,7 +139,6 @@ fn only_visible_claimants_count_and_one_that_comes_back_brings_the_conflict_back
 fn a_sig_whose_claimants_are_all_removed_is_unknown_and_not_flagged() {
     let mut c = conflict();
     let removal = Removal {
-        systems: [T, U, Y].into(),
         connections: [c.founded, id(S, Y), id(T, U)].into(),
         signatures: Default::default(),
     };
@@ -180,27 +177,6 @@ fn a_hole_the_view_shows_as_one_counts_as_one_claimant() {
 }
 
 #[test]
-fn removing_a_conflicted_sig_cascades_from_every_visible_claimant() {
-    let c = conflict();
-
-    let cascade = signature_cascade(&c.a.state().unwrap(), &c.abc).unwrap();
-
-    assert_eq!(cascade.starts, [c.founded, id(S, Y)].into());
-    assert_eq!(cascade.systems, [T, U, Y].into());
-    assert_eq!(cascade.connections, [c.founded, id(S, Y), id(T, U)].into());
-}
-
-#[test]
-fn a_paste_removing_a_conflicted_sig_cascades_from_every_visible_claimant() {
-    let c = conflict();
-
-    let missing = missing_cascade(&c.a.state().unwrap(), S, &[c.abc.sig_id].into()).unwrap();
-
-    assert_eq!(missing.cascade.starts, [c.founded, id(S, Y)].into());
-    assert_eq!(missing.cascade.systems, [T, U, Y].into());
-}
-
-#[test]
 fn keeping_a_later_claim_removes_the_founding_loser_and_keeps_the_sig() {
     let mut c = conflict();
 
@@ -213,15 +189,10 @@ fn keeping_a_later_claim_removes_the_founding_loser_and_keeps_the_sig() {
     assert!(state.signatures.contains_key(&c.abc), "the sig is kept");
     assert_eq!(claimants(&state, &c.abc), [id(S, Y)]);
     assert!(!is_conflicting(&state, &c.abc));
+    assert_eq!(state.connections[&c.founded].removed_at, Some(t(9_000)));
+    assert_eq!(state.connections[&id(T, U)].removed_at, None);
     for s in [T, U] {
-        assert_eq!(state.systems[&s].removed_at, Some(t(9_000)), "{s}");
-    }
-    for gone in [c.founded, id(T, U)] {
-        assert_eq!(
-            state.connections[&gone].removed_at,
-            Some(t(9_000)),
-            "{gone}"
-        );
+        assert_eq!(state.systems[&s].removed_at, None, "{s}");
     }
     assert_eq!(
         state.connections[&c.founded].wormhole_in(S).unwrap().sig_id,
@@ -293,7 +264,7 @@ fn undoing_a_fix_leaves_the_sig_where_it_was_named_since() {
 #[test]
 fn undoing_a_fix_gives_nothing_back_to_a_loser_removed_since() {
     // Neither claimant is founded on the sig, so the fix removes nothing.
-    // S – Y, removed since, would claim it again once shown again.
+    // S – Y, removed since, would claim it again once it is added again.
     let (mut a, mut b, abc) = two_members();
     a.add_system(T, t(3_000)).unwrap();
     let other = a.add_connection(S, T, t(3_000)).unwrap();
@@ -335,9 +306,9 @@ fn keeping_the_founding_claim_un_claims_the_later_one_as_a_plain_edit() {
     let mut c = conflict();
     let state = c.a.state().unwrap();
     assert_eq!(
-        conflict_cascade(&state, &c.abc, Some(c.founded)),
-        Err(CascadeError::NotClaimed { system: S }),
-        "nothing to preview"
+        conflict_removal(&state, &c.abc, Some(c.founded)),
+        Err(RemovalError::NotClaimed { system: S }),
+        "no connection goes"
     );
 
     let removed =
@@ -359,8 +330,8 @@ fn keeping_the_founding_claim_un_claims_the_later_one_as_a_plain_edit() {
 fn keeping_neither_brings_the_unknown_system_back() {
     let mut c = conflict();
 
-    let cascade = conflict_cascade(&c.a.state().unwrap(), &c.abc, None).unwrap();
-    assert_eq!(cascade.starts, [c.founded].into());
+    let removal = conflict_removal(&c.a.state().unwrap(), &c.abc, None).unwrap();
+    assert_eq!(removal.connections, [c.founded].into());
 
     c.a.resolve_conflict(&c.abc, None, t(9_000))
         .unwrap()

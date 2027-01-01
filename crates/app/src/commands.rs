@@ -558,7 +558,8 @@ pub async fn add_home(
     shell.add_home(map_id, system_id).await
 }
 
-/// Takes `system_id` off the map's home list (not the only home).
+/// Takes `system_id` off the map's home list (not the only home). An
+/// `Undoable` notice follows if that was its chain's last home or pin.
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_home(
@@ -580,7 +581,8 @@ pub async fn pin_system(
     shell.pin_system(map_id, system_id).await
 }
 
-/// Unpins `system_id`.
+/// Unpins `system_id`. An `Undoable` notice follows if that was its chain's
+/// last home or pin.
 #[tauri::command]
 #[specta::specta]
 pub async fn unpin_system(
@@ -589,17 +591,6 @@ pub async fn unpin_system(
     system_id: u32,
 ) -> Result<(), CommandError> {
     shell.unpin_system(map_id, system_id).await
-}
-
-/// Removes `system_id`, which must stand alone (`SystemCard::can_remove`).
-#[tauri::command]
-#[specta::specta]
-pub async fn remove_system(
-    shell: AppShell<'_>,
-    map_id: UiMapId,
-    system_id: u32,
-) -> Result<(), CommandError> {
-    shell.remove_system(map_id, system_id).await
 }
 
 /// Sets a system's label, leaving its notes; blank or `null` clears it.
@@ -681,8 +672,8 @@ pub async fn search_hole_types(
 /// later, then claims it onto the connection to `target` whose end is
 /// open, or adds a new hole founded on it, as `pick` says. With several
 /// open ends and `Decide`, nothing is written and they come back to pick
-/// from. On a founding signature nothing is written yet: the map previews
-/// the cascade removal that re-points it, and `confirm_removal` writes it.
+/// from. Re-pointing a founding signature also removes the connection founded
+/// on it, with an undo.
 #[tauri::command]
 #[specta::specta]
 pub async fn lead_to(
@@ -697,9 +688,8 @@ pub async fn lead_to(
 }
 
 /// "Unknown" on wormhole signature `sig_id`'s row in `system_id`. A
-/// founding signature previews the cascade removal from its connection that
-/// keeps the signature, written by `confirm_removal`; a sig claimed later is
-/// un-claimed at once.
+/// founding signature's connection is removed for it, with an undo, and the
+/// signature stays; a sig claimed later is only un-claimed.
 #[tauri::command]
 #[specta::specta]
 pub async fn lead_to_unknown(
@@ -712,9 +702,8 @@ pub async fn lead_to_unknown(
 }
 
 /// The fix on conflicted signature `sig_id`'s row in `system_id` (spec #100
-/// §9.5): keeps connection `keep`'s claim, or none with `null`. Previews a
-/// cascade removal when a claimant founded on the signature loses;
-/// otherwise un-claims the losers at once.
+/// §9.5): keeps connection `keep`'s claim, or none with `null`, with an undo.
+/// The losers are un-claimed, and one founded on the signature is removed.
 #[tauri::command]
 #[specta::specta]
 pub async fn resolve_conflict(
@@ -739,6 +728,20 @@ pub async fn select_system(
     system_id: Option<u32>,
 ) -> Result<u32, CommandError> {
     shell.select_system(map_id, system_id).await
+}
+
+/// Says what the UI has on screen in the map now: the open panel, which keeps
+/// its chain on the view until it is closed, and whether and which of the
+/// picked destination's routes shows, which keeps the hidden chains it goes
+/// through (#745). It stays while another map is active.
+#[tauri::command]
+#[specta::specta]
+pub fn set_on_screen(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    on_screen: topic::OnScreen,
+) -> Result<(), CommandError> {
+    shell.set_on_screen(map_id, on_screen)
 }
 
 /// Handles text pasted with Ctrl+V while `system_id` (or nothing) is
@@ -806,9 +809,8 @@ pub async fn set_signature_name(
 }
 
 /// Remove in a paste's offer to remove these missing signatures from a
-/// system. If any is claimed, it previews the cascade removal of what they
-/// take together, shown in the view's `removal` until `confirm_removal` or
-/// `cancel_removal`. If none is, they are removed at once.
+/// system: removes them together, each claimed one with its connection, with
+/// one undo.
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_signatures(
@@ -818,22 +820,6 @@ pub async fn remove_signatures(
     sig_ids: Vec<String>,
 ) -> Result<(), CommandError> {
     shell.remove_signatures(map_id, system_id, sig_ids).await
-}
-
-/// Previews a paste's Remove of these missing signatures: all of them, or
-/// only those that take no systems, as `scope` says. Nothing is written.
-#[tauri::command]
-#[specta::specta]
-pub async fn preview_missing_removal(
-    shell: AppShell<'_>,
-    map_id: UiMapId,
-    system_id: u32,
-    sig_ids: Vec<String>,
-    scope: topic::PasteScope,
-) -> Result<(), CommandError> {
-    shell
-        .preview_missing_removal(map_id, system_id, sig_ids, scope)
-        .await
 }
 
 /// Sets the hole type of the wormhole in `system_id` at one end of
@@ -1082,27 +1068,20 @@ pub async fn mark_collapsed(
     shell.mark_collapsed(map_id, connection).await
 }
 
-/// Previews removing a connection (its ID, as in `ConnectionLine::id`) by
-/// hand: the view's `removal` shows what it takes. `keep` is the end to keep
-/// when neither end reaches a home. Nothing is written until
-/// `confirm_removal`.
+/// Removes a connection (its ID, as in `ConnectionLine::id`) by hand, with the
+/// signatures at both its ends, with an undo.
 #[tauri::command]
 #[specta::specta]
-pub async fn preview_connection_removal(
+pub async fn remove_connection(
     shell: AppShell<'_>,
     map_id: UiMapId,
     connection: String,
-    keep: Option<u32>,
 ) -> Result<(), CommandError> {
-    shell
-        .preview_connection_removal(map_id, connection, keep)
-        .await
+    shell.remove_connection(map_id, connection).await
 }
 
-/// The × on signature `sig_id`'s row in `system`. A claimed signature
-/// previews the cascade removal from the connection that claims it, shown
-/// in the view's `removal` until `confirm_removal` or `cancel_removal`. An
-/// unclaimed one is removed at once.
+/// Remove in signature `sig_id`'s row in `system_id`: removes it, with the
+/// connection that claims it if one does, with an undo.
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_signature(
@@ -1112,26 +1091,6 @@ pub async fn remove_signature(
     sig_id: String,
 ) -> Result<(), CommandError> {
     shell.remove_signature(map_id, system_id, sig_id).await
-}
-
-/// Drops the map's removal preview, writing nothing.
-#[tauri::command]
-#[specta::specta]
-pub async fn cancel_removal(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), CommandError> {
-    shell.cancel_removal(map_id).await
-}
-
-/// Confirms the map's previewed removal with the alternative `choice`
-/// names, in one commit. Refused, writing nothing, if the map no longer
-/// offers that alternative.
-#[tauri::command]
-#[specta::specta]
-pub async fn confirm_removal(
-    shell: AppShell<'_>,
-    map_id: UiMapId,
-    choice: topic::RemovalChoice,
-) -> Result<(), CommandError> {
-    shell.confirm_removal(map_id, choice).await
 }
 
 /// Says that this installation has tidied up the web of `map_id`, which gets

@@ -219,14 +219,18 @@ export const commands = {
 	saveWebPicture: (mapId: MapId, picture: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_web_picture", { mapId, picture }, options),
 	/**  Adds `system_id` to the end of the map's home list. */
 	addHome: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("add_home", { mapId, systemId }, options),
-	/**  Takes `system_id` off the map's home list (not the only home). */
+	/**
+	 *  Takes `system_id` off the map's home list (not the only home). An
+	 *  `Undoable` notice follows if that was its chain's last home or pin.
+	 */
 	removeHome: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_home", { mapId, systemId }, options),
 	/**  Pins `system_id`, adding it to the map if needed. */
 	pinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("pin_system", { mapId, systemId }, options),
-	/**  Unpins `system_id`. */
+	/**
+	 *  Unpins `system_id`. An `Undoable` notice follows if that was its chain's
+	 *  last home or pin.
+	 */
 	unpinSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("unpin_system", { mapId, systemId }, options),
-	/**  Removes `system_id`, which must stand alone (`SystemCard::can_remove`). */
-	removeSystem: (mapId: MapId, systemId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_system", { mapId, systemId }, options),
 	/**  Sets a system's label, leaving its notes; blank or `null` clears it. */
 	setLabel: (mapId: MapId, systemId: number, label: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_label", { mapId, systemId, label }, options),
 	/**  Sets a system's notes, leaving its label; blank or `null` clears them. */
@@ -256,22 +260,20 @@ export const commands = {
 	 *  later, then claims it onto the connection to `target` whose end is
 	 *  open, or adds a new hole founded on it, as `pick` says. With several
 	 *  open ends and `Decide`, nothing is written and they come back to pick
-	 *  from. On a founding signature nothing is written yet: the map previews
-	 *  the cascade removal that re-points it, and `confirm_removal` writes it.
+	 *  from. Re-pointing a founding signature also removes the connection founded
+	 *  on it, with an undo.
 	 */
 	leadTo: (mapId: MapId, systemId: number, sigId: string, target: number, pick: ConnectionPick, options?: InvokeOptions) => __TAURI_INVOKE<LeadsTo>("lead_to", { mapId, systemId, sigId, target, pick }, options),
 	/**
 	 *  "Unknown" on wormhole signature `sig_id`'s row in `system_id`. A
-	 *  founding signature previews the cascade removal from its connection that
-	 *  keeps the signature, written by `confirm_removal`; a sig claimed later is
-	 *  un-claimed at once.
+	 *  founding signature's connection is removed for it, with an undo, and the
+	 *  signature stays; a sig claimed later is only un-claimed.
 	 */
 	leadToUnknown: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("lead_to_unknown", { mapId, systemId, sigId }, options),
 	/**
 	 *  The fix on conflicted signature `sig_id`'s row in `system_id` (spec #100
-	 *  §9.5): keeps connection `keep`'s claim, or none with `null`. Previews a
-	 *  cascade removal when a claimant founded on the signature loses;
-	 *  otherwise un-claims the losers at once.
+	 *  §9.5): keeps connection `keep`'s claim, or none with `null`, with an undo.
+	 *  The losers are un-claimed, and one founded on the signature is removed.
 	 */
 	resolveConflict: (mapId: MapId, systemId: number, sigId: string, keep: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("resolve_conflict", { mapId, systemId, sigId, keep }, options),
 	/**
@@ -279,6 +281,13 @@ export const commands = {
 	 *  Returns the `picks` of the first view that includes it.
 	 */
 	selectSystem: (mapId: MapId, systemId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("select_system", { mapId, systemId }, options),
+	/**
+	 *  Says what the UI has on screen in the map now: the open panel, which keeps
+	 *  its chain on the view until it is closed, and whether and which of the
+	 *  picked destination's routes shows, which keeps the hidden chains it goes
+	 *  through (#745). It stays while another map is active.
+	 */
+	setOnScreen: (mapId: MapId, onScreen: OnScreen, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_on_screen", { mapId, onScreen }, options),
 	/**
 	 *  Handles text pasted with Ctrl+V while `system_id` (or nothing) is
 	 *  selected. Only probe-scanner pastes do anything; the outcome is a notice.
@@ -301,16 +310,10 @@ export const commands = {
 	setSignatureName: (mapId: MapId, systemId: number, sigId: string, name: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_signature_name", { mapId, systemId, sigId, name }, options),
 	/**
 	 *  Remove in a paste's offer to remove these missing signatures from a
-	 *  system. If any is claimed, it previews the cascade removal of what they
-	 *  take together, shown in the view's `removal` until `confirm_removal` or
-	 *  `cancel_removal`. If none is, they are removed at once.
+	 *  system: removes them together, each claimed one with its connection, with
+	 *  one undo.
 	 */
 	removeSignatures: (mapId: MapId, systemId: number, sigIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signatures", { mapId, systemId, sigIds }, options),
-	/**
-	 *  Previews a paste's Remove of these missing signatures: all of them, or
-	 *  only those that take no systems, as `scope` says. Nothing is written.
-	 */
-	previewMissingRemoval: (mapId: MapId, systemId: number, sigIds: string[], scope: PasteScope, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_missing_removal", { mapId, systemId, sigIds, scope }, options),
 	/**
 	 *  Sets the hole type of the wormhole in `system_id` at one end of
 	 *  `connection` (its ID, as in `ConnectionLine::id`), leaving its sig
@@ -394,27 +397,15 @@ export const commands = {
 	/**  Overrides when a connection was first seen. */
 	setFirstSeen: (mapId: MapId, connection: string, at: UtcMillis, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_first_seen", { mapId, connection, at }, options),
 	/**
-	 *  Previews removing a connection (its ID, as in `ConnectionLine::id`) by
-	 *  hand: the view's `removal` shows what it takes. `keep` is the end to keep
-	 *  when neither end reaches a home. Nothing is written until
-	 *  `confirm_removal`.
+	 *  Removes a connection (its ID, as in `ConnectionLine::id`) by hand, with the
+	 *  signatures at both its ends, with an undo.
 	 */
-	previewConnectionRemoval: (mapId: MapId, connection: string, keep: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_connection_removal", { mapId, connection, keep }, options),
+	removeConnection: (mapId: MapId, connection: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_connection", { mapId, connection }, options),
 	/**
-	 *  The × on signature `sig_id`'s row in `system`. A claimed signature
-	 *  previews the cascade removal from the connection that claims it, shown
-	 *  in the view's `removal` until `confirm_removal` or `cancel_removal`. An
-	 *  unclaimed one is removed at once.
+	 *  Remove in signature `sig_id`'s row in `system_id`: removes it, with the
+	 *  connection that claims it if one does, with an undo.
 	 */
 	removeSignature: (mapId: MapId, systemId: number, sigId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("remove_signature", { mapId, systemId, sigId }, options),
-	/**  Drops the map's removal preview, writing nothing. */
-	cancelRemoval: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_removal", { mapId }, options),
-	/**
-	 *  Confirms the map's previewed removal with the alternative `choice`
-	 *  names, in one commit. Refused, writing nothing, if the map no longer
-	 *  offers that alternative.
-	 */
-	confirmRemoval: (mapId: MapId, choice: RemovalChoice, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_removal", { mapId, choice }, options),
 	/**
 	 *  Says that this installation has tidied up the web of `map_id`, which gets
 	 *  the undo toast. The UI keeps the picture from before it, and shows that
@@ -784,10 +775,13 @@ export type Destination = {
 	/**  As in [`SystemCard::id`](super::SystemCard::id). */
 	system_id: number,
 	system_name: string,
-	/**  Its label on the map, if it has a card there. */
+	/**  Its label on the map, if it is `showing`. */
 	label: string | null,
-	/**  Whether it has a card on the map, or is folded into a group's. */
-	on_map: boolean,
+	/**
+	 *  Whether it is showing on the map's view, with a card of its own or
+	 *  folded into a group's.
+	 */
+	showing: boolean,
 	/**  Whether it is one of the map's homes. */
 	home: boolean,
 	/**  Whether it is on the map's own list, for every member. */
@@ -1237,18 +1231,29 @@ export type JumpSource =
 /**  Its Local chat log. */
 { kind: "Log" } | { kind: "Esi"; reason: EsiReason };
 
+/**  What keeps a [`KeptChain`]. If several things do, the one to name. */
+export type KeptBy = 
+/**  A panel is open in it (see `set_on_screen`), until it is closed. */
+{ kind: "Panel" } | 
 /**
- *  The ends to choose from when neither end of the connection reaches a
- *  home.
+ *  The picked destination's route goes through it, and the UI shows that
+ *  (see `set_on_screen`).
  */
-export type KeepChoice = {
-	/**  The connection's two ends. */
-	ends: [number, number],
-	/**
-	 *  The end being previewed, or `null` before one is chosen. Until then
-	 *  the preview takes nothing.
-	 */
-	kept: number | null,
+{ kind: "Route" } | 
+/**
+ *  Its last online character left less than five minutes ago. Rust pushes
+ *  a view without it at `hides_at`.
+ */
+{ kind: "Wait"; hides_at: UtcMillis };
+
+/**
+ *  A chain that nothing anchors but that this installation keeps on its own
+ *  view (D7 to D11 of #745).
+ */
+export type KeptChain = {
+	/**  Its systems, as in [`SystemCard::id`], ordered by ID. */
+	systems: number[],
+	by: KeptBy,
 };
 
 /**
@@ -1436,14 +1441,11 @@ export type Kilograms = number;
 
 /**  What "Leads to" did. */
 export type LeadsTo = 
-/**  The signature was claimed onto a connection, or a new one added. */
-{ kind: "Done" } | 
 /**
- *  Nothing yet: the signature founded its connection, so pointing it
- *  elsewhere removes that connection (spec #100 §8). The map previews
- *  the removal in [`MapView::removal`]; Remove writes it all.
+ *  The signature was claimed onto a connection, or a new one added. If it
+ *  had founded another connection, that was removed for it (spec #100 §8).
  */
-{ kind: "Previewing" } | 
+{ kind: "Done" } | 
 /**
  *  Nothing yet: several connections to the named system have their end
  *  open. Ask again with one of them, or a new connection.
@@ -1591,20 +1593,27 @@ export type MapView = {
 	 */
 	may_edit_homes: boolean,
 	/**
-	 *  The systems shown, ordered by ID: every home, every pinned system,
-	 *  every system with a connection, and every J-space system with an
-	 *  online character in it, whether or not the map has it (#607). A system
-	 *  that is none of these stays in the map but isn't shown.
+	 *  The systems showing, ordered by ID: those of every chain that a home,
+	 *  a pinned system or an online character anchors (#745) or that is one of
+	 *  [`MapView::kept_chains`], and every J-space system with an online
+	 *  character in it, whether or not the map has it (#607). Any other chain
+	 *  is hidden: it stays on the map.
 	 */
 	systems: SystemCard[],
-	/**  Every connection, ordered by ID, collapsed ones included. */
+	/**  Every connection between them, ordered by ID, collapsed ones included. */
 	connections: ConnectionLine[],
 	/**
-	 *  The unknown systems shown, ordered by system then sig ID: one per
-	 *  Wormhole-group signature of a shown system that no connection has
+	 *  The unknown systems showing, ordered by system then sig ID: one per
+	 *  Wormhole-group signature of a system showing that no connection has
 	 *  claimed (ADR 0009). Worked out here, never stored.
 	 */
 	unknowns: UnknownSystem[],
+	/**
+	 *  Whether at least one chain of two or more systems is hidden, for the
+	 *  hint on a map where nothing shows (D49 of #745). A hidden system
+	 *  without connections doesn't count.
+	 */
+	has_hidden_chains: boolean,
 	/**
 	 *  The selected system: where a scanner paste goes. Only ever one of
 	 *  [`MapView::systems`], or `null`.
@@ -1625,12 +1634,6 @@ export type MapView = {
 	 *  of [`MapView::systems`].
 	 */
 	followed: FollowedCharacter | null,
-	/**
-	 *  The cascade removal waiting for the user to confirm it, as the map
-	 *  previews it (#84 §6). `null` when none is. Nothing is written until
-	 *  the user confirms.
-	 */
-	removal: RemovalPreview | null,
 	/**
 	 *  The signature prompts this installation shows, oldest first (spec
 	 *  #100 §4.3, §6.5). They are this installation's own, never part of
@@ -1655,6 +1658,12 @@ export type MapView = {
 	 *  like pan and zoom, which changes nothing in the map.
 	 */
 	dead_ends: DeadEnds[],
+	/**
+	 *  The chains showing that nothing anchors, ordered by lowest system ID.
+	 *  This installation alone keeps them: while a panel is open in them, for
+	 *  the picked route or for a while.
+	 */
+	kept_chains: KeptChain[],
 	/**
 	 *  The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
 	 *  menu's checkbox, and the Network menu reads "off" while it is off.
@@ -1712,7 +1721,7 @@ updated: number;
 missing: string[] } | 
 /**
  *  A scanner paste waits: `character`'s jump to `system_name` is held,
- *  and that system isn't on the map. A
+ *  and that system isn't showing. A
  *  [`PasteAccepted`](Self::PasteAccepted) or
  *  [`PasteIgnored`](Self::PasteIgnored) says what became of it.
  */
@@ -1729,7 +1738,19 @@ missing: string[] } |
  *  `forget_undo(map_id, token)`. The token stops working then, or after
  *  a newer undoable action, a switch of the active map, or a new epoch.
  */
-{ kind: "Undoable"; map_id: MapId; token: number; action: UndoAction } | 
+{ kind: "Undoable"; map_id: MapId; token: number; action: UndoAction; 
+/**
+ *  How many systems the action hid (D24 of #745): "5 systems are now
+ *  hidden.", said after what it did, and not at all for none. An Unpin
+ *  or Remove home of a system without connections says 0, as its
+ *  `action` names the only one.
+ */
+hidden: number; 
+/**
+ *  Whether an open panel keeps all of them on this member's view:
+ *  "5 systems hide once you close the panel." instead.
+ */
+until_panel_closes: boolean } | 
 /**
  *  A gated map was created. No character is switched on for it, so it
  *  can't sync until the user switches one on in Characters.
@@ -1794,6 +1815,24 @@ export type OfflineCharacter = {
 };
 
 /**
+ *  What the UI has on screen in a map that keeps a chain without an anchor on
+ *  this member's view (D8 and D9 of #745). `set_on_screen` replaces it whole.
+ */
+export type OnScreen = {
+	/**
+	 *  The side panel that shows, or `null` for none. One that lies under a
+	 *  Connection panel doesn't show.
+	 */
+	panel: OpenPanel | null,
+	/**
+	 *  Which route of the picked destination shows, or `null` while neither
+	 *  can, as the Destinations box is closed or folded. If the destination
+	 *  has only the other one, that shows.
+	 */
+	route: RouteChoice | null,
+};
+
+/**
  *  A connection whose end in a signature's system is still open, offered
  *  by [`LeadsTo::Choose`].
  */
@@ -1806,6 +1845,16 @@ export type OpenConnection = {
 	/**  The sig ID claimed on its far end, if any. */
 	far_sig_id: string | null,
 };
+
+/**  A side panel that shows. */
+export type OpenPanel = 
+/**
+ *  Also one that an unfinished edit holds after the selection has moved
+ *  on.
+ */
+{ kind: "System"; system_id: number } | 
+/**  Its ID, as in [`ConnectionLine::id`]. */
+{ kind: "Connection"; connection_id: string };
 
 /**
  *  The owner's controls for a gated map's managers and ownership, as the
@@ -1842,35 +1891,6 @@ export type OwnershipControls = {
 	 */
 	previous_owner: RoleMember | null,
 };
-
-/**  The missing signatures a paste's Remove removes (#84 §6). */
-export type PastePreview = {
-	/**
-	 *  The missing signatures given to Remove that the system still has,
-	 *  ordered.
-	 */
-	missing: string[],
-	/**
-	 *  When some of `missing` take no systems and others do: the ones that
-	 *  take none, ordered, for a second button removing only those.
-	 *  Otherwise `null`.
-	 */
-	sparing: string[] | null,
-	/**
-	 *  The missing signatures the preview removes, ordered: all of
-	 *  `missing`, or only those that take no systems.
-	 */
-	going: string[],
-	/**  Which of `missing` the preview removes. */
-	scope: PasteScope,
-};
-
-/**  Which of a paste's missing signatures its Remove takes. */
-export type PasteScope = 
-/**  Every one of them (Remove). */
-"All" | 
-/**  Only those that take no systems (the second button). */
-"OnlySparing";
 
 /**  One peer in the [`ActiveMapPeers`] topic. */
 export type PeerEntry = {
@@ -2101,7 +2121,7 @@ export type PresenceEntry = {
 	online: boolean,
 	/**
 	 *  The system it was last seen in, `null` if not known yet or hidden.
-	 *  While one of ours has a held jump to a system that isn't on the map,
+	 *  While one of ours has a held jump to a system that isn't showing,
 	 *  the system it jumped from.
 	 */
 	system_id: number | null,
@@ -2159,22 +2179,6 @@ export type PromptQuestion =
  */
 "HoleTo";
 
-/**
- *  The alternative a confirmed cascade removal takes (spec #316 §3.5): what
- *  the question's chosen chip names. Rust confirms exactly this one, and
- *  refuses it, writing nothing, if the map no longer offers it.
- */
-export type RemovalChoice = 
-/**
- *  The removal as previewed when there is nothing to choose. On a
- *  paste's offer, the same as `Paste("All")`.
- */
-"Remove" | 
-/**  "Keep ‹A›": neither end reaches a home, and this end stays. */
-({ Keep: number }) & { Paste?: never } | 
-/**  A paste's offer: "All missing" or "Only the N taking no systems". */
-({ Paste: PasteScope }) & { Keep?: never };
-
 /**  An offer to remove the signatures a scan of a system didn't contain. */
 export type RemovalOffer = {
 	/**
@@ -2184,96 +2188,6 @@ export type RemovalOffer = {
 	id: number,
 	/**  Never empty. */
 	sig_ids: string[],
-};
-
-/**
- *  What a cascade removal would take, worked out from the map as it is now.
- *  It is re-worked on every push, so it stays true to the map until the
- *  user confirms or cancels.
- */
-export type RemovalPreview = {
-	/**  The starting connection, as in [`ConnectionLine::id`]. */
-	connection: string,
-	/**
-	 *  The end of the connection that stays: the one the removal is read
-	 *  from ("Removing ABC-123 (to `to`)"). In a loop, where both ends
-	 *  stay, the connection's first end.
-	 */
-	from: number,
-	/**  The other end. */
-	to: number,
-	/**  The sig ID of the connection's wormhole in `from`, if known. */
-	sig_id: string | null,
-	/**
-	 *  The systems taken, ordered by ID. Empty when only the connection
-	 *  goes.
-	 */
-	systems: number[],
-	/**
-	 *  The connections taken, ordered by ID: the starting one and every
-	 *  connection with an end among `systems`.
-	 */
-	connections: string[],
-	/**  Pinned systems the removal leaves with no connection, ordered by ID. */
-	lone_pins: number[],
-	/**
-	 *  Set when neither end reaches a home: the user keeps one of `ends`
-	 *  (Keep ‹A› / Keep ‹B› in place of Remove).
-	 */
-	keep: KeepChoice | null,
-	/**
-	 *  Set when the removal is a paste's offer to remove missing signatures:
-	 *  the starting connections are those claiming them, `connection` is the
-	 *  first, and `sig_id` is set only when one signature goes.
-	 */
-	paste: PastePreview | null,
-	/**
-	 *  Set when the removal corrects founding signature `sig_id` in `from`
-	 *  (spec #100 §8): the signature is kept, and Remove points it at the
-	 *  new system.
-	 */
-	repoint: RepointPreview | null,
-	/**
-	 *  The control that started it, where the UI asks the question (spec
-	 *  #316 §13). The chips' previews keep it.
-	 */
-	trigger: RemovalTrigger,
-};
-
-/**
- *  The control that started a cascade removal: its question is attached
- *  there, replacing it (spec #316 §13.1).
- */
-export type RemovalTrigger = 
-/**
- *  Remove… in the Connection panel of `connection` (as in
- *  [`ConnectionLine::id`]).
- */
-{ kind: "Connection"; connection: string } | 
-/**  Remove in claimed signature `sig_id`'s row in `system`. */
-{ kind: "Signature"; system: number; sig_id: string } | 
-/**  Remove in the paste offer of `system`. */
-{ kind: "Paste"; system: number } | 
-/**
- *  "Leads to" on founding signature `sig_id`'s row in `system`: another
- *  system, or Unknown.
- */
-{ kind: "LeadsTo"; system: number; sig_id: string } | 
-/**  Keep on conflicted signature `sig_id`'s row in `system`. */
-{ kind: "Conflict"; system: number; sig_id: string };
-
-/**  Where a founding signature leads once its removal is confirmed. */
-export type RepointPreview = {
-	/**
-	 *  The system it will lead to, or `null` for "Unknown": its unknown
-	 *  system comes back.
-	 */
-	to: number | null,
-	/**
-	 *  `to`'s name: it may not be on the map yet, so the UI can't look it
-	 *  up there.
-	 */
-	to_name: string | null,
 };
 
 /**  A connection's reported state. */
@@ -2310,6 +2224,9 @@ export type RoleMember = {
 	/**  Whether it is this member. */
 	you: boolean,
 };
+
+/**  One of a [`PickedDestination`]'s two routes. */
+export type RouteChoice = "Main" | "Doubtful";
 
 /**  A connection a route goes through. */
 export type RouteConnection = {
@@ -2410,8 +2327,8 @@ export type RouteStart = {
 	system_id: number,
 	system_name: string,
 	/**
-	 *  The followed character's name, if the start is its system and has no
-	 *  card on the map.
+	 *  The followed character's name, if the start is its system and that
+	 *  isn't showing.
 	 */
 	character: string | null,
 };
@@ -2477,7 +2394,7 @@ export type SignatureLine = {
 	unknown: boolean,
 	/**
 	 *  Whether the row offers "Leads to": an unclaimed Wormhole-group
-	 *  signature (naming it), or a claimed one shown on the map
+	 *  signature (naming it), or one claimed by a connection on the map
 	 *  (re-pointing it, spec #100 §6.4, §8). Never on a conflicting claim,
 	 *  which only its fix settles (§9.5).
 	 */
@@ -2519,8 +2436,8 @@ export type SignatureLine = {
 	 */
 	warning: boolean,
 	/**
-	 *  For a conflicting claim (spec #100 §9): every visible connection
-	 *  claiming it, ordered by connection ID, a hole the view merges once.
+	 *  For a conflicting claim (spec #100 §9): every connection on the
+	 *  map claiming it, ordered by connection ID, a hole the view merges once.
 	 *  The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
 	 *  leads, and offers the fix (`resolve_conflict`). Empty otherwise.
 	 */
@@ -2533,7 +2450,7 @@ export type SignatureLine = {
  *  `claim_signature(map_id, connection, system_id, sig)`; dismissing calls
  *  `dismiss_signature_prompt(map_id, connection, system_id)` and claims
  *  nothing. It goes by itself once the end has a sig claimed, its
- *  connection isn't shown, or none of its candidates is left unclaimed.
+ *  connection isn't on the map, or none of its candidates is left unclaimed.
  */
 export type SignaturePrompt = {
 	question: PromptQuestion,
@@ -2646,17 +2563,11 @@ export type SystemCard = {
 	 */
 	hub: boolean,
 	/**
-	 *  Whether it is on the map only through imports: every connection the
-	 *  view shows at it is imported, and it isn't a home, a pin or a hub.
+	 *  Whether it is on the map only through imports: every connection
+	 *  on the map at it is imported, and it isn't a home, a pin or a hub.
 	 *  Dimmed with the imports (spec #131 §12.2).
 	 */
 	import_only: boolean,
-	/**
-	 *  Whether `remove_system` can remove it: it is on the map, isn't a home
-	 *  or pinned, and no connection at it is shown (#582). An online
-	 *  character in it keeps its card even then (#607).
-	 */
-	can_remove: boolean,
 	/**  The system's signatures, ordered by sig ID. */
 	signatures: SignatureLine[],
 	/**
@@ -2713,13 +2624,19 @@ export type UiAclEdit =
  */
 export type UndoAction = 
 /**
- *  A confirmed cascade removal marked these removed, the starting
- *  connection included: "Removed 4 systems".
+ *  This many connections were removed, one recorded as two entries counting
+ *  once: "Removed the connection", "Removed 2 connections".
  */
-{ kind: "Removed"; systems: number; connections: number } | 
+{ kind: "Removed"; connections: number } | 
 /**
- *  A founding signature's "Leads to", confirmed: signature `sig_id` now
- *  leads to the system named `to`: "Pointed ABC-123 at J123456".
+ *  Claimed signature `sig_id` was removed from its row, with its connection
+ *  to the system named in `to`, or with several if its claim was in
+ *  conflict: "Removed ABC-123 and its connection to J150401".
+ */
+{ kind: "RemovedSignature"; sig_id: string; to: string[] } | 
+/**
+ *  "Leads to" on founding signature `sig_id`, which now leads to the system
+ *  named `to`: "Pointed ABC-123 at J123456".
  */
 { kind: "Pointed"; sig_id: string; to: string } | 
 /**
@@ -2728,10 +2645,7 @@ export type UndoAction =
  *  [`SetUnknown`](Self::SetUnknown).
  */
 { kind: "Switched"; from: string; to: string } | 
-/**
- *  A founding signature's "Unknown", confirmed: "Set ABC-123 back to
- *  unknown".
- */
+/**  "Unknown" on a founding signature: "Set ABC-123 back to unknown". */
 { kind: "SetUnknown"; sig_id: string } | 
 /**
  *  A conflict's Keep that un-claimed only plain claims (no founding
@@ -2741,15 +2655,14 @@ export type UndoAction =
  */
 { kind: "Kept"; sig_id: string; to: string } | 
 /**
- *  An Unpin took the system named `system` off the view: "Unpinned
- *  Jita".
+ *  An Unpin of the system named `system` took its chain's last home or pin
+ *  (D22 of #745): "Unpinned Jita". If online characters still anchor the
+ *  chain, and it has other systems, `only_while_online` says so: "Its chain
+ *  now shows only while a character is online in it."
  */
-{ kind: "Unpinned"; system: string } | 
-/**
- *  The system named `system`, which stood alone, was removed by itself
- *  (#582): "Removed Jita".
- */
-{ kind: "RemovedSystem"; system: string } | 
+{ kind: "Unpinned"; system: string; only_while_online: boolean } | 
+/**  The same for a Remove home: "Removed home Jita". */
+{ kind: "RemovedHome"; system: string; only_while_online: boolean } | 
 /**
  *  Unclaimed signatures deleted at once, from a row or by a paste
  *  offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
@@ -2967,7 +2880,7 @@ export type WormholeLine = {
 	claimable: string[],
 	/**
 	 *  Whether `sig_id` is a conflicting claim (spec #100 §9): another
-	 *  visible connection claims it too. The line shows a warning, and the
+	 *  connection on the map claims it too. The line shows a warning, and the
 	 *  Connection panel this side, pointing to the fix on its row.
 	 */
 	conflict: boolean,

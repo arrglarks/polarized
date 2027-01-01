@@ -1,13 +1,15 @@
-//! A signature added again after a cascade removal deleted it: the removed
-//! connection that claimed it claims nothing while it is hidden, so the
+//! A signature added again after a removal deleted it: the removed
+//! connection that claimed it claims nothing while it is removed, so the
 //! signature stands for an unknown system and "Leads to" can name where it
 //! goes.
 
 use polarized_core::{
     ActorId, ConnectionChoice, ConnectionId, EolStage, Homes, LedTo, MapDocument, MapId, MapName,
     MassState, PeerSyncState, Removal, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
-    SystemId, Timestamp, is_claimed, signature_cascade, unknown_systems,
+    SystemId, Timestamp, is_claimed, signature_removal, unknown_systems,
 };
+
+use crate::no_data::NoData;
 
 const H: SystemId = SystemId(31000001);
 const S: SystemId = SystemId(31000002);
@@ -44,8 +46,7 @@ fn wormhole_sig(key: SignatureKey, at: i64) -> Signature {
 }
 
 /// Home H – S, S's wormhole signature ABC-123 named as leading to T, and
-/// T – U beyond; then ABC-123 removed with its ×, which takes T, U and both
-/// connections.
+/// T – U beyond; then ABC-123 removed with its ×, which takes S – T.
 struct Removed {
     doc: MapDocument,
     abc: SignatureKey,
@@ -69,17 +70,8 @@ fn removed_chain() -> Removed {
     doc.add_system(U, t(3_000)).unwrap();
     doc.add_connection(T, U, t(3_000)).unwrap();
 
-    let cascade = signature_cascade(&doc.state().unwrap(), &abc).unwrap();
-    let removed = doc
-        .remove(
-            &Removal {
-                systems: cascade.systems,
-                connections: cascade.connections,
-                signatures: [abc].into(),
-            },
-            t(4_000),
-        )
-        .unwrap();
+    let removal = signature_removal(&doc.state().unwrap(), &abc).unwrap();
+    let removed = doc.remove(&removal, t(4_000)).unwrap();
     Removed {
         doc,
         abc,
@@ -110,7 +102,7 @@ fn leads_to_on_the_signature_added_again_brings_the_connection_back() {
 
     let led = r
         .doc
-        .lead_to(&r.abc, T, ConnectionChoice::Decide, t(6_000))
+        .lead_to(&r.abc, T, ConnectionChoice::Decide, t(6_000), &NoData)
         .unwrap();
 
     assert_eq!(led, LedTo::Founded(r.founded));
@@ -123,9 +115,9 @@ fn leads_to_on_the_signature_added_again_brings_the_connection_back() {
 
 #[test]
 fn updating_a_signature_that_was_never_deleted_keeps_the_stored_claim() {
-    // T's signature DEF-456, claimed by T – U, is kept and hidden with T
-    // when the removal takes T (#84 §3). A paste into T later only updates
-    // it: T – U, hidden, doesn't claim it, but will once it is shown again.
+    // T's signature DEF-456, claimed by T – U, is kept when the
+    // removal takes T, and off the map with it (#84 §3). A paste into T later only updates
+    // it: T – U, removed, doesn't claim it, but will once it is back.
     let mut doc = MapDocument::create(
         MapId([5; 16]),
         MapName::new("Chain".into()).unwrap(),
@@ -142,13 +134,16 @@ fn updating_a_signature_that_was_never_deleted_keeps_the_stored_claim() {
     doc.claim_signature(tu, &def).unwrap();
     doc.remove(
         &Removal {
-            systems: [T, U].into(),
             connections: [ht, tu].into(),
             signatures: Default::default(),
         },
         t(3_000),
     )
     .unwrap();
+    // As earlier versions did.
+    for system in [T, U] {
+        doc.mark_system_removed(system, t(3_000)).unwrap();
+    }
 
     doc.upsert_signature(&wormhole_sig(def, 7_000)).unwrap();
 
@@ -212,17 +207,8 @@ fn later_claim_removed() -> (
     let abc = key(S, "ABC-123");
     doc.upsert_signature(&wormhole_sig(abc, 2_000)).unwrap();
     doc.claim_signature(st, &abc).unwrap();
-    let cascade = signature_cascade(&doc.state().unwrap(), &abc).unwrap();
-    let removed = doc
-        .remove(
-            &Removal {
-                systems: cascade.systems,
-                connections: cascade.connections,
-                signatures: [abc].into(),
-            },
-            t(4_000),
-        )
-        .unwrap();
+    let removal = signature_removal(&doc.state().unwrap(), &abc).unwrap();
+    let removed = doc.remove(&removal, t(4_000)).unwrap();
     (doc, abc, st, removed)
 }
 
@@ -239,22 +225,12 @@ fn undo_gives_a_later_claim_back_too() {
 }
 
 #[test]
-fn a_hole_unmarked_by_undo_but_still_hidden_comes_back_with_its_claim() {
+fn a_hole_unmarked_by_undo_but_with_a_removed_end_comes_back_with_its_claim() {
     let mut r = removed_chain();
     r.doc.upsert_signature(&wormhole_sig(r.abc, 5_000)).unwrap();
-    // T comes back and is removed again by another removal, whose mark
-    // undoing the first one doesn't clear: the old hole stays hidden.
-    r.doc.add_system(T, t(5_500)).unwrap();
-    r.doc
-        .remove(
-            &Removal {
-                systems: [T].into(),
-                connections: Default::default(),
-                signatures: Default::default(),
-            },
-            t(6_000),
-        )
-        .unwrap();
+    // Another member's app, from before removals spared systems, marked T:
+    // undoing the removal doesn't clear that, so the old hole stays off the map.
+    r.doc.mark_system_removed(T, t(6_000)).unwrap();
 
     r.doc.undo_removal(&r.removed).unwrap();
     r.doc.add_system(T, t(7_000)).unwrap();
@@ -278,7 +254,7 @@ fn undo_after_the_signature_was_added_again_and_deleted_claims_it_again() {
 }
 
 #[test]
-fn a_connection_hidden_only_by_its_far_end_keeps_its_claim() {
+fn a_connection_off_the_map_only_for_its_far_end_keeps_its_claim() {
     let mut doc = MapDocument::create(
         MapId([7; 16]),
         MapName::new("Chain".into()).unwrap(),
@@ -293,17 +269,9 @@ fn a_connection_hidden_only_by_its_far_end_keeps_its_claim() {
     let xyz = key(S, "XYZ-987");
     doc.upsert_signature(&wormhole_sig(xyz, 2_000)).unwrap();
     doc.claim_signature(st, &xyz).unwrap();
-    // Only T is marked, as a concurrent edit can leave it: S – T is hidden
-    // but not removed itself.
-    doc.remove(
-        &Removal {
-            systems: [T].into(),
-            connections: Default::default(),
-            signatures: Default::default(),
-        },
-        t(3_000),
-    )
-    .unwrap();
+    // Only T is marked, as a concurrent edit can leave it: S – T is off
+    // the map but not removed itself.
+    doc.mark_system_removed(T, t(3_000)).unwrap();
     doc.remove_signature(&xyz).unwrap();
 
     doc.upsert_signature(&wormhole_sig(xyz, 4_000)).unwrap();
@@ -333,7 +301,7 @@ fn sync(a: &mut MapDocument, b: &mut MapDocument) {
 }
 
 #[test]
-fn a_removed_claim_lapses_even_after_a_shown_claimant_gives_the_signature_up() {
+fn a_removed_claim_lapses_even_after_a_claimant_on_the_map_gives_the_signature_up() {
     // Member A names ABC-123 as leading to T and removes it with its ×,
     // while member B, not seeing that, claims it for S – Y.
     let mut a = MapDocument::create(
@@ -352,16 +320,8 @@ fn a_removed_claim_lapses_even_after_a_shown_claimant_gives_the_signature_up() {
     let mut b = MapDocument::empty(a.id(), ActorId(vec![2; 16]));
     sync(&mut a, &mut b);
     a.name_unknown_system(&abc, T, t(3_000)).unwrap();
-    let cascade = signature_cascade(&a.state().unwrap(), &abc).unwrap();
-    a.remove(
-        &Removal {
-            systems: cascade.systems,
-            connections: cascade.connections,
-            signatures: [abc].into(),
-        },
-        t(4_000),
-    )
-    .unwrap();
+    let removal = signature_removal(&a.state().unwrap(), &abc).unwrap();
+    a.remove(&removal, t(4_000)).unwrap();
     b.claim_signature(sy, &abc).unwrap();
     sync(&mut a, &mut b);
 
@@ -423,17 +383,8 @@ fn undoing_a_removal_leaves_an_eol_report_cleared_meanwhile_cleared() {
         .unwrap();
     // The report goes onto the hole, and the signature keeps a copy.
     let founded = doc.name_unknown_system(&abc, T, t(3_000)).unwrap();
-    let cascade = signature_cascade(&doc.state().unwrap(), &abc).unwrap();
-    let removed = doc
-        .remove(
-            &Removal {
-                systems: cascade.systems,
-                connections: cascade.connections,
-                signatures: [abc].into(),
-            },
-            t(4_000),
-        )
-        .unwrap();
+    let removal = signature_removal(&doc.state().unwrap(), &abc).unwrap();
+    let removed = doc.remove(&removal, t(4_000)).unwrap();
 
     doc.clear_eol(founded).unwrap();
     doc.undo_removal(&removed).unwrap();
@@ -482,17 +433,8 @@ fn undoing_a_removal_leaves_a_mass_report_cleared_meanwhile_cleared() {
         .unwrap();
     // The report goes onto the hole, and the signature keeps a copy.
     let founded = doc.name_unknown_system(&abc, T, t(3_000)).unwrap();
-    let cascade = signature_cascade(&doc.state().unwrap(), &abc).unwrap();
-    let removed = doc
-        .remove(
-            &Removal {
-                systems: cascade.systems,
-                connections: cascade.connections,
-                signatures: [abc].into(),
-            },
-            t(4_000),
-        )
-        .unwrap();
+    let removal = signature_removal(&doc.state().unwrap(), &abc).unwrap();
+    let removed = doc.remove(&removal, t(4_000)).unwrap();
 
     doc.clear_mass(founded).unwrap();
     doc.undo_removal(&removed).unwrap();

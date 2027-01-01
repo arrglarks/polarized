@@ -2,7 +2,7 @@
 //! 2), through `Routes`, on small made-up gate graphs. The scenario numbers
 //! are the spec's. Those that need the bundled data are in `polarized-sde`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use polarized_core::{
@@ -313,6 +313,20 @@ fn a_route_mixes_gates_and_connections_for_the_fewest_jumps() {
 
     assert_eq!(route.jumps(), 3);
     assert_eq!(text(Some(route)), "A-B~C-D");
+}
+
+/// D9 of #745: a member checks the connections a route takes, so a chain it
+/// only passes by gate doesn't count.
+#[test]
+fn a_route_goes_through_its_start_and_what_its_connections_join() {
+    let world = gates(&[(A, B), (C, D), (D, E)]);
+    let routes = from_a(&world, &map([hole(B, C)]));
+
+    let through = |to: SystemId| routes.to(to).main.unwrap().goes_through();
+
+    assert_eq!(through(E), BTreeSet::from([A, B, C]));
+    assert_eq!(through(B), BTreeSet::from([A]));
+    assert_eq!(through(A), BTreeSet::from([A]));
 }
 
 // L13

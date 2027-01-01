@@ -1,14 +1,11 @@
-//! The × on a signature's row (#90, #84 §1.1, §6): a claimed signature
-//! previews a cascade removal from the connection that claims it; an
-//! unclaimed one goes at once.
+//! Remove on a signature's row (#90, #752, #754): it goes at once, and so does
+//! the connection that claims it.
 
 use std::path::Path;
 
-use crate::common::{Recorder, offline_login};
+use crate::common::{Recorder, add_signature, claim, link, offline_login, undo_toasts, view};
 use polarized_app::Shell;
-use polarized_app::topic::{
-    MapView, RemovalChoice, RemovalPreview, RemovalTrigger, ScanGroup, SignatureGroup, UiMapId,
-};
+use polarized_app::topic::{MapView, UiMapId, UndoAction};
 
 const HOME: u32 = 31000709;
 const A: u32 = 31000007;
@@ -28,38 +25,6 @@ async fn map(dir: &Path, links: &[(u32, u32)]) -> (Shell<Recorder>, UiMapId) {
     (shell, id)
 }
 
-fn link(a: u32, b: u32) -> String {
-    format!("{}:{}", a.min(b), a.max(b))
-}
-
-async fn add_signature(shell: &Shell<Recorder>, id: &UiMapId, system: u32, sig: &str) {
-    shell
-        .add_signature(
-            id.clone(),
-            system,
-            sig.into(),
-            ScanGroup::Signature,
-            SignatureGroup::Wormhole,
-            None,
-        )
-        .await
-        .unwrap();
-}
-
-/// Claims `sig` in `system` for `system`'s wormhole of connection
-/// `system`-`other`.
-async fn claim(shell: &Shell<Recorder>, id: &UiMapId, system: u32, other: u32, sig: &str) {
-    add_signature(shell, id, system, sig).await;
-    shell
-        .claim_signature(id.clone(), link(system, other), system, Some(sig.into()))
-        .await
-        .unwrap();
-}
-
-async fn view(shell: &Shell<Recorder>) -> MapView {
-    shell.get_active_map_view().await.unwrap().map.unwrap()
-}
-
 fn shown(view: &MapView) -> Vec<u32> {
     view.systems.iter().map(|s| s.id).collect()
 }
@@ -73,55 +38,27 @@ fn signatures(view: &MapView, system: u32) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn the_x_on_a_claimed_signature_previews_and_cancel_leaves_the_map_untouched() {
+async fn a_claimed_signatures_toast_names_it_and_where_its_connection_led() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = map(tmp.path(), &[(HOME, A), (A, B), (B, C)]).await;
-    claim(&shell, &id, B, A, "XYZ-987").await;
-    let before = view(&shell).await;
+    claim(&shell, &id, A, B, "ABC-123").await;
 
-    // The × on the far end's signature: the cascade still runs from the
-    // connection that claims it.
     shell
-        .remove_signature(id.clone(), B, "XYZ-987".into())
+        .remove_signature(id.clone(), A, "ABC-123".into())
         .await
         .unwrap();
 
-    let previewed = view(&shell).await;
-    assert_eq!(
-        previewed.removal,
-        Some(RemovalPreview {
-            connection: link(A, B),
-            from: B,
-            to: A,
-            sig_id: Some("XYZ-987".into()),
-            systems: vec![C, B],
-            connections: vec![link(B, C), link(A, B)],
-            lone_pins: vec![],
-            keep: None,
-            paste: None,
-            repoint: None,
-            trigger: RemovalTrigger::Signature {
-                system: B,
-                sig_id: "XYZ-987".into()
-            },
-        })
-    );
-    assert_eq!(
-        MapView {
-            removal: None,
-            ..previewed
-        },
-        before,
-        "nothing written by a preview"
-    );
-
-    shell.cancel_removal(id.clone()).await.unwrap();
-    assert_eq!(view(&shell).await, before);
+    assert_eq!(shown(&view(&shell).await), [A, HOME]);
+    let action = UndoAction::RemovedSignature {
+        sig_id: "ABC-123".into(),
+        to: vec!["J222914".into()],
+    };
+    assert_eq!(undo_toasts(&shell), [(action, 2)], "B and C are now hidden");
     shell.shutdown().await;
 }
 
 #[tokio::test]
-async fn remove_deletes_only_the_removed_signature_and_keeps_the_far_end_in_a_loop() {
+async fn remove_takes_its_connection_and_the_signature_at_the_far_end() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = map(tmp.path(), &[(HOME, A), (HOME, B), (A, B)]).await;
     claim(&shell, &id, A, B, "ABC-123").await;
@@ -131,61 +68,18 @@ async fn remove_deletes_only_the_removed_signature_and_keeps_the_far_end_in_a_lo
         .remove_signature(id.clone(), A, "ABC-123".into())
         .await
         .unwrap();
-    let preview = view(&shell).await.removal.unwrap();
-    assert_eq!((preview.from, preview.to), (A, B));
-    assert!(
-        preview.systems.is_empty(),
-        "a loop takes only the connection"
-    );
-
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
 
     let after = view(&shell).await;
-    assert_eq!(after.removal, None);
     assert_eq!(shown(&after), vec![A, B, HOME]);
     assert!(!after.connections.iter().any(|c| c.id == link(A, B)));
     assert!(signatures(&after, A).is_empty());
-    assert_eq!(
-        signatures(&after, B),
-        vec!["XYZ-987".to_string()],
-        "the far end's signature waits for a paste in B"
-    );
+    assert!(signatures(&after, B).is_empty());
+    assert_eq!(after.unknowns, vec![], "no unknown system is left for them");
     shell.shutdown().await;
 }
 
 #[tokio::test]
-async fn with_no_home_reached_the_removed_signatures_system_is_the_anchor() {
-    let tmp = tempfile::tempdir().unwrap();
-    // B - C, cut off from HOME.
-    let (shell, id) = map(tmp.path(), &[(HOME, A), (B, C)]).await;
-    claim(&shell, &id, C, B, "XYZ-987").await;
-
-    shell
-        .remove_signature(id.clone(), C, "XYZ-987".into())
-        .await
-        .unwrap();
-
-    let preview = view(&shell).await.removal.unwrap();
-    assert_eq!(preview.keep, None, "no Keep choice");
-    assert_eq!((preview.from, preview.to), (C, B));
-    assert_eq!(preview.systems, vec![B]);
-
-    shell
-        .confirm_removal(id.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
-    let after = view(&shell).await;
-    assert!(shown(&after).contains(&C), "the anchor stays, as an island");
-    assert!(!shown(&after).contains(&B));
-    assert!(signatures(&after, C).is_empty());
-    shell.shutdown().await;
-}
-
-#[tokio::test]
-async fn the_x_on_an_unclaimed_signature_removes_it_at_once() {
+async fn an_unclaimed_signature_goes_alone() {
     let tmp = tempfile::tempdir().unwrap();
     let (shell, id) = map(tmp.path(), &[(HOME, A)]).await;
     add_signature(&shell, &id, A, "ABC-123").await;
@@ -196,7 +90,6 @@ async fn the_x_on_an_unclaimed_signature_removes_it_at_once() {
         .unwrap();
 
     let after = view(&shell).await;
-    assert_eq!(after.removal, None, "no preview");
     assert!(signatures(&after, A).is_empty());
     shell.shutdown().await;
 }

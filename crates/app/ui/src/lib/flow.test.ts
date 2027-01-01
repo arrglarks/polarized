@@ -17,7 +17,7 @@ import {
   withLeaving,
   withMarks,
   withOutline,
-  withRemoval,
+  withKept,
   withRoute,
   type ConnectionPath,
   type GroupNode,
@@ -47,7 +47,6 @@ function card(id: number, extra: Partial<SystemCard> = {}): SystemCard {
     pinned: false,
     hub: false,
     import_only: false,
-    can_remove: false,
     signatures: [],
     offered_for_removal: null,
     ...extra,
@@ -98,14 +97,15 @@ const view: MapView = {
     link(NEXT, HOME, false),
   ],
   unknowns: [],
+  has_hidden_chains: false,
   selected: null,
   picks: 0,
   followed: null,
-  removal: null,
   prompts: [],
   classes: [],
   sizes: [],
   dead_ends: [],
+  kept_chains: [],
   eve_scout_import: { on: true, changed_at: null },
 };
 
@@ -188,6 +188,18 @@ describe("flowGraph", () => {
 
     expect(nodes.map((n) => n.id)).toEqual([String(HOME), String(NEXT)]);
     expect(edges.map((e) => e.id)).toEqual([`${NEXT}:${HOME}`]);
+  });
+
+  test("the tree is told of pins and of the systems in a folded group (#745 D43)", () => {
+    const [LOW, HUB, PINNED] = [31000001, 31000002, 31000003];
+    const group = { hub: HUB, systems: [JITA], hs: 1, ls: 0, ns: 0, wh: 0 };
+    const systems = [card(LOW), card(LOW + 10), card(HUB), card(PINNED, { pinned: true })];
+    const connections = [link(LOW, LOW + 10, false)];
+    const { nodes } = drawn({ ...view, homes: [], systems, connections }, null, null, 0, [group]);
+
+    const y = (id: number) => nodes.find((n) => n.id === String(id))!.position.y;
+    expect(y(PINNED)).toBeLessThan(y(HUB));
+    expect(y(HUB)).toBeLessThan(y(LOW));
   });
 
   test("a folded group is one card past its hub, on a line nobody can click", () => {
@@ -308,26 +320,6 @@ describe("unknown systems", () => {
     expect(edges.map((e) => e.type)).toEqual(["unknown", "connection", "connection"]);
   });
 
-  test("a removal that takes its system strikes it out too", () => {
-    const graph = drawn(ghostView, null);
-    const { nodes, edges } = withRemoval(graph.nodes, graph.edges, {
-      connection: `${NEXT}:${HOME}`,
-      from: HOME,
-      to: NEXT,
-      sig_id: null,
-      systems: [NEXT],
-      connections: [`${NEXT}:${HOME}`],
-      lone_pins: [],
-      keep: null,
-      paste: null,
-      repoint: null,
-      trigger: { kind: "Connection", connection: "1:2" },
-    });
-
-    expect(ghosts(nodes)[0].class).toBe("removing");
-    expect(edges.find((e) => e.type === "unknown")!.class).toBe("removing");
-  });
-
   test("characters, kills and outlines leave it alone", () => {
     const graph = drawn(ghostView, null);
     const placed = withKills(
@@ -382,92 +374,51 @@ describe("withOutline", () => {
   });
 });
 
-describe("withRemoval", () => {
-  const classes = (c: unknown) => String(c ?? "").split(" ").filter(Boolean);
-
-  test("strikes out what a removal takes and marks a pin left alone", () => {
-    const graph = drawn(view, null);
-    const { nodes, edges } = withRemoval(graph.nodes, graph.edges, {
-      connection: `${NEXT}:${HOME}`,
-      from: HOME,
-      to: NEXT,
-      sig_id: null,
-      systems: [NEXT],
-      connections: [`${JITA}:${NEXT}`, `${NEXT}:${HOME}`],
-      lone_pins: [JITA],
-      keep: null,
-      paste: null,
-      repoint: null,
-      trigger: { kind: "Connection", connection: "1:2" },
+describe("withKept", () => {
+  test("dims all of a chain that nothing anchors, and only that", () => {
+    const ghost = { system: JITA, sig_id: "ABC-123" } as UnknownSystem;
+    const apart = 31000100;
+    const graph = drawn({
+      ...view,
+      systems: [...view.systems, card(apart)],
+      unknowns: [ghost],
     });
+    const chain = { systems: [JITA, NEXT, HOME], by: { kind: "Wait", hides_at: 0 } as const };
+    const kept = withKept(graph.nodes, graph.edges, [chain]);
 
-    const node = (id: number) => classes(nodes.find((n) => n.id === String(id))!.class);
-    expect(node(NEXT)).toEqual(["removing"]);
-    expect(node(JITA)).toEqual(["lone-pin"]);
-    expect(node(HOME)).toEqual([]);
-    const collapsed = edges.find((e) => e.id === `${JITA}:${NEXT}`)!;
-    expect(classes(collapsed.class)).toEqual(["collapsed", "removing"]);
+    const dimmed = (n: { class?: unknown }) => String(n.class ?? "").split(" ").includes("kept");
+    expect(kept.nodes.filter((n) => !dimmed(n)).map((n) => n.id)).toEqual([String(apart)]);
+    expect(kept.edges).toHaveLength(3);
+    expect(kept.edges.every(dimmed)).toBe(true);
+    // Labels are drawn apart from their lines.
+    expect(kept.edges.every((e) => e.data!.kept)).toBe(true);
+
+    const anchored = withKept(kept.nodes, kept.edges, []);
+    expect([...anchored.nodes, ...anchored.edges].some(dimmed)).toBe(false);
+    expect(anchored.edges.some((e) => e.data!.kept)).toBe(false);
   });
 
-  test("a folded group goes with any of its dead ends", () => {
-    const group = { hub: NEXT, systems: [40, 41], hs: 2, ls: 0, ns: 0, wh: 0 };
-    const graph = drawn(view, null, null, 0, [group]);
-    const preview = (systems: number[]) =>
-      withRemoval(graph.nodes, graph.edges, {
-        connection: `${NEXT}:${HOME}`,
-        from: HOME,
-        to: NEXT,
-        sig_id: null,
-        systems,
-        connections: [],
-        lone_pins: [],
-        keep: null,
-        paste: null,
-        repoint: null,
-        trigger: { kind: "Connection", connection: "1:2" },
-      });
-    const id = `group:${NEXT}`;
-
-    const taken = preview([41]);
-    expect(classes(taken.nodes.find((n) => n.id === id)!.class)).toEqual(["removing"]);
-    expect(classes(taken.edges.find((e) => e.id === id)!.class)).toEqual(["removing"]);
-    const kept = preview([JITA]);
-    expect(classes(kept.nodes.find((n) => n.id === id)!.class)).toEqual([]);
-  });
-
-  test("keeps an outline, and clears the marks when the preview ends", () => {
-    const graph = drawn(view, null);
-    const outlined = withOutline(graph.nodes, graph.edges, {
-      connection: `${NEXT}:${HOME}`,
-      system: NEXT,
-    });
-    const removing = withRemoval(outlined.nodes, outlined.edges, {
-      connection: `${NEXT}:${HOME}`,
-      from: HOME,
-      to: NEXT,
-      sig_id: null,
-      systems: [NEXT],
-      connections: [`${NEXT}:${HOME}`],
-      lone_pins: [],
-      keep: null,
-      paste: null,
-      repoint: null,
-      trigger: { kind: "Connection", connection: "1:2" },
-    });
-    const next = removing.nodes.find((n) => n.id === String(NEXT))!;
-    expect(classes(next.class)).toEqual(["outlined", "removing"]);
-
-    const ended = withRemoval(removing.nodes, removing.edges, null);
-    expect(classes(ended.nodes.find((n) => n.id === String(NEXT))!.class)).toEqual([
-      "outlined",
-    ]);
-    expect(ended.edges.map((e) => e.class)).toEqual(outlined.edges.map((e) => e.class));
-
-    // An outline that moves keeps the removal's marks.
-    const moved = withOutline(removing.nodes, removing.edges, null);
-    expect(classes(moved.nodes.find((n) => n.id === String(NEXT))!.class)).toEqual([
-      "removing",
-    ]);
+  test("the topmost card of each says why, whatever kind of card that is", () => {
+    const by = { kind: "Wait", hides_at: 0 } as const;
+    const node = (type: string, id: string, x: number, y: number, data: object) =>
+      ({ type, id, position: { x, y }, data }) as MapNode;
+    const system = (id: number, x: number, y: number) => node("system", String(id), x, y, { card: { id } });
+    const nodes = [
+      system(1, 0, 50),
+      node("unknown", "unknown:2/ABC-123", 200, 40, { unknown: { system: 2 } }),
+      system(2, 0, 100),
+      system(3, 90, 300),
+      system(4, 0, 300),
+      node("deadEnds", "group:4", 200, 280, { group: { hub: 4, systems: [5, 6] } }),
+      system(7, 0, 0),
+    ];
+    const saying = (...chains: number[][]) =>
+      withKept(nodes, [], chains.map((systems) => ({ systems, by })))
+        .nodes.filter((n) => n.data.keptBy === by)
+        .map((n) => n.id);
+    expect(saying([1, 2], [3], [4, 5, 6])).toEqual(["unknown:2/ABC-123", "3", "group:4"]);
+    expect(saying([3, 4]), "the first of two at the same height").toEqual(["4"]);
+    expect(saying([8]), "none of its cards is drawn yet").toEqual([]);
   });
 });
 

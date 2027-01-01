@@ -6,8 +6,7 @@ use std::time::Duration;
 
 use crate::common::*;
 use polarized_core::{
-    ActorId, DocumentId, GateGraph, HoleType, HoleTypeInfo, HoleTypes, MapDocument, MapId,
-    PeerSyncState, System, SystemClasses, SystemId, TargetClass, Timestamp,
+    ActorId, DocumentId, MapDocument, MapId, PeerSyncState, System, SystemId, Timestamp,
 };
 use polarized_net::PeerMsg;
 use polarized_runtime::{
@@ -479,32 +478,6 @@ async fn a_peer_still_hears_that_its_change_arrived_when_the_answer_was_held_bac
     assert_eq!(copy.receive_for(&mut peer, Duration::from_secs(1)).await, 1);
     assert!(copy.doc.is_in_sync(&copy.sync));
     a.installation.shutdown().await.unwrap();
-}
-
-/// No stargates, no known classes and no known hole types: every jump is
-/// through a wormhole.
-struct NoGates;
-
-impl GateGraph for NoGates {
-    fn gate_neighbours(&self, _: SystemId) -> impl Iterator<Item = SystemId> {
-        std::iter::empty()
-    }
-}
-
-impl SystemClasses for NoGates {
-    fn class_of(&self, _: SystemId) -> Option<TargetClass> {
-        None
-    }
-}
-
-impl HoleTypes for NoGates {
-    fn lookup(&self, _: &HoleType) -> Option<HoleTypeInfo> {
-        None
-    }
-
-    fn longest_lifetime(&self) -> Duration {
-        Duration::from_secs(48 * 3600)
-    }
 }
 
 /// How far ahead of 20 messages a second `sent` ever got: over 100, and the

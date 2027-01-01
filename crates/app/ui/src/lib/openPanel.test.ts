@@ -30,7 +30,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve));
  * c2. Rust takes a selection at once and pushes it with the next `push`,
  * unless a test says otherwise.
  */
-function setUp(start: Partial<PanelView> = {}) {
+function setUp(start: Partial<PanelView> = {}, left = new Map<string, string>()) {
   let view: PanelView = {
     map_id: "map",
     selected: null,
@@ -72,7 +72,7 @@ function setUp(start: Partial<PanelView> = {}) {
     focusIn: () => page.focusIn,
     moveFocus: (to) => seen.focus.push(to),
     onError: (e) => seen.errors.push(e),
-  });
+  }, left);
   /** The panel showing, in a word. */
   const showing = () => {
     const now = panel.showing;
@@ -210,6 +210,56 @@ describe("a panel over the System panel", () => {
     expect(opening()).toBe(first);
     await panel.openConnection("c2");
     expect(opening()).not.toBe(first);
+  });
+});
+
+describe("the panel on screen, which keeps its chain (D8 of #745)", () => {
+  const jita = { kind: "System", system_id: JITA };
+  const c1 = { kind: "Connection", connection_id: "c1" };
+
+  test("is the one that shows, not one that lies under it", async () => {
+    const { panel } = setUp({ selected: JITA });
+    expect(panel.onScreen).toEqual(jita);
+    await panel.openConnection("c1");
+    expect(panel.onScreen).toEqual(c1);
+    await panel.close();
+    expect(panel.onScreen).toEqual(jita);
+    await panel.close();
+    expect(panel.onScreen).toBeNull();
+  });
+
+  test("is the one an unfinished edit holds after the selection has moved on", () => {
+    const { panel, push } = setUp({ selected: JITA });
+    panel.editing = true;
+    push({ selected: AMARR });
+    expect(panel.onScreen).toEqual(jita);
+    panel.editing = false;
+    expect(panel.onScreen).toEqual({ ...jita, system_id: AMARR });
+  });
+});
+
+describe("a map that shows again after another one", () => {
+  test("has its Connection panel open, if it was left open", async () => {
+    const left = new Map<string, string>();
+    const before = setUp({ selected: JITA }, left);
+    await before.panel.openConnection("c1");
+    before.push({});
+    expect(setUp({ map_id: "other", selected: JITA }, left).showing()).toBe(JITA);
+
+    const again = setUp({ selected: JITA }, left);
+    expect(again.showing()).toBe("c1");
+    await again.panel.close();
+    again.push({});
+    expect(setUp({ selected: JITA }, left).showing()).toBe(JITA);
+  });
+
+  test("doesn't if the connection has gone meanwhile", async () => {
+    const left = new Map([["map", "c1"]]);
+    const { push, showing } = setUp({ selected: JITA, connections: [] }, left);
+    expect(showing()).toBe(JITA);
+    push({});
+    push({ connections: [line("c1")] });
+    expect(showing()).toBe(JITA);
   });
 });
 
@@ -572,6 +622,61 @@ describe("focus (ADR 0016 rules 21 and 34)", () => {
     await panel.follow(JITA);
     expect(showing()).toBe(JITA);
     expect(seen.focus).toEqual([{ kind: "heading" }]);
+  });
+});
+
+describe("focus when the panel's item leaves the view (rule 21)", () => {
+  /** Jita's System panel, or c1's Connection panel over it, as drawn. */
+  const drawn = async (over: "c1" | null, focusIn: FocusIn) => {
+    const map = setUp({ selected: JITA });
+    if (over) await map.panel.openConnection(over);
+    map.push({});
+    map.page.focusIn = focusIn;
+    return map;
+  };
+
+  test("a removed connection's panel gives way to the System panel, focus on its heading", async () => {
+    const { push, showing, seen } = await drawn("c1", "panel");
+    push({ connections: [line("c2")] });
+    expect(showing()).toBe(JITA);
+    expect(seen.focus).toEqual([{ kind: "heading" }]);
+    // Once: later pushes leave focus alone.
+    push({ connections: [line("c2")] });
+    expect(seen.focus).toHaveLength(1);
+  });
+
+  test("a hidden system's panel goes, and focus with it to the canvas", async () => {
+    const { push, showing, seen } = await drawn(null, "panel");
+    push({ selected: null, systems: [system(AMARR)] });
+    expect(showing()).toBeNull();
+    // There is no heading left, so the canvas takes it.
+    expect(seen.focus).toEqual([{ kind: "heading" }]);
+  });
+
+  test("focus that isn't in the panel stays where it is", async () => {
+    for (const over of ["c1", null] as const) {
+      for (const focusIn of ["elsewhere", "nowhere"] as const) {
+        const { push, seen } = await drawn(over, focusIn);
+        push({ selected: null, systems: [], connections: [] });
+        expect(seen.focus).toEqual([]);
+      }
+    }
+  });
+
+  test("a panel closed by hand sends it to the card alone", async () => {
+    const { panel, push, seen } = await drawn(null, "panel");
+    await panel.close();
+    push({ selected: null, picks: 1 });
+    expect(seen.focus).toEqual([{ kind: "system", id: JITA }]);
+  });
+
+  test("a connection replaced by another keeps its panel, and focus in it", async () => {
+    const { panel, push, rust, showing, seen } = await drawn("c1", "panel");
+    rust.claim = async () => "c3";
+    await panel.claimOnOpen(JITA, "XYZ-987");
+    push({ connections: [line("c2"), line("c3")] });
+    expect(showing()).toBe("c3");
+    expect(seen.focus).toEqual([]);
   });
 });
 

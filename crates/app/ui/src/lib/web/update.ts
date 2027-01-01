@@ -3,7 +3,7 @@ import { middleOf, systemCardId } from "../picture";
 import { systemOf, type Chain, type WebMap } from "./cards";
 import { fold, unfold, type UnfoldedHub, type Way } from "./hubs";
 import { join } from "./join";
-import { hasNewLine, placeBefore, wasFolded, type Remembered } from "./memory";
+import { hasNewLine, wasFolded, type Remembered } from "./memory";
 import { corner, foundSince, placeAsBefore, placeNew } from "./place";
 import { settle } from "./settle";
 import { Sheet } from "./sheet";
@@ -70,15 +70,18 @@ export function update(previous: Remembered, map: WebMap, chains: readonly Chain
 /**
  * Whether so much has changed that the map is drawn from scratch: after being
  * `away`, if fewer than half of the systems shown were in `previous` (D32),
- * and otherwise only if none was, as there is nothing to go on from. A system that goes back
- * to a remembered place, comes out from under a folded card or was an unknown
- * system there, was: the update knows where to put it.
+ * and otherwise only if none was, as there is nothing to go on from. A system
+ * that comes out from under a folded card or was an unknown system there, was:
+ * the update knows where to put it. So was one whose place is remembered, or a
+ * start on which most chains are still hidden would lead to a drawing from
+ * scratch once they show (#745 D45). For the same reason a map that shows
+ * nothing is no other map: its chains may all be hidden.
  */
 export function isAnother(previous: Remembered, map: WebMap, chains: readonly Chain[], away: boolean): boolean {
   const unfolded = map.dead_ends.flatMap((d) => (wasFolded(previous, d.hub) ? d.systems.map(systemCardId) : []));
   const there = new Set([...unfolded, ...foundSince(previous, map).map((f) => f.system)]);
   const systems = chains.flatMap((c) => c.cards).filter((id) => systemOf(id) !== null);
   const known = systems.filter((id) =>
-    Object.hasOwn(previous.cards, id) || there.has(id) || placeBefore(previous, map, id) !== null);
-  return known.length === 0 || (away && known.length < systems.length / 2);
+    Object.hasOwn(previous.cards, id) || there.has(id) || Object.hasOwn(previous.gone.cards, id));
+  return systems.length > 0 && (known.length === 0 || (away && known.length < systems.length / 2));
 }

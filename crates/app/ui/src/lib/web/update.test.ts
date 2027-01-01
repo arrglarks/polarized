@@ -315,9 +315,9 @@ describe("after being away (D32)", () => {
 
   test("what had gone before then isn't put back, but its connections aren't new", () => {
     const cut = web(before, mapOf(ids(4), chain(4), { homes: [3] }));
-    expect(Object.keys(cut.removed.cards)).toEqual(["5"]);
+    expect(Object.keys(cut.gone.cards)).toEqual(["5"]);
     const after = web(cut, mapOf([...ids(4), ...ids(6, 11)], [...chain(4), ...chain(6, 11)], { homes: [3] }), away);
-    expect(after.removed).toEqual({ connections: ["4-5"], cards: {} });
+    expect(after.gone).toEqual({ connections: ["4-5"], cards: {} });
   });
 
   test("unknown systems don't count", () => {

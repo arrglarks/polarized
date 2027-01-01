@@ -6,13 +6,15 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use crate::changes::settle;
+use crate::common::hidden_chain::waits_over;
 use crate::common::kill_world::{KillWorld, MINUTE};
 use crate::common::{
     FakeClipboard, Recorder, eventually, invite, offline_login, open_on_network, sso_login,
 };
 use polarized_app::topic::{
-    ActiveMapView, CharacterId, Kills, MapView, Notice, PresenceShown, RemovalChoice, ShipShown,
-    SystemCard, UiMapId,
+    ActiveMapView, CharacterId, Kills, MapView, Notice, PresenceShown, ShipShown, SystemCard,
+    UiMapId,
 };
 use polarized_app::{Clipboard, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
@@ -137,6 +139,9 @@ async fn the_system_of_an_online_character_has_a_card_while_it_is_there() {
     pushed(b, "the scan in B", |v| is_scanned(v, J105443)).await;
 
     pair.set_online(ARR, false).await;
+    // The scan put the system on the map, so it is a chain by itself.
+    waits_over(a).await;
+    waits_over(b).await;
     pushed(a, "the card to go in A", |v| card(v, J105443).is_none()).await;
     pushed(b, "the card to go in B", |v| card(v, J105443).is_none()).await;
 
@@ -211,7 +216,7 @@ async fn being_in_a_system_writes_nothing_and_any_edit_there_adds_it() {
 }
 
 #[tokio::test]
-async fn an_occupied_system_keeps_its_card_when_it_is_removed_and_an_edit_restores_it() {
+async fn an_occupied_system_keeps_its_card_when_its_connection_is_removed() {
     let pair = Pair::new().await;
     let (a, b, map) = (&pair.a, &pair.b, &pair.map);
     a.connect(map.clone(), J123555, J105443).await.unwrap();
@@ -224,55 +229,62 @@ async fn an_occupied_system_keeps_its_card_when_it_is_removed_and_an_edit_restor
     pushed(b, "the chain in B", connected).await;
     a.select_system(map.clone(), Some(J105443)).await.unwrap();
 
-    (a.preview_connection_removal(map.clone(), connection, None))
-        .await
-        .unwrap();
-    a.confirm_removal(map.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
+    a.remove_connection(map.clone(), connection).await.unwrap();
 
     let alone = |v: &MapView| is_scanned(v, J105443) && v.connections.is_empty();
     let shown = pushed(a, "the card alone in A", alone).await;
     assert_eq!(shown.selected, Some(J105443), "it hasn't left the view");
     pushed(b, "the card alone in B", alone).await;
+    pair.shutdown().await;
+}
 
-    // An edit of what the removed system still has. Only a system that isn't
-    // removed can be.
+/// Its connection has no mark of its own, as when a member mapped it without
+/// having seen the removal. So it tells whether the system is back on the map.
+#[tokio::test]
+async fn a_system_removed_before_the_update_stays_removed_until_an_edit_there_adds_it_again() {
+    let pair = Pair::new().await;
+    let (a, b, map) = (&pair.a, &pair.b, &pair.map);
+    a.connect(map.clone(), J123555, J105443).await.unwrap();
+    pair.log_in(ARR, "Arr Glarks", J105443).await;
+    a.paste_scan(map.clone(), None, SCAN.into()).await.unwrap();
+    a.mark_system_removed(map.clone(), J105443).await.unwrap();
+    pair.set_online(ARR, false).await;
+    let gone = |v: &MapView| card(v, J105443).is_none();
+    pushed(a, "the removed system gone in A", gone).await;
+    pushed(b, "the removed system gone in B", gone).await;
+
+    pair.set_online(ARR, true).await;
+    let alone = |v: &MapView| is_scanned(v, J105443) && v.connections.is_empty();
+    pushed(a, "the card alone in A", alone).await;
+    pushed(b, "the card alone in B", alone).await;
+
     let rename = a.set_signature_name(map.clone(), J105443, "DEF-456".into(), Some("Gas".into()));
     rename.await.unwrap();
-    let restored = |v: &MapView| card(v, J105443).is_some_and(|c| c.can_remove);
+    let restored = |v: &MapView| is_scanned(v, J105443) && v.connections.len() == 1;
     pushed(a, "the restored system in A", restored).await;
     pushed(b, "the restored system in B", restored).await;
-
-    // Removed by itself, it keeps its card and the selection again.
-    a.remove_system(map.clone(), J105443).await.unwrap();
-    let removed = |v: &MapView| card(v, J105443).is_some_and(|c| !c.can_remove);
-    let shown = pushed(a, "the removed system in A", removed).await;
-    assert_eq!(shown.selected, Some(J105443));
-    pushed(b, "the removed system in B", removed).await;
     pair.shutdown().await;
 }
 
 #[tokio::test]
-async fn a_removed_system_loses_its_card_when_its_last_character_leaves() {
+async fn a_disconnected_system_loses_its_card_when_its_last_character_leaves() {
     let pair = Pair::new().await;
     let (a, map) = (&pair.a, &pair.map);
     a.connect(map.clone(), J123555, J105443).await.unwrap();
     pair.log_in(ARR, "Arr Glarks", J105443).await;
     pair.log_in(BEE, "Bee", J105443).await;
     let shown = a.get_active_map_view().await.unwrap().map.unwrap();
-    (a.preview_connection_removal(map.clone(), shown.connections[0].id.clone(), None))
+    (a.remove_connection(map.clone(), shown.connections[0].id.clone()))
         .await
         .unwrap();
-    a.confirm_removal(map.clone(), RemovalChoice::Remove)
-        .await
-        .unwrap();
+    settle(a).await;
 
     pair.set_online(ARR, false).await;
     let shown = a.get_active_map_view().await.unwrap().map.unwrap();
     assert!(card(&shown, J105443).is_some(), "Bee is still there");
 
     pair.set_online(BEE, false).await;
+    waits_over(a).await;
     pushed(a, "the card to go", |v| card(v, J105443).is_none()).await;
     pair.shutdown().await;
 }

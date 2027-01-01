@@ -12,7 +12,7 @@ use polarized_headless::Config;
 use polarized_headless::command::state_text;
 use polarized_headless::control::{self, Request};
 use polarized_headless::gate::Eve;
-use polarized_net::{FrameReader, Membership, PeerMsg};
+use polarized_net::{FrameReader, Listener, Membership, PeerMsg};
 use polarized_releases::fake::FakeGitHub;
 use polarized_runtime::{
     FeedTurns, Installation, Invite, MapName, Member, MemberError, MemoryNetwork, OnionAddr,
@@ -20,6 +20,7 @@ use polarized_runtime::{
 };
 use polarized_zkillboard::Feed;
 use polarized_zkillboard::fake::{FakeKill, FakeZkillboard};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
@@ -256,7 +257,7 @@ async fn invite_lists_the_box_first() {
     let box_addr = other_peer(&map_a, None);
 
     // By ID this time.
-    let invite: polarized_runtime::Invite = headless
+    let invite: Invite = headless
         .ask(Request::Invite(map_a.map_id().to_string()))
         .await
         .trim()
@@ -533,4 +534,92 @@ async fn it_reads_the_feed_when_it_is_its_turn_for_those_who_come_later() {
 fn a_peer_only_others_are_connected_to_is_listed_as_online() {
     let text = state_text(&PeerState::OnlineIndirect);
     assert_eq!(text, "online, not directly connected");
+}
+
+/// Answers every member that dials `service` as an app that speaks only
+/// `version` does.
+async fn speak_only(mut service: Listener, version: u8) {
+    while let Some(mut stream) = service.accept().await {
+        let mut len = [0; 4];
+        stream.read_exact(&mut len).await.unwrap();
+        let mut hello = vec![0; u32::from_be_bytes(len) as usize];
+        stream.read_exact(&mut hello).await.unwrap();
+        // `Unsupported { min, max }`.
+        let reply = [0, 0, 0, 3, 1, version, version];
+        stream.write_all(&reply).await.unwrap();
+        let _ = stream.read(&mut [0]).await;
+    }
+}
+
+/// The anchor rule came with version 13 of ungated maps (#745).
+#[tokio::test(flavor = "multi_thread")]
+async fn it_and_a_peer_of_another_generation_refuse_each_other_and_list_says_who_is_older() {
+    let tmp = tempfile::tempdir().unwrap();
+    let network = MemoryNetwork::new();
+    let a = Installation::open(tmp.path().join("a"), network.transport())
+        .await
+        .unwrap();
+    let map_a = a
+        .create_map(MapName::new("Chain".into()).unwrap())
+        .await
+        .unwrap();
+    let map = map_a.map_id();
+    let before = network.transport().listen(map, "before").await.unwrap();
+    let after = network.transport().listen(map, "after").await.unwrap();
+    let refused = [
+        (
+            before.onion_addr().clone(),
+            "refused: it runs an older version of Polarized",
+        ),
+        (
+            after.onion_addr().clone(),
+            "refused: it runs a newer version of Polarized: update to sync with it",
+        ),
+    ];
+    let peers = [
+        tokio::spawn(speak_only(before, 10)),
+        tokio::spawn(speak_only(after, 16)),
+    ];
+
+    // The box joins from an invite that lists them next to A.
+    let from_a = map_a.invite().await.unwrap();
+    let mut addresses = from_a.addresses().to_vec();
+    addresses.extend(refused.iter().map(|(address, _)| address.clone()));
+    let secret = from_a.secret().clone();
+    let invite = Invite::new(map, secret, from_a.name().clone(), addresses).unwrap();
+    let headless = Headless::start(&network, tmp.path().join("box")).await;
+    let join = Request::Join {
+        invite: invite.to_string(),
+        character: None,
+    };
+    headless.ask(join).await;
+
+    // It dials them, and says which side has to update.
+    for (address, reason) in &refused {
+        eventually(reason, || async {
+            let list = headless.ask(Request::List).await;
+            list.lines()
+                .any(|line| line.contains(address.as_str()) && line.contains(reason))
+        })
+        .await;
+    }
+
+    // Dialed by the older one, it answers with the version that one needs.
+    eventually("A and the box to sync", || async {
+        map_a.peers().values().any(|p| p.synced_at.is_some())
+    })
+    .await;
+    let box_addr = other_peer(&map_a, None);
+    let mut stream = network.transport().dial(map, &box_addr).await.unwrap();
+    stream.write_all(&[0, 0, 0, 2, 10, 0]).await.unwrap();
+    let mut reply = Vec::new();
+    let read = stream.read_to_end(&mut reply);
+    tokio::time::timeout(PATIENCE, read).await.unwrap().unwrap();
+    assert_eq!(reply, [0, 0, 0, 3, 1, 13, 13]);
+
+    a.shutdown().await.unwrap();
+    headless.stop().await;
+    for peer in peers {
+        peer.abort();
+    }
 }

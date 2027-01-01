@@ -2,7 +2,7 @@
 //! pushed (S6).
 
 use super::*;
-use polarized_app::topic::{ActiveMapView, RemovalChoice};
+use polarized_app::topic::ActiveMapView;
 
 #[tokio::test]
 async fn each_edit_to_the_map_or_its_homes_brings_new_counts() {
@@ -24,11 +24,7 @@ async fn each_edit_to_the_map_or_its_homes_brings_new_counts() {
         .await
         .unwrap();
     shows(&[("J123555", None, Some(1))]).await;
-    (shell.preview_connection_removal(map.clone(), hole, None))
-        .await
-        .unwrap();
-    let removed = shell.confirm_removal(map.clone(), RemovalChoice::Remove);
-    removed.await.unwrap();
+    (shell.remove_connection(map.clone(), hole)).await.unwrap();
     shows(&[("J123555", None, None)]).await;
 
     shell.add_home(map.clone(), PERIMETER).await.unwrap();

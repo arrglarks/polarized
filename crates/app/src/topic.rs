@@ -750,7 +750,7 @@ pub enum Notice {
         missing: Vec<String>,
     },
     /// A scanner paste waits: `character`'s jump to `system_name` is held,
-    /// and that system isn't on the map. A
+    /// and that system isn't showing. A
     /// [`PasteAccepted`](Self::PasteAccepted) or
     /// [`PasteIgnored`](Self::PasteIgnored) says what became of it.
     PasteWaiting {
@@ -769,6 +769,14 @@ pub enum Notice {
         map_id: UiMapId,
         token: u32,
         action: UndoAction,
+        /// How many systems the action hid (D24 of #745): "5 systems are now
+        /// hidden.", said after what it did, and not at all for none. An Unpin
+        /// or Remove home of a system without connections says 0, as its
+        /// `action` names the only one.
+        hidden: u32,
+        /// Whether an open panel keeps all of them on this member's view:
+        /// "5 systems hide once you close the panel." instead.
+        until_panel_closes: bool,
     },
     /// A gated map was created. No character is switched on for it, so it
     /// can't sync until the user switches one on in Characters.
@@ -828,30 +836,40 @@ pub enum Notice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind")]
 pub enum UndoAction {
-    /// A confirmed cascade removal marked these removed, the starting
-    /// connection included: "Removed 4 systems".
-    Removed { systems: u32, connections: u32 },
-    /// A founding signature's "Leads to", confirmed: signature `sig_id` now
-    /// leads to the system named `to`: "Pointed ABC-123 at J123456".
+    /// This many connections were removed, one recorded as two entries counting
+    /// once: "Removed the connection", "Removed 2 connections".
+    Removed { connections: u32 },
+    /// Claimed signature `sig_id` was removed from its row, with its connection
+    /// to the system named in `to`, or with several if its claim was in
+    /// conflict: "Removed ABC-123 and its connection to J150401".
+    RemovedSignature { sig_id: String, to: Vec<String> },
+    /// "Leads to" on founding signature `sig_id`, which now leads to the system
+    /// named `to`: "Pointed ABC-123 at J123456".
     Pointed { sig_id: String, to: String },
     /// A connection's founding signature switched from `from` to `to`
     /// (#397): "Switched ABC-123 to XYZ-987". Switching it to none reads as
     /// [`SetUnknown`](Self::SetUnknown).
     Switched { from: String, to: String },
-    /// A founding signature's "Unknown", confirmed: "Set ABC-123 back to
-    /// unknown".
+    /// "Unknown" on a founding signature: "Set ABC-123 back to unknown".
     SetUnknown { sig_id: String },
     /// A conflict's Keep that un-claimed only plain claims (no founding
     /// one lost): signature `sig_id` is now the hole to the system named
     /// `to`: "Kept ABC-123 as the hole to J123456". Keeping none of them
     /// reads as [`SetUnknown`](Self::SetUnknown).
     Kept { sig_id: String, to: String },
-    /// An Unpin took the system named `system` off the view: "Unpinned
-    /// Jita".
-    Unpinned { system: String },
-    /// The system named `system`, which stood alone, was removed by itself
-    /// (#582): "Removed Jita".
-    RemovedSystem { system: String },
+    /// An Unpin of the system named `system` took its chain's last home or pin
+    /// (D22 of #745): "Unpinned Jita". If online characters still anchor the
+    /// chain, and it has other systems, `only_while_online` says so: "Its chain
+    /// now shows only while a character is online in it."
+    Unpinned {
+        system: String,
+        only_while_online: bool,
+    },
+    /// The same for a Remove home: "Removed home Jita".
+    RemovedHome {
+        system: String,
+        only_while_online: bool,
+    },
     /// Unclaimed signatures deleted at once, from a row or by a paste
     /// offer's Remove: "Deleted signature ABC-123", "Deleted 3 signatures".
     DeletedSignatures { sig_ids: Vec<String> },
@@ -1480,7 +1498,7 @@ pub struct PresenceEntry {
     /// Logged in to the game.
     pub online: bool,
     /// The system it was last seen in, `null` if not known yet or hidden.
-    /// While one of ours has a held jump to a system that isn't on the map,
+    /// While one of ours has a held jump to a system that isn't showing,
     /// the system it jumped from.
     pub system_id: Option<u32>,
     /// The system's name, for a character listed off the map.
@@ -1530,17 +1548,22 @@ pub struct MapView {
     /// in a map with an owner key: there, only the owner and the managers
     /// (ADR 0018).
     pub may_edit_homes: bool,
-    /// The systems shown, ordered by ID: every home, every pinned system,
-    /// every system with a connection, and every J-space system with an
-    /// online character in it, whether or not the map has it (#607). A system
-    /// that is none of these stays in the map but isn't shown.
+    /// The systems showing, ordered by ID: those of every chain that a home,
+    /// a pinned system or an online character anchors (#745) or that is one of
+    /// [`MapView::kept_chains`], and every J-space system with an online
+    /// character in it, whether or not the map has it (#607). Any other chain
+    /// is hidden: it stays on the map.
     pub systems: Vec<SystemCard>,
-    /// Every connection, ordered by ID, collapsed ones included.
+    /// Every connection between them, ordered by ID, collapsed ones included.
     pub connections: Vec<ConnectionLine>,
-    /// The unknown systems shown, ordered by system then sig ID: one per
-    /// Wormhole-group signature of a shown system that no connection has
+    /// The unknown systems showing, ordered by system then sig ID: one per
+    /// Wormhole-group signature of a system showing that no connection has
     /// claimed (ADR 0009). Worked out here, never stored.
     pub unknowns: Vec<UnknownSystem>,
+    /// Whether at least one chain of two or more systems is hidden, for the
+    /// hint on a map where nothing shows (D49 of #745). A hidden system
+    /// without connections doesn't count.
+    pub has_hidden_chains: bool,
     /// The selected system: where a scanner paste goes. Only ever one of
     /// [`MapView::systems`], or `null`.
     pub selected: Option<u32>,
@@ -1555,10 +1578,6 @@ pub struct MapView {
     /// hand. `null` when no character is followed or its system isn't one
     /// of [`MapView::systems`].
     pub followed: Option<FollowedCharacter>,
-    /// The cascade removal waiting for the user to confirm it, as the map
-    /// previews it (#84 §6). `null` when none is. Nothing is written until
-    /// the user confirms.
-    pub removal: Option<RemovalPreview>,
     /// The signature prompts this installation shows, oldest first (spec
     /// #100 §4.3, §6.5). They are this installation's own, never part of
     /// the map, and none of them blocks anything.
@@ -1575,6 +1594,10 @@ pub struct MapView {
     /// for every member; a viewer may unfold one on their own screen only,
     /// like pan and zoom, which changes nothing in the map.
     pub dead_ends: Vec<DeadEnds>,
+    /// The chains showing that nothing anchors, ordered by lowest system ID.
+    /// This installation alone keeps them: while a panel is open in them, for
+    /// the picked route or for a while.
+    pub kept_chains: Vec<KeptChain>,
     /// The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
     /// menu's checkbox, and the Network menu reads "off" while it is off.
     pub eve_scout_import: EveScoutImport,
@@ -1586,6 +1609,29 @@ pub struct FollowedCharacter {
     /// Its system, as in [`SystemCard::id`].
     pub system: u32,
     pub name: String,
+}
+
+/// A chain that nothing anchors but that this installation keeps on its own
+/// view (D7 to D11 of #745).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+pub struct KeptChain {
+    /// Its systems, as in [`SystemCard::id`], ordered by ID.
+    pub systems: Vec<u32>,
+    pub by: KeptBy,
+}
+
+/// What keeps a [`KeptChain`]. If several things do, the one to name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum KeptBy {
+    /// A panel is open in it (see `set_on_screen`), until it is closed.
+    Panel,
+    /// The picked destination's route goes through it, and the UI shows that
+    /// (see `set_on_screen`).
+    Route,
+    /// Its last online character left less than five minutes ago. Rust pushes
+    /// a view without it at `hides_at`.
+    Wait { hides_at: UtcMillis },
 }
 
 /// One hub's dead ends: the import-only systems (see
@@ -1622,7 +1668,7 @@ pub struct EveScoutImport {
 /// `claim_signature(map_id, connection, system_id, sig)`; dismissing calls
 /// `dismiss_signature_prompt(map_id, connection, system_id)` and claims
 /// nothing. It goes by itself once the end has a sig claimed, its
-/// connection isn't shown, or none of its candidates is left unclaimed.
+/// connection isn't on the map, or none of its candidates is left unclaimed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct SignaturePrompt {
     pub question: PromptQuestion,
@@ -1651,144 +1697,6 @@ pub enum PromptQuestion {
     HoleTo,
 }
 
-/// What a cascade removal would take, worked out from the map as it is now.
-/// It is re-worked on every push, so it stays true to the map until the
-/// user confirms or cancels.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-pub struct RemovalPreview {
-    /// The starting connection, as in [`ConnectionLine::id`].
-    pub connection: String,
-    /// The end of the connection that stays: the one the removal is read
-    /// from ("Removing ABC-123 (to `to`)"). In a loop, where both ends
-    /// stay, the connection's first end.
-    pub from: u32,
-    /// The other end.
-    pub to: u32,
-    /// The sig ID of the connection's wormhole in `from`, if known.
-    pub sig_id: Option<String>,
-    /// The systems taken, ordered by ID. Empty when only the connection
-    /// goes.
-    pub systems: Vec<u32>,
-    /// The connections taken, ordered by ID: the starting one and every
-    /// connection with an end among `systems`.
-    pub connections: Vec<String>,
-    /// Pinned systems the removal leaves with no connection, ordered by ID.
-    pub lone_pins: Vec<u32>,
-    /// Set when neither end reaches a home: the user keeps one of `ends`
-    /// (Keep ‹A› / Keep ‹B› in place of Remove).
-    pub keep: Option<KeepChoice>,
-    /// Set when the removal is a paste's offer to remove missing signatures:
-    /// the starting connections are those claiming them, `connection` is the
-    /// first, and `sig_id` is set only when one signature goes.
-    pub paste: Option<PastePreview>,
-    /// Set when the removal corrects founding signature `sig_id` in `from`
-    /// (spec #100 §8): the signature is kept, and Remove points it at the
-    /// new system.
-    pub repoint: Option<RepointPreview>,
-    /// The control that started it, where the UI asks the question (spec
-    /// #316 §13). The chips' previews keep it.
-    pub trigger: RemovalTrigger,
-}
-
-/// The control that started a cascade removal: its question is attached
-/// there, replacing it (spec #316 §13.1).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-#[serde(tag = "kind")]
-pub enum RemovalTrigger {
-    /// Remove… in the Connection panel of `connection` (as in
-    /// [`ConnectionLine::id`]).
-    Connection { connection: String },
-    /// Remove in claimed signature `sig_id`'s row in `system`.
-    Signature { system: u32, sig_id: String },
-    /// Remove in the paste offer of `system`.
-    Paste { system: u32 },
-    /// "Leads to" on founding signature `sig_id`'s row in `system`: another
-    /// system, or Unknown.
-    LeadsTo { system: u32, sig_id: String },
-    /// Keep on conflicted signature `sig_id`'s row in `system`.
-    Conflict { system: u32, sig_id: String },
-}
-
-/// Where a founding signature leads once its removal is confirmed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-pub struct RepointPreview {
-    /// The system it will lead to, or `null` for "Unknown": its unknown
-    /// system comes back.
-    pub to: Option<u32>,
-    /// `to`'s name: it may not be on the map yet, so the UI can't look it
-    /// up there.
-    pub to_name: Option<String>,
-}
-
-/// The missing signatures a paste's Remove removes (#84 §6).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-pub struct PastePreview {
-    /// The missing signatures given to Remove that the system still has,
-    /// ordered.
-    pub missing: Vec<String>,
-    /// When some of `missing` take no systems and others do: the ones that
-    /// take none, ordered, for a second button removing only those.
-    /// Otherwise `null`.
-    pub sparing: Option<Vec<String>>,
-    /// The missing signatures the preview removes, ordered: all of
-    /// `missing`, or only those that take no systems.
-    pub going: Vec<String>,
-    /// Which of `missing` the preview removes.
-    pub scope: PasteScope,
-}
-
-/// Which of a paste's missing signatures its Remove takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-pub enum PasteScope {
-    /// Every one of them (Remove).
-    All,
-    /// Only those that take no systems (the second button).
-    OnlySparing,
-}
-
-impl From<polarized_runtime::PasteScope> for PasteScope {
-    fn from(s: polarized_runtime::PasteScope) -> Self {
-        match s {
-            polarized_runtime::PasteScope::All => Self::All,
-            polarized_runtime::PasteScope::OnlySparing => Self::OnlySparing,
-        }
-    }
-}
-
-impl From<PasteScope> for polarized_runtime::PasteScope {
-    fn from(s: PasteScope) -> Self {
-        match s {
-            PasteScope::All => Self::All,
-            PasteScope::OnlySparing => Self::OnlySparing,
-        }
-    }
-}
-
-/// The ends to choose from when neither end of the connection reaches a
-/// home.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-pub struct KeepChoice {
-    /// The connection's two ends.
-    pub ends: [u32; 2],
-    /// The end being previewed, or `null` before one is chosen. Until then
-    /// the preview takes nothing.
-    pub kept: Option<u32>,
-}
-
-/// The alternative a confirmed cascade removal takes (spec #316 §3.5): what
-/// the question's chosen chip names. Rust confirms exactly this one, and
-/// refuses it, writing nothing, if the map no longer offers it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
-pub enum RemovalChoice {
-    /// The removal as previewed when there is nothing to choose. On a
-    /// paste's offer, the same as `Paste("All")`.
-    Remove,
-    /// "Keep ‹A›": neither end reaches a home, and this end stays.
-    Keep(u32),
-    /// A paste's offer: "All missing" or "Only the N taking no systems".
-    Paste(PasteScope),
-}
-
 /// What a system's card shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
 pub struct SystemCard {
@@ -1811,14 +1719,10 @@ pub struct SystemCard {
     /// signatures: an EVE-Scout hub, such as Thera or Turnur, or any hub
     /// the feed adds (spec #131 §12.1). Never dimmed, and badged.
     pub hub: bool,
-    /// Whether it is on the map only through imports: every connection the
-    /// view shows at it is imported, and it isn't a home, a pin or a hub.
+    /// Whether it is on the map only through imports: every connection
+    /// on the map at it is imported, and it isn't a home, a pin or a hub.
     /// Dimmed with the imports (spec #131 §12.2).
     pub import_only: bool,
-    /// Whether `remove_system` can remove it: it is on the map, isn't a home
-    /// or pinned, and no connection at it is shown (#582). An online
-    /// character in it keeps its card even then (#607).
-    pub can_remove: bool,
     /// The system's signatures, ordered by sig ID.
     pub signatures: Vec<SignatureLine>,
     /// The signatures the last scan pasted here didn't contain, offered for
@@ -1859,7 +1763,7 @@ pub struct SignatureLine {
     /// or not.
     pub unknown: bool,
     /// Whether the row offers "Leads to": an unclaimed Wormhole-group
-    /// signature (naming it), or a claimed one shown on the map
+    /// signature (naming it), or one claimed by a connection on the map
     /// (re-pointing it, spec #100 §6.4, §8). Never on a conflicting claim,
     /// which only its fix settles (§9.5).
     pub can_lead_to: bool,
@@ -1887,8 +1791,8 @@ pub struct SignatureLine {
     /// signature, as [`UnknownSystem::warning`]; on a claimed one, as
     /// [`ConnectionLine::warning`]. `false` for any other signature.
     pub warning: bool,
-    /// For a conflicting claim (spec #100 §9): every visible connection
-    /// claiming it, ordered by connection ID, a hole the view merges once.
+    /// For a conflicting claim (spec #100 §9): every connection on the
+    /// map claiming it, ordered by connection ID, a hole the view merges once.
     /// The row asks "Conflict: leads to ‹Y› or ‹Z›?" in place of where it
     /// leads, and offers the fix (`resolve_conflict`). Empty otherwise.
     pub conflict: Vec<Claimant>,
@@ -2220,7 +2124,7 @@ pub struct WormholeLine {
     /// sig a connection claims.
     pub claimable: Vec<String>,
     /// Whether `sig_id` is a conflicting claim (spec #100 §9): another
-    /// visible connection claims it too. The line shows a warning, and the
+    /// connection on the map claims it too. The line shows a warning, and the
     /// Connection panel this side, pointing to the fix on its row.
     pub conflict: bool,
 }
@@ -2381,16 +2285,44 @@ pub enum ConnectionPick {
     New,
 }
 
+/// What the UI has on screen in a map that keeps a chain without an anchor on
+/// this member's view (D8 and D9 of #745). `set_on_screen` replaces it whole.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Type)]
+pub struct OnScreen {
+    /// The side panel that shows, or `null` for none. One that lies under a
+    /// Connection panel doesn't show.
+    pub panel: Option<OpenPanel>,
+    /// Which route of the picked destination shows, or `null` while neither
+    /// can, as the Destinations box is closed or folded. If the destination
+    /// has only the other one, that shows.
+    pub route: Option<RouteChoice>,
+}
+
+/// One of a [`PickedDestination`]'s two routes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Type)]
+pub enum RouteChoice {
+    Main,
+    Doubtful,
+}
+
+/// A side panel that shows.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(tag = "kind")]
+pub enum OpenPanel {
+    /// Also one that an unfinished edit holds after the selection has moved
+    /// on.
+    System { system_id: u32 },
+    /// Its ID, as in [`ConnectionLine::id`].
+    Connection { connection_id: String },
+}
+
 /// What "Leads to" did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind")]
 pub enum LeadsTo {
-    /// The signature was claimed onto a connection, or a new one added.
+    /// The signature was claimed onto a connection, or a new one added. If it
+    /// had founded another connection, that was removed for it (spec #100 §8).
     Done,
-    /// Nothing yet: the signature founded its connection, so pointing it
-    /// elsewhere removes that connection (spec #100 §8). The map previews
-    /// the removal in [`MapView::removal`]; Remove writes it all.
-    Previewing,
     /// Nothing yet: several connections to the named system have their end
     /// open. Ask again with one of them, or a new connection.
     Choose { connections: Vec<OpenConnection> },

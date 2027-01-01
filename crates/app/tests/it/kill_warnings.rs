@@ -14,7 +14,7 @@ use crate::common::kill_world::{J150625, KillWorld, MINUTE, SECOND};
 use crate::common::{Recorder, eventually, sso_login};
 use polarized_app::topic::{
     CharacterId, EolStage, Installation, Isk, KillLine, KillWarning, KillmailId, Kills,
-    KillsChoice, MassState, RemovalChoice, RouteEol, RouteMass, SmallestHole, UiMapId,
+    KillsChoice, MassState, RouteEol, RouteMass, SmallestHole, UiMapId,
 };
 use polarized_app::{Alerter, DesktopNotification, ErrorKind, Shell};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
@@ -363,16 +363,9 @@ async fn a_jump_through_a_new_hole_keeps_the_notice_up_all_the_way() {
 async fn a_jump_through_a_removed_hole_keeps_the_notice_up_all_the_way() {
     let setup = Setup::new().await;
     let (shell, map) = setup.with_arr().await;
-    // What it led to goes with it.
+    // What it led to is hidden with it.
     let hole = format!("{J105443}:{J150625}");
-    shell
-        .preview_connection_removal(map.clone(), hole, None)
-        .await
-        .unwrap();
-    shell
-        .confirm_removal(map, RemovalChoice::Remove)
-        .await
-        .unwrap();
+    shell.remove_connection(map, hole).await.unwrap();
     jump_off_the_map(&setup, &shell, J105443).await;
     shell.shutdown().await;
 }

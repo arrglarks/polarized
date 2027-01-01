@@ -1,8 +1,10 @@
 //! Retiring imported connections whose entry has left EVE-Scout's feed
 //! (spec #131 §7, #236): by the map's own clock, or by absence from a
-//! newer-generated copy, with ADR 0011's boundary, and converging between
-//! members.
+//! newer-generated copy. Only the connection goes (D37 of #745), with the
+//! signatures it claims that are still as the import wrote them, and members
+//! converge.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use polarized_core::{
@@ -11,7 +13,11 @@ use polarized_core::{
     SignatureGroup, SignatureKey, System, SystemId, Timestamp, Wormhole, claimed_by, is_claimed,
 };
 
+use crate::no_data::NoData;
+
 const MAP: MapId = MapId([9; 16]);
+/// The systems with an online character in them, while there are none.
+static NOBODY: BTreeSet<SystemId> = BTreeSet::new();
 const HOME: SystemId = SystemId(31000123);
 const J1: SystemId = SystemId(31000200);
 const J2: SystemId = SystemId(31000300);
@@ -109,7 +115,7 @@ fn two_members() -> (MapDocument, MapDocument, Entry) {
     a.put_system(&System::new(J1, t(10))).unwrap();
     a.add_connection(HOME, J1, t(10)).unwrap();
     let e = entry(1, "THE-001", J1, "JJJ-001");
-    a.import_eve_scout(std::slice::from_ref(&e), IMPORTED)
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, IMPORTED)
         .unwrap();
     let mut b = MapDocument::empty(a.id(), actor(2));
     sync(&mut a, &mut b);
@@ -120,12 +126,11 @@ fn removed_at(doc: &MapDocument, id: ConnectionId) -> Option<Timestamp> {
     doc.state().unwrap().connections[&id].removed_at
 }
 
-fn dismissed_at(doc: &MapDocument, id: ConnectionId) -> Option<Timestamp> {
-    doc.state().unwrap().connections[&id].source_dismissed_at
-}
-
-fn system_removed_at(doc: &MapDocument, id: SystemId) -> Option<Timestamp> {
-    doc.state().unwrap().systems[&id].removed_at
+/// Every system `doc` has marked removed.
+fn removed_systems(doc: &MapDocument) -> Vec<SystemId> {
+    let state = doc.state().unwrap();
+    let removed = state.systems.values().filter(|s| s.removed_at.is_some());
+    removed.map(|s| s.id).collect()
 }
 
 /// What this installation has seen: one copy listing `entries`, generated
@@ -151,13 +156,7 @@ fn an_import_expired_by_the_clock_is_retired_at_its_expiry_instant_with_no_copy(
     assert_eq!(retired[0].at, EXPIRES);
     assert_eq!(retired[0].why, Retire::Expired);
     assert_eq!(removed_at(&a, id), Some(EXPIRES));
-    assert_eq!(dismissed_at(&a, id), Some(EXPIRES));
-    assert_eq!(
-        system_removed_at(&a, THERA),
-        Some(EXPIRES),
-        "Thera only the import reached goes with it"
-    );
-    assert_eq!(system_removed_at(&a, J1), None, "the home reaches J1");
+    assert_eq!(removed_systems(&a), [], "not even Thera, left alone");
 }
 
 #[test]
@@ -186,7 +185,6 @@ fn an_import_missing_from_a_newer_copy_is_retired_at_its_generation_time() {
     assert_eq!(retired.len(), 1);
     assert_eq!(retired[0].why, Retire::Absent);
     assert_eq!(removed_at(&a, id), Some(t(4 * HOUR)));
-    assert_eq!(dismissed_at(&a, id), Some(t(4 * HOUR)));
 }
 
 #[test]
@@ -252,7 +250,7 @@ fn a_stale_copy_still_listing_a_retired_import_does_not_bring_it_back() {
         .unwrap();
     let before = a.heads();
 
-    a.import_eve_scout(std::slice::from_ref(&e), t(EXPIRES.0 - HOUR))
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, t(EXPIRES.0 - HOUR))
         .unwrap();
 
     assert_eq!(a.heads(), before);
@@ -260,7 +258,7 @@ fn a_stale_copy_still_listing_a_retired_import_does_not_bring_it_back() {
 }
 
 #[test]
-fn what_members_mapped_beyond_an_import_goes_with_it_unless_a_home_reaches_it() {
+fn what_lies_beyond_a_retired_import_stays_on_the_map() {
     let (mut a, _, e) = two_members();
     // Another import from Thera into J2, and a member's hole J2–J3.
     let into_j2 = Entry {
@@ -268,56 +266,43 @@ fn what_members_mapped_beyond_an_import_goes_with_it_unless_a_home_reaches_it() 
         created_at: t(10 * HOUR),
         ..entry(2, "THE-002", J2, "JJJ-002")
     };
-    a.import_eve_scout(std::slice::from_ref(&into_j2), t(11 * HOUR))
+    a.import_eve_scout(std::slice::from_ref(&into_j2), &NOBODY, t(11 * HOUR))
         .unwrap();
     a.put_system(&System::new(J3, t(10))).unwrap();
-    a.add_connection(J2, J3, t(10)).unwrap();
-
-    a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
-
-    // Thera–J1 went: Thera, the Thera–J2 import, J2 and J3 no longer reach a
-    // home.
-    let state = a.state().unwrap();
-    for system in [THERA, J2, J3] {
-        assert_eq!(state.systems[&system].removed_at, Some(EXPIRES), "{system}");
-    }
-    let collateral = &state.connections[&into_j2.connection_id()];
-    assert_eq!(collateral.removed_at, Some(EXPIRES));
-    assert_eq!(
-        collateral.source_dismissed_at, None,
-        "a collateral import isn't dismissed"
-    );
-    assert_eq!(dismissed_at(&a, e.connection_id()), Some(EXPIRES));
-    assert_eq!(state.systems[&J1].removed_at, None);
-}
-
-#[test]
-fn with_no_home_reached_only_the_import_and_ends_left_bare_go() {
-    let mut a = MapDocument::create(MAP, MapName::new("Chain".into()).unwrap(), actor(1));
-    a.put_system(&System::new(HOME, t(10))).unwrap();
-    a.set_homes(&Homes::new(HOME)).unwrap();
-    // An island J1–J2 that the import into J1 touches no home through; it
-    // got there while J1 was reached.
-    a.put_system(&System::new(J1, t(10))).unwrap();
-    let way_in = a.add_connection(HOME, J1, t(10)).unwrap();
-    a.put_system(&System::new(J2, t(10))).unwrap();
-    a.add_connection(J1, J2, t(10)).unwrap();
-    let e = entry(1, "THE-001", J1, "JJJ-001");
-    a.import_eve_scout(std::slice::from_ref(&e), IMPORTED)
-        .unwrap();
-    a.mark_collapsed(way_in, t(3 * HOUR)).unwrap();
+    let mapped = a.add_connection(J2, J3, t(10)).unwrap();
 
     a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
 
     assert_eq!(removed_at(&a, e.connection_id()), Some(EXPIRES));
-    assert_eq!(dismissed_at(&a, e.connection_id()), Some(EXPIRES));
-    assert_eq!(
-        system_removed_at(&a, THERA),
-        Some(EXPIRES),
-        "Thera is left with nothing shown"
-    );
-    assert_eq!(system_removed_at(&a, J1), None, "J1 still has its holes");
-    assert_eq!(system_removed_at(&a, J2), None);
+    assert_eq!(removed_at(&a, into_j2.connection_id()), None);
+    assert_eq!(removed_at(&a, mapped), None);
+    assert_eq!(removed_systems(&a), []);
+}
+
+#[test]
+fn an_import_in_a_hidden_chain_is_followed_and_retired_like_any_other() {
+    let (mut a, _, e) = two_members();
+    let way_in = ConnectionId::new(HOME, J1).unwrap();
+    a.mark_connection_removed(way_in, t(3 * HOUR)).unwrap();
+    let hidden = |doc: &MapDocument| {
+        let anchored = polarized_core::chains::anchored(&doc.state().unwrap(), &NOBODY);
+        !anchored.contains(&THERA) && !anchored.contains(&J1)
+    };
+    assert!(hidden(&a));
+
+    let edited = Entry {
+        far_sig: sig("JJJ-099"),
+        updated_at: t(4 * HOUR),
+        ..e.clone()
+    };
+    a.import_eve_scout(&[edited], &NOBODY, t(4 * HOUR)).unwrap();
+    let import = &a.state().unwrap().connections[&e.connection_id()];
+    assert_eq!(import.wormhole_in(J1).unwrap().sig_id, Some(sig("JJJ-099")));
+
+    a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
+    assert_eq!(removed_at(&a, e.connection_id()), Some(EXPIRES));
+    assert!(a.state().unwrap().signatures.is_empty());
+    assert!(hidden(&a), "nothing it wrote shows the chain");
 }
 
 #[test]
@@ -365,53 +350,33 @@ fn two_members_retiring_the_same_import_converge() {
 
     let merged = a.state().unwrap();
     assert_eq!(merged, b.state().unwrap());
-    let c = &merged.connections[&e.connection_id()];
-    assert!(c.removed_at.is_some());
-    assert_eq!(c.source_dismissed_at, c.removed_at);
+    assert!(removed_at(&a, e.connection_id()).is_some());
     // Neither brings it back, and nothing is left to retire.
     let before = a.heads();
     a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
-    a.import_eve_scout(std::slice::from_ref(&e), t(6 * HOUR))
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, t(6 * HOUR))
         .unwrap();
     assert_eq!(a.heads(), before);
 }
 
 #[test]
-fn a_member_removing_an_import_dismisses_it() {
+fn an_import_a_member_set_to_unknown_stays_away() {
     let (mut a, _, e) = two_members();
-    let id = e.connection_id();
-
-    let state = a.state().unwrap();
-    let cascade = polarized_core::cascade::cascade_removal(&state, id, None).unwrap();
-    a.remove_dismissing(
-        &cascade.starts,
-        &cascade.removing_connection(&state),
-        t(7_000),
-    )
-    .unwrap();
-
-    assert_eq!(removed_at(&a, id), Some(t(7_000)));
-    assert_eq!(dismissed_at(&a, id), Some(t(7_000)));
-}
-
-#[test]
-fn a_member_re_pointing_an_import_dismisses_it() {
-    let (mut a, _, e) = two_members();
-    let id = e.connection_id();
-
     a.repoint_founding(
-        &SignatureKey {
-            system_id: THERA,
-            sig_id: sig("THE-001"),
-        },
+        &e.hub_key(),
         polarized_core::Repoint::Unknown,
         t(7_000),
+        &NoData,
     )
     .unwrap()
     .unwrap();
+    let before = a.heads();
 
-    assert_eq!(removed_at(&a, id), Some(t(7_000)));
-    assert_eq!(dismissed_at(&a, id), Some(t(7_000)));
+    a.import_eve_scout(std::slice::from_ref(&e), &NOBODY, IMPORTED)
+        .unwrap();
+
+    assert_eq!(a.heads(), before);
+    assert_eq!(removed_at(&a, e.connection_id()), Some(t(7_000)));
 }
 
 /// The key of signature `id` in Thera.
@@ -422,36 +387,19 @@ fn in_thera(id: &str) -> SignatureKey {
     }
 }
 
-/// [`two_members`]' A, with a member's own hole HOME–Thera, so a home
-/// still reaches Thera once the import into J1 retires.
-fn thera_kept() -> (MapDocument, Entry) {
-    let (mut a, _, e) = two_members();
-    a.add_connection(HOME, THERA, t(10)).unwrap();
-    (a, e)
+/// The signatures on `doc`'s map.
+fn signatures(doc: &MapDocument) -> Vec<SignatureKey> {
+    doc.state().unwrap().signatures.keys().copied().collect()
 }
 
 #[test]
-fn an_import_retired_by_the_clock_takes_its_hub_signature_from_a_thera_still_shown() {
-    let (mut a, e) = thera_kept();
-    assert!(
-        a.state()
-            .unwrap()
-            .signatures
-            .contains_key(&in_thera("THE-001"))
-    );
+fn an_import_retired_by_the_clock_takes_its_signatures_at_both_ends() {
+    let (mut a, _, e) = two_members();
+    assert_eq!(signatures(&a), [e.hub_key(), e.far_key()]);
 
     a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
 
-    let state = a.state().unwrap();
-    assert_eq!(
-        state.connections[&e.connection_id()].removed_at,
-        Some(EXPIRES)
-    );
-    assert_eq!(
-        state.systems[&THERA].removed_at, None,
-        "the home reaches Thera"
-    );
-    assert!(!state.signatures.contains_key(&in_thera("THE-001")));
+    assert_eq!(signatures(&a), []);
 }
 
 /// Retires `e` by absence: a copy generated at 4 h lists only another
@@ -465,75 +413,71 @@ fn retire_by_absence(a: &mut MapDocument, e: &Entry) {
 }
 
 #[test]
-fn an_import_retired_by_absence_takes_its_hub_signature_from_a_thera_still_shown() {
-    let (mut a, e) = thera_kept();
+fn an_import_retired_by_absence_takes_its_signatures_at_both_ends() {
+    let (mut a, _, e) = two_members();
 
     retire_by_absence(&mut a, &e);
 
-    let state = a.state().unwrap();
-    assert_eq!(
-        state.connections[&e.connection_id()].removed_at,
-        Some(t(4 * HOUR))
-    );
-    assert_eq!(state.systems[&THERA].removed_at, None);
-    assert!(!state.signatures.contains_key(&in_thera("THE-001")));
+    assert_eq!(removed_at(&a, e.connection_id()), Some(t(4 * HOUR)));
+    assert_eq!(signatures(&a), []);
+    assert_eq!(removed_systems(&a), []);
 }
 
 #[test]
-fn a_hub_signature_a_member_edited_stays_when_its_import_retires() {
-    let (mut a, _) = thera_kept();
-    let mut edited = a.state().unwrap().signatures[&in_thera("THE-001")].clone();
-    edited.name = Some("Unstable Wormhole".into());
-    a.upsert_signature(&edited).unwrap();
+fn a_signature_a_member_edited_stays_when_its_import_retires() {
+    let (_, _, e) = two_members();
+    for key in [e.hub_key(), e.far_key()] {
+        let (mut a, _, _) = two_members();
+        let mut edited = a.state().unwrap().signatures[&key].clone();
+        edited.name = Some("Unstable Wormhole".into());
+        a.upsert_signature(&edited).unwrap();
 
-    a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
+        a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
 
-    assert!(
-        a.state()
-            .unwrap()
-            .signatures
-            .contains_key(&in_thera("THE-001"))
-    );
+        assert_eq!(signatures(&a), [key], "the other end's still goes");
+    }
 }
 
 #[test]
-fn a_hub_signature_another_shown_connection_claims_stays_when_its_import_retires() {
-    let (mut a, _) = thera_kept();
-    let mine = ConnectionId::new(HOME, THERA).unwrap();
-    a.force_wormhole(
-        mine,
-        THERA,
-        &Wormhole {
-            sig_id: Some(sig("THE-001")),
+fn a_signature_another_connection_on_the_map_claims_stays_when_its_import_retires() {
+    for on_map in [true, false] {
+        let (mut a, _, e) = two_members();
+        let mine = a.add_connection(HOME, THERA, t(10)).unwrap();
+        let claim = Wormhole {
+            sig_id: Some(e.hub_sig),
             hole_type: None,
-        },
-    )
-    .unwrap();
+        };
+        a.force_wormhole(mine, THERA, &claim).unwrap();
+        if !on_map {
+            a.mark_connection_removed(mine, t(3 * HOUR)).unwrap();
+        }
 
-    a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
+        a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
 
-    let state = a.state().unwrap();
-    assert!(state.signatures.contains_key(&in_thera("THE-001")));
-    assert_eq!(claimed_by(&state, &in_thera("THE-001")), Some(mine));
+        if on_map {
+            assert_eq!(signatures(&a), [e.hub_key()]);
+            assert_eq!(claimed_by(&a.state().unwrap(), &e.hub_key()), Some(mine));
+        } else {
+            assert_eq!(signatures(&a), [], "a removed connection claims nothing");
+        }
+    }
 }
 
 #[test]
-fn a_hub_signature_in_a_thera_the_retirement_removes_goes_with_its_system() {
-    let (mut a, _, _) = two_members();
+fn the_twin_a_member_jumped_through_goes_with_the_import() {
+    let (mut a, _, e) = two_members();
+    let twin = a.add_connection(THERA, J1, t(2_000)).unwrap();
 
     a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
 
-    let state = a.state().unwrap();
-    assert_eq!(state.systems[&THERA].removed_at, Some(EXPIRES));
-    assert!(
-        state.signatures.contains_key(&in_thera("THE-001")),
-        "kept with its removed system, as before"
-    );
+    for id in [twin, e.connection_id()] {
+        assert_eq!(removed_at(&a, id), Some(EXPIRES), "{id}");
+    }
 }
 
 #[test]
 fn a_relisting_after_retirement_brings_back_the_import_with_its_hub_signature_claimed() {
-    let (mut a, e) = thera_kept();
+    let (mut a, _, e) = two_members();
     retire_by_absence(&mut a, &e);
 
     let relisted = Entry {
@@ -543,7 +487,7 @@ fn a_relisting_after_retirement_brings_back_the_import_with_its_hub_signature_cl
         expires_at: t(20 * HOUR),
         ..e.clone()
     };
-    a.import_eve_scout(std::slice::from_ref(&relisted), t(5 * HOUR + 1))
+    a.import_eve_scout(std::slice::from_ref(&relisted), &NOBODY, t(5 * HOUR + 1))
         .unwrap();
 
     let state = a.state().unwrap();
@@ -556,72 +500,42 @@ fn a_relisting_after_retirement_brings_back_the_import_with_its_hub_signature_cl
 }
 
 #[test]
-fn members_retiring_from_the_same_state_delete_the_same_signatures() {
-    let (mut a, e) = thera_kept();
+fn members_who_know_of_different_characters_retire_the_same() {
+    const TURNUR: SystemId = SystemId(30002086);
+    let mut a = MapDocument::create(MAP, MapName::new("Chain".into()).unwrap(), actor(1));
     let mut b = MapDocument::empty(a.id(), actor(2));
+    sync(&mut a, &mut b);
+    // Each knows of a character the other doesn't, so each adds another import.
+    let from_thera = entry(1, "THE-001", J1, "JJJ-001");
+    let from_turnur = Entry {
+        hub: TURNUR,
+        ..entry(2, "TUR-002", J2, "JJJ-002")
+    };
+    let feed = [from_thera, from_turnur];
+    for (doc, online) in [(&mut a, J1), (&mut b, J2)] {
+        doc.import_eve_scout(&feed, &BTreeSet::from([online]), IMPORTED)
+            .unwrap();
+        assert_eq!(doc.state().unwrap().connections.len(), 1);
+    }
     sync(&mut a, &mut b);
 
     a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
     b.retire_eve_scout(&Holes, t(EXPIRES.0 + 5), None).unwrap();
 
-    let (sa, sb) = (a.state().unwrap(), b.state().unwrap());
-    assert_eq!(sa.signatures, sb.signatures);
-    assert!(!sa.signatures.contains_key(&in_thera("THE-001")));
+    let retired = a.state().unwrap();
+    assert_eq!(retired.connections, b.state().unwrap().connections);
+    assert_eq!(retired.signatures, b.state().unwrap().signatures);
+    for e in &feed {
+        assert_eq!(removed_at(&a, e.connection_id()), Some(EXPIRES));
+    }
     sync(&mut a, &mut b);
     assert_eq!(a.state().unwrap(), b.state().unwrap());
-    assert_eq!(removed_at(&a, e.connection_id()), Some(EXPIRES));
-}
-
-#[test]
-fn a_collateral_import_leaves_no_signature_in_a_system_still_shown() {
-    const TURNUR: SystemId = SystemId(30002086);
-    let mut a = MapDocument::create(MAP, MapName::new("Chain".into()).unwrap(), actor(1));
-    a.put_system(&System::new(HOME, t(10))).unwrap();
-    a.set_homes(&Homes::new(HOME)).unwrap();
-    // The home reaches Thera and J2 through members' holes.
-    a.put_system(&System::new(THERA, t(10))).unwrap();
-    a.add_connection(HOME, THERA, t(10)).unwrap();
-    a.put_system(&System::new(J2, t(10))).unwrap();
-    a.add_connection(HOME, J2, t(10)).unwrap();
-    // An import from Thera into J1, beyond which a member mapped a hole
-    // J1–Turnur.
-    let e = entry(1, "THE-001", J1, "JJJ-001");
-    a.import_eve_scout(std::slice::from_ref(&e), IMPORTED)
-        .unwrap();
-    a.put_system(&System::new(TURNUR, t(10))).unwrap();
-    a.add_connection(J1, TURNUR, t(10)).unwrap();
-    // An import from Turnur into J2, collapsed: J1 and Turnur hang only
-    // off the import into J1.
-    let from_turnur = Entry {
-        hub: TURNUR,
-        created_at: t(10 * HOUR),
-        expires_at: t(100 * HOUR),
-        ..entry(2, "TUR-002", J2, "JJJ-002")
-    };
-    a.import_eve_scout(std::slice::from_ref(&from_turnur), t(11 * HOUR))
-        .unwrap();
-    let collateral = from_turnur.connection_id();
-    a.mark_collapsed(collateral, t(12 * HOUR)).unwrap();
-    let in_j2 = SignatureKey {
-        system_id: J2,
-        sig_id: sig("JJJ-002"),
-    };
-    assert!(a.state().unwrap().signatures.contains_key(&in_j2));
-
-    let retired = a.retire_eve_scout(&Holes, t(EXPIRES.0 + 1), None).unwrap();
-
-    assert_eq!(retired.len(), 1, "only the import into J1 expired");
-    let state = a.state().unwrap();
-    assert_eq!(state.connections[&collateral].removed_at, Some(EXPIRES));
-    assert_eq!(state.systems[&TURNUR].removed_at, Some(EXPIRES));
-    assert_eq!(state.systems[&J2].removed_at, None, "the home reaches J2");
-    assert!(!state.signatures.contains_key(&in_j2));
-    assert!(!state.signatures.contains_key(&in_thera("THE-001")));
+    assert_eq!(removed_systems(&a), []);
 }
 
 #[test]
 fn a_hub_signature_pasted_after_the_retirement_mark_stays_as_an_unknown_system() {
-    let (mut a, e) = thera_kept();
+    let (mut a, _, e) = two_members();
     // A member pastes THE-001 again after the copy that left the import out
     // was generated, but before this member writes the retirement.
     let mut pasted = a.state().unwrap().signatures[&in_thera("THE-001")].clone();
@@ -650,7 +564,7 @@ fn a_new_hole_to_a_system_an_expired_import_took_is_imported() {
     for scouted in [EXPIRES.0 - HOUR, EXPIRES.0 + HOUR] {
         let (mut a, _, _) = two_members();
         let old = entry(2, "THE-002", J2, "JJJ-002");
-        a.import_eve_scout(&[old], IMPORTED).unwrap();
+        a.import_eve_scout(&[old], &NOBODY, IMPORTED).unwrap();
         // A later hole from Thera into the chain keeps Thera reached.
         let into_j1 = Entry {
             created_at: t(10 * HOUR),
@@ -658,12 +572,12 @@ fn a_new_hole_to_a_system_an_expired_import_took_is_imported() {
             expires_at: t(27 * HOUR),
             ..entry(3, "THE-003", J1, "JJJ-003")
         };
-        a.import_eve_scout(std::slice::from_ref(&into_j1), t(11 * HOUR))
+        a.import_eve_scout(std::slice::from_ref(&into_j1), &NOBODY, t(11 * HOUR))
             .unwrap();
         a.retire_eve_scout(&Holes, t(EXPIRES.0 + 2 * HOUR), None)
             .unwrap();
-        assert_eq!(system_removed_at(&a, J2), Some(EXPIRES));
-        assert_eq!(system_removed_at(&a, THERA), None);
+        // An earlier version took J2 with the old import.
+        a.mark_system_removed(J2, EXPIRES).unwrap();
         // A member pastes the new hole's signature before scanning it down.
         a.upsert_signature(&Signature {
             system_id: THERA,
@@ -689,9 +603,10 @@ fn a_new_hole_to_a_system_an_expired_import_took_is_imported() {
             ..entry(4, "THE-004", J2, "JJJ-004")
         };
         let feed = [into_j1, new.clone()];
-        a.import_eve_scout(&feed, t(EXPIRES.0 + 2 * HOUR)).unwrap();
+        a.import_eve_scout(&feed, &NOBODY, t(EXPIRES.0 + 2 * HOUR))
+            .unwrap();
 
-        assert_eq!(system_removed_at(&a, J2), None, "scouted at {scouted}");
+        assert_eq!(removed_systems(&a), [], "scouted at {scouted}");
         assert_eq!(removed_at(&a, new.connection_id()), None);
         let state = a.state().unwrap();
         for key in [new.hub_key(), new.far_key()] {
@@ -699,7 +614,8 @@ fn a_new_hole_to_a_system_an_expired_import_took_is_imported() {
             assert_eq!(claimed_by(&state, &key), Some(new.connection_id()));
         }
         let before = a.heads();
-        a.import_eve_scout(&feed, t(EXPIRES.0 + 2 * HOUR)).unwrap();
+        a.import_eve_scout(&feed, &NOBODY, t(EXPIRES.0 + 2 * HOUR))
+            .unwrap();
         assert_eq!(a.heads(), before, "imported once");
     }
 }

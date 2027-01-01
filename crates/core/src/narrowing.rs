@@ -4,7 +4,7 @@
 use crate::connection::{Connection, HoleType, Wormhole};
 use crate::signature::Signature;
 use crate::system::SystemId;
-use crate::wormhole::{HoleSpawns, HoleTypes, Size, SystemClasses, TargetClass};
+use crate::wormhole::{HoleSpawns, HoleTypes, Size, SystemClasses, TargetClass, WormholeData};
 
 /// What is known about one end of a wormhole pair.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -153,10 +153,7 @@ impl Narrowing {
 /// in static data (an unknown type, no spawn data, no target class) never
 /// remove a pair. Nothing inferred is written anywhere: callers use the
 /// result on read.
-pub fn narrow(
-    pair: &PairFacts<'_>,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
-) -> Narrowing {
+pub fn narrow(pair: &PairFacts<'_>, data: &impl WormholeData) -> Narrowing {
     let led_into = [0, 1].map(|i| led_into(pair, i, data));
     let places = [0, 1].map(|i| match pair.ends[i].system {
         Some(system) => Place::Known(data.class_of(system), data.statics_of(system)),
@@ -220,10 +217,7 @@ pub fn narrow(
 /// Narrows the wormhole an unclaimed wormhole signature stands for: its end
 /// is end 0, in the signature's system, with the hole type, class and size
 /// seen on the signature; the far end, end 1, is in its unknown system.
-pub fn narrow_signature(
-    signature: &Signature,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
-) -> Narrowing {
+pub fn narrow_signature(signature: &Signature, data: &impl WormholeData) -> Narrowing {
     narrow(&PairFacts::of_signature(signature), data)
 }
 
@@ -239,7 +233,7 @@ pub fn narrow_signature(
 pub fn narrow_connection(
     connection: &Connection,
     claimed_classes: [Option<TargetClass>; 2],
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    data: &impl WormholeData,
 ) -> Narrowing {
     let mut narrowing = narrow(&PairFacts::of_connection(connection), data);
     for (end, hand_set) in narrowing.ends.iter_mut().zip(claimed_classes) {
@@ -264,7 +258,7 @@ pub fn hole_type_matches(
     pair: &PairFacts<'_>,
     end: usize,
     prefix: &str,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    data: &impl WormholeData,
 ) -> Vec<Possible> {
     let prefix = prefix.trim().to_ascii_uppercase();
     if prefix.is_empty() {

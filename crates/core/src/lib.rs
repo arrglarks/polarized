@@ -16,9 +16,10 @@
 //!   held outside it.
 //!
 //! Systems and connections are never deleted: connections are marked
-//! collapsed, a cascade removal marks what it takes `removed_at` (hidden on
-//! read, ADR 0011), and pruning happens only in a re-base (ADR 0002).
-//! Presence, layout and roles are never part of the map.
+//! collapsed, a removal marks its connections `removed_at` (off the map from
+//! then on, ADR 0011), and pruning happens only in a re-base (ADR 0002).
+//! What is on the map isn't always showing: [`chains`](chains()) says which of
+//! it is. Presence, layout and roles are never part of the map.
 //!
 //! # Map document
 //!
@@ -37,12 +38,7 @@ pub use acl::{
     Snapshot,
 };
 pub use actor::ActorId;
-pub use cascade::{
-    AddedConnection, AddedFrom, AddedSystem, Cascade, CascadeError, Mark, Marked, MissingCascade,
-    PasteScope, Removal, Removed, ReplacedEol, cascade_removal, cascade_removal_from, claimed_by,
-    conflict_cascade, conflict_losers, founded_on, is_shown, missing_cascade, reached_from_homes,
-    repoint_cascade, retirement_cascade, signature_cascade, sparing_signatures, stands_alone,
-};
+pub use chains::{Chain, Chains, Kept, OpenPanel, Reason, anchored, chains};
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
     Report, SelfConnection, SourceMarkers, Wormhole,
@@ -58,8 +54,8 @@ pub use eve_scout::{
     plan_switch_off, source_of,
 };
 pub use hole::{
-    founded_in, is_listed, listed_as, merged_connection, merged_twin, open_connections,
-    same_connection, shown_as, shown_connections, with_merged_twin, with_merged_twins,
+    connections_on_map, founded_in, hole_of, is_listed, listed_as, merged_connection, merged_twin,
+    open_connections, same_connection, with_merged_twin, with_merged_twins,
 };
 pub use jumps::jumps_from;
 pub use kill::{Kill, KillmailId, RECENT_KILL};
@@ -69,6 +65,11 @@ pub use narrowing::{
     hole_type_matches, narrow, narrow_connection, narrow_signature,
 };
 pub use policy::{AccessPolicy, InvalidAccessPolicy};
+pub use removal::{
+    AddedConnection, AddedFrom, Mark, Removal, RemovalError, Removed, ReplacedEol, claimed_by,
+    conflict_losers, conflict_removal, connection_removal, founded_on, is_on_map, missing_removal,
+    repoint_removal, signature_removal,
+};
 pub use roster::RosterEntry;
 pub use routes::{
     Entered, Note, Preference, Route, RouteSettings, Routes, RoutesTo, Security, Step,
@@ -85,14 +86,14 @@ pub use unknown::{
 };
 pub use wormhole::{
     EOL_4H_LIFETIME, Estimate, GateGraph, HoleSpawns, HoleTypeInfo, HoleTypes, LifeStatus, Size,
-    Space, SpawnClass, SystemClasses, SystemSecurity, TargetClass, can_respawn_in, classify,
-    connection_size, estimate, hole_type_class, pair_info, should_map_jump, signature_estimate,
-    signature_expires_at,
+    Space, SpawnClass, SystemClasses, SystemSecurity, TargetClass, WormholeData, can_respawn_in,
+    classify, connection_size, dies_at, estimate, hole_type_class, pair_info, should_map_jump,
+    signature_estimate, signature_expires_at,
 };
 
 pub mod acl;
 pub mod actor;
-pub mod cascade;
+pub mod chains;
 pub mod connection;
 pub mod document;
 pub mod eve_scout;
@@ -103,6 +104,7 @@ pub mod kill;
 pub mod map;
 pub mod narrowing;
 pub mod policy;
+pub mod removal;
 pub mod roster;
 pub mod routes;
 pub mod scan;

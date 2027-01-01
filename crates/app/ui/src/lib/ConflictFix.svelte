@@ -1,12 +1,10 @@
 <script lang="ts">
   // The fix on a conflicted signature's row (spec #316 §16.6): "Which
-  // hole" and Keep, an action with its argument. Keep on a conflict that
-  // isn't founding un-claims the others at once, with an undo; on a
-  // founding one its cascade removal question takes Keep's place.
+  // hole" and Keep, an action with its argument. Keep un-claims the others
+  // at once, and removes one founded on the signature, with an undo.
   import ActionWithArgument from "./ActionWithArgument.svelte";
   import { commands, type MapId, type SignatureLine } from "./bindings";
   import { claimantName, conflictText, keepArgument, NEITHER } from "./conflict";
-  import RemovalQuestion from "./RemovalQuestion.svelte";
 
   let {
     mapId,
@@ -41,11 +39,6 @@
         {/each}
         <option value={NEITHER}>Neither (unknown)</option>
       </select>
-    {/snippet}
-    {#snippet action(button)}
-      <RemovalQuestion trigger={{ kind: "Conflict", system, sig_id: sig.sig_id }}>
-        {#snippet control()}{@render button()}{/snippet}
-      </RemovalQuestion>
     {/snippet}
   </ActionWithArgument>
 </div>

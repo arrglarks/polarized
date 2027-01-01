@@ -1,11 +1,12 @@
 //! Edits to a map's contents: homes, pins, labels, connections, signatures
 //! and wormholes. Each names its map (ADR 0008) and mirrors a `Member` edit.
 
-use polarized_runtime::{ConnectionId, Repoint, ReportWritten, SignatureKey};
+use polarized_runtime::{Chain, ConnectionId, Repoint, ReportWritten, SignatureKey};
 
 use crate::topic::{Size, UndoAction};
 
-use super::removal::{PendingRemoval, cannot_remove};
+use super::presence::Hidden;
+use super::removal::cannot_remove;
 use super::*;
 
 /// Connection `id` as an undo toast names it: its ends' names, "Jita →
@@ -38,13 +39,13 @@ impl<S: Sink> Shell<S> {
     }
 
     /// Takes `system` off the map's home list. The map's only home can't be
-    /// removed. It leaves the view unless it is pinned or connected, or an
-    /// online character keeps it there; when it leaves, the selection is
-    /// cleared if it was selected.
+    /// removed. If that took its chain's last home or pin, it can be undone:
+    /// see [`Shell::after_unanchoring`].
     pub async fn remove_home(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
-        member.remove_home(system).await?.map_err(|last| {
+        let before = member.state().await?;
+        let removed = member.remove_home(system).await?.map_err(|last| {
             CommandError::new(
                 ErrorKind::InvalidArgument,
                 format!(
@@ -53,13 +54,14 @@ impl<S: Sink> Shell<S> {
                 ),
             )
         })?;
-        let state = member.state().await?;
-        let mut model = self.model();
-        if self.shared.on_view(&model, &member, &state, system) {
-            return Ok(());
+        if let Some(removed) = removed {
+            let action = |system, only_while_online| UndoAction::RemovedHome {
+                system,
+                only_while_online,
+            };
+            let undoable = undo::Undoable::RemoveHome(removed);
+            (self.after_unanchoring(&member, &before, system, action, undoable)).await;
         }
-        model.deselect(&member, &state, system);
-        self.shared.changed(&model, Change::Shown(member.map_id()));
         Ok(())
     }
 
@@ -71,60 +73,70 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Unpins `system`. It leaves the view unless it is a home or connected,
-    /// or an online character keeps it there. When it leaves, the selection
-    /// is cleared if it was selected, and the Unpin gets the undo toast (spec
-    /// #316 §3.1): a [`Notice::Undoable`] carries its token (see
-    /// [`Shell::undo`]).
+    /// Unpins `system`. If that took its chain's last home or pin, it can be
+    /// undone: see [`Shell::after_unanchoring`].
     pub async fn unpin_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let system = args::known_system(system)?;
-        let unpinned = member.unpin_system(system).await?;
-        let state = member.state().await?;
-        let id = member.map_id();
-        let mut model = self.model();
-        if self.shared.on_view(&model, &member, &state, system) {
-            return Ok(());
-        }
-        model.deselect(&member, &state, system);
-        let action = topic::UndoAction::Unpinned {
-            system: map_view::system_name(system),
-        };
-        model.keep_for_undo(self.sink(), id, action, undo::Undoable::Unpin(unpinned));
-        self.shared.changed(&model, Change::Shown(id));
-        Ok(())
-    }
-
-    /// Removes `system` by itself. Refused unless it stands alone: a home, a
-    /// pin or a shown connection keeps it on the map. An online character in
-    /// it only keeps its card. If that goes, the selection is cleared if it
-    /// was selected. The removal gets the undo toast (#582).
-    pub async fn remove_system(&self, map_id: UiMapId, system: u32) -> Result<(), CommandError> {
-        let member = self.member(&map_id)?;
-        let system = args::known_system(system)?;
-        let name = map_view::system_name(system);
-        // Read before the edit: once it is written, nothing here may fail.
         let before = member.state().await?;
-        let removed = member.remove_system(system, now()).await?.ok_or_else(|| {
-            CommandError::new(
-                ErrorKind::InvalidArgument,
-                format!("{name} is a home, pinned or connected, so it stays on the map"),
-            )
-        })?;
-        let id = member.map_id();
-        let mut model = self.model();
-        // Nothing but a character in it keeps a removed system on the view.
-        if !(self.shared).gives_card(&model, &member, Some(&before), system) {
-            model.deselect(&member, &before, system);
-        }
-        let action = UndoAction::RemovedSystem { system: name };
-        model.keep_for_undo(self.sink(), id, action, undo::Undoable::Removal(removed));
-        self.shared.changed(&model, Change::Shown(id));
+        let unpinned = member.unpin_system(system).await?;
+        let action = |system, only_while_online| UndoAction::Unpinned {
+            system,
+            only_while_online,
+        };
+        let undoable = undo::Undoable::Unpin(unpinned);
+        (self.after_unanchoring(&member, &before, system, action, undoable)).await;
         Ok(())
     }
 
-    /// Sets the label of `system`, which must be on the map or have an
-    /// online character's card, leaving its notes. Text is trimmed, and blank
+    /// Follows up on a home or a pin taken off `system` in `member`'s map,
+    /// which was `before` until then (D22 of #745). If its chain has another,
+    /// nothing changes on the map and nothing is said. Otherwise the undo toast
+    /// says what it did, worded from `action`, which is given the system's name
+    /// and whether only online characters are left to anchor the chain. If none
+    /// are, the chain hides, and the selection is cleared if it was in it.
+    async fn after_unanchoring(
+        &self,
+        member: &Member,
+        before: &MapState,
+        system: SystemId,
+        action: impl FnOnce(String, bool) -> UndoAction,
+        undoable: undo::Undoable,
+    ) {
+        // It is written, so nothing here may fail any more.
+        let Ok(after) = member.state().await else {
+            return;
+        };
+        let id = member.map_id();
+        let mut model = self.model();
+        let has_home_or_pin =
+            |chains: &Chains| chains.of(system).is_some_and(Chain::has_home_or_pin);
+        let left = self.shared.chains(&model, member, &after);
+        if !has_home_or_pin(&self.shared.chains(&model, member, before)) || has_home_or_pin(&left) {
+            return;
+        }
+        (self.shared).stop_waiting_in(&mut model, id, &after, system);
+        let mut hidden = self.shared.hide(&mut model, member, before, &after);
+        let chain = left.of(system).filter(|chain| chain.systems.len() > 1);
+        if chain.is_none() {
+            // The toast has named the only one.
+            hidden = Hidden::default();
+        }
+        // An earlier version removed the system of such a home, so its undo
+        // would do nothing.
+        let has_old_mark = (before.systems.get(&system)).is_some_and(|s| s.removed_at.is_some());
+        if !has_old_mark {
+            let action = action(
+                map_view::system_name(system),
+                chain.is_some_and(Chain::is_anchored),
+            );
+            model.keep_hiding_for_undo(self.sink(), id, action, &hidden, undoable);
+        }
+        self.shared.changed(&model, Change::Shown(id));
+    }
+
+    /// Sets the label of `system`, which must be on the map or show
+    /// for an online character, leaving its notes. Text is trimmed, and blank
     /// text clears it.
     pub async fn set_label(
         &self,
@@ -140,8 +152,8 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Sets the notes of `system`, which must be on the map or have an
-    /// online character's card, leaving its label. Text is trimmed, and blank
+    /// Sets the notes of `system`, which must be on the map or show
+    /// for an online character, leaving its label. Text is trimmed, and blank
     /// text clears them.
     pub async fn set_notes(
         &self,
@@ -157,12 +169,14 @@ impl<S: Sink> Shell<S> {
         Ok(())
     }
 
-    /// Connects systems `a` and `b`, adding either to the map if needed.
+    /// Connects systems `a` and `b`, adding either to the map if needed. The
+    /// new hole replaces any dead ones between them. If one isn't dead, nothing
+    /// changes.
     pub async fn connect(&self, map_id: UiMapId, a: u32, b: u32) -> Result<(), CommandError> {
         let member = self.member(&map_id)?;
         let a = args::known_system(a)?;
         let b = args::known_system(b)?;
-        member.connect(a, b, now()).await?;
+        member.connect(a, b, now(), Sde::embedded()).await?;
         Ok(())
     }
 
@@ -196,6 +210,21 @@ impl<S: Sink> Shell<S> {
                 ),
             ))
         }
+    }
+
+    /// Test fixture: marks `system`, which must be on the map, removed, as
+    /// versions before #745 did. No command reaches it. Built only with the
+    /// `fixtures` feature (#115).
+    #[cfg(feature = "fixtures")]
+    pub async fn mark_system_removed(
+        &self,
+        map_id: UiMapId,
+        system: u32,
+    ) -> Result<(), CommandError> {
+        let member = self.member(&map_id)?;
+        let system = args::known_system(system)?;
+        member.mark_system_removed(system, now()).await?;
+        Ok(())
     }
 
     /// Test fixture: writes the sig ID and hole type of the wormhole in
@@ -295,7 +324,7 @@ impl<S: Sink> Shell<S> {
         let state = member.state().await?;
         if let Some(founded) = polarized_runtime::founded_in(&state, id, SystemId(system)) {
             let to = sig_id.map(|s| SigId::parse(&s)).transpose()?;
-            return self.switch_founding(&member, founded, to).await;
+            return self.switch_founding(&member, &state, id, founded, to).await;
         }
         match sig_id {
             Some(sig_id) => {
@@ -313,24 +342,31 @@ impl<S: Sink> Shell<S> {
         Ok(None)
     }
 
-    /// Switches the founding signature of `founded` to `to`, or to none,
-    /// and keeps it for undo. Returns the ID the connection that took its
-    /// place is listed under, or `None` if `to` is the signature it has.
+    /// Switches the founding signature of `founded`, which is shown as
+    /// connection `shown_as`, to `to`, or to none, on `member`'s map, which is
+    /// `state`, and keeps it for undo. Returns the ID the connection that took
+    /// its place is listed under, or `None` if `to` is the signature it has.
     async fn switch_founding(
         &self,
         member: &Member,
+        state: &MapState,
+        shown_as: ConnectionId,
         founded: ConnectionId,
         to: Option<SigId>,
     ) -> Result<Option<String>, CommandError> {
         let Some(from) = founded.founding_signature() else {
             return Ok(None);
         };
+        // The map isn't read again before the open panel is the new one's.
+        let rereading = self.shared.rereading.lock().await;
         let (new, written) = member
             .switch_founding(founded, from.system_id, to, now())
             .await?;
         let Some(removed) = written else {
             return Ok(None);
         };
+        (self.model()).panel_follows(member.map_id(), shown_as, new);
+        drop(rereading);
         let from = from.sig_id.to_string();
         let action = match to {
             Some(to) => UndoAction::Switched {
@@ -339,12 +375,8 @@ impl<S: Sink> Shell<S> {
             },
             None => UndoAction::SetUnknown { sig_id: from },
         };
-        self.model().keep_for_undo(
-            self.sink(),
-            member.map_id(),
-            action,
-            undo::Undoable::Removal(removed),
-        );
+        self.after_removal(member, state, removed, Some(action))
+            .await;
         let listed = polarized_runtime::listed_as(&member.state().await?, new);
         Ok(Some(listed.to_string()))
     }
@@ -498,12 +530,13 @@ impl<S: Sink> Shell<S> {
     /// later is re-pointed: un-claimed where it is, then, as `pick` says,
     /// claimed onto a connection to `target` whose end in `system` is open,
     /// or written as a new hole founded on it, with `target` added if it is
-    /// missing and what was seen on the signature carried over. With
+    /// missing and what was seen on the signature carried over. A dead
+    /// connection has no open end: the new hole replaces it. With
     /// several open ends and [`ConnectionPick::Decide`], nothing is written and
-    /// the open holes are returned to pick from. On a founding signature,
-    /// nothing is written either: the map previews the cascade removal
-    /// that re-points it (spec #100 §8), written by `confirm_removal`.
-    /// Refuses `system` itself and Abyssal systems.
+    /// the open holes are returned to pick from. A founding signature is
+    /// re-pointed too (spec #100 §8): the connection founded on it is removed
+    /// in the same commit, and that is kept for undo. Refuses `system` itself
+    /// and Abyssal systems.
     pub async fn lead_to(
         &self,
         map_id: UiMapId,
@@ -523,7 +556,7 @@ impl<S: Sink> Shell<S> {
             topic::ConnectionPick::New => ConnectionChoice::New,
         };
         let state = member.state().await?;
-        // Refused before anything is previewed: core's rule for every path.
+        // Refused before anything is picked: core's rule for every path.
         polarized_runtime::check_lead_to(&state, &key, Some(target)).map_err(MemberError::Edit)?;
         if let Some(founded) = polarized_runtime::founded_on(&state, &key) {
             return self
@@ -531,17 +564,17 @@ impl<S: Sink> Shell<S> {
                 .await;
         }
         let editing = self.shared.editing_in(&member, key.system_id);
-        match editing.lead_to(key, target, choice, now()).await? {
+        match (editing.lead_to(key, target, choice, now(), Sde::embedded())).await? {
             LedTo::Claimed(_) | LedTo::Founded(_) => Ok(topic::LeadsTo::Done),
             LedTo::Choose(ids) => Ok(choose(&member.state().await?, key, ids)),
         }
     }
 
-    /// "Leads to" on founding signature `key`, whose connection is
-    /// `founded` (spec #100 §8): previews the cascade removal from it that
+    /// "Leads to" on founding signature `key` of `member`'s map, which is
+    /// `state` (spec #100 §8): removes only its connection, `founded`, and
     /// points the signature at `target` instead, on the hole `choice` says.
     /// With several open ends and [`ConnectionChoice::Decide`], nothing is
-    /// previewed yet and the holes come back to pick from. Pointing it where
+    /// written yet and the holes come back to pick from. Pointing it where
     /// it already leads changes nothing.
     async fn repoint_founding(
         &self,
@@ -557,7 +590,14 @@ impl<S: Sink> Shell<S> {
         }
         let onto = match choice {
             ConnectionChoice::Decide => {
-                match polarized_runtime::open_connections(state, key.system_id, target)[..] {
+                match polarized_runtime::open_connections(
+                    state,
+                    key.system_id,
+                    target,
+                    now(),
+                    Sde::embedded(),
+                )[..]
+                {
                     [] => None,
                     [one] => Some(one),
                     ref several => return Ok(choose(state, key, several.to_vec())),
@@ -566,19 +606,39 @@ impl<S: Sink> Shell<S> {
             ConnectionChoice::Existing(id) => Some(id),
             ConnectionChoice::New => None,
         };
-        let repoint = Repoint::To { target, onto };
-        self.show_preview(member, PendingRemoval::Repoint { key, repoint })
-            .await?
-            .map_err(cannot_remove)?;
-        Ok(topic::LeadsTo::Previewing)
+        let action = UndoAction::Pointed {
+            sig_id: key.sig_id.to_string(),
+            to: map_view::system_name(target),
+        };
+        self.repoint(member, state, key, Repoint::To { target, onto }, action)
+            .await?;
+        Ok(topic::LeadsTo::Done)
+    }
+
+    /// Corrects where founding signature `key` of `member`'s map, which is
+    /// `state`, leads, in one commit, and keeps that for undo, worded from
+    /// `action`.
+    async fn repoint(
+        &self,
+        member: &Member,
+        state: &MapState,
+        key: SignatureKey,
+        repoint: Repoint,
+        action: UndoAction,
+    ) -> Result<(), CommandError> {
+        let removed = (member.repoint_founding(key, repoint, now(), Sde::embedded())).await?;
+        let removed = removed.map_err(cannot_remove)?;
+        // Nothing, if it was pointed there meanwhile.
+        let action = (!removed.marks.is_empty()).then_some(action);
+        self.after_removal(member, state, removed, action).await;
+        Ok(())
     }
 
     /// "Unknown" on wormhole signature `sig_id`'s row in `system`: it leads
     /// nowhere known any more, so its unknown system comes back. A founding
-    /// signature previews the cascade removal from its connection that
-    /// keeps the signature (spec #100 §8.2), writing nothing until Remove.
-    /// A sig claimed later is un-claimed at once, as a plain edit (§6.4). An
-    /// unclaimed one is left as it is.
+    /// signature's connection is removed for that, which is kept for undo, and
+    /// the signature stays (spec #100 §8.2). A sig claimed later is only
+    /// un-claimed, as a plain edit (§6.4). An unclaimed one is left as it is.
     pub async fn lead_to_unknown(
         &self,
         map_id: UiMapId,
@@ -590,14 +650,12 @@ impl<S: Sink> Shell<S> {
         let state = member.state().await?;
         polarized_runtime::check_lead_to(&state, &key, None).map_err(MemberError::Edit)?;
         if polarized_runtime::founded_on(&state, &key).is_some() {
-            let pending = PendingRemoval::Repoint {
-                key,
-                repoint: Repoint::Unknown,
+            let action = UndoAction::SetUnknown {
+                sig_id: key.sig_id.to_string(),
             };
             return self
-                .show_preview(&member, pending)
-                .await?
-                .map_err(cannot_remove);
+                .repoint(&member, &state, key, Repoint::Unknown, action)
+                .await;
         }
         if let Some(claimant) = polarized_runtime::claimed_by(&state, &key) {
             member.unclaim_signature(claimant, key.system_id).await?;

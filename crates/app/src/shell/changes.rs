@@ -13,7 +13,8 @@
 //! To add a change: give [`Change`] a variant that says what happened, not
 //! what to push, give it an arm in [`Shared::changed`], and name it where
 //! it happens, once the model is up to date. If an existing variant's
-//! description fits, use that one.
+//! description fits, use that one. If characters or a map are new with it, say
+//! it with [`Shared::anchors_changed`].
 //!
 //! To add a topic: give it a `push_*` function here (or, if it is pushed by
 //! a task of its own, a [`Notify`] in [`Wakes`]) and go through every arm of
@@ -39,12 +40,12 @@ pub(super) enum Change {
     /// says so ([`Change::Document`]).
     Renamed,
     /// What this installation shows on the map changed, but not the map
-    /// itself: its selection, an offer, the removal preview, a prompt, or
-    /// which systems have a card because a character is in them.
+    /// itself: its selection, an offer, a prompt, or which chains show
+    /// because a character is in them.
     Shown(MapId),
     /// The map's document was read again after an edit, made here or
-    /// synced. A character whose jump is held moves if its new system is on
-    /// the map now.
+    /// synced. A character whose jump is held moves if its new system is
+    /// showing now.
     Document(MapId, Reread),
     /// A map's roster turned out to be new when its status began to be
     /// watched. Any other edit gets a [`Change::Document`] of its own.
@@ -85,6 +86,13 @@ pub(super) enum Change {
     /// isn't any more, by whether EVE's logs are read. Who is logged in and
     /// switched on stays the same.
     CharacterDetails,
+    /// The time that a chain on the map stays after its last character left is
+    /// over, so it is hidden, or a part of it (D7 of #745).
+    WaitOver(MapId),
+    /// What the UI has on screen in the map changed, an open panel or a route,
+    /// and with it which chains without an anchor show, or why (D8 and D9 of
+    /// #745).
+    OnScreen(MapId),
     /// Our characters were polled, their Local chat logs told something, or
     /// their logins were checked, at start-up or for a gated map.
     Polled {
@@ -194,7 +202,7 @@ impl Wakes {
         self.destinations.notified().await;
     }
 
-    /// Waits until a waiting scan's system may be on its map, or its jump
+    /// Waits until a waiting scan's system may be showing, or its jump
     /// may be over.
     pub(super) async fn waiting_scans_may_go(&self) {
         self.waiting_scans.notified().await;
@@ -246,16 +254,13 @@ impl<S: Sink> Shared<S> {
                     self.wakes.kills.notify_one();
                 }
             }
-            // A home is drawn whether or not anything leads to it, so which
-            // systems the view draws may have changed. The view itself
-            // follows `Change::Roles`.
-            Change::SignedHomes(map) => {
-                self.held_jumps_may_show(model);
-                self.wake_waiting_scans(model);
-                self.wake_destinations_of(model, map);
-                if model.active == Some(map) {
-                    self.wakes.kills.notify_one();
-                }
+            // A home shows whether or not anything leads to it, so which
+            // systems show may have changed. The view itself follows
+            // `Change::Roles`.
+            Change::SignedHomes(map) => self.other_systems_may_show(model, Some(map)),
+            Change::WaitOver(map) | Change::OnScreen(map) => {
+                self.wake_view_of(model, map);
+                self.other_systems_may_show(model, Some(map));
             }
             Change::KillFeed | Change::KillWarnings => self.wakes.kills.notify_one(),
             Change::KillSettings => {
@@ -275,9 +280,7 @@ impl<S: Sink> Shared<S> {
             Change::PeersPresence => {
                 // Which decides whether the view changes too.
                 self.wakes.presence.notify_one();
-                // Which systems the view draws may have changed.
-                self.wakes.kills.notify_one();
-                self.wakes.destinations.notify_one();
+                self.other_systems_may_show(model, None);
             }
             Change::Peers(map) => self.push_peers_of(model, map),
             Change::Roles(map) => {
@@ -300,7 +303,7 @@ impl<S: Sink> Shared<S> {
                     Some(map) => self.push_peers_of(model, map),
                     None => self.push_active_map_peers(model),
                 }
-                self.wakes.wake_view();
+                self.presence_may_change_view(model);
                 // A gated map gets no kills without a character, and only
                 // one that is switched on gets kill warnings.
                 self.wakes.kills.notify_one();
@@ -317,10 +320,8 @@ impl<S: Sink> Shared<S> {
                 if statuses {
                     self.push_characters(model);
                 }
-                if moved {
-                    self.wakes.wake_view();
-                }
                 if statuses || moved {
+                    self.presence_may_change_view(model);
                     // Kill warnings are about where characters are, as long
                     // as their logins work.
                     self.wakes.kills.notify_one();
@@ -363,17 +364,31 @@ impl<S: Sink> Shared<S> {
             // Its characters' switches are listed under its name.
             self.push_characters(model);
         }
-        if arrived || parts.map_destinations || parts.rest {
+        if arrived || parts.rest {
+            self.wake_view_of(model, map);
+            self.other_systems_may_show(model, Some(map));
+        } else if parts.map_destinations {
             self.wake_destinations_of(model, map);
         }
-        if arrived || parts.rest {
-            self.held_jumps_may_show(model);
-            self.wake_waiting_scans(model);
-            self.wake_view_of(model, map);
-            // Which systems the view draws may have changed.
-            if model.active == Some(map) {
-                self.wakes.kills.notify_one();
-            }
+    }
+
+    /// Which systems show on `map` may have changed, on every map if it is
+    /// `None`. Wakes the pushers of all that goes by that but the view, which
+    /// each change has its own way to.
+    fn other_systems_may_show(&self, model: &Model, map: Option<MapId>) {
+        self.held_jumps_may_show(model);
+        self.wake_waiting_scans(model);
+        if map.is_none_or(|map| model.active == Some(map)) {
+            self.wakes.kills.notify_one();
+            self.wakes.destinations.notify_one();
+        }
+    }
+
+    /// Our characters changed. Wakes the view pusher if that changes what the
+    /// active map's view shows (D47 of #745), or if none was built yet.
+    fn presence_may_change_view(&self, model: &Model) {
+        if model.built_view.is_none() || self.is_view_outdated(model) {
+            self.wakes.wake_view();
         }
     }
 
@@ -401,16 +416,16 @@ impl<S: Sink> Shared<S> {
         self.wakes.presence.notify_one();
     }
 
-    /// Which systems are on a map may have changed, and with them where a
-    /// character whose jump is held is shown (M2 of #541).
+    /// Which systems show may have changed, and with them where a character
+    /// whose jump is held is shown (M2 of #541).
     fn held_jumps_may_show(&self, model: &Model) {
         if !model.held.is_empty() {
             self.our_presence_changed(model);
         }
     }
 
-    /// Which systems are on a map may have changed, or whether a jump is
-    /// held: a scan that waits for one may go (P2 of #541).
+    /// Which systems show may have changed, or whether a jump is held: a scan
+    /// that waits for one may go (P2 of #541).
     fn wake_waiting_scans(&self, model: &Model) {
         if !model.waiting_scans.is_empty() {
             self.wakes.waiting_scans.notify_one();

@@ -129,6 +129,8 @@ async fn a_character_esi_shows_offline_has_its_logged_jump_mapped() {
     let time = Timeline::new().await;
     let shell = time.open().await;
     let home = shell.create_map("Home".into()).await.unwrap();
+    // While ESI says that Arr is offline, it anchors no chain.
+    shell.add_home(home.clone(), J123555).await.unwrap();
     time.start_log(ARR);
     time.log(ARR, "J123555");
     time.log_in(&shell, ARR, "Arr Glarks", J123555).await;

@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use polarized_core::{
-    AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
-    EolStage, Epoch, GateGraph, Heads, HoleType, HoleTypes, ImportPlan, Kill, LedTo, Listings,
-    MapDocument, MapId, MapName, MapState, MappedJump, MassState, PasteScope, PeerSyncState,
-    Removal, Removed, Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup,
-    SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses,
-    SystemId, TargetClass, Timestamp, Unpinned, cascade_removal, merge, missing_cascade,
-    parse_scan, should_map_jump, signature_cascade, stands_alone,
+    AccessPolicy, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry, EolStage, Epoch,
+    GateGraph, Heads, HoleType, HoleTypes, ImportPlan, Kill, LedTo, Listings, MapDocument, MapId,
+    MapName, MapState, MappedJump, MassState, PeerSyncState, Removal, RemovalError, Removed,
+    Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup, SigId, Signature,
+    SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemId, TargetClass, Timestamp,
+    Unpinned, WormholeData, connection_removal, merge, missing_removal, parse_scan,
+    should_map_jump, signature_removal,
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, KillNews, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES,
@@ -733,6 +733,14 @@ impl Member {
         self.net.peer_presence.subscribe()
     }
 
+    /// Whether the last report of the member at `peer` still counts here, also
+    /// one that says it is gone. So once its characters are no longer in
+    /// [`Member::presence`], this tells whether it said so, or was forgotten
+    /// as nothing came from it for too long.
+    pub fn has_report_of(&self, peer: &OnionAddr) -> bool {
+        self.net.online.borrow().holds(peer)
+    }
+
     /// The map's recent kills, wherever in New Eden they happened: those
     /// this installation read from zKillboard and those the map's other
     /// members sent. In memory only: they never reach the map or the disk.
@@ -1033,15 +1041,17 @@ impl Member {
     /// Imports EVE-Scout feed entries, from a copy fetched at `now`, into
     /// the map (spec #131), and notes the fetch for the other members (ADR
     /// 0015), in one edit: see [`MapDocument::import_eve_scout`] and
-    /// [`MapDocument::note_eve_scout_fetch`]. Returns what it did with each
-    /// entry.
+    /// [`MapDocument::note_eve_scout_fetch`]. `online` are the systems with an
+    /// online character whose location isn't hidden from the map. Returns what
+    /// it did with each entry.
     pub async fn import_eve_scout(
         &self,
         entries: Arc<[Entry]>,
+        online: BTreeSet<SystemId>,
         now: Timestamp,
     ) -> Result<ImportPlan, MemberError> {
         self.edit(move |doc| {
-            let plan = doc.import_eve_scout(&entries, now)?;
+            let plan = doc.import_eve_scout(&entries, &online, now)?;
             doc.note_eve_scout_fetch(now)?;
             Ok(plan)
         })
@@ -1187,27 +1197,22 @@ impl Member {
             .await
     }
 
-    /// Connects two systems, first adding either one that isn't on the map
-    /// yet (with `at` as its `added_at`). `at` is also the connection's
-    /// `first_seen` if it is new. One edit: a single [`Status::Changed`].
+    /// Connects two systems by hand, first adding either one that isn't on the
+    /// map yet (with `at` as its `added_at`): see [`MapDocument::connect`].
+    /// `at` is also the connection's `first_seen` if it is new. One edit: a
+    /// single [`Status::Changed`].
     ///
     /// Add or restore (ADR 0011): a removed system or connection is brought
-    /// back, the connection as a new hole (see
-    /// [`MapDocument::add_connection`]). A jump over a connection that
-    /// exists and isn't removed writes nothing.
+    /// back, the connection as a new hole, which also replaces any dead ones
+    /// between the two. If one of theirs isn't dead, nothing is written.
     pub async fn connect(
         &self,
         a: SystemId,
         b: SystemId,
         at: Timestamp,
+        data: &'static (impl WormholeData + Sync),
     ) -> Result<ConnectionId, MemberError> {
-        self.edit(move |doc| {
-            ConnectionId::new(a, b).map_err(EditError::SelfConnection)?;
-            doc.add_system(a, at)?;
-            doc.add_system(b, at)?;
-            doc.add_connection(a, b, at)
-        })
-        .await
+        self.edit(move |doc| doc.connect(a, b, at, data)).await
     }
 
     /// Auto-mapping: a character on this map moved from `from` to `to` at
@@ -1216,17 +1221,18 @@ impl Member {
     /// neighbours in `data`), maps it in one edit with `at` as the time (see
     /// [`MapDocument::map_jump`]): adds both systems, and either resolves
     /// the jump's only candidate unknown system or adds the plain
-    /// connection. Returns the connection and whether the two were already
-    /// connected (see [`MappedJump`]). A gate jump adds nothing and
-    /// returns `None`.
+    /// connection, in place of any dead ones between the two. Returns the
+    /// connection and whether the two were already connected (see
+    /// [`MappedJump`]). A gate jump adds nothing and returns `None`.
     ///
-    /// Jumping back through a wormhole already on the map changes nothing.
+    /// Jumping back through a wormhole on the map that isn't dead changes
+    /// nothing.
     pub async fn record_jump(
         &self,
         from: SystemId,
         to: SystemId,
         at: Timestamp,
-        data: &'static (impl GateGraph + HoleTypes + SystemClasses + Sync),
+        data: &'static (impl GateGraph + WormholeData + Sync),
     ) -> Result<Option<MappedJump>, MemberError> {
         if !should_map_jump(from, to, data) {
             return Ok(None);
@@ -1272,33 +1278,6 @@ impl Member {
     /// has started a new epoch.
     pub async fn undo_unpin(&self, unpinned: Unpinned) -> Result<(), MemberError> {
         self.edit(move |doc| doc.undo_unpin(&unpinned)).await
-    }
-
-    /// Removes `system`, which must be on the map, by itself: it is marked
-    /// removed and keeps its signatures, as in a cascade removal (ADR 0011).
-    /// `None`, writing nothing, unless it [`stands_alone`] on the map as it
-    /// is when the edit runs, so a connection a peer added is never hidden.
-    /// Returns what was written, for [`Member::undo_removal`].
-    pub async fn remove_system(
-        &self,
-        system: SystemId,
-        at: Timestamp,
-    ) -> Result<Option<Removed>, MemberError> {
-        self.edit(move |doc| {
-            let state = read(doc)?;
-            if !state.systems.contains_key(&system) {
-                return Err(EditError::UnknownSystem(system));
-            }
-            if !stands_alone(&state, system) {
-                return Ok(None);
-            }
-            let removal = Removal {
-                systems: BTreeSet::from([system]),
-                ..Removal::default()
-            };
-            doc.remove(&removal, at).map(Some)
-        })
-        .await
     }
 
     /// Sets the label of a system on the map, leaving its notes and pin.
@@ -1351,6 +1330,20 @@ impl Member {
         wormhole: polarized_core::Wormhole,
     ) -> Result<(), MemberError> {
         self.edit(move |doc| doc.force_wormhole(id, system, &wormhole))
+            .await
+    }
+
+    /// Test fixture: marks a system on the map removed, as versions before
+    /// #745 did. Nothing in the app does any more. See
+    /// [`MapDocument::mark_system_removed`]. Built only with the `fixtures`
+    /// feature (#115).
+    #[cfg(feature = "fixtures")]
+    pub async fn mark_system_removed(
+        &self,
+        system: SystemId,
+        at: Timestamp,
+    ) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.mark_system_removed(system, at))
             .await
     }
 
@@ -1471,16 +1464,17 @@ impl Member {
 
     /// Says wormhole signature `key` leads to `target` ("Leads to", spec
     /// #100 §5), in one commit: see [`MapDocument::lead_to`]. Re-points a
-    /// sig claimed later; claims onto an open end or adds a new hole as
-    /// `choice` says.
+    /// sig claimed later; claims onto an open end or adds a new hole, in place
+    /// of any dead ones between the two, as `choice` says.
     pub async fn lead_to(
         &self,
         key: SignatureKey,
         target: SystemId,
         choice: ConnectionChoice,
         at: Timestamp,
+        data: &'static (impl WormholeData + Sync),
     ) -> Result<LedTo, MemberError> {
-        self.edit(move |doc| doc.lead_to(&key, target, choice, at))
+        self.edit(move |doc| doc.lead_to(&key, target, choice, at, data))
             .await
     }
 
@@ -1556,83 +1550,69 @@ impl Member {
         self.edit(move |doc| doc.undo_report(&written)).await
     }
 
-    /// Removes connection `id` by hand (the Connection panel's Remove, #84
-    /// §3): a cascade removal that takes everything beyond it no home
-    /// reaches, and deletes the signatures it claims in the systems that
-    /// survive. `keep` is the end to keep when neither end reaches a home
-    /// (see [`cascade_removal`]); without it that case is refused with
-    /// [`CascadeError::NoHomeReached`] and nothing is written.
+    /// Removes connection `id` by hand, as the Connection panel's Remove does:
+    /// only the connection, with the signatures it claims at both ends (see
+    /// [`connection_removal`]). What lies beyond it stays on the map.
     ///
-    /// The set is worked out from the map as it is when the edit runs, and
+    /// What goes is worked out from the map as it is when the edit runs, and
     /// written in one commit. Returns what was written, for undo.
     pub async fn remove_connection(
         &self,
         id: ConnectionId,
-        keep: Option<SystemId>,
         at: Timestamp,
-    ) -> Result<Result<Removed, CascadeError>, MemberError> {
-        self.write_removal(at, move |state| {
-            let cascade = cascade_removal(state, id, keep)?;
-            Ok((cascade.removing_connection(state), cascade.starts))
-        })
-        .await
+    ) -> Result<Result<Removed, RemovalError>, MemberError> {
+        self.write_removal(at, move |state| connection_removal(state, id))
+            .await
     }
 
-    /// Removes claimed signature `key` (the × on its row, #84 §3): a
-    /// cascade removal from the connection that claims it, on either end
-    /// (see [`signature_cascade`]). Only that signature is deleted; in a
-    /// loop the one at the other end is kept. Refused with
-    /// [`CascadeError::NotClaimed`], writing nothing, if no connection on
-    /// the map claims it.
+    /// Removes claimed signature `key`, as Remove in its row does: the
+    /// connection that claims it goes with it (see [`signature_removal`]).
+    /// Refused with [`RemovalError::NotClaimed`], writing nothing, if no
+    /// connection on the map claims it.
     ///
-    /// The set is worked out from the map as it is when the edit runs, and
+    /// What goes is worked out from the map as it is when the edit runs, and
     /// written in one commit. Returns what was written, for undo.
     pub async fn remove_claimed_signature(
         &self,
         key: SignatureKey,
         at: Timestamp,
-    ) -> Result<Result<Removed, CascadeError>, MemberError> {
-        self.write_removal(at, move |state| {
-            let cascade = signature_cascade(state, &key)?;
-            Ok((cascade.removing_signature(key), cascade.starts))
-        })
-        .await
+    ) -> Result<Result<Removed, RemovalError>, MemberError> {
+        self.write_removal(at, move |state| signature_removal(state, &key))
+            .await
     }
 
     /// Removes the missing signatures `sig_ids` of `system`, as a paste's
-    /// offer does (#84 §3, §6): one cascade removal of what the claimed ones
-    /// take together (see [`missing_cascade`]), deleting every one of them.
-    /// `scope` says which of them: all, or only those that take no systems. IDs the system doesn't have are skipped.
+    /// offer does, each claimed one with its connection (see
+    /// [`missing_removal`]). IDs the system doesn't have are skipped.
     ///
-    /// The set is worked out from the map as it is when the edit runs, and
+    /// What goes is worked out from the map as it is when the edit runs, and
     /// written in one commit. Returns what was written, for undo.
     pub async fn remove_missing_signatures(
         &self,
         system: SystemId,
-        sig_ids: Vec<SigId>,
-        scope: PasteScope,
+        sig_ids: BTreeSet<SigId>,
         at: Timestamp,
-    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+    ) -> Result<Result<Removed, RemovalError>, MemberError> {
         self.write_removal(at, move |state| {
-            let sig_ids = scope.signatures(state, system, &sig_ids.into_iter().collect());
-            let missing = missing_cascade(state, system, &sig_ids)?;
-            Ok((missing.removal(), missing.cascade.starts))
+            Ok(missing_removal(state, system, &sig_ids))
         })
         .await
     }
 
     /// Corrects founding signature `key` ("Leads to" on its row, spec #100
-    /// §8): a cascade removal from the connection founded on it that keeps
-    /// the signature, and, as `repoint` says, the new place it leads or
-    /// "Unknown", in one commit (see [`MapDocument::repoint_founding`]).
+    /// §8): removes only the connection founded on it, which keeps the
+    /// signature, and writes, as `repoint` says, the new place it leads (a new
+    /// hole there in place of any dead ones) or "Unknown", in one commit (see
+    /// [`MapDocument::repoint_founding`]).
     /// Returns what was written, for undo.
     pub async fn repoint_founding(
         &self,
         key: SignatureKey,
         repoint: Repoint,
         at: Timestamp,
-    ) -> Result<Result<Removed, CascadeError>, MemberError> {
-        self.edit(move |doc| doc.repoint_founding(&key, repoint, at))
+        data: &'static (impl WormholeData + Sync),
+    ) -> Result<Result<Removed, RemovalError>, MemberError> {
+        self.edit(move |doc| doc.repoint_founding(&key, repoint, at, data))
             .await
     }
 
@@ -1660,34 +1640,30 @@ impl Member {
         key: SignatureKey,
         keep: Option<ConnectionId>,
         at: Timestamp,
-    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+    ) -> Result<Result<Removed, RemovalError>, MemberError> {
         self.edit(move |doc| doc.resolve_conflict(&key, keep, at))
             .await
     }
 
-    /// Writes the [`Removal`] that `plan` works out from the current map,
-    /// with the connections it starts from, in one commit. Every cascade
-    /// removal trigger goes through here; a `plan` that refuses writes
-    /// nothing. An imported connection it starts from is dismissed (see
-    /// [`MapDocument::remove_dismissing`]).
+    /// Writes the [`Removal`] that `plan` works out from the current map, in one
+    /// commit. Removing a connection or signature goes through here; a `plan`
+    /// that refuses writes nothing.
     async fn write_removal(
         &self,
         at: Timestamp,
-        plan: impl FnOnce(&MapState) -> Result<(Removal, BTreeSet<ConnectionId>), CascadeError>
-        + Send
-        + 'static,
-    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        plan: impl FnOnce(&MapState) -> Result<Removal, RemovalError> + Send + 'static,
+    ) -> Result<Result<Removed, RemovalError>, MemberError> {
         self.edit(move |doc| {
-            let (removal, starts) = match plan(&read(doc)?) {
+            let removal = match plan(&read(doc)?) {
                 Ok(planned) => planned,
                 Err(refused) => return Ok(Err(refused)),
             };
-            doc.remove_dismissing(&starts, &removal, at).map(Ok)
+            doc.remove(&removal, at).map(Ok)
         })
         .await
     }
 
-    /// Undoes a cascade removal this member wrote, from the record a
+    /// Undoes a removal this member wrote, from the record a
     /// trigger returned (see [`MapDocument::undo_removal`] for what is
     /// skipped), in one commit. Refused with [`EditError::OtherEpoch`]
     /// once the map has started a new epoch.

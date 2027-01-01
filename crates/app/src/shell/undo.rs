@@ -17,20 +17,23 @@
 //! [`UndoAction`] a variant for its toast's wording, and call
 //! `keep_for_undo` once the action has written.
 
-use polarized_runtime::{EditError, Removed, RemovedMapDestination, ReportWritten, Unpinned};
+use polarized_runtime::{
+    EditError, Removed, RemovedHome, RemovedMapDestination, ReportWritten, Unpinned,
+};
 
+use super::presence::Hidden;
 use super::*;
 use crate::topic::UndoAction;
 
 /// What an undoable action wrote: what its undo needs to put it back.
 #[derive(Debug)]
 pub(super) enum Undoable {
-    /// A confirmed cascade removal (ADR 0011), a system that stood alone
-    /// removed by itself (#582), or unclaimed signatures deleted at once (a
-    /// removal that only deletes signatures).
+    /// A removal (ADR 0011), also one that only deletes signatures.
     Removal(Removed),
-    /// An Unpin that took its system off the view (spec #316 §3.1).
+    /// An Unpin that took its chain's last home or pin (D22 of #745).
     Unpin(Unpinned),
+    /// A Remove home that did.
+    RemoveHome(RemovedHome),
     /// A Seen in game report: Mass reduced, Mass critical or Collapsed
     /// (#336).
     Report(ReportWritten),
@@ -52,6 +55,7 @@ impl Undoable {
         let undone = match self {
             Self::Removal(removed) => member.undo_removal(removed).await,
             Self::Unpin(unpinned) => member.undo_unpin(unpinned).await,
+            Self::RemoveHome(removed) => member.undo_remove_home(removed).await,
             Self::Report(written) => member.undo_report(written).await,
             Self::MapDestination(removed) => member.undo_remove_map_destination(removed).await,
             Self::PrivateDestination(system) => {
@@ -86,11 +90,11 @@ impl UndoRecord {
 
 impl Model {
     /// Makes `active` the active map. A different map drops the undo
-    /// record and the picked destination.
+    /// record and the picked destination, with the routes found on the other.
     pub(super) fn set_active(&mut self, active: Option<MapId>) {
         if self.active != active {
             self.undo = None;
-            self.destinations.picked = None;
+            self.destinations.end_pick();
         }
         self.active = active;
     }
@@ -105,12 +109,27 @@ impl Model {
         action: UndoAction,
         undoable: Undoable,
     ) {
+        self.keep_hiding_for_undo(sink, map, action, &Hidden::default(), undoable);
+    }
+
+    /// [`Model::keep_for_undo`] for an action that may have hidden systems:
+    /// `hidden`, as [`Shared::hide`] works them out.
+    pub(super) fn keep_hiding_for_undo(
+        &mut self,
+        sink: &impl Sink,
+        map: MapId,
+        action: UndoAction,
+        hidden: &Hidden,
+        undoable: Undoable,
+    ) {
         self.undo_tokens = self.undo_tokens.wrapping_add(1);
         let token = self.undo_tokens;
         sink.emit(&Notice::Undoable {
             map_id: map.into(),
             token,
             action,
+            hidden: u32::try_from(hidden.systems.len()).unwrap_or(u32::MAX),
+            until_panel_closes: hidden.until_panel_closes,
         });
         self.undo = Some(UndoRecord {
             token,

@@ -65,7 +65,8 @@ describe("while a new picture is worked out (#688 D28)", () => {
       connections: [connection("1:2", 1, 2), connection("2:3", 2, 3)],
       unknowns: [unknown(1, "AAA-111", 9 * H), unknown(2, "BBB-222", 9 * H)],
       dead_ends: [group(2, 3)],
-      removal: null,
+      kept_chains: [],
+      prompts: [],
     } as unknown as MapView,
     unfolded: new Set<number>(),
   };
@@ -76,7 +77,8 @@ describe("while a new picture is worked out (#688 D28)", () => {
       connections: [connection("2:4", 2, 4), connection("1:2", 1, 2, { collapsed: true })],
       unknowns: [unknown(1, "AAA-111", 9 * H, { size: "L" }), unknown(4, "CCC-333", 9 * H)],
       dead_ends: [group(4, 5)],
-      removal: { systems: [2] },
+      kept_chains: [],
+      prompts: [{ system_id: 2 }],
     } as unknown as MapView,
     unfolded: new Set([2]),
   };
@@ -86,7 +88,7 @@ describe("while a new picture is worked out (#688 D28)", () => {
     expect(view.systems).toEqual([system(1, "One"), system(2, "Renamed"), system(3, "Three")]);
     expect(view.connections).toEqual([connection("1:2", 1, 2, { collapsed: true }), connection("2:3", 2, 3)]);
     expect(view.unknowns).toEqual([unknown(1, "AAA-111", 9 * H, { size: "L" }), unknown(2, "BBB-222", 9 * H)]);
-    expect(view.removal).toEqual({ systems: [2] });
+    expect(view.prompts).toEqual([{ system_id: 2 }]);
   });
 
   test("hubs stay folded or unfolded as they were, with the dead ends they had", () => {
@@ -97,6 +99,20 @@ describe("while a new picture is worked out (#688 D28)", () => {
     const counted = { ...group(2, 3), hs: 1, wh: 0 };
     const same = { ...now, view: { ...now.view, dead_ends: [counted] } };
     expect(stillShown(was, same).view.dead_ends).toEqual([counted]);
+  });
+
+  test("a chain that nothing anchors stays dimmed until it goes", () => {
+    const by = { kind: "Wait", hides_at: H } as const;
+    const kept = (map: typeof was, ...chains: number[][]) => ({
+      ...map,
+      view: { ...map.view, kept_chains: chains.map((systems) => ({ systems, by })) },
+    });
+    const shown = (before: number[][], after: number[][]) =>
+      stillShown(kept(was, ...before), kept(now, ...after)).view.kept_chains.map((c) => c.systems);
+    // 3 is the only one that isn't on the map any more.
+    expect(shown([[3]], [])).toEqual([[3]]);
+    expect(shown([[2, 3]], [[2, 4]]), "its other half goes on").toEqual([[2, 4], [3]]);
+    expect(shown([[1, 2]], []), "it has an anchor again").toEqual([]);
   });
 
   test("before the first picture nothing shows", () => {

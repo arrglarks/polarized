@@ -66,6 +66,9 @@ appTest("auto-centre keeps the map centred on the followed character", "auto-cen
     await createMap(browser, "Follow");
     await searchAndPick(browser, "Add a home", "Amarr");
     await waitForCard(browser, AMARR);
+    // It keeps the chain on the view while the character is offline.
+    await searchAndPick(browser, "Pin a system", "Jita");
+    await waitForCard(browser, JITA);
     await app.eve.putCharacter(PILOT, JITA);
     await app.eve.willLogIn(PILOT, NAME);
     const characters = await openCharacters(browser);

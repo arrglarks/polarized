@@ -179,10 +179,10 @@ async fn a_paste_after_removing_the_selected_home_off_the_view_asks_for_a_system
         .await
         .unwrap();
     assert_eq!(
-        shell.sink().all::<Notice>(),
-        [Notice::PasteIgnored {
+        shell.sink().last::<Notice>(),
+        Some(Notice::PasteIgnored {
             reason: "select a system first".into()
-        }]
+        })
     );
     shell.shutdown().await;
 }
@@ -214,8 +214,9 @@ async fn pinning_keeps_an_unconnected_system_on_the_view() {
     shell.unpin_system(id.clone(), JITA).await.unwrap();
     assert!(view(&shell).await.systems.is_empty());
 
-    // A connected system stays when unpinned.
+    // One in a chain that something else anchors stays when unpinned.
     shell.pin_system(id.clone(), JITA).await.unwrap();
+    shell.add_home(id.clone(), J105443).await.unwrap();
     shell.connect(id.clone(), JITA, J105443).await.unwrap();
     shell.unpin_system(id.clone(), JITA).await.unwrap();
     assert!(!card(&view(&shell).await, JITA).pinned);
@@ -298,7 +299,6 @@ async fn every_edit_naming_a_system_static_data_doesnt_know_is_refused_alike() {
         ("remove_home", shell.remove_home(id.clone(), bad).await),
         ("pin_system", shell.pin_system(id.clone(), bad).await),
         ("unpin_system", shell.unpin_system(id.clone(), bad).await),
-        ("remove_system", shell.remove_system(id.clone(), bad).await),
         ("set_label", shell.set_label(id.clone(), bad, None).await),
         ("set_notes", shell.set_notes(id.clone(), bad, None).await),
         ("connect", shell.connect(id.clone(), JITA, bad).await),

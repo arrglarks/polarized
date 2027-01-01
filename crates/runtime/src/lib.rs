@@ -340,7 +340,7 @@ pub use gate::{
     TokenRejected, VerifiedToken,
 };
 pub use heard_of::{HEARD_OF_FOR, MAX_FROM_ONE_PEER, MAX_HEARD_OF};
-pub use homes::HomesRefused;
+pub use homes::{HomesRefused, RemovedHome};
 pub use idle::IDLE_TIMEOUT;
 pub use kill_sharing::{KILLS_BURST, KILLS_INTERVAL, KILLS_SENT_BURST, KILLS_SENT_INTERVAL};
 use kills::OwnKills;
@@ -351,25 +351,23 @@ pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
 pub use pace::{MESSAGE_BURST, MESSAGE_INTERVAL, SYNC_BURST, SYNC_INTERVAL};
 pub use polarized_core::{
-    AccessPolicy, Cascade, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError,
-    EndFacts, EndNarrowing, Entered, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate,
-    GateGraph, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch,
-    InvalidConnectionId, InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kill,
-    KillmailId, LastHome, LedTo, Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark,
-    MarkOp, Marked, MassState, MissingCascade, Narrowing, Note, Ownership, PairFacts, PasteScope,
-    Possible, Preference, Provenance, RECENT_KILL, Removal, Removed, RemovedMapDestination,
-    Repoint, Report, ReportWritten, Resolved, Retire, Retirement, RoleSnapshots, RosterEntry,
-    Route, RouteSettings, Routes, RoutesTo, ScanGroup, Security, SigId, Signature, SignatureGroup,
-    SignatureKey, SigningPublicKey, Size, Skip, SkippedLine, Space, Step, SystemClasses, SystemId,
-    TargetClass, Timestamp, Unpinned, Wormhole, cascade_removal, cascade_removal_from,
-    check_lead_to, claim_suggestions, claimants, claimed_by, classify, conflict_cascade,
-    conflict_losers, connection_size, end_candidates, entry_of, estimate, eve_scout_actor,
-    founded_in, founded_on, hole_type_class, hole_type_matches, import_on, is_claimed,
-    is_conflicting, is_listed, is_shown, jump_candidates, jumps_from, listed_as,
-    looks_like_scanner_paste, merged_connection, merged_twin, missing_cascade, narrow,
-    narrow_connection, narrow_signature, open_connections, pair_info, repoint_cascade, shown_as,
-    shown_connections, signature_cascade, signature_estimate, signature_expires_at,
-    sparing_signatures, stands_alone, unknown_systems,
+    AccessPolicy, Chain, Chains, Connection, ConnectionChoice, ConnectionId, EditError, EndFacts,
+    EndNarrowing, Entered, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate, GateGraph,
+    HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch, InvalidConnectionId,
+    InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kept, Kill, KillmailId, LastHome,
+    LedTo, Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark, MarkOp, MassState,
+    Narrowing, Note, OpenPanel, Ownership, PairFacts, Possible, Preference, Provenance,
+    RECENT_KILL, Reason, Removal, RemovalError, Removed, RemovedMapDestination, Repoint, Report,
+    ReportWritten, Resolved, Retire, Retirement, RoleSnapshots, RosterEntry, Route, RouteSettings,
+    Routes, RoutesTo, ScanGroup, Security, SigId, Signature, SignatureGroup, SignatureKey,
+    SigningPublicKey, Size, Skip, SkippedLine, Space, Step, SystemClasses, SystemId, TargetClass,
+    Timestamp, Unpinned, Wormhole, WormholeData, chains, check_lead_to, claim_suggestions,
+    claimants, claimed_by, classify, connection_size, connections_on_map, end_candidates, entry_of,
+    estimate, eve_scout_actor, founded_in, founded_on, hole_of, hole_type_class, hole_type_matches,
+    import_on, is_claimed, is_conflicting, is_listed, is_on_map, jump_candidates, jumps_from,
+    listed_as, looks_like_scanner_paste, merged_connection, merged_twin, narrow, narrow_connection,
+    narrow_signature, open_connections, pair_info, signature_estimate, signature_expires_at,
+    unknown_systems,
 };
 pub use polarized_core::{Acl, InvalidSnapshot};
 pub use polarized_net::{
