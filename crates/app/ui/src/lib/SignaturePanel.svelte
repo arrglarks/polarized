@@ -354,6 +354,7 @@
       <li
         bind:this={rows[slot]}
         class:missing={offered}
+        class:open={wormhole && opened.slot === slot}
         onmouseenter={() => (pointedAt = slot)}
         onmouseleave={pointerOut}
         onfocusin={() => (pointedAt = slot)}
@@ -442,6 +443,14 @@
     padding: 0.25rem 0;
     border-bottom: 1px solid var(--border);
     font-size: 0.9rem;
+  }
+
+  /* A wormhole's open row is ruled off from the rows around it, across the
+     panel and its padding (MapView). Its columns stay in line with theirs. */
+  li.open {
+    margin-inline: calc(-1 * var(--panel-padding));
+    padding-inline: var(--panel-padding);
+    border-block: 2px solid var(--muted);
   }
 
   li.section {

@@ -9,7 +9,7 @@ import {
   hasClass,
   invoke,
   leadToFromRow,
-  openWormhole,
+  openDetails,
   pressesLikeMacWebKit,
   resetPanelWidth,
   searchAndPick,
@@ -89,7 +89,7 @@ appTest("a pasted scan adds signatures and offers to remove missing ones", "sign
     "Wormholes (1)",
     "ABC-123",
   ]);
-  await openWormhole(browser, "ABC-123");
+  await openDetails(browser, "ABC-123");
   assert.deepEqual(await rowFields(browser, "ABC-123"), ["Wormhole", "Unstable Wormhole"]);
   await app.shot("pasted");
 
@@ -330,7 +330,7 @@ appTest("deleting a signature gets an undo and keeps focus in the list", "signat
     timeoutMsg: "the wormholes never showed",
   });
   for (const [sig, to] of [["GHI-789", "JKL-012"], ["JKL-012", "ABC-123"], ["ABC-123", "H3"]]) {
-    await openWormhole(browser, sig);
+    await openDetails(browser, sig);
     await deleteByKey(sig);
     let last;
     await waitUntil(
@@ -398,7 +398,7 @@ appTest("a paste moves a row to its section and keeps what is typed in it", "sig
       ),
     { timeoutMsg: "focus didn't go to the wormhole's row" },
   );
-  await openWormhole(browser, "DEF-456");
+  await openDetails(browser, "DEF-456");
   await browser.waitUntil(async () => (await rowFields(browser, "DEF-456")).join() === "Wormhole,Typed", {
     timeoutMsg: "the name typed in the row was lost",
   });

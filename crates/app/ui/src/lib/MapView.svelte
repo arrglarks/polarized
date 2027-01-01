@@ -1063,7 +1063,8 @@
     border: 0 solid var(--border);
     border-left-width: 1px;
     grid-template-columns: minmax(0, 1fr);
-    padding-inline: min(1rem, 15px);
+    --panel-padding: min(1rem, 15px);
+    padding-inline: var(--panel-padding);
     overflow-wrap: break-word;
   }
 

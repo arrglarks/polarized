@@ -15,6 +15,7 @@
   } from "./bindings";
   import { inferredClassColour } from "./classColour";
   import ClassTag from "./ClassTag.svelte";
+  import ClassToggles from "./ClassToggles.svelte";
   import { clock } from "./clock.svelte";
   import { innerSurface } from "./closingSurface";
   import { claimantsText } from "./conflict";
@@ -33,7 +34,6 @@
   import { missingFrom, type ListedWormhole } from "./systemWormholes";
   import Toggles from "./Toggles.svelte";
   import type { Shown } from "./unknown";
-  import ValueSelect from "./ValueSelect.svelte";
   import {
     connectionLabel,
     eolStageText,
@@ -136,6 +136,21 @@
   const missing = $derived(missingFrom(row, clock.now).join(", "));
   const toFill = $derived(missing && `Missing: ${missing}`);
   const about = $derived([warned, toFill].filter(Boolean).join(" "));
+  /** A warning shows among its details. */
+  const detailsWarn = $derived.by(() => {
+    if (row.kindWarning !== null) return true;
+    if (row.onMap.kind !== "connection") return false;
+    const { far } = row.onMap;
+    return far.no_type_fits || far.overridden_class !== null || far.conflict;
+  });
+  /** Whether its details show: folded each time the row opens, unless a
+   * warning is among them. One that comes later unfolds them, and they stay
+   * open when it goes, as focus may be in them. */
+  let details = $state(false);
+  $effect.pre(() => {
+    if (!open) details = false;
+    else if (detailsWarn) details = true;
+  });
   /** Runs an edit of where it leads. */
   function changeLeadsTo(edit: () => Promise<unknown>): Promise<boolean> {
     onLeadsTo();
@@ -151,6 +166,14 @@
    * Whether nothing uncommitted is left. */
   export function commit(): Promise<boolean> {
     return commitFields();
+  }
+
+  /** Folding the details commits a field being edited in the row, as closing
+   * it does (rule 5); they stay open with one that is refused. */
+  async function toggleDetails(event: MouseEvent & { currentTarget: HTMLElement }) {
+    event.currentTarget.focus();
+    if (details && !(await commit())) return;
+    details = !details;
   }
 
   let button: HTMLButtonElement;
@@ -182,8 +205,63 @@
   <small id="{id}-{field}-given">from its type</small>
 {/snippet}
 
+<!-- Its signature's own fields. Each has its own name, signature included. -->
+{#snippet nameAndKind()}
+  {#if sig}
+    <span class="label" aria-hidden="true">Name</span>
+    <!-- One field for each signature: what is typed is that one's name. -->
+    {#key sig.sig_id}
+      <EditableField
+        label="Name of {sig.sig_id}"
+        labelHidden
+        placeholder="Name"
+        value={sig.name}
+        onCommit={(v) => commands.setSignatureName(mapId, system, sig.sig_id, v)}
+        bind:editing={fieldsEditing.name}
+      />
+    {/key}
+    <span class="label" aria-hidden="true">Kind</span>
+    <div class="control">
+      <KindPicker
+        label="Kind of {sig.sig_id}"
+        kind={kindOf(sig.scan_group, sig.group)}
+        named
+        onPick={onKind}
+      />
+      {#if row.kindWarning}<FieldWarning text={row.kindWarning} />{/if}
+    </div>
+  {/if}
+{/snippet}
+
+<!-- Removing a signature takes the connection that claims it too, and a
+     wormhole with no signature here is its connection. Both go at once, with
+     an undo. -->
+{#snippet ends()}
+  <div class="wide ends">
+    {#if edits?.markCollapsed && !collapsed}
+      {@const { markCollapsed } = edits}
+      <button type="button" class="danger" onclick={() => run(markCollapsed)}>Collapsed</button>
+    {/if}
+    {#if sig}
+      <button
+        type="button"
+        class="danger"
+        onclick={() => run(() => commands.removeSignature(mapId, system, sig.sig_id))}
+        aria-label="Remove {sig.sig_id}">Remove</button
+      >
+    {:else if row.onMap.kind === "connection"}
+      {@const { id: connection } = row.onMap.line}
+      <button
+        type="button"
+        class="danger"
+        onclick={() => run(() => commands.removeConnection(mapId, connection))}>Remove</button
+      >
+    {/if}
+  </div>
+{/snippet}
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="wormhole" class:open onkeydown={open ? keydown : undefined}>
+<div class:open onkeydown={open ? keydown : undefined}>
   <button
     type="button"
     class="line"
@@ -228,40 +306,81 @@
   {#if open}
     <div class="opened" role="group" aria-label="Wormhole {row.sigId ?? `to ${row.far?.name}`}" bind:this={fields}>
       {#if sig && row.onMap.kind === "conflict"}
-        <div class="wide"><ConflictFix {mapId} {system} {sig} /></div>
+        <ConflictFix {mapId} {system} {sig} />
+        <div class="table">
+          {@render nameAndKind()}
+          {@render ends()}
+        </div>
       {:else}
-        <span class="label">Leads to</span>
-        <LeadsToField {mapId} {system} {sig} far={row.far} run={changeLeadsTo} />
+        <!-- What is filled in while scanning comes first, without names: each
+             control says what it is to assistive technology. -->
         {#if row.onMap.kind === "unknown" && edits?.setClass}
           {@const { unknown } = row.onMap}
           {@const { setClass } = edits}
-          <span class="label" aria-hidden="true">Class</span>
           <div class="control">
-            <ValueSelect
-              label="Class"
-              labelHidden
-              describedBy={unknown.class_given ? `${id}-class-given` : undefined}
+            <ClassToggles
+              {classes}
               value={unknown.class}
               inferred={unknown.class_inferred}
               given={unknown.class_given}
-              options={classes}
-              onChange={setClass}
-              {onError}
+              describedBy={unknown.class_given ? `${id}-class-given` : undefined}
+              onPick={(cls) => run(() => setClass(cls))}
             />
             {#if unknown.class_given}{@render given("class")}{/if}
-            {#if unknown.overridden_class !== null}
-              <FieldWarning
-                text={overriddenText("Class", unknown.overridden_class, unknown.class)}
-                clear={unknown.overridden_class}
-                onClear={() => run(() => setClass(null))}
-              />
-            {/if}
           </div>
+          {#if unknown.overridden_class !== null}
+            <FieldWarning
+              text={overriddenText("Class", unknown.overridden_class, unknown.class)}
+              clear={unknown.overridden_class}
+              onClear={() => run(() => setClass(null))}
+            />
+          {/if}
+        {/if}
+        <!-- An unknown system that its report expired isn't on the map to be
+             clicked, so this is where that is cleared (#113). -->
+        {#if row.lifeline && edits && !collapsed}
+          {@const { lifeline } = row}
+          {@const { eol, mass } = lifeline.reported}
+          {@const { setSize, setEol, setMass } = edits}
+          <div class="strips">
+            <div class="control">
+              <Toggles
+                label="Size"
+                options={sizes.map((value) => ({ value, text: value }))}
+                value={lifeline.size}
+                inferred={lifeline.size_inferred}
+                disabled={lifeline.size_given}
+                describedBy={lifeline.size_given ? `${id}-size-given` : undefined}
+                onPick={(size) => run(() => setSize(size))}
+              />
+              {#if lifeline.size_given}{@render given("size")}{/if}
+            </div>
+            <Toggles
+              label="EOL"
+              options={EOLS}
+              value={eol?.stage ?? null}
+              badNews
+              onPick={(stage) => run(() => setEol(stage))}
+            />
+            <Toggles
+              label="Mass left"
+              options={MASSES}
+              value={mass?.mass ?? null}
+              badNews
+              onPick={(left) => run(() => setMass(left))}
+            />
+          </div>
+          {#if lifeline.overridden_size !== null}
+            <FieldWarning
+              text={overriddenText("Size", lifeline.overridden_size, lifeline.size)}
+              clear={lifeline.overridden_size}
+              onClear={() => run(() => setSize(null))}
+            />
+          {/if}
         {/if}
         <!-- One side component for a connection and an unknown system: a hole
              type being typed stays when the one becomes the other. -->
         {#if edits && (row.onMap.kind === "connection" || row.onMap.kind === "unknown")}
-          <span class="label tall" aria-hidden={row.onMap.kind === "connection"}>This side</span>
           <WormholeSide
             {mapId}
             side="this side"
@@ -274,159 +393,77 @@
             bind:editing={fieldsEditing.near}
           />
         {:else}
-          <span class="label">This side</span>
           <code>{row.sigId}</code>
         {/if}
-        {#if row.onMap.kind === "connection" && edits?.far}
-          <span class="label tall" aria-hidden="true">Far side</span>
-          <WormholeSide
-            {mapId}
-            side="the far side"
-            wormhole={row.onMap.far}
-            edits={edits.far}
-            systemName={row.far?.name}
-            {run}
-            {onClaim}
-            {onSelectSystem}
-            {onError}
-            bind:editing={fieldsEditing.far}
-          />
-        {/if}
-        {#if row.lifeline && edits && !collapsed}
-          {@const { lifeline } = row}
-          {@const { eol, mass } = lifeline.reported}
-          {@const { setSize, setEol, setMass } = edits}
-          <span class="label" aria-hidden="true">Size</span>
-          <div class="control">
-            <Toggles
-              label="Size"
-              options={sizes.map((value) => ({ value, text: value }))}
-              value={lifeline.size}
-              inferred={lifeline.size_inferred}
-              disabled={lifeline.size_given}
-              describedBy={lifeline.size_given ? `${id}-size-given` : undefined}
-              onPick={(size) => run(() => setSize(size))}
-            />
-            {#if lifeline.size_given}{@render given("size")}{/if}
-            {#if lifeline.overridden_size !== null}
-              <FieldWarning
-                text={overriddenText("Size", lifeline.overridden_size, lifeline.size)}
-                clear={lifeline.overridden_size}
-                onClear={() => run(() => setSize(null))}
+        <LeadsToField {mapId} {system} {sig} far={row.far} run={changeLeadsTo} />
+
+        <button
+          type="button"
+          class="details"
+          aria-expanded={details}
+          aria-controls={details ? `${id}-details` : undefined}
+          onclick={toggleDetails}>Details</button
+        >
+        {#if details}
+          <div class="table" id="{id}-details">
+            {#if row.onMap.kind === "connection" && edits?.far}
+              <span class="label tall" aria-hidden="true">Far side</span>
+              <WormholeSide
+                {mapId}
+                side="the far side"
+                wormhole={row.onMap.far}
+                edits={edits.far}
+                systemName={row.far?.name}
+                {run}
+                {onClaim}
+                {onSelectSystem}
+                {onError}
+                bind:editing={fieldsEditing.far}
               />
             {/if}
+            {@render nameAndKind()}
+            {#if row.lifeline && edits}
+              {@const { setFirstSeen } = edits}
+              {@const { eol, mass } = row.lifeline.reported}
+              <span class="label" aria-hidden={setFirstSeen !== null}>First seen</span>
+              {#if setFirstSeen}
+                <div class="date">
+                  <EditableField
+                    label="First seen"
+                    labelHidden
+                    type="datetime-local"
+                    value={toLocalInput(row.lifeline.first_seen)}
+                    onCommit={(text) => setFirstSeen(firstSeenAt(text))}
+                    bind:editing={fieldsEditing.firstSeen}
+                  />
+                </div>
+              {:else}
+                <span>{when(row.lifeline.first_seen)}</span>
+              {/if}
+              {#if !collapsed && eol}
+                <span class="label">EOL</span>
+                <span>{reportedText(when(eol.at), eol.by_eve_scout)}</span>
+              {/if}
+              {#if !collapsed && mass}
+                <span class="label">Mass left</span>
+                <span>{reportedText(when(mass.at))}</span>
+              {/if}
+            {/if}
+            {#if entry !== null}
+              <span class="label">Source</span>
+              <EveScoutSource {entry} {onError} />
+              <span class="label">Checked</span>
+              <span>{checkedText(eveScout, clock.now)}</span>
+            {/if}
+            {@render ends()}
           </div>
-          <!-- An unknown system that its report expired isn't on the map to
-               be clicked, so this is where that is cleared (#113). -->
-          <span class="label" aria-hidden="true">EOL</span>
-          <div class="control">
-            <Toggles
-              label="EOL"
-              options={EOLS}
-              value={eol?.stage ?? null}
-              badNews
-              onPick={(stage) => run(() => setEol(stage))}
-            />
-            {#if eol}<small>{reportedText(when(eol.at), eol.by_eve_scout)}</small>{/if}
-          </div>
-          <span class="label" aria-hidden="true">Mass left</span>
-          <div class="control">
-            <Toggles
-              label="Mass left"
-              options={MASSES}
-              value={mass?.mass ?? null}
-              badNews
-              onPick={(left) => run(() => setMass(left))}
-            />
-            {#if mass}<small>{reportedText(when(mass.at))}</small>{/if}
-          </div>
-        {/if}
-        {#if row.lifeline && edits}
-          {@const { setFirstSeen } = edits}
-          <span class="label" aria-hidden={setFirstSeen !== null}>First seen</span>
-          {#if setFirstSeen}
-            <div class="date">
-              <EditableField
-                label="First seen"
-                labelHidden
-                type="datetime-local"
-                value={toLocalInput(row.lifeline.first_seen)}
-                onCommit={(text) => setFirstSeen(firstSeenAt(text))}
-                bind:editing={fieldsEditing.firstSeen}
-              />
-            </div>
-          {:else}
-            <span>{when(row.lifeline.first_seen)}</span>
-          {/if}
-        {/if}
-        {#if entry !== null}
-          <span class="label">Source</span>
-          <EveScoutSource {entry} {onError} />
-          <span class="label">Checked</span>
-          <span>{checkedText(eveScout, clock.now)}</span>
         {/if}
       {/if}
-
-      <!-- Each control below has its own name, signature included. -->
-      {#if sig}
-        <span class="label" aria-hidden="true">Name</span>
-        <!-- One field for each signature: what is typed is that one's name. -->
-        {#key sig.sig_id}
-          <EditableField
-            label="Name of {sig.sig_id}"
-            labelHidden
-            placeholder="Name"
-            value={sig.name}
-            onCommit={(v) => commands.setSignatureName(mapId, system, sig.sig_id, v)}
-            bind:editing={fieldsEditing.name}
-          />
-        {/key}
-        <span class="label" aria-hidden="true">Kind</span>
-        <div class="control">
-          <KindPicker
-            label="Kind of {sig.sig_id}"
-            kind={kindOf(sig.scan_group, sig.group)}
-            named
-            onPick={onKind}
-          />
-          {#if row.kindWarning}<FieldWarning text={row.kindWarning} />{/if}
-        </div>
-      {/if}
-      <!-- Removing a signature takes the connection that claims it too, and
-           a wormhole with no signature here is its connection. Both go at
-           once, with an undo. -->
-      <div class="wide ends">
-        {#if edits?.markCollapsed && !collapsed}
-          {@const { markCollapsed } = edits}
-          <button type="button" class="danger" onclick={() => run(markCollapsed)}>Collapsed</button>
-        {/if}
-        {#if sig}
-          <button
-            type="button"
-            class="danger"
-            onclick={() => run(() => commands.removeSignature(mapId, system, sig.sig_id))}
-            aria-label="Remove {sig.sig_id}">Remove</button
-          >
-        {:else if row.onMap.kind === "connection"}
-          {@const { id: connection } = row.onMap.line}
-          <button
-            type="button"
-            class="danger"
-            onclick={() => run(() => commands.removeConnection(mapId, connection))}>Remove</button
-          >
-        {/if}
-      </div>
     </div>
   {/if}
 </div>
 
 <style>
-  .wormhole.open {
-    border-radius: 6px;
-    /* Not a border, which would push its columns out of line. */
-    box-shadow: 0 0 0 1px var(--accent);
-  }
-
   /* The columns line up down the list: all but the system's and the state's
      are of a set width. The system's gives way first, by cutting its name
      off; its class never is. Once no more than a letter or two of the name
@@ -449,8 +486,8 @@
     background: var(--bg);
   }
 
-  .open > .line {
-    background: color-mix(in srgb, var(--accent) 20%, var(--surface));
+  .open > .line .name {
+    font-weight: 600;
   }
 
   /* Its hole can no longer exist, or is reported gone: kept, dimmed (spec
@@ -550,11 +587,59 @@
 
   .opened {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+    padding: 0.4rem 0.2rem 0.6rem;
+    font-size: 0.85rem;
+  }
+
+  /* Size, EOL and mass share a line of the panel's width. */
+  .strips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: start;
+    gap: 0.4rem;
+  }
+
+  .strips > * {
+    flex: 1 1 auto;
+  }
+
+  .strips :global(.toggles) {
+    display: flex;
+    flex: 1 1 auto;
+  }
+
+  .strips :global(.toggles > button) {
+    flex: 1 1 auto;
+    padding: 0.25rem 0.3rem;
+  }
+
+  .details {
+    justify-self: start;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+
+  /* Not read out: `aria-expanded` says it. */
+  .details::before {
+    content: "▸ ";
+    content: "▸ " / "";
+  }
+
+  .details[aria-expanded="true"]::before {
+    content: "▾ ";
+    content: "▾ " / "";
+  }
+
+  .table {
+    display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     gap: 0.45rem 0.7rem;
-    padding: 0.4rem 0.6rem 0.6rem;
-    font-size: 0.85rem;
   }
 
   .label {
@@ -572,20 +657,16 @@
     grid-column: 1 / -1;
   }
 
-  /* A control, what is said about it beside it, and its warning under it. */
+  /* A control, and what is said about it under it, which makes it no wider. */
   .control {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.2rem 0.5rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
   }
 
-  .control > :global(:is(.warn, .disclosure)) {
-    flex-basis: 100%;
-  }
-
-  .control :global(select) {
-    padding-block: 0.1rem;
+  .control > small {
+    width: 0;
+    min-width: 100%;
   }
 
   small {
@@ -652,9 +733,12 @@
     }
 
     .opened {
+      padding-inline: 0.1rem;
+    }
+
+    .table {
       grid-template-columns: minmax(0, 1fr);
       gap: 0.2rem;
-      padding-inline: 0.1rem;
     }
 
     .label.tall {
@@ -666,8 +750,8 @@
       grid-column: 1;
     }
 
-    .control > :global(.toggles > button) {
-      padding-inline: 0.25rem;
+    .strips :global(.toggles > button) {
+      padding-inline: 0.15rem;
     }
   }
 </style>

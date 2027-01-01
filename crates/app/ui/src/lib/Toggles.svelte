@@ -5,6 +5,8 @@
   Its look is in `app.css`.
 -->
 <script lang="ts" generics="T extends string">
+  import type { Snippet } from "svelte";
+
   let {
     label,
     options,
@@ -13,7 +15,9 @@
     disabled = false,
     describedBy,
     badNews = false,
+    colourOf,
     onPick,
+    children,
   }: {
     /** What the strip is for: its name, as nothing in it says so. */
     label: string;
@@ -31,8 +35,13 @@
     describedBy?: string;
     /** The one that is on is bad news. */
     badNews?: boolean;
+    /** The CSS colour that fills a choice while it is on, in place of the
+     * accent's tint: a class's. */
+    colourOf?: (value: T) => string;
     /** Writes the choice, or `null` to clear it. */
     onPick: (value: T | null) => void;
+    /** A button that ends the strip and isn't a choice. */
+    children?: Snippet;
   } = $props();
 
   /** WebKit on macOS doesn't focus a clicked button, and a layer hears Esc
@@ -52,13 +61,21 @@
       title={o.name}
       aria-pressed={on}
       class:inferred={o.value === value && inferred}
+      class:coloured={colourOf !== undefined}
+      style:--colour={colourOf?.(o.value)}
       {disabled}
       onclick={(e) => press(e, o.value, on)}>{o.text}</button
     >
   {/each}
+  {@render children?.()}
 </span>
 
 <style>
+  .toggles > .coloured[aria-pressed="true"] {
+    background: var(--colour);
+    color: var(--class-text);
+  }
+
   /* An inferred value: italic with a dotted underline (#258). */
   .inferred {
     font-style: italic;
