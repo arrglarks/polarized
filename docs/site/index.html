@@ -66,6 +66,7 @@ figcaption { display: inline-block; margin-top: 12px; padding: 0 6px; background
 .first h2 { font-size: 21px; margin-bottom: 14px; }
 .first p { margin-top: 4px; color: var(--muted); }
 .first b { color: var(--text); }
+.first .three + p { margin-top: 20px; }
 /* One panel; the gaps show the border colour as its dividing lines. */
 .features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin-top: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--border); overflow: hidden; }
 .features div { padding: 20px 24px; background: var(--surface); }
@@ -107,6 +108,7 @@ footer li a { display: inline-block; padding-block: 8px; }
   <div class="bar"><div class="wrap">
     <nav aria-label="Main">
       <a class="home" href="#"><img src="icon.svg" alt="" width="30" height="30">Polarized</a>
+      <a href="#new">What's new</a>
       <a href="#features">Features</a>
       <a href="#integrations">Integrations</a>
       <a href="https://github.com/arrglarks/polarized">GitHub</a>
@@ -146,12 +148,27 @@ footer li a { display: inline-block; padding-block: 8px; }
     </div>
   </div>
 
+  <!-- Written by hand: bring it up to date with each release that has something to say here. -->
+  <div class="first" id="new">
+    <div class="wrap">
+      <h2>New in 0.14.0</h2>
+      <div class="three">
+        <div><h3>Only the chains that matter</h3><p>A chain shows while it has a home, a pinned system or an online character in it. The others are hidden, not deleted: pin a system in one to bring it back.</p></div>
+        <div><h3>Removing takes one connection</h3><p>What lies behind it stays on the map, and you can undo a removal for 15 seconds. If you like, a map removes its expired connections by itself.</p></div>
+        <div><h3>A second layout</h3><p>In the web, chains grow from their home in every direction, with fewer crossing lines. Switch to it in Settings, under <b>Map view</b>.</p></div>
+      </div>
+      <p><b>Everyone in a map has to update, always-on members too.</b> 0.14.0 doesn't sync with older versions. <a href="https://github.com/arrglarks/polarized/releases/tag/v0.14.0">All changes in 0.14.0</a></p>
+    </div>
+  </div>
+
   <section id="features">
     <div class="wrap">
       <h2>Features</h2>
       <div class="features">
         <div><h3>Jumps map themselves</h3><p>Log in your characters and fly. When one jumps through a wormhole, the connection and the new system appear on the map.</p></div>
         <div><h3>Paste your scans</h3><p>Copy the probe scanner's results in EVE and paste them into Polarized. It adds new signatures and offers to remove the ones that are gone.</p></div>
+        <div><h3>A map that stays tidy</h3><p>Chains without a home, a pin or anyone online are hidden until somebody logs in or jumps in there. Nothing in them is lost.</p></div>
+        <div><h3>Tree or web</h3><p>Let chains grow in one direction, or in every direction with fewer crossing lines. Auto-centre keeps the map on the character you follow.</p></div>
         <div><h3>Know what a hole can take</h3><p>See each wormhole's size, mass state and time left. Polarized estimates the expiry from the hole type, and end-of-life reports correct it.</p></div>
         <div><h3>Routes through the chain</h3><p>See how many jumps away your destinations are, over stargates and your connections together. Prefer shorter, safer or less secure routes.</p></div>
         <div><h3>Kill warnings</h3><p>Recent kills show on the map. One close to your character gives you a notice, a sound and a desktop notification.</p></div>
@@ -179,7 +196,7 @@ footer li a { display: inline-block; padding-block: 8px; }
       <dl>
         <div><dt>EVE Online login and ESI</dt><dd>You log characters in through EVE's own login page. Polarized reads their location, ship and online status, and gets no access to anything else that is private.</dd></div>
         <div><dt>EVE's chat logs</dt><dd>Polarized reads jumps from the Local chat log on your computer, so a jump into J-space is on the map within about a second. It never shows, stores or sends what players write. You can switch this off in Settings; on a Mac it is off until you switch it on. <a href="https://github.com/arrglarks/polarized#eves-logs">What it reads</a></dd></div>
-        <div><dt><a href="https://www.eve-scout.com/">EVE-Scout</a></dt><dd>Connections from Thera and Turnur that touch your map are added to it, and removed when they expire. You can switch this off for each map.</dd></div>
+        <div><dt><a href="https://www.eve-scout.com/">EVE-Scout</a></dt><dd>Connections from Thera and Turnur that touch a chain with a home, a pinned system or an online character are added to your map, and removed when they expire. You can switch this off for each map.</dd></div>
         <div><dt><a href="https://zkillboard.com">zKillboard</a></dt><dd>Kills from the last three hours in your map's systems, passed on between members. You can switch this off in Settings.</dd></div>
       </dl>
       <p class="note">Polarized contacts EVE's servers, EVE-Scout and zKillboard directly, not over Tor, and GitHub too for a daily check for new versions. They see your IP address. EVE-Scout, zKillboard and GitHub learn nothing about your maps or characters.</p>
