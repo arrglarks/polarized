@@ -9,7 +9,8 @@ export function destinationsOf(topic: Destinations | null, mapId: MapId): Destin
   return topic?.map_id === mapId ? topic : null;
 }
 
-/** What the box says about where routes start (L6), or `null` when the map shows it. */
+/** What the box says about where routes start (L6), or `null` when the
+ * map shows it as the selected system. */
 export function startText({ start }: Pick<Destinations, "start">): string | null {
   if (start === null) return "Select a system to see routes.";
   if (start.character === null) return null;

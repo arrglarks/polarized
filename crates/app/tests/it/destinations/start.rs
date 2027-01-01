@@ -1,8 +1,10 @@
-//! Where routes start (S1): at the selected system, which follows the
-//! character that jumped last.
+//! Where routes start (S1, #790): at the selected system, which follows the
+//! character that jumped last, or with none at that character's system.
 
 use super::*;
 use polarized_app::topic::CharacterId;
+
+const ALT: u64 = 2_112_625_429;
 
 /// Waits until routes start in `system`, with the followed character's name
 /// if `character` is given, and gives the push that says so.
@@ -14,6 +16,12 @@ async fn starts(shell: &Shell<Recorder>, system: u32, character: Option<&str>) -
             .is_some_and(|s| s.system_id == system && s.character.as_deref() == character)
     })
     .await
+}
+
+/// What `shell`'s view says is selected.
+async fn selected(shell: &Shell<Recorder>) -> Option<u32> {
+    let view = shell.get_active_map_view().await.unwrap().map.unwrap();
+    view.selected
 }
 
 /// Waits until routes start nowhere, and checks that `homes` are still
@@ -49,8 +57,7 @@ async fn the_start_follows_the_character_and_names_it_only_off_the_map() {
     let expected = [("Perimeter", Some(1), None), ("J123555", Some(2), None)];
     assert_eq!(lines(&from_maurasi), expected);
     // What the view says is selected stays as it was: nothing off the map.
-    let view = shell.get_active_map_view().await.unwrap().map.unwrap();
-    assert_eq!(view.selected, None);
+    assert_eq!(selected(&shell).await, None);
 
     world.jump(&shell, ARR, JITA).await;
     starts(&shell, JITA, None).await;
@@ -66,19 +73,101 @@ async fn with_nothing_selected_and_nobody_online_the_homes_stay_without_counts()
     let homes = ["J123555", "Perimeter"];
     starts_nowhere(&shell, &homes).await;
 
-    world.log_in(&shell, ARR, "Arr Glarks", MAURASI).await;
-    starts(&shell, MAURASI, Some("Arr Glarks")).await;
+    let picked = shell.select_system(map.clone(), Some(PERIMETER)).await;
+    picked.unwrap();
+    starts(&shell, PERIMETER, None).await;
     shell.select_system(map.clone(), None).await.unwrap();
     starts_nowhere(&shell, &homes).await;
 
-    // The next jump is followed again.
-    world.jump(&shell, ARR, JITA).await;
-    starts(&shell, JITA, Some("Arr Glarks")).await;
+    world.log_in(&shell, ARR, "Arr Glarks", MAURASI).await;
+    starts(&shell, MAURASI, Some("Arr Glarks")).await;
     world.sso.update_character(ARR, |c| c.online = false);
     // ESI's online state is asked for less often than the location.
     world.poll(&shell, 120).await;
     starts_nowhere(&shell, &homes).await;
     shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn with_the_selection_cleared_routes_start_at_the_followed_character_and_name_it() {
+    let world = World::new().await;
+    let shell = world.open("a").await;
+    let map = map(&shell, "Chain", &[PERIMETER, JITA]).await;
+    world.log_in(&shell, ARR, "Arr Glarks", JITA).await;
+    starts(&shell, JITA, None).await;
+
+    // On the map, where nothing is marked as selected any more.
+    shell.select_system(map.clone(), None).await.unwrap();
+    let from_jita = starts(&shell, JITA, Some("Arr Glarks")).await;
+    let expected = [("Jita", Some(0), None), ("Perimeter", Some(1), None)];
+    assert_eq!(lines(&from_jita), expected);
+    assert_eq!(selected(&shell).await, None);
+
+    // Off the map.
+    world.jump(&shell, ARR, MAURASI).await;
+    starts(&shell, MAURASI, Some("Arr Glarks")).await;
+    let picked = shell.select_system(map.clone(), Some(PERIMETER)).await;
+    picked.unwrap();
+    starts(&shell, PERIMETER, None).await;
+    shell.select_system(map, None).await.unwrap();
+    let from_maurasi = starts(&shell, MAURASI, Some("Arr Glarks")).await;
+    let expected = [("Jita", Some(1), None), ("Perimeter", Some(1), None)];
+    assert_eq!(lines(&from_maurasi), expected);
+    assert_eq!(selected(&shell).await, None);
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn with_the_selection_cleared_the_start_goes_to_the_next_character_online() {
+    let world = World::new().await;
+    let shell = world.open("a").await;
+    let map = map(&shell, "Chain", &[PERIMETER]).await;
+    world.log_in(&shell, ARR, "Arr Glarks", JITA).await;
+    world.log_in(&shell, ALT, "Alt Glarks", JITA).await;
+    world.jump(&shell, ALT, NEW_CALDARI).await;
+    world.jump(&shell, ARR, MAURASI).await;
+    shell.select_system(map, None).await.unwrap();
+    starts(&shell, MAURASI, Some("Arr Glarks")).await;
+
+    world.sso.update_character(ARR, |c| c.online = false);
+    // ESI's online state is asked for less often than the location.
+    world.poll(&shell, 120).await;
+    starts(&shell, NEW_CALDARI, Some("Alt Glarks")).await;
+
+    shell.logout_character(CharacterId(ALT)).await.unwrap();
+    starts_nowhere(&shell, &["Perimeter"]).await;
+    shell.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_picked_system_that_leaves_the_map_hands_the_start_to_the_followed_character() {
+    let world = World::new().await;
+    let (a, b) = (world.open("a").await, world.open("b").await);
+    let map = map(&a, "Chain", &[PERIMETER]).await;
+    b.join_map(invite(&a, &map).await).await.unwrap();
+    world.log_in(&a, ARR, "Arr Glarks", MAURASI).await;
+    for remover in [&a, &b] {
+        a.pin_system(map.clone(), JITA).await.unwrap();
+        eventually("the pin in B", || async {
+            let view = b.get_active_map_view().await.ok()?.map?;
+            view.systems.iter().any(|s| s.id == JITA).then_some(())
+        })
+        .await;
+        a.select_system(map.clone(), Some(JITA)).await.unwrap();
+        starts(&a, JITA, None).await;
+
+        remover.unpin_system(map.clone(), JITA).await.unwrap();
+
+        starts(&a, MAURASI, Some("Arr Glarks")).await;
+        assert_eq!(selected(&a).await, None);
+        eventually("no pin in B", || async {
+            let view = b.get_active_map_view().await.ok()?.map?;
+            view.systems.iter().all(|s| s.id != JITA).then_some(())
+        })
+        .await;
+    }
+    a.shutdown().await;
+    b.shutdown().await;
 }
 
 // 41

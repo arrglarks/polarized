@@ -2366,8 +2366,8 @@ export type RouteStart = {
 	system_id: number,
 	system_name: string,
 	/**
-	 *  The followed character's name, if the start is its system and that
-	 *  isn't showing.
+	 *  The followed character's name, if the start is its system because no
+	 *  system shows as selected. The start can be on the map then, or not.
 	 */
 	character: string | null,
 };

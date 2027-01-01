@@ -107,7 +107,7 @@ In a map with an owner key only the owner and the managers rename the map ([ADR 
 
 `destinations` carries the active map's **destinations** and how far each is by **route**, over stargates and connections:
 
-- `start`: the system the routes start at, or `null`. It is the selected system if that has a card on the map, or if the followed character is in it. In the second case, with no card, it carries the character's name too.
+- `start`: the system the routes start at, or `null`. It is the selected system if that has a card on the map, and otherwise the followed character's system, on the map or not (#790). In the second case it carries the character's name too, as the map marks no system as selected. Without a followed character there is then no start.
 - `preference`: whether the counts are for shorter, safer or less secure routes.
 - `may_edit_map_wide`: whether this member may edit map-wide destinations, by the same check as for homes.
 - `list`: one line per destination in the order they are shown, with its label, whether it is on the map, whether it is a home, map-wide or private, and whether it is the start. For the main route and the better doubtful one it has the jumps and how many systems of each kind of space they enter.
@@ -115,7 +115,7 @@ In a map with an owner key only the owner and the managers rename the map ([ADR 
 
 Which connections a route may use, which route is best and the order of the list are decided in Rust, in `core`'s routes and the shell. The UI only words them.
 
-It is apart from `active_map_view`, so a route never lays the map out again. The two are pushed apart, so for a moment the start can differ from the view's `selected`. That is why the topic carries its own start: the box always shows it with the counts that belong to it. The start can also be off the map, where `selected` is `null`, and it changes neither `selected` nor where a paste goes.
+It is apart from `active_map_view`, so a route never lays the map out again. The two are pushed apart, so for a moment the start can differ from the view's `selected`. That is why the topic carries its own start: the box always shows it with the counts that belong to it. The start can also be the followed character's system while `selected` is `null`, and it changes neither `selected` nor where a paste goes.
 
 The whole list is worked out anew on a new start, an edit to the map or its homes, a changed map-wide or private destination, a new role, a changed route setting and another active map, whether the box is open or not. It is pushed only when it differs from the last push, with bursts combined as for `active_map_view`: after a search the next one waits 100 ms, also if there was nothing to push. Its command is `get_destinations`.
 
