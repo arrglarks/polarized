@@ -4,8 +4,8 @@
 //! entries in `eve_scout_import`.
 
 use crate::changes::settle;
-use crate::common::{Recorder, eventually, map_history};
-use crate::hidden_chains::{A, AMARR, ARR, B, HOME, JITA, Setup, drawn, shows, view};
+use crate::common::hidden_chain::{A, AMARR, ARR, B, HOME, JITA, Setup, drawn, shows};
+use crate::common::{Recorder, eventually, map_history, view};
 use polarized_app::Shell;
 use polarized_app::topic::{
     ActiveMapView, CharacterId, Destinations, KeptBy, KeptChain, MapView, MassState, Notice,
@@ -124,6 +124,30 @@ async fn a_picked_route_shows_the_whole_chain_it_goes_through_while_it_is_shown(
         map_history(&setup.time.data()) == before,
         "it wrote nothing"
     );
+    shell.shutdown().await;
+}
+
+/// The member has no connection to check there.
+#[tokio::test]
+async fn a_route_that_crosses_a_hidden_chain_by_gate_alone_leaves_it_hidden() {
+    /// Next to Jita too, but not to Perimeter.
+    const IKUCHI: u32 = 30000138;
+    let setup = Setup::new().await;
+    let (shell, map) = set_up(&setup).await;
+    shell.add_private_destination(IKUCHI).await.unwrap();
+    on_screen(&shell, &map, None, Some(RouteChoice::Main));
+
+    shell.pick_destination(Some(IKUCHI)).unwrap();
+
+    let picked = eventually("the pick", || async {
+        shell.sink().last::<Destinations>()?.picked
+    })
+    .await;
+    let through = picked.main.unwrap().systems;
+    let names: Vec<_> = through.iter().map(|s| s.system_name.as_str()).collect();
+    assert_eq!(names, ["Perimeter", "Jita", "Ikuchi"]);
+    settle(&shell).await;
+    assert_eq!(drawn(&view(&shell).await), OTHERS);
     shell.shutdown().await;
 }
 

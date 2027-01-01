@@ -7,12 +7,12 @@
 
 use std::collections::BTreeSet;
 
-use crate::cascade::is_on_map;
 use crate::connection::{Connection, ConnectionId, Report, Wormhole};
 use crate::document::MapState;
+use crate::removal::is_on_map;
 use crate::system::SystemId;
 use crate::time::Timestamp;
-use crate::wormhole::{HoleSpawns, HoleTypes, SystemClasses, dies_at};
+use crate::wormhole::{WormholeData, dies_at};
 
 /// The entry shown as one connection with `id`, if any: for a pair's bare
 /// connection, its only signature-keyed one on the map; for that
@@ -140,7 +140,7 @@ pub fn open_connections(
     system: SystemId,
     target: SystemId,
     at: Timestamp,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    data: &impl WormholeData,
 ) -> Vec<ConnectionId> {
     let mut open = open_ends(state, system, target);
     if !open.is_empty() {
@@ -183,12 +183,12 @@ pub(crate) fn joining(
 /// The entries of every connection between `a` and `b` that is on the map and
 /// dead at `at` ([`dies_at`]), a merged hole judged as one. It goes by the map
 /// and `at` alone, in hidden chains too.
-pub fn dead_between(
+pub(crate) fn dead_between(
     state: &MapState,
     a: SystemId,
     b: SystemId,
     at: Timestamp,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    data: &impl WormholeData,
 ) -> BTreeSet<ConnectionId> {
     joining(state, a, b)
         .filter(|c| at >= dies_at(&hole_of(state, c), data))

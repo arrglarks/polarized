@@ -111,7 +111,7 @@ describe("folding it again (D15)", () => {
 
   test("a restart counts as folding, also with something missed", () => {
     // What went is remembered only while the app runs (D6).
-    const read: Picture = { ...JSON.parse(JSON.stringify(unfolded)), removed: { connections: [], cards: {} } };
+    const read: Picture = { ...JSON.parse(JSON.stringify(unfolded)), gone: { connections: [], cards: {} } };
     expect(web(read, ring(), { away: true }).cards).toEqual(cards);
     const { 9: found, ...others } = web(read, ring([[5, 9]]), { away: true }).cards;
     expect(found).toBeDefined();

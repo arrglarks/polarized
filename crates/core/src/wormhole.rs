@@ -207,6 +207,12 @@ pub trait SystemClasses {
     fn class_of(&self, system: SystemId) -> Option<TargetClass>;
 }
 
+/// All that static data says of wormholes: their types, where each spawns and
+/// which class each system is.
+pub trait WormholeData: HoleTypes + HoleSpawns + SystemClasses {}
+
+impl<T: HoleTypes + HoleSpawns + SystemClasses> WormholeData for T {}
+
 /// The security of each system, from static data.
 pub trait SystemSecurity {
     /// The security status of `system`, unrounded, or `None` if it isn't
@@ -329,7 +335,7 @@ impl Estimate {
 /// on.
 pub fn estimate(
     connection: &Connection,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    data: &impl WormholeData,
     now: Timestamp,
 ) -> Option<Estimate> {
     let lifetime = pair_info(connection, data).map(|info| info.lifetime);
@@ -373,10 +379,7 @@ fn estimate_with(
 /// the report alone doesn't make it dead. A connection recorded as two entries
 /// is judged as one hole: pass what [`hole_of`](crate::hole_of) or
 /// [`connections_on_map`](crate::connections_on_map) gives.
-pub fn dies_at(
-    connection: &Connection,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
-) -> Timestamp {
+pub fn dies_at(connection: &Connection, data: &impl WormholeData) -> Timestamp {
     let first_seen = connection.first_seen;
     let lifetime = pair_info(connection, data).map(|info| info.lifetime);
     // Its times don't depend on the time it is made for.
@@ -406,7 +409,7 @@ pub(crate) fn dies_at_with(
 /// nothing gives anything to go on.
 pub fn signature_estimate(
     signature: &Signature,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    data: &impl WormholeData,
     now: Timestamp,
 ) -> Option<Estimate> {
     let lifetime = signature_pair_info(signature, data).map(|info| info.lifetime);
@@ -425,10 +428,7 @@ fn own_info(hole_type: Option<&HoleType>, hole_types: &impl HoleTypes) -> Option
 /// stands for, from its type that isn't a K162: the entered type, else the
 /// one inferred at the signature's end, else the one inferred at the far
 /// end (#258). Nothing inferred is written; it is worked out on read.
-fn signature_pair_info(
-    signature: &Signature,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
-) -> Option<HoleTypeInfo> {
+fn signature_pair_info(signature: &Signature, data: &impl WormholeData) -> Option<HoleTypeInfo> {
     entered_else_inferred(
         [signature.hole_type.as_ref()],
         || narrow_signature(signature, data),
@@ -485,10 +485,7 @@ pub fn hole_type_class(signature: &Signature, hole_types: &impl HoleTypes) -> Op
 /// [`signature_estimate`], or plus the longest lifetime of any type when
 /// none gives one. Exact, with no early margin. It is worked out on read;
 /// nothing is stored.
-pub fn signature_expires_at(
-    signature: &Signature,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
-) -> Timestamp {
+pub fn signature_expires_at(signature: &Signature, data: &impl WormholeData) -> Timestamp {
     expires_at_with(signature, signature_pair_info(signature, data), data)
 }
 
@@ -544,10 +541,7 @@ fn estimate_from(
 /// decides all of these, so that type is looked up first: an entered one,
 /// else one inferred at either end (#259), else an entered K162's own data.
 /// Nothing inferred is written; it is worked out on read.
-pub fn pair_info(
-    connection: &Connection,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
-) -> Option<HoleTypeInfo> {
+pub fn pair_info(connection: &Connection, data: &impl WormholeData) -> Option<HoleTypeInfo> {
     pair_info_with(
         connection,
         || narrow_connection(connection, [None, None], data),
@@ -587,10 +581,7 @@ fn seen_pair_info(connection: &Connection, hole_types: &impl HoleTypes) -> Optio
 /// first entered end that isn't a K162, low then high), else one a member
 /// set by hand (#256), else the one every possible pair agrees on (#259),
 /// such as an inferred type's. `None` once the connection is collapsed.
-pub fn connection_size(
-    connection: &Connection,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
-) -> Option<Size> {
+pub fn connection_size(connection: &Connection, data: &impl WormholeData) -> Option<Size> {
     if connection.collapsed.is_some() {
         return None;
     }
@@ -603,7 +594,7 @@ pub fn connection_size(
 /// the work of either, and this does it once.
 pub(crate) fn estimate_and_size(
     connection: &Connection,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    data: &impl WormholeData,
     now: Timestamp,
 ) -> (Option<Estimate>, Option<Size>) {
     if connection.is_collapsed() {

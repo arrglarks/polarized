@@ -750,7 +750,7 @@ pub enum Notice {
         missing: Vec<String>,
     },
     /// A scanner paste waits: `character`'s jump to `system_name` is held,
-    /// and that system isn't on the map. A
+    /// and that system isn't showing. A
     /// [`PasteAccepted`](Self::PasteAccepted) or
     /// [`PasteIgnored`](Self::PasteIgnored) says what became of it.
     PasteWaiting {
@@ -1498,7 +1498,7 @@ pub struct PresenceEntry {
     /// Logged in to the game.
     pub online: bool,
     /// The system it was last seen in, `null` if not known yet or hidden.
-    /// While one of ours has a held jump to a system that isn't on the map,
+    /// While one of ours has a held jump to a system that isn't showing,
     /// the system it jumped from.
     pub system_id: Option<u32>,
     /// The system's name, for a character listed off the map.

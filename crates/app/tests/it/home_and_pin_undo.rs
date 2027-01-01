@@ -2,8 +2,8 @@
 //! D24 of #745): only one that takes the chain's last home or pin gets them.
 //! What undoing Remove home writes is tested in `runtime`.
 
-use crate::common::Recorder;
-use crate::hidden_chains::{A, AMARR, ARR, B, HOME, JITA, Setup, drawn, shows, view};
+use crate::common::hidden_chain::{A, AMARR, ARR, B, HOME, JITA, Setup, drawn, shows};
+use crate::common::{Recorder, undo_toasts, view};
 use polarized_app::Shell;
 use polarized_app::topic::{Notice, UiMapId, UndoAction};
 
@@ -22,18 +22,6 @@ fn removed_home(system: &str, only_while_online: bool) -> UndoAction {
         system: system.into(),
         only_while_online,
     }
-}
-
-/// What each undo toast said, in order: its action, and how many systems it
-/// says are hidden.
-fn told(shell: &Shell<Recorder>) -> Vec<(UndoAction, u32)> {
-    let toasts = shell.sink().all::<Notice>().into_iter();
-    toasts
-        .filter_map(|notice| match notice {
-            Notice::Undoable { action, hidden, .. } => Some((action, hidden)),
-            _ => None,
-        })
-        .collect()
 }
 
 /// The latest undo toast's token.
@@ -55,7 +43,7 @@ async fn taking_a_chains_last_pin_or_home_says_how_many_systems_that_hid_and_und
 
     shell.pin_system(map.clone(), JITA).await.unwrap();
     shell.unpin_system(map.clone(), JITA).await.unwrap();
-    assert_eq!(told(&shell), [(unpinned("Jita", false), 3)]);
+    assert_eq!(undo_toasts(&shell), [(unpinned("Jita", false), 3)]);
     assert_eq!(drawn(&view(&shell).await), [HOME]);
     undo(&shell, &map).await;
     let shown = view(&shell).await;
@@ -65,7 +53,10 @@ async fn taking_a_chains_last_pin_or_home_says_how_many_systems_that_hid_and_und
     shell.unpin_system(map.clone(), JITA).await.unwrap();
     shell.add_home(map.clone(), B).await.unwrap();
     shell.remove_home(map.clone(), B).await.unwrap();
-    assert_eq!(told(&shell)[2..], [(removed_home("J222914", false), 3)]);
+    assert_eq!(
+        undo_toasts(&shell)[2..],
+        [(removed_home("J222914", false), 3)]
+    );
     assert_eq!(drawn(&view(&shell).await), [HOME]);
     undo(&shell, &map).await;
     let shown = view(&shell).await;
@@ -89,7 +80,7 @@ async fn a_chain_with_only_characters_left_is_said_to_show_while_one_is_online()
         (unpinned("Jita", true), 0),
         (removed_home("J222914", true), 0),
     ];
-    assert_eq!(told(&shell), both);
+    assert_eq!(undo_toasts(&shell), both);
     assert_eq!(drawn(&view(&shell).await), ALL);
     shell.shutdown().await;
 }
@@ -114,7 +105,7 @@ async fn a_system_without_connections_is_only_named_with_or_without_a_character_
         (removed_home("Amarr", false), 0),
         (unpinned("Thera", false), 0),
     ];
-    assert_eq!(told(&shell), named);
+    assert_eq!(undo_toasts(&shell), named);
     assert_eq!(drawn(&view(&shell).await), [ALONE, HOME], "Arr is there");
     shell.shutdown().await;
 }
@@ -136,7 +127,7 @@ async fn a_chain_with_another_home_or_pin_gets_no_message() {
     shell.remove_home(map.clone(), A).await.unwrap();
     shell.unpin_system(map.clone(), B).await.unwrap();
 
-    assert_eq!(told(&shell), []);
+    assert_eq!(undo_toasts(&shell), []);
     assert_eq!(drawn(&view(&shell).await), ALL);
     shell.shutdown().await;
 }
@@ -153,7 +144,7 @@ async fn a_home_that_an_earlier_version_removed_gets_no_undo() {
 
     shell.remove_home(map.clone(), AMARR).await.unwrap();
 
-    assert_eq!(told(&shell), []);
+    assert_eq!(undo_toasts(&shell), []);
     let shown = view(&shell).await;
     assert_eq!((drawn(&shown), shown.selected), (vec![HOME], None));
     shell.shutdown().await;
@@ -171,7 +162,7 @@ async fn the_member_who_acted_gets_the_toast_and_the_undo_reaches_the_peers() {
     undo(&pair.ours, &pair.map).await;
 
     pair.both_show("the chain back", &ALL).await;
-    assert_eq!(told(&pair.peer), []);
+    assert_eq!(undo_toasts(&pair.peer), []);
     pair.shutdown().await;
 }
 

@@ -82,10 +82,6 @@ use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarVal
 use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
-use crate::cascade::{
-    AddedConnection, AddedFrom, CascadeError, Mark, Removal, Removed, ReplacedEol, conflict_losers,
-    conflict_removal, dead_removal, founded_on, is_on_map, repoint_removal,
-};
 use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, SourceMarkers,
     Wormhole,
@@ -100,12 +96,16 @@ use crate::hole::{
     with_merged_twins,
 };
 use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
+use crate::removal::{
+    AddedConnection, AddedFrom, Mark, Removal, RemovalError, Removed, ReplacedEol, conflict_losers,
+    conflict_removal, dead_removal, founded_on, is_on_map, repoint_removal,
+};
 use crate::roster::RosterEntry;
 use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 use crate::system::{Homes, System, SystemId};
 use crate::time::Timestamp;
 use crate::unknown::{holds_claim, jump_candidates, stores_claim, taken_off_at};
-use crate::wormhole::{HoleSpawns, HoleTypes, Size, Space, SystemClasses, TargetClass, classify};
+use crate::wormhole::{HoleTypes, Size, Space, TargetClass, WormholeData, classify};
 
 const NAME: &str = "name";
 const EVE_SCOUT_IMPORT: &str = "eve_scout_import";
@@ -1206,17 +1206,9 @@ impl MapDocument {
             }
         }
         Ok(Removed {
-            epoch: self.id.epoch,
             marks,
             signatures,
-            at,
-            old_hole: Vec::new(),
-            new_hole: None,
-            after: None,
-            cleared_claims: Vec::new(),
-            written_claims: Vec::new(),
-            replaced_eol: Vec::new(),
-            added: Vec::new(),
+            ..Removed::nothing(self.id.epoch, at)
         })
     }
 
@@ -1237,15 +1229,15 @@ impl MapDocument {
     ///   claimed gives it up too, so none claims it if it comes back.
     ///
     /// Returns what was written, for [`MapDocument::undo_removal`]. A
-    /// refusal ([`CascadeError::NotClaimed`] if no connection on the
+    /// refusal ([`RemovalError::NotClaimed`] if no connection on the
     /// map is founded on `key`) writes nothing.
     pub fn repoint_founding(
         &mut self,
         key: &SignatureKey,
         repoint: Repoint,
         at: Timestamp,
-        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
-    ) -> Result<Result<Removed, CascadeError>, EditError> {
+        data: &impl WormholeData,
+    ) -> Result<Result<Removed, RemovalError>, EditError> {
         self.correct_founding(key, repoint, at, |state, target| {
             dead_removal(state, key.system_id, target, at, data)
         })
@@ -1259,7 +1251,7 @@ impl MapDocument {
         repoint: Repoint,
         at: Timestamp,
         dead: impl Fn(&MapState, SystemId) -> Removal,
-    ) -> Result<Result<Removed, CascadeError>, EditError> {
+    ) -> Result<Result<Removed, RemovalError>, EditError> {
         self.require_signature(key)?;
         let target = match repoint {
             Repoint::Unknown => None,
@@ -1271,19 +1263,7 @@ impl MapDocument {
             Ok(removal) => removal,
             Err(refused) => return Ok(Err(refused)),
         };
-        let unchanged = Removed {
-            epoch: self.id.epoch,
-            marks: Vec::new(),
-            signatures: Vec::new(),
-            at,
-            old_hole: Vec::new(),
-            new_hole: None,
-            after: None,
-            cleared_claims: Vec::new(),
-            written_claims: Vec::new(),
-            replaced_eol: Vec::new(),
-            added: Vec::new(),
-        };
+        let unchanged = Removed::nothing(self.id.epoch, at);
         if let Some(target) = target
             && removal
                 .connections
@@ -1562,7 +1542,7 @@ impl MapDocument {
         key: &SignatureKey,
         keep: Option<ConnectionId>,
         at: Timestamp,
-    ) -> Result<Result<Removed, CascadeError>, EditError> {
+    ) -> Result<Result<Removed, RemovalError>, EditError> {
         self.require_signature(key)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
         let Some(losers) = conflict_losers(&state, key, keep) else {
@@ -1577,19 +1557,7 @@ impl MapDocument {
                 removed.old_hole = removal.connections.into_iter().collect();
                 removed
             }
-            Err(CascadeError::NotClaimed { .. }) => Removed {
-                epoch: self.id.epoch,
-                marks: Vec::new(),
-                signatures: Vec::new(),
-                at,
-                old_hole: Vec::new(),
-                new_hole: None,
-                after: None,
-                cleared_claims: Vec::new(),
-                written_claims: Vec::new(),
-                replaced_eol: Vec::new(),
-                added: Vec::new(),
-            },
+            Err(RemovalError::NotClaimed { .. }) => Removed::nothing(self.id.epoch, at),
             Err(refused) => return Ok(Err(refused)),
         };
         let losers = with_merged_twins(&state, losers);
@@ -2044,7 +2012,7 @@ impl MapDocument {
     /// §2.3–§6): writes [`plan_import`]'s plan for them in this one edit,
     /// and returns it. Each entry it takes becomes an imported connection
     /// (see [`crate::eve_scout`]), and a scout's newer edit is followed onto
-    /// it; one shown with nothing new, or skipped, writes nothing, so
+    /// it; one on the map with nothing new, or skipped, writes nothing, so
     /// importing the same copy again adds no history.
     ///
     /// `online` are the systems with an online character whose location isn't
@@ -2494,7 +2462,7 @@ impl MapDocument {
         target: SystemId,
         choice: ConnectionChoice,
         at: Timestamp,
-        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+        data: &impl WormholeData,
     ) -> Result<LedTo, EditError> {
         self.require_signature(key)?;
         let mut state = self.state().map_err(|_| EditError::NotInitialised)?;
@@ -2603,7 +2571,7 @@ impl MapDocument {
         a: SystemId,
         b: SystemId,
         at: Timestamp,
-        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+        data: &impl WormholeData,
     ) -> Result<ConnectionId, EditError> {
         match self.way_through(a, b, at, data)? {
             Some(connection) => Ok(connection),
@@ -2620,7 +2588,7 @@ impl MapDocument {
         a: SystemId,
         b: SystemId,
         at: Timestamp,
-        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+        data: &impl WormholeData,
     ) -> Result<Option<ConnectionId>, EditError> {
         ConnectionId::new(a, b).map_err(EditError::SelfConnection)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
@@ -2684,7 +2652,7 @@ impl MapDocument {
         from: SystemId,
         to: SystemId,
         at: Timestamp,
-        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+        data: &impl WormholeData,
     ) -> Result<MappedJump, EditError> {
         if let Some(connection) = self.way_through(from, to, at, data)? {
             return Ok(MappedJump {

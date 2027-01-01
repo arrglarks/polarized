@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::common::NoGates;
 use polarized_core::{
-    CascadeError, ConnectionId, MapName, MapState, ScanGroup, SigId, SignatureGroup, SignatureKey,
+    ConnectionId, MapName, MapState, RemovalError, ScanGroup, SigId, SignatureGroup, SignatureKey,
     SystemId, Timestamp, Wormhole,
 };
 use polarized_runtime::{Installation, Member, Offline};
@@ -114,7 +114,7 @@ async fn removing_a_connection_is_one_commit() {
     // Off the map, it can't be removed again.
     let before = member.heads().await.unwrap();
     let refused = member.remove_connection(start, Timestamp(10)).await;
-    assert_eq!(refused.unwrap(), Err(CascadeError::NotOnMap(start)));
+    assert_eq!(refused.unwrap(), Err(RemovalError::NotOnMap(start)));
     assert_eq!(member.heads().await.unwrap(), before, "nothing written");
     installation.shutdown().await.unwrap();
 }
@@ -157,7 +157,7 @@ async fn an_unclaimed_signature_takes_no_connection() {
         .await
         .unwrap();
 
-    assert_eq!(refused, Err(CascadeError::NotClaimed { system: A }));
+    assert_eq!(refused, Err(RemovalError::NotClaimed { system: A }));
     assert_eq!(member.heads().await.unwrap(), before, "nothing written");
     installation.shutdown().await.unwrap();
 }

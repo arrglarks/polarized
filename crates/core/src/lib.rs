@@ -38,11 +38,6 @@ pub use acl::{
     Snapshot,
 };
 pub use actor::ActorId;
-pub use cascade::{
-    AddedConnection, AddedFrom, CascadeError, Mark, Removal, Removed, ReplacedEol, claimed_by,
-    conflict_losers, conflict_removal, connection_removal, dead_removal, founded_on, is_on_map,
-    missing_removal, removal_of, repoint_removal, signature_removal,
-};
 pub use chains::{Chain, Chains, Kept, OpenPanel, Reason, anchored, chains};
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
@@ -59,8 +54,8 @@ pub use eve_scout::{
     plan_switch_off, source_of,
 };
 pub use hole::{
-    connections_on_map, dead_between, founded_in, hole_of, is_listed, listed_as, merged_connection,
-    merged_twin, open_connections, same_connection, with_merged_twin, with_merged_twins,
+    connections_on_map, founded_in, hole_of, is_listed, listed_as, merged_connection, merged_twin,
+    open_connections, same_connection, with_merged_twin, with_merged_twins,
 };
 pub use jumps::jumps_from;
 pub use kill::{Kill, KillmailId, RECENT_KILL};
@@ -70,6 +65,11 @@ pub use narrowing::{
     hole_type_matches, narrow, narrow_connection, narrow_signature,
 };
 pub use policy::{AccessPolicy, InvalidAccessPolicy};
+pub use removal::{
+    AddedConnection, AddedFrom, Mark, Removal, RemovalError, Removed, ReplacedEol, claimed_by,
+    conflict_losers, conflict_removal, connection_removal, founded_on, is_on_map, missing_removal,
+    repoint_removal, signature_removal,
+};
 pub use roster::RosterEntry;
 pub use routes::{
     Entered, Note, Preference, Route, RouteSettings, Routes, RoutesTo, Security, Step,
@@ -86,14 +86,13 @@ pub use unknown::{
 };
 pub use wormhole::{
     EOL_4H_LIFETIME, Estimate, GateGraph, HoleSpawns, HoleTypeInfo, HoleTypes, LifeStatus, Size,
-    Space, SpawnClass, SystemClasses, SystemSecurity, TargetClass, can_respawn_in, classify,
-    connection_size, dies_at, estimate, hole_type_class, pair_info, should_map_jump,
+    Space, SpawnClass, SystemClasses, SystemSecurity, TargetClass, WormholeData, can_respawn_in,
+    classify, connection_size, dies_at, estimate, hole_type_class, pair_info, should_map_jump,
     signature_estimate, signature_expires_at,
 };
 
 pub mod acl;
 pub mod actor;
-pub mod cascade;
 pub mod chains;
 pub mod connection;
 pub mod document;
@@ -105,6 +104,7 @@ pub mod kill;
 pub mod map;
 pub mod narrowing;
 pub mod policy;
+pub mod removal;
 pub mod roster;
 pub mod routes;
 pub mod scan;

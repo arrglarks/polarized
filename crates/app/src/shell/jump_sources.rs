@@ -165,13 +165,12 @@ impl<S: Sink> Shared<S> {
         }
         let statuses = statuses || self.jump_sources_shown(&model) != shown_before;
         let settled = (outcomes.iter()).any(|(_, o)| matches!(o, Outcome::Settled { .. }));
-        self.renew_waits(&mut model, Some(timestamp(at)));
         let polled = Change::Polled {
             statuses,
             moved,
             settled,
         };
-        self.changed(&model, polled);
+        self.anchors_changed(&mut model, polled, Some(timestamp(at)));
     }
 
     /// Records character `id`'s jump from `from` to `to` at `at` in every

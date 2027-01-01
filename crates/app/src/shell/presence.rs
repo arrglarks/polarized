@@ -52,7 +52,7 @@ impl<S: Sink> Shared<S> {
         let list = self.characters.list();
         for member in self.installation.members() {
             let placed = self.placed(model, &member, model.maps.get(&member.map_id()));
-            let ours = (placed.current_presence(&list))
+            let ours = (placed.counting_presence(&list))
                 .map(|(c, presence)| shared_presence(c.id, &c.name, &presence))
                 .collect();
             member.set_presence(ours);
@@ -69,8 +69,7 @@ impl<S: Sink> Shared<S> {
                 model.saw(member.map_id(), id, peer.last_heard_at);
             }
         }
-        self.renew_waits(&mut model, None);
-        self.changed(&model, Change::PeersPresence);
+        self.anchors_changed(&mut model, Change::PeersPresence, None);
     }
 
     /// The `presence` topic for `model`'s active map: our characters that
@@ -163,7 +162,9 @@ impl<S: Sink> Shared<S> {
     /// All characters with a held jump are first placed in the systems they
     /// left, and only then is it checked which of their new systems show. So
     /// none of them shows its own new system, and the order doesn't matter (D6
-    /// of #745).
+    /// of #745). One whose new system shows without an anchor is shown there,
+    /// but goes on counting in the system it left until the jump is settled: it
+    /// would end the wait that shows it there, and then start another.
     ///
     /// The map's document and everyone's presence can move a character too, so
     /// whoever changes either says so (see [`Change::Document`] and
@@ -180,6 +181,7 @@ impl<S: Sink> Shared<S> {
             member,
             map,
             waiting: model.held_jumps(member),
+            visiting: BTreeMap::new(),
             stays: BTreeMap::new(),
             kept: Kept {
                 panel: (model.on_screen.get(&member.map_id())).and_then(|s| s.panel),
@@ -187,17 +189,25 @@ impl<S: Sink> Shared<S> {
                 waits: model.waits.of(member.map_id()),
             },
         };
-        let ours_in = |system| Stay { system, peer: None };
+        let ours_in = |system, is_unsure| Stay {
+            system,
+            is_unsure,
+            peer: None,
+        };
         let mut stays = BTreeMap::new();
         let mut ours = BTreeSet::new();
         for (c, presence) in placed.current_presence(&list) {
             ours.insert(c.id);
             if !placed.waiting.contains_key(&c.id) && presence.online {
                 let system = presence.solar_system_id.map(SystemId);
-                stays.extend(system.map(|system| (c.id, ours_in(system))));
+                stays.extend(system.map(|system| (c.id, ours_in(system, false))));
             }
         }
         stays.extend(peers_stays(member, &ours));
+        placed.stays = stays;
+        if placed.waiting.is_empty() {
+            return placed;
+        }
         // Those with a held jump that count, by where each may be.
         let is_online = |id: &u64| {
             let heard = model.heard.get(id);
@@ -205,18 +215,22 @@ impl<S: Sink> Shared<S> {
         };
         let mut held = placed.waiting.clone();
         held.retain(|id, _| is_online(id));
-
-        placed.stays = stays;
-        let left = held.iter().map(|(id, jump)| (*id, ours_in(jump.from)));
-        placed.stays.extend(left);
-        if !placed.waiting.is_empty() {
-            let before = placed.chains();
-            (placed.waiting).retain(|_, jump| !before.is_showing(jump.to));
-            held.retain(|id, _| !placed.waiting.contains_key(id));
+        for (id, jump) in &held {
+            placed.stays.insert(*id, ours_in(jump.from, false));
         }
-        // None of these is held off here any more.
-        let arrived = held.iter().map(|(id, jump)| (*id, ours_in(jump.to)));
-        placed.stays.extend(arrived);
+        let before = placed.chains();
+        for (id, jump) in held {
+            let Some(chain) = before.of(jump.to).filter(|chain| chain.is_showing()) else {
+                continue;
+            };
+            if chain.is_anchored() {
+                let is_new_there = !chain.systems.contains(&jump.from);
+                placed.stays.insert(id, ours_in(jump.to, is_new_there));
+            } else {
+                placed.visiting.insert(id, jump);
+            }
+        }
+        (placed.waiting).retain(|_, jump| !before.is_showing(jump.to));
         placed
     }
 
@@ -276,6 +290,7 @@ impl<S: Sink> Shared<S> {
             selected: placed.selected(),
             followed: self.followed_character(&placed),
             online: placed.online(),
+            visited: placed.visiting.values().map(|jump| jump.to).collect(),
             kept: placed.kept,
         }
     }
@@ -304,7 +319,7 @@ impl<S: Sink> Shared<S> {
         let model = self.model();
         let map = model.maps.get(&member.map_id());
         // Without a map there is nothing to edit yet.
-        if map.is_some_and(|map| (self.chains(&model, member, map)).is_kept_by_character(system)) {
+        if map.is_some_and(|map| (self.chains(&model, member, map)).shows_for_character(system)) {
             member.adding(system, now())
         } else {
             member.clone()
@@ -372,9 +387,13 @@ pub(super) struct Placed<'a> {
     /// The held jumps whose new system isn't showing, by character ID: the
     /// character is still shown in the old one (M1 to M3 of #541).
     waiting: BTreeMap<u64, HeldJump>,
-    /// Where each online character is that counts (D5 of #745), by character
-    /// ID: any member's, stale or not, but for ours whose login has expired.
-    /// Where a peer's is isn't known here if it hides that.
+    /// The held jumps of online characters whose new system shows without an
+    /// anchor, by character ID: the character is shown there, but counts in the
+    /// old one.
+    visiting: BTreeMap<u64, HeldJump>,
+    /// Where each online character counts (D5 of #745), by character ID: any
+    /// member's, stale or not, but for ours whose login has expired. Where a
+    /// peer's is isn't known here if it hides that.
     stays: BTreeMap<u64, Stay>,
     /// What keeps chains without an anchor on the map's view.
     kept: Kept,
@@ -407,7 +426,7 @@ impl Placed<'_> {
     ) -> BTreeSet<SystemId> {
         let mut systems = BTreeSet::new();
         let mut ours = BTreeSet::new();
-        for (c, presence) in self.current_presence(list) {
+        for (c, presence) in self.counting_presence(list) {
             ours.insert(c.id);
             if presence.online && self.member.presence_shown(c.id).location {
                 systems.extend(presence.solar_system_id.map(SystemId));
@@ -447,6 +466,21 @@ impl Placed<'_> {
             .filter(|c| self.member.is_switched_on(c.id))
             .filter(|c| c.status != CharacterStatus::TokenExpired)
             .filter_map(|c| Some((c, self.heard(c.id)?.presence)))
+    }
+
+    /// The same, with each character where it counts as an anchor. That is what
+    /// peers are told too: what keeps a chain on this member's view mustn't
+    /// have it show on theirs.
+    fn counting_presence<'l>(
+        &'l self,
+        list: &'l [polarized_esi::CharacterState],
+    ) -> impl Iterator<Item = (&'l polarized_esi::CharacterState, polarized_esi::Presence)> {
+        self.current_presence(list).map(|(c, mut presence)| {
+            if let Some(held) = self.visiting.get(&c.id) {
+                presence.solar_system_id = Some(held.from.0);
+            }
+            (c, presence)
+        })
     }
 
     /// Where each of our characters that are switched on for the map and
@@ -499,8 +533,12 @@ fn peers_stays(member: &Member, ours: &BTreeSet<u64>) -> BTreeMap<u64, Stay> {
             && c.online
             && !ours.contains(&c.character_id)
         {
-            let peer = Some(peer.peer.clone());
-            stays.insert(c.character_id, Stay { system, peer });
+            let stay = Stay {
+                system,
+                is_unsure: false,
+                peer: Some(peer.peer.clone()),
+            };
+            stays.insert(c.character_id, stay);
         }
     }
     stays

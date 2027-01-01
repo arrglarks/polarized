@@ -32,8 +32,8 @@ pub struct System {
     pub label: Option<String>,
     /// Free-form notes.
     pub notes: Option<String>,
-    /// Whether the system has a pin, which keeps it on the map regardless of
-    /// whether it's connected.
+    /// Whether the system has a pin, which anchors its chain, or the system
+    /// alone if it isn't connected (ADR 0024).
     pub pinned: bool,
     /// When the system first appeared on the map. Written once, never changed.
     pub added_at: Timestamp,

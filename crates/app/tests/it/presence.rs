@@ -241,7 +241,7 @@ async fn a_character_in_a_system_off_the_map_is_present_but_selects_nothing() {
     assert_eq!(selected(&shell).await, None);
     let notice = paste(&shell, &map_id, None).await;
     assert!(
-        matches!(&notice, Notice::PasteIgnored { reason } if reason.contains("isn't on the map")),
+        matches!(&notice, Notice::PasteIgnored { reason } if reason.contains("isn't showing on the map")),
         "{notice:?}"
     );
     shell.shutdown().await;
@@ -262,7 +262,7 @@ async fn a_paste_is_refused_while_the_followed_characters_system_is_off_the_view
     let notice = paste(&shell, &map_id, None).await;
 
     assert!(
-        matches!(&notice, Notice::PasteIgnored { reason } if reason.contains("isn't on the map")),
+        matches!(&notice, Notice::PasteIgnored { reason } if reason.contains("isn't showing on the map")),
         "{notice:?}"
     );
     shell.shutdown().await;

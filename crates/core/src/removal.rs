@@ -23,11 +23,11 @@ use crate::map::Epoch;
 use crate::signature::{SigId, Signature, SignatureKey};
 use crate::system::SystemId;
 use crate::time::Timestamp;
-use crate::wormhole::{HoleSpawns, HoleTypes, SystemClasses};
+use crate::wormhole::WormholeData;
 
 /// Why nothing can be removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CascadeError {
+pub enum RemovalError {
     /// The connection isn't on the map ([`is_on_map`]).
     NotOnMap(ConnectionId),
     /// No connection on the map claims the signature in `system`, so
@@ -35,7 +35,7 @@ pub enum CascadeError {
     NotClaimed { system: SystemId },
 }
 
-impl fmt::Display for CascadeError {
+impl fmt::Display for RemovalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotOnMap(id) => write!(f, "connection {id} isn't on the map"),
@@ -46,7 +46,7 @@ impl fmt::Display for CascadeError {
     }
 }
 
-impl std::error::Error for CascadeError {}
+impl std::error::Error for RemovalError {}
 
 /// The connection that claims signature `key`: the one on the map whose
 /// wormhole in the signature's system has its sig ID. A signature claimed
@@ -89,22 +89,22 @@ pub fn conflict_losers(
 /// ([`repoint_removal`]). The other losers only give the sig up, as a plain
 /// edit.
 ///
-/// [`CascadeError::NotClaimed`] if no loser was founded on `key`: no
-/// connection goes. [`CascadeError::NotOnMap`] with `keep` if it isn't
+/// [`RemovalError::NotClaimed`] if no loser was founded on `key`: no
+/// connection goes. [`RemovalError::NotOnMap`] with `keep` if it isn't
 /// one of `key`'s claimants.
 pub fn conflict_removal(
     state: &MapState,
     key: &SignatureKey,
     keep: Option<ConnectionId>,
-) -> Result<Removal, CascadeError> {
+) -> Result<Removal, RemovalError> {
     let losers = conflict_losers(state, key, keep)
-        .ok_or_else(|| CascadeError::NotOnMap(keep.expect("only a kept one can be missing")))?;
+        .ok_or_else(|| RemovalError::NotOnMap(keep.expect("only a kept one can be missing")))?;
     let founding = losers
         .into_iter()
         .filter(|id| id.founding_signature() == Some(key));
     let removal = connections_only(state, founding);
     if removal.connections.is_empty() {
-        return Err(CascadeError::NotClaimed {
+        return Err(RemovalError::NotClaimed {
             system: key.system_id,
         });
     }
@@ -131,10 +131,10 @@ pub fn founded_on(state: &MapState, key: &SignatureKey) -> Option<ConnectionId> 
 /// signature goes, not even the one at the far end (D14 of #745): that one
 /// becomes an unknown system, as its hole may be a live one.
 ///
-/// [`CascadeError::NotClaimed`] if no connection on the map is founded on
+/// [`RemovalError::NotClaimed`] if no connection on the map is founded on
 /// `key`.
-pub fn repoint_removal(state: &MapState, key: &SignatureKey) -> Result<Removal, CascadeError> {
-    let founded = founded_on(state, key).ok_or(CascadeError::NotClaimed {
+pub fn repoint_removal(state: &MapState, key: &SignatureKey) -> Result<Removal, RemovalError> {
+    let founded = founded_on(state, key).ok_or(RemovalError::NotClaimed {
         system: key.system_id,
     })?;
     Ok(connections_only(state, [founded]))
@@ -158,7 +158,7 @@ fn connections_only(
 /// that this leaves without connections.
 ///
 /// `connections` must be on the map.
-pub fn removal_of(
+pub(crate) fn removal_of(
     state: &MapState,
     connections: impl IntoIterator<Item = ConnectionId>,
 ) -> Removal {
@@ -179,11 +179,11 @@ pub fn removal_of(
 /// What removing connection `id` by hand takes, the Connection panel's Remove:
 /// see [`removal_of`]. If the connection has a conflicting claim, that leaves
 /// the disputed signature to the others, so it settles the conflict or makes
-/// it smaller. [`CascadeError::NotOnMap`] if it isn't on the map.
-pub fn connection_removal(state: &MapState, id: ConnectionId) -> Result<Removal, CascadeError> {
+/// it smaller. [`RemovalError::NotOnMap`] if it isn't on the map.
+pub fn connection_removal(state: &MapState, id: ConnectionId) -> Result<Removal, RemovalError> {
     let on_map = |c| is_on_map(state, c);
     if !state.connections.get(&id).is_some_and(on_map) {
-        return Err(CascadeError::NotOnMap(id));
+        return Err(RemovalError::NotOnMap(id));
     }
     Ok(removal_of(state, [id]))
 }
@@ -194,12 +194,12 @@ pub fn connection_removal(state: &MapState, id: ConnectionId) -> Result<Removal,
 /// signature-keyed entry would often be shown as one hole with the earlier
 /// first seen, and the new hole would look expired (ADR 0010). Empty if none is
 /// dead.
-pub fn dead_removal(
+pub(crate) fn dead_removal(
     state: &MapState,
     a: SystemId,
     b: SystemId,
     at: Timestamp,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    data: &impl WormholeData,
 ) -> Removal {
     removal_of(state, dead_between(state, a, b, at, data))
 }
@@ -211,12 +211,12 @@ pub fn dead_removal(
 /// but the signatures at their far ends stay: only one of those holes is the
 /// signature's, so another's may be a live one.
 ///
-/// [`CascadeError::NotClaimed`] if no connection on the map claims it:
+/// [`RemovalError::NotClaimed`] if no connection on the map claims it:
 /// removing it is then a plain delete.
-pub fn signature_removal(state: &MapState, key: &SignatureKey) -> Result<Removal, CascadeError> {
+pub fn signature_removal(state: &MapState, key: &SignatureKey) -> Result<Removal, RemovalError> {
     let removal = removing_signatures(state, BTreeSet::from([*key]));
     if removal.connections.is_empty() {
-        return Err(CascadeError::NotClaimed {
+        return Err(RemovalError::NotClaimed {
             system: key.system_id,
         });
     }
@@ -396,6 +396,23 @@ impl AddedFrom {
 }
 
 impl Removed {
+    /// The record of an edit in `epoch` at `at` that wrote nothing.
+    pub(crate) fn nothing(epoch: Epoch, at: Timestamp) -> Self {
+        Self {
+            epoch,
+            marks: Vec::new(),
+            signatures: Vec::new(),
+            at,
+            old_hole: Vec::new(),
+            new_hole: None,
+            after: None,
+            cleared_claims: Vec::new(),
+            written_claims: Vec::new(),
+            replaced_eol: Vec::new(),
+            added: Vec::new(),
+        }
+    }
+
     /// Whether it marked connection `id` removed.
     pub fn marked(&self, id: ConnectionId) -> bool {
         self.marks.iter().any(|m| m.connection == id)

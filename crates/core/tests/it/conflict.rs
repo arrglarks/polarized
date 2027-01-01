@@ -3,8 +3,8 @@
 //! conflict exists only on read, until a member keeps one claim or none.
 
 use polarized_core::{
-    ActorId, CascadeError, ConnectionId, EditError, MapDocument, MapId, MapName, PeerSyncState,
-    Removal, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SystemId, Timestamp,
+    ActorId, ConnectionId, EditError, MapDocument, MapId, MapName, PeerSyncState, Removal,
+    RemovalError, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SystemId, Timestamp,
     claimants, conflict_removal, is_claimed, is_conflicting, merged_twin, unknown_systems,
 };
 
@@ -264,7 +264,7 @@ fn undoing_a_fix_leaves_the_sig_where_it_was_named_since() {
 #[test]
 fn undoing_a_fix_gives_nothing_back_to_a_loser_removed_since() {
     // Neither claimant is founded on the sig, so the fix removes nothing.
-    // S – Y, removed since, would claim it again once shown again.
+    // S – Y, removed since, would claim it again once it is added again.
     let (mut a, mut b, abc) = two_members();
     a.add_system(T, t(3_000)).unwrap();
     let other = a.add_connection(S, T, t(3_000)).unwrap();
@@ -307,7 +307,7 @@ fn keeping_the_founding_claim_un_claims_the_later_one_as_a_plain_edit() {
     let state = c.a.state().unwrap();
     assert_eq!(
         conflict_removal(&state, &c.abc, Some(c.founded)),
-        Err(CascadeError::NotClaimed { system: S }),
+        Err(RemovalError::NotClaimed { system: S }),
         "no connection goes"
     );
 

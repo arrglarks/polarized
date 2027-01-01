@@ -15,9 +15,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::cascade::is_on_map;
 use crate::connection::ConnectionId;
 use crate::document::MapState;
+use crate::removal::is_on_map;
 use crate::system::SystemId;
 use crate::time::Timestamp;
 use crate::wormhole::{Space, classify};
@@ -210,7 +210,7 @@ impl Chains {
     /// Whether an online character in `system` keeps it showing whatever the
     /// map says of it (#607). It may not be on the map then, or be taken off
     /// it at any time, so an edit in it adds or restores it.
-    pub fn is_kept_by_character(&self, system: SystemId) -> bool {
+    pub fn shows_for_character(&self, system: SystemId) -> bool {
         self.occupied.contains(&system)
     }
 }
@@ -221,7 +221,7 @@ impl Chains {
 ///
 /// Members don't all know of the same characters, so what an edit writes must
 /// not depend on the answer. The one exception is whether it also adds the
-/// system it is made in ([`Chains::is_kept_by_character`]).
+/// system it is made in ([`Chains::shows_for_character`]).
 ///
 /// A home, a pin and an online character each anchor their whole chain. What
 /// differs for a system by itself:

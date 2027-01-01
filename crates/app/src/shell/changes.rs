@@ -13,7 +13,8 @@
 //! To add a change: give [`Change`] a variant that says what happened, not
 //! what to push, give it an arm in [`Shared::changed`], and name it where
 //! it happens, once the model is up to date. If an existing variant's
-//! description fits, use that one.
+//! description fits, use that one. If characters or a map are new with it, say
+//! it with [`Shared::anchors_changed`].
 //!
 //! To add a topic: give it a `push_*` function here (or, if it is pushed by
 //! a task of its own, a [`Notify`] in [`Wakes`]) and go through every arm of
@@ -256,22 +257,10 @@ impl<S: Sink> Shared<S> {
             // A home shows whether or not anything leads to it, so which
             // systems show may have changed. The view itself follows
             // `Change::Roles`.
-            Change::SignedHomes(map) => {
-                self.held_jumps_may_show(model);
-                self.wake_waiting_scans(model);
-                self.wake_destinations_of(model, map);
-                if model.active == Some(map) {
-                    self.wakes.kills.notify_one();
-                }
-            }
+            Change::SignedHomes(map) => self.other_systems_may_show(model, Some(map)),
             Change::WaitOver(map) | Change::OnScreen(map) => {
-                self.held_jumps_may_show(model);
-                self.wake_waiting_scans(model);
                 self.wake_view_of(model, map);
-                self.wake_destinations_of(model, map);
-                if model.active == Some(map) {
-                    self.wakes.kills.notify_one();
-                }
+                self.other_systems_may_show(model, Some(map));
             }
             Change::KillFeed | Change::KillWarnings => self.wakes.kills.notify_one(),
             Change::KillSettings => {
@@ -291,11 +280,7 @@ impl<S: Sink> Shared<S> {
             Change::PeersPresence => {
                 // Which decides whether the view changes too.
                 self.wakes.presence.notify_one();
-                // Which systems show may have changed.
-                self.held_jumps_may_show(model);
-                self.wake_waiting_scans(model);
-                self.wakes.kills.notify_one();
-                self.wakes.destinations.notify_one();
+                self.other_systems_may_show(model, None);
             }
             Change::Peers(map) => self.push_peers_of(model, map),
             Change::Roles(map) => {
@@ -379,17 +364,23 @@ impl<S: Sink> Shared<S> {
             // Its characters' switches are listed under its name.
             self.push_characters(model);
         }
-        if arrived || parts.map_destinations || parts.rest {
+        if arrived || parts.rest {
+            self.wake_view_of(model, map);
+            self.other_systems_may_show(model, Some(map));
+        } else if parts.map_destinations {
             self.wake_destinations_of(model, map);
         }
-        if arrived || parts.rest {
-            self.held_jumps_may_show(model);
-            self.wake_waiting_scans(model);
-            self.wake_view_of(model, map);
-            // Which systems show may have changed.
-            if model.active == Some(map) {
-                self.wakes.kills.notify_one();
-            }
+    }
+
+    /// Which systems show on `map` may have changed, on every map if it is
+    /// `None`. Wakes the pushers of all that goes by that but the view, which
+    /// each change has its own way to.
+    fn other_systems_may_show(&self, model: &Model, map: Option<MapId>) {
+        self.held_jumps_may_show(model);
+        self.wake_waiting_scans(model);
+        if map.is_none_or(|map| model.active == Some(map)) {
+            self.wakes.kills.notify_one();
+            self.wakes.destinations.notify_one();
         }
     }
 

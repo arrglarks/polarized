@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use polarized_core::cascade::{connection_removal, is_on_map};
+use polarized_core::removal::{connection_removal, is_on_map};
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
     Listings, MapDocument, MapId, MapName, MassState, PeerSyncState, ScanGroup, SigId, Signature,
@@ -260,7 +260,7 @@ fn relisted(e: &Entry, id: u64) -> Entry {
 }
 
 #[test]
-fn a_shown_import_adopts_a_relisting_under_a_greater_id() {
+fn an_import_on_the_map_adopts_a_relisting_under_a_greater_id() {
     let [e, _] = fan();
     let mut a = imported(std::slice::from_ref(&e));
     let id = e.connection_id();

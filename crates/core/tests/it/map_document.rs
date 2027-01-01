@@ -965,20 +965,25 @@ fn undo_leaves_a_mark_that_holds_a_conflict() {
     assert_eq!(b.state().unwrap(), state);
 }
 
-#[test]
-fn undo_is_refused_in_another_epoch() {
-    let mut a = MapDocument::create(MAP, name("Home chain"), actor(1));
-    let chain = removed_chain(&mut a);
-    // The same history, carried into a new epoch.
+/// `doc`'s map with the same history, carried into a new epoch.
+fn in_a_new_epoch(doc: &mut MapDocument) -> MapDocument {
     let next = DocumentId {
         map_id: MAP,
         epoch: Epoch {
-            seq: a.id().epoch.seq + 1,
+            seq: doc.id().epoch.seq + 1,
             id: [9; 16],
         },
     };
     let mut rebased = MapDocument::empty(next, actor(1));
-    sync(&mut a, &mut rebased);
+    sync(doc, &mut rebased);
+    rebased
+}
+
+#[test]
+fn undo_is_refused_in_another_epoch() {
+    let mut a = MapDocument::create(MAP, name("Home chain"), actor(1));
+    let chain = removed_chain(&mut a);
+    let mut rebased = in_a_new_epoch(&mut a);
     let before = rebased.heads();
 
     assert_eq!(
@@ -988,6 +993,21 @@ fn undo_is_refused_in_another_epoch() {
     assert_eq!(rebased.heads(), before);
     let state = rebased.state().unwrap();
     assert!(state.connections[&chain.start].removed_at.is_some());
+}
+
+#[test]
+fn undoing_an_unpin_is_refused_in_another_epoch() {
+    let mut a = MapDocument::create(MAP, name("Home chain"), actor(1));
+    a.add_system(OUT, t(1_000)).unwrap();
+    a.set_pinned(OUT, true).unwrap();
+    let unpinned = a.unpin(OUT).unwrap();
+    let mut rebased = in_a_new_epoch(&mut a);
+    let before = rebased.heads();
+
+    assert_eq!(rebased.undo_unpin(&unpinned), Err(EditError::OtherEpoch));
+
+    assert_eq!(rebased.heads(), before);
+    assert!(!rebased.state().unwrap().systems[&OUT].pinned);
 }
 
 #[test]

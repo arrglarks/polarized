@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use polarized_core::cascade::is_on_map;
+use polarized_core::removal::is_on_map;
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
     ImportSwitch, MapDocument, MapId, MapName, PeerSyncState, Repoint, Retire, SigId, Signature,
@@ -433,7 +433,7 @@ fn concurrent_fetches_converge_on_one_time() {
 #[test]
 fn a_restored_import_claims_its_hub_signature_even_if_that_was_set_to_unknown_since() {
     // Thera is on the map without the import, so a member can correct
-    // THE-001 while the import is off. "Unknown" makes the hidden import
+    // THE-001 while the import is off. "Unknown" makes the removed import
     // give it up; restored without it, the hole would show beside its own
     // unknown system.
     let (mut a, _, e) = two_members();

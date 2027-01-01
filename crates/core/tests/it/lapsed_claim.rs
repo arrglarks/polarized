@@ -1,7 +1,7 @@
-//! A connection that isn't shown claims nothing (#611): a signature it
+//! A removed connection claims nothing (#611): a signature it
 //! leaves behind stands for an unknown system again, which "Leads to", a
 //! jump or a claim by hand can take. Its stored claim stays, so it claims
-//! the signature again once it is shown again.
+//! the signature again once it is back on the map.
 
 use polarized_core::{
     ActorId, ConnectionChoice, ConnectionId, EolStage, Homes, LedTo, MapDocument, MapId, MapName,
@@ -219,9 +219,9 @@ fn undoing_the_removal_while_another_member_uses_leads_to_is_a_conflicting_claim
 }
 
 #[test]
-fn a_jump_leaves_a_signature_claimed_by_a_connection_it_shows_again() {
-    // Hidden only by an end's mark, as concurrent edits can leave it, a
-    // connection shows again once the jump puts that end back.
+fn a_jump_leaves_a_signature_claimed_by_a_connection_it_brings_back() {
+    // Off the map only for an end's mark, as concurrent edits can leave it, a
+    // connection is back once the jump puts that end back.
     let k = SystemId(31000004);
     for (to, removed_end) in [(X, J), (k, k)] {
         let (mut c, _) = removed_chain();
@@ -241,7 +241,7 @@ fn a_jump_leaves_a_signature_claimed_by_a_connection_it_shows_again() {
 }
 
 #[test]
-fn clearing_a_report_clears_the_copy_a_hidden_twin_carried_but_no_later_one() {
+fn clearing_a_report_clears_the_copy_a_removed_twin_carried_but_no_later_one() {
     // DEF-456 was reported before H – J claimed it. H – J is removed and
     // jumped again, which adds the pair's bare connection: the two would
     // show as one if the removal were undone.

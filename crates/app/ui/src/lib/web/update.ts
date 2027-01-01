@@ -82,6 +82,6 @@ export function isAnother(previous: Remembered, map: WebMap, chains: readonly Ch
   const there = new Set([...unfolded, ...foundSince(previous, map).map((f) => f.system)]);
   const systems = chains.flatMap((c) => c.cards).filter((id) => systemOf(id) !== null);
   const known = systems.filter((id) =>
-    Object.hasOwn(previous.cards, id) || there.has(id) || Object.hasOwn(previous.removed.cards, id));
+    Object.hasOwn(previous.cards, id) || there.has(id) || Object.hasOwn(previous.gone.cards, id));
   return systems.length > 0 && (known.length === 0 || (away && known.length < systems.length / 2));
 }

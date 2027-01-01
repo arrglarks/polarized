@@ -116,9 +116,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
-use crate::cascade::{claimed_by, is_on_map};
 use crate::chains::anchored;
-use crate::hole::{merged_connection, merged_twin};
+use crate::hole::hole_of;
+use crate::removal::{claimed_by, is_on_map};
 use crate::signature::{ScanGroup, Signature, SignatureGroup};
 use crate::unknown::stores_claim;
 use crate::wormhole::EOL_4H_LIFETIME;
@@ -944,10 +944,7 @@ pub fn plan_retirement(
         .filter_map(|c| {
             // The hole it is recorded for: with a member's jump-mapped
             // twin, its reports count too.
-            let merged = merged_twin(state, &c.id)
-                .and_then(|twin| state.connections.get(&twin))
-                .map(|twin| merged_connection(c, twin));
-            let expired = seen_estimate(merged.as_ref().unwrap_or(c), hole_types, now)
+            let expired = seen_estimate(&hole_of(state, c), hole_types, now)
                 .filter(|e| e.status == LifeStatus::Expired)
                 .map(|e| Retirement {
                     connection: c.id,

@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use crate::common::{Recorder, offline_login};
+use crate::common::{Recorder, add_signature, claim, link, offline_login, view};
 use polarized_app::topic::{MapView, Notice, ScanGroup, SignatureGroup, UiMapId, UndoAction};
 use polarized_app::{ErrorKind, Shell};
 
@@ -31,44 +31,12 @@ async fn chain(dir: &Path) -> (Shell<Recorder>, UiMapId) {
     map(dir, &[(HOME, A), (A, B), (B, C)]).await
 }
 
-async fn add_signature(shell: &Shell<Recorder>, id: &UiMapId, system: u32, sig: &str) {
-    shell
-        .add_signature(
-            id.clone(),
-            system,
-            sig.into(),
-            ScanGroup::Signature,
-            SignatureGroup::Wormhole,
-            None,
-        )
-        .await
-        .unwrap();
-}
-
-/// Claims `sig` in `system` for `system`'s wormhole of connection
-/// `system`-`other`.
-async fn claim(shell: &Shell<Recorder>, id: &UiMapId, system: u32, other: u32, sig: &str) {
-    add_signature(shell, id, system, sig).await;
-    shell
-        .claim_signature(id.clone(), link(system, other), system, Some(sig.into()))
-        .await
-        .unwrap();
-}
-
 /// The undo token of the last notice, which must be an `Undoable`.
 fn last_token(shell: &Shell<Recorder>) -> u32 {
     match shell.sink().all::<Notice>().last() {
         Some(Notice::Undoable { token, .. }) => *token,
         other => panic!("expected an Undoable notice, got {other:?}"),
     }
-}
-
-fn link(a: u32, b: u32) -> String {
-    format!("{}:{}", a.min(b), a.max(b))
-}
-
-async fn view(shell: &Shell<Recorder>) -> MapView {
-    shell.get_active_map_view().await.unwrap().map.unwrap()
 }
 
 fn shown(view: &MapView) -> Vec<u32> {
