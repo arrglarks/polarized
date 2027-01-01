@@ -200,7 +200,6 @@
           message={removeAsked?.message ?? ""}
           detail={removeAsked?.detail}
           verb="Remove for everyone"
-          busyVerb="Removing…"
           danger
           onConfirm={() => commands.confirmRemoveExpired(removeAsked?.mapId ?? mapId)}
         >

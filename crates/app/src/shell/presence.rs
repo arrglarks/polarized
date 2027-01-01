@@ -240,8 +240,8 @@ impl<S: Sink> Shared<S> {
         self.placed(model, member, Some(map)).chains()
     }
 
-    /// The systems that an edit made here hid, or would hide (D24 of #745), with `member`'s
-    /// map as it was `before` the edit and as it is `after`.
+    /// The systems that an edit made here hid, or would hide (D24 of #745),
+    /// with `member`'s map as it was `before` the edit and as it is `after`.
     pub(super) fn hidden_by(
         &self,
         model: &Model,

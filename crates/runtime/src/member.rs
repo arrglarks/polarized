@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use polarized_core::{
-    AccessPolicy, Cleanup, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry, EolStage,
-    Epoch, GateGraph, Heads, HoleType, HoleTypes, ImportPlan, Kill, LedTo, Listings, MapDocument,
-    MapId, MapName, MapState, MappedJump, MassState, PeerSyncState, Removal, RemovalError, Removed,
-    Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemId, TargetClass, Timestamp,
-    Unpinned, WormholeData, connection_removal, merge, missing_removal, parse_scan,
-    should_map_jump, signature_removal,
+    AccessPolicy, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry, EolStage, Epoch,
+    ExpiredRemoval, GateGraph, Heads, HoleType, HoleTypes, ImportPlan, Kill, LedTo, Listings,
+    MapDocument, MapId, MapName, MapState, MappedJump, MassState, PeerSyncState, Removal,
+    RemovalError, Removed, Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry,
+    ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemId,
+    TargetClass, Timestamp, Unpinned, WormholeData, connection_removal, merge, missing_removal,
+    parse_scan, should_map_jump, signature_removal,
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, KillNews, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES,
@@ -1101,7 +1101,7 @@ impl Member {
         &self,
         data: &'static (impl WormholeData + Sync),
         now: Timestamp,
-    ) -> Result<Vec<Cleanup>, MemberError> {
+    ) -> Result<Vec<ExpiredRemoval>, MemberError> {
         self.edit(move |doc| doc.remove_expired(data, now)).await
     }
 

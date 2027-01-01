@@ -5,8 +5,9 @@
 //! shows while something anchors it ([`chains`](crate::chains())). Each
 //! trigger has a function that works out from a [`MapState`] what it takes:
 //! [`connection_removal`], [`signature_removal`], [`missing_removal`] and, for
-//! the dead connections that a new hole replaces, [`dead_removal`].
-//! Correcting where a hole leads takes no signature: [`repoint_removal`] and
+//! the dead connections that a new hole replaces, [`dead_removal`]. What the
+//! app removes by itself once it has expired,
+//! [`plan_expired_removal`](crate::plan_expired_removal) works out. Correcting where a hole leads takes no signature: [`repoint_removal`] and
 //! [`conflict_removal`]. All of it goes by the map alone, never by what is
 //! showing or who is online, so every member writes the same.
 //!

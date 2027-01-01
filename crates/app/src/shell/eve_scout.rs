@@ -67,8 +67,11 @@ impl<S: Sink> Shell<S> {
             loop {
                 let now = SystemTime::now();
                 if shared.retiring().clock_due(now) {
-                    shared.retire_by_clock(now).await;
+                    // First, as an import can keep two entries of its pair from
+                    // being one hole. Without it, a live one of them could be
+                    // taken to be as old as the other.
                     shared.remove_expired(now).await;
+                    shared.retire_by_clock(now).await;
                 }
                 shared.poll_eve_scout(now).await;
                 tokio::time::sleep(POLL_TICK).await;

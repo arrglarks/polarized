@@ -6,10 +6,11 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use polarized_core::{
-    ActorId, CleanupSwitch, ConnectionId, Entry, EntryId, EolStage, HoleSpawns, HoleType,
-    HoleTypeInfo, HoleTypes, Homes, Listings, MapDocument, MapId, MapName, PeerSyncState,
-    ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SpawnClass, SystemClasses, SystemId,
-    TargetClass, Timestamp, Wormhole, chains, connections_on_map, plan_cleanup, unknown_systems,
+    ActorId, ConnectionId, Entry, EntryId, EolStage, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes,
+    Homes, Listings, MapDocument, MapId, MapName, PeerSyncState, RemoveExpiredSwitch, ScanGroup,
+    SigId, Signature, SignatureGroup, SignatureKey, SpawnClass, SystemClasses, SystemId,
+    TargetClass, Timestamp, Wormhole, chains, connections_on_map, plan_expired_removal,
+    unknown_systems,
 };
 
 use crate::no_data::NoData;
@@ -169,7 +170,7 @@ fn sync(a: &mut MapDocument, b: &mut MapDocument) {
 fn the_option_is_off_until_a_member_switches_it_on_for_everyone() {
     let mut a = new_map();
     let mut b = joined(&mut a);
-    let off = CleanupSwitch {
+    let off = RemoveExpiredSwitch {
         on: false,
         changed_at: None,
     };
@@ -178,7 +179,7 @@ fn the_option_is_off_until_a_member_switches_it_on_for_everyone() {
     a.set_remove_expired(true, t(5)).unwrap();
     sync(&mut a, &mut b);
 
-    let on = CleanupSwitch {
+    let on = RemoveExpiredSwitch {
         on: true,
         changed_at: Some(t(5)),
     };
@@ -289,10 +290,10 @@ fn a_hole_recorded_as_two_entries_is_judged_and_goes_as_one() {
     is_q063(&mut doc, keyed);
 
     // First seen at 0 by one entry, and a Q063 by the other.
-    let cleanups = doc.remove_expired(&Holes, hours(20)).unwrap();
+    let removals = doc.remove_expired(&Holes, hours(20)).unwrap();
 
-    assert_eq!(cleanups.len(), 1, "it counts once");
-    assert_eq!(cleanups[0].connection, keyed);
+    assert_eq!(removals.len(), 1, "it counts once");
+    assert_eq!(removals[0].connection, keyed);
     assert_eq!(removed_at(&doc, bare), Some(hours(16)));
     assert_eq!(removed_at(&doc, keyed), Some(hours(16)));
 }
@@ -436,6 +437,22 @@ fn a_collapsed_import_goes_with_all_its_signatures() {
     assert_eq!(signatures(&doc), []);
 }
 
+#[test]
+fn an_import_whose_hole_type_a_member_cleared_goes_when_it_has_outlived_every_type() {
+    let (mut doc, id) = imported();
+    doc.set_hole_type(id, THERA, None).unwrap();
+    doc.set_hole_type(id, HOME, None).unwrap();
+
+    // Its own retirement has nothing to go by.
+    doc.retire_eve_scout(&Holes, hours(48), None::<(Timestamp, &Listings)>)
+        .unwrap();
+    doc.remove_expired(&Holes, t(48 * HOUR - 1)).unwrap();
+    assert_eq!(on_map(&doc), [id]);
+
+    doc.remove_expired(&Holes, hours(48)).unwrap();
+    assert_eq!(removed_at(&doc, id), Some(hours(48)));
+}
+
 // ----- The plan, before it is switched on -----
 
 #[test]
@@ -444,9 +461,9 @@ fn the_plan_says_what_would_go_while_the_option_is_off() {
     doc.set_remove_expired(false, t(2)).unwrap();
     let state = doc.state().unwrap();
 
-    let plan = plan_cleanup(&state, &Holes, hours(48));
+    let plan = plan_expired_removal(&state, &Holes, hours(48));
 
-    let going: Vec<_> = plan.cleanups.iter().map(|c| c.connection).collect();
+    let going: Vec<_> = plan.removals.iter().map(|c| c.connection).collect();
     assert_eq!(going, [id]);
     assert_eq!(connections_on_map(&plan.after).count(), 0);
 }

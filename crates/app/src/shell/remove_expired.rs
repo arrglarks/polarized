@@ -3,12 +3,11 @@
 //!
 //! Every running app does this by its own clock, with no leader, as the writes
 //! merge. What is due goes by the map and the clock alone
-//! ([`plan_cleanup`](polarized_runtime::plan_cleanup)). It is silent: no
+//! ([`plan_expired_removal`](polarized_runtime::plan_expired_removal)). It is silent: no
 //! notice and no undo.
 //!
-//! **An outdated copy of a map mustn't be cleaned**: it may lack a newer
-//! end-of-life report, say, and cleaning from it would remove a live connection
-//! for everyone. So after launch a map waits until it has synced with another
+//! **Nothing goes by an outdated copy of a map**: it may lack a newer
+//! end-of-life report, say, and so remove a live connection for everyone. So after launch a map waits until it has synced with another
 //! member, or for [`SYNC_WAIT`] if none can be reached. It waits again when the
 //! checks have stopped for a while, as when the computer slept. A map with no
 //! other known member doesn't wait.
@@ -17,9 +16,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::MutexGuard;
 use std::time::{Duration, SystemTime};
 
-use polarized_runtime::{MapId, Member, OnionAddr, Timestamp, plan_cleanup};
+use polarized_runtime::{MapId, Member, OnionAddr, Timestamp, plan_expired_removal};
 use polarized_sde::Sde;
 
+use super::sharing::count;
 use super::{Shared, Shell, Sink, timestamp};
 use crate::error::CommandError;
 use crate::topic::{RemoveExpiredOutcome, UiMapId};
@@ -54,8 +54,9 @@ struct Waiting {
 }
 
 impl SyncWaits {
-    /// Whether `member`'s map may be cleaned at `at`.
-    fn is_over(&mut self, member: &Member, at: SystemTime) -> bool {
+    /// Notes that `member`'s map is checked at `at`, which can start its wait or
+    /// end it, and returns whether what is due may go.
+    fn check(&mut self, member: &Member, at: SystemTime) -> bool {
         let synced = last_syncs(member);
         let wait = self.maps.entry(member.map_id()).or_insert(SyncWait {
             checked: at,
@@ -110,13 +111,13 @@ impl<S: Sink> Shell<S> {
         let now = SystemTime::now();
         let state = member.state().await?;
         if on && !state.remove_expired.on {
-            let plan = plan_cleanup(&state, Sde::embedded(), timestamp(now));
-            if !plan.cleanups.is_empty() {
+            let plan = plan_expired_removal(&state, Sde::embedded(), timestamp(now));
+            if !plan.removals.is_empty() {
                 let model = self.model();
-                let systems = self.shared.hidden_by(&model, &member, &state, &plan.after);
+                let hidden = self.shared.hidden_by(&model, &member, &state, &plan.after);
                 return Ok(RemoveExpiredOutcome::NeedsConfirmation {
-                    connections: count(plan.cleanups.len()),
-                    systems: count(systems.systems.len()),
+                    connections: count(plan.removals.len()),
+                    systems: count(hidden.systems.len()),
                 });
             }
         }
@@ -157,7 +158,7 @@ impl<S: Sink> Shared<S> {
     }
 
     async fn remove_expired_from(&self, member: &Member, at: SystemTime) {
-        if !self.sync_waits().is_over(member, at) {
+        if !self.sync_waits().check(member, at) {
             return;
         }
         let map = member.map_id();
@@ -172,8 +173,4 @@ impl<S: Sink> Shared<S> {
             Err(e) => eprintln!("couldn't remove expired connections in map {map}: {e}"),
         }
     }
-}
-
-fn count(n: usize) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
 }

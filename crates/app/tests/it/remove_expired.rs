@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use crate::common::hidden_chain::{A, B, BEE, HOME, JITA, Setup, drawn, shows};
+use crate::common::kill_world::released;
 use crate::common::{
     Recorder, claim, eventually, invite, link, offline_login, open_on_network, undo_toasts, view,
 };
@@ -196,6 +197,31 @@ async fn a_character_beyond_it_holds_nothing_up_and_its_chain_stays_on_view() {
     shell.shutdown().await;
 }
 
+#[tokio::test]
+async fn the_check_on_launch_removes_what_expired_while_the_app_was_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let shell = open(dir.path()).await;
+    let map = with_expired(&shell).await;
+    switch_on(&shell, &map).await;
+    // So nothing is fetched from EVE-Scout.
+    (shell.set_eve_scout_import(map.clone(), false))
+        .await
+        .unwrap();
+    shell.connect(map.clone(), HOME, B).await.unwrap();
+    expire(&shell, &map, HOME, B).await;
+    shell.shutdown().await;
+    released(dir.path()).await;
+
+    let shell = open(dir.path()).await;
+    shell.start_eve_scout();
+
+    eventually("the expired connection to go", || async {
+        (drawn(&view(&shell).await) == [HOME]).then_some(())
+    })
+    .await;
+    shell.shutdown().await;
+}
+
 // ----- The wait for a sync -----
 
 /// Two installations with the same map, with the option on and HOME – A – B,
@@ -248,6 +274,7 @@ impl Two {
     async fn relaunch(&mut self) {
         self.ours.shutdown().await;
         let dir = self.dir.path().join("ours");
+        released(&dir).await;
         self.ours = open_on_network(&dir, &self.network, offline_login()).await;
     }
 
@@ -335,6 +362,7 @@ async fn after_a_sleep_it_waits_for_a_new_sync() {
     assert_eq!(lines(&two.ours).await.len(), 2, "it synced before that");
 
     let dir = two.dir.path().join("peer");
+    released(&dir).await;
     two.peer = open_on_network(&dir, &two.network, offline_login()).await;
     let at = woke + 2 * MINUTE;
     two.checked_until("it to go after a sync", at, |lines| lines.is_empty())

@@ -2063,7 +2063,8 @@ pub struct ConnectionLine {
     pub a: u32,
     /// The higher system ID.
     pub b: u32,
-    /// Its wormholes are gone. It still counts for layout until it is removed or pruned.
+    /// Its wormholes are gone. It still counts for layout until it is removed
+    /// or pruned.
     pub collapsed: bool,
     /// The wormhole in system `a`.
     pub a_wormhole: WormholeLine,

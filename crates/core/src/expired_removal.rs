@@ -1,11 +1,12 @@
 //! The option **Remove expired connections automatically** (#720): which
 //! connections a map that has it on no longer keeps, and what goes with each.
 //!
-//! Each map has a shared switch, [`CleanupSwitch`]: absent means off. While it
-//! is on, every running app removes what is due ([`plan_cleanup`]) with
-//! [`MapDocument::remove_expired`]. That goes by the map and the clock alone,
-//! in hidden chains too, never by what is showing or who is online. So every
-//! member writes the same, whichever of them does it and when.
+//! Each map has a shared switch, [`RemoveExpiredSwitch`]: absent means off.
+//! While it is on, every running app removes what is due
+//! ([`plan_expired_removal`]) with [`MapDocument::remove_expired`]. That goes
+//! by the map and the clock alone, in hidden chains too, never by what is
+//! showing or who is online. So every member writes the same, whichever of
+//! them does it and when.
 //!
 //! # What is due
 //!
@@ -16,7 +17,8 @@
 //!
 //! An imported connection that its own retirement judges by the clock
 //! ([`plan_retirement`](crate::plan_retirement)) is left to that, which keeps
-//! the signatures a member edited. That leaves the collapsed ones.
+//! the signatures a member edited. That leaves the collapsed ones, and those
+//! that nothing seen on them gives a lifetime.
 //!
 //! # What goes
 //!
@@ -38,7 +40,7 @@ use crate::{Connection, ConnectionId, MapState, Removal, Timestamp, entry_of};
 /// Absent means off, with no change time. Any member can flip it for everyone;
 /// concurrent flips are last-write-wins.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CleanupSwitch {
+pub struct RemoveExpiredSwitch {
     pub on: bool,
     /// When a member last flipped it, if ever.
     pub changed_at: Option<Timestamp>,
@@ -46,7 +48,7 @@ pub struct CleanupSwitch {
 
 /// One connection that is due, and what goes with it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Cleanup {
+pub struct ExpiredRemoval {
     /// The connection, as the view lists it.
     pub connection: ConnectionId,
     /// When it died: its `removed_at`.
@@ -54,24 +56,28 @@ pub struct Cleanup {
     pub removal: Removal,
 }
 
-/// What [`plan_cleanup`] worked out.
+/// What [`plan_expired_removal`] worked out.
 #[derive(Debug, Clone, PartialEq)]
-pub struct CleanupPlan {
+pub struct ExpiredRemovalPlan {
     /// What goes, in the order the connections died.
-    pub cleanups: Vec<Cleanup>,
+    pub removals: Vec<ExpiredRemoval>,
     /// The map without it.
     pub after: MapState,
 }
 
 /// What is due in `state` at `now`, whether the map has the option on or not.
-pub fn plan_cleanup(state: &MapState, data: &impl WormholeData, now: Timestamp) -> CleanupPlan {
+pub fn plan_expired_removal(
+    state: &MapState,
+    data: &impl WormholeData,
+    now: Timestamp,
+) -> ExpiredRemovalPlan {
     let due = |hole: Connection| {
         let at = dies_at(&hole, data);
         (at <= now && !retires_by_clock(&hole, data, now)).then_some((at, hole.id))
     };
     let mut after = state.clone();
     let mut queue: BTreeSet<_> = connections_on_map(state).filter_map(due).collect();
-    let mut cleanups = Vec::new();
+    let mut removals = Vec::new();
     while let Some((at, connection)) = queue.pop_first() {
         let removal = removal_of(&after, [connection]);
         for id in &removal.connections {
@@ -82,7 +88,7 @@ pub fn plan_cleanup(state: &MapState, data: &impl WormholeData, now: Timestamp) 
         for key in &removal.signatures {
             after.signatures.remove(key);
         }
-        cleanups.push(Cleanup {
+        removals.push(ExpiredRemoval {
             connection,
             at,
             removal,
@@ -97,7 +103,7 @@ pub fn plan_cleanup(state: &MapState, data: &impl WormholeData, now: Timestamp) 
                 .filter_map(due),
         );
     }
-    CleanupPlan { cleanups, after }
+    ExpiredRemovalPlan { removals, after }
 }
 
 /// Whether `hole` is an imported connection whose own retirement goes by its

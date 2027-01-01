@@ -684,7 +684,10 @@ export type ConnectionLine = {
 	a: number,
 	/**  The higher system ID. */
 	b: number,
-	/**  Its wormholes are gone. It still counts for layout until pruned. */
+	/**
+	 *  Its wormholes are gone. It still counts for layout until it is removed
+	 *  or pruned.
+	 */
 	collapsed: boolean,
 	/**  The wormhole in system `a`. */
 	a_wormhole: WormholeLine,

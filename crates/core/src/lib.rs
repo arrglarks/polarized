@@ -39,7 +39,6 @@ pub use acl::{
 };
 pub use actor::ActorId;
 pub use chains::{Chain, Chains, Kept, OpenPanel, Reason, anchored, chains};
-pub use cleanup::{Cleanup, CleanupPlan, CleanupSwitch, plan_cleanup};
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
     Report, SelfConnection, SourceMarkers, Wormhole,
@@ -53,6 +52,9 @@ pub use eve_scout::{
     EVE_SCOUT_SOURCE, Entry, EntryAction, EntryId, ImportPlan, ImportSwitch, Listed, Listings,
     Retire, Retirement, Skip, entry_of, eve_scout_actor, import_on, plan_import, plan_retirement,
     plan_switch_off, source_of,
+};
+pub use expired_removal::{
+    ExpiredRemoval, ExpiredRemovalPlan, RemoveExpiredSwitch, plan_expired_removal,
 };
 pub use hole::{
     connections_on_map, founded_in, hole_of, is_listed, listed_as, merged_connection, merged_twin,
@@ -95,10 +97,10 @@ pub use wormhole::{
 pub mod acl;
 pub mod actor;
 pub mod chains;
-pub mod cleanup;
 pub mod connection;
 pub mod document;
 pub mod eve_scout;
+pub mod expired_removal;
 pub mod hex;
 pub mod hole;
 pub mod jumps;

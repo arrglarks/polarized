@@ -85,7 +85,6 @@ use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarVal
 use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
-use crate::cleanup::{Cleanup, CleanupSwitch, plan_cleanup};
 use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, SourceMarkers,
     Wormhole,
@@ -95,6 +94,7 @@ use crate::eve_scout::{
     eve_scout_actor, import_on, left_signatures, plan_import, plan_retirement, plan_switch_off,
     source_of,
 };
+use crate::expired_removal::{ExpiredRemoval, RemoveExpiredSwitch, plan_expired_removal};
 use crate::hole::{
     dead_between, founded_in, joining, open_ends, removed_twins, same_connection, with_merged_twin,
     with_merged_twins,
@@ -156,7 +156,7 @@ pub struct MapState {
     /// members skip their own fetch while it is recent.
     pub eve_scout_fetched_at: Option<Timestamp>,
     /// Whether members' apps remove expired connections automatically (#720).
-    pub remove_expired: CleanupSwitch,
+    pub remove_expired: RemoveExpiredSwitch,
     /// Every character switched on in the map (ADR 0017), by member, then
     /// character ID.
     pub roster: Vec<RosterEntry>,
@@ -2196,20 +2196,20 @@ impl MapDocument {
     }
 
     /// Removes, in this one edit, the connections that are due at `now`, if the
-    /// map has that switched on: see [`plan_cleanup`]. Each is marked removed
+    /// map has that switched on: see [`plan_expired_removal`]. Each is marked removed
     /// at the time it died, with its merged twin, and the signatures it claimed
     /// go at both ends, as in a removal by hand. Returns what went.
     pub fn remove_expired(
         &mut self,
         data: &impl WormholeData,
         now: Timestamp,
-    ) -> Result<Vec<Cleanup>, EditError> {
+    ) -> Result<Vec<ExpiredRemoval>, EditError> {
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
         if !state.remove_expired.on {
             return Ok(Vec::new());
         }
-        let cleanups = plan_cleanup(&state, data, now).cleanups;
-        for Cleanup { at, removal, .. } in &cleanups {
+        let removals = plan_expired_removal(&state, data, now).removals;
+        for ExpiredRemoval { at, removal, .. } in &removals {
             for &id in &removal.connections {
                 self.mark_connection_removed(id, *at)?;
             }
@@ -2217,7 +2217,7 @@ impl MapDocument {
                 self.remove_signature(key)?;
             }
         }
-        Ok(cleanups)
+        Ok(removals)
     }
 
     /// Restores `entry`'s imported connection, which the switch retired
@@ -3497,7 +3497,7 @@ impl Reader<'_> {
                 .scalar(&ROOT, EVE_SCOUT_FETCHED_AT)
                 .and_then(|v| v.as_i64())
                 .map(Timestamp),
-            remove_expired: CleanupSwitch {
+            remove_expired: RemoveExpiredSwitch {
                 on: self
                     .scalar(&ROOT, REMOVE_EXPIRED)
                     .and_then(|v| v.as_bool())

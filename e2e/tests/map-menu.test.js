@@ -18,6 +18,7 @@ import {
   waitForCardGone,
   waitForConnection,
   waitForSwitcher,
+  WRITE_TIMEOUT,
 } from "../lib/ui.js";
 
 /** Whether `element` has focus. */
@@ -47,6 +48,16 @@ function eveScoutBox(browser) {
 /** The Map menu's checkbox for removing expired connections. */
 function removeExpiredBox(browser) {
   return browser.$(`.//label[contains(normalize-space(.), "Remove expired connections automatically")]/input`);
+}
+
+/** Waits until the map has the removal of expired connections `state` ("on" or
+ * "off"), as the line under its checkbox says: the checkbox itself shows the
+ * choice before the app has taken it. */
+async function waitForRemoval(browser, state) {
+  const line = browser.$(
+    `.//label[contains(normalize-space(.), "Remove expired connections automatically")]/following::p[1][starts-with(normalize-space(.), "Turned ${state} ")]`,
+  );
+  await line.waitForExist({ timeout: WRITE_TIMEOUT, timeoutMsg: `the removal of expired connections never went ${state}` });
 }
 
 sharedTest("the Map menu renames in place and asks before switching EVE-Scout off", "map-menu", async (a, b) => {
@@ -180,20 +191,21 @@ sharedTest("switching on the removal of expired connections asks first, then rem
   await ba.keys(" ");
   await question.waitForDisplayed();
   await (await question.$("button=Remove for everyone")).click();
-  await question.waitForExist({ reverse: true });
+  await question.waitForExist({ reverse: true, timeout: WRITE_TIMEOUT });
   box = await removeExpiredBox(ba);
-  await ba.waitUntil(async () => await box.isSelected(), { timeoutMsg: "the checkbox stayed off" });
+  await waitForRemoval(ba, "on");
+  assert.equal(await box.isSelected(), true);
   await waitForFocus(ba, box, "the checkbox after switching on");
   await a.shot("on");
-  for (const browser of [ba, bb]) await waitForCardGone(browser, J164417, 30000);
+  for (const browser of [ba, bb]) await waitForCardGone(browser, J164417);
   await openMapName(bb);
-  const boxB = await removeExpiredBox(bb);
-  await bb.waitUntil(async () => await boxB.isSelected(), { timeout: 30000, timeoutMsg: "B's checkbox stayed off" });
+  await waitForRemoval(bb, "on");
+  assert.equal(await (await removeExpiredBox(bb)).isSelected(), true);
 
   // Off applies at once, and nothing is due any more, so on does too.
   await ba.keys(" ");
-  await ba.waitUntil(async () => !(await box.isSelected()), { timeoutMsg: "the checkbox stayed on" });
+  await waitForRemoval(ba, "off");
   await ba.keys(" ");
-  await ba.waitUntil(async () => await box.isSelected(), { timeoutMsg: "the checkbox didn't come on again" });
+  await waitForRemoval(ba, "on");
   assert.equal(await question.isExisting(), false, "switching on asked with nothing due");
 });
