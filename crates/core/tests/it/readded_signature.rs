@@ -1,5 +1,5 @@
 //! A signature added again after a removal deleted it: the removed
-//! connection that claimed it claims nothing while it is hidden, so the
+//! connection that claimed it claims nothing while it is removed, so the
 //! signature stands for an unknown system and "Leads to" can name where it
 //! goes.
 
@@ -115,9 +115,9 @@ fn leads_to_on_the_signature_added_again_brings_the_connection_back() {
 
 #[test]
 fn updating_a_signature_that_was_never_deleted_keeps_the_stored_claim() {
-    // T's signature DEF-456, claimed by T – U, is kept and hidden with T
-    // when the removal takes T (#84 §3). A paste into T later only updates
-    // it: T – U, hidden, doesn't claim it, but will once it is shown again.
+    // T's signature DEF-456, claimed by T – U, is kept when the
+    // removal takes T, and off the map with it (#84 §3). A paste into T later only updates
+    // it: T – U, removed, doesn't claim it, but will once it is back.
     let mut doc = MapDocument::create(
         MapId([5; 16]),
         MapName::new("Chain".into()).unwrap(),
@@ -225,11 +225,11 @@ fn undo_gives_a_later_claim_back_too() {
 }
 
 #[test]
-fn a_hole_unmarked_by_undo_but_still_hidden_comes_back_with_its_claim() {
+fn a_hole_unmarked_by_undo_but_with_a_removed_end_comes_back_with_its_claim() {
     let mut r = removed_chain();
     r.doc.upsert_signature(&wormhole_sig(r.abc, 5_000)).unwrap();
     // Another member's app, from before removals spared systems, marked T:
-    // undoing the removal doesn't clear that, so the old hole stays hidden.
+    // undoing the removal doesn't clear that, so the old hole stays off the map.
     r.doc.mark_system_removed(T, t(6_000)).unwrap();
 
     r.doc.undo_removal(&r.removed).unwrap();
@@ -254,7 +254,7 @@ fn undo_after_the_signature_was_added_again_and_deleted_claims_it_again() {
 }
 
 #[test]
-fn a_connection_hidden_only_by_its_far_end_keeps_its_claim() {
+fn a_connection_off_the_map_only_for_its_far_end_keeps_its_claim() {
     let mut doc = MapDocument::create(
         MapId([7; 16]),
         MapName::new("Chain".into()).unwrap(),
@@ -269,8 +269,8 @@ fn a_connection_hidden_only_by_its_far_end_keeps_its_claim() {
     let xyz = key(S, "XYZ-987");
     doc.upsert_signature(&wormhole_sig(xyz, 2_000)).unwrap();
     doc.claim_signature(st, &xyz).unwrap();
-    // Only T is marked, as a concurrent edit can leave it: S – T is hidden
-    // but not removed itself.
+    // Only T is marked, as a concurrent edit can leave it: S – T is off
+    // the map but not removed itself.
     doc.mark_system_removed(T, t(3_000)).unwrap();
     doc.remove_signature(&xyz).unwrap();
 
@@ -301,7 +301,7 @@ fn sync(a: &mut MapDocument, b: &mut MapDocument) {
 }
 
 #[test]
-fn a_removed_claim_lapses_even_after_a_shown_claimant_gives_the_signature_up() {
+fn a_removed_claim_lapses_even_after_a_claimant_on_the_map_gives_the_signature_up() {
     // Member A names ABC-123 as leading to T and removes it with its ×,
     // while member B, not seeing that, claims it for S – Y.
     let mut a = MapDocument::create(

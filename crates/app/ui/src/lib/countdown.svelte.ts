@@ -4,8 +4,8 @@
 /** How long such a popup shows, not counting time it is held. */
 export const POPUP_MS = 15_000;
 
-/** Why a popup is held: the pointer is over it, focus is inside it, the
- * window doesn't have focus, or a follow-up question in it is open. */
+/** Why a popup is held: the pointer is over it, focus is inside it, or the
+ * window doesn't have focus. */
 export type HoldReason = "pointer" | "focus" | "window";
 
 export class Countdown {

@@ -2044,7 +2044,7 @@ impl MapDocument {
     /// §2.3–§6): writes [`plan_import`]'s plan for them in this one edit,
     /// and returns it. Each entry it takes becomes an imported connection
     /// (see [`crate::eve_scout`]), and a scout's newer edit is followed onto
-    /// it; one shown with nothing new, or skipped, writes nothing, so
+    /// it; one on the map with nothing new, or skipped, writes nothing, so
     /// importing the same copy again adds no history.
     ///
     /// `online` are the systems with an online character whose location isn't

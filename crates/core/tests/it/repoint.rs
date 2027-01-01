@@ -208,7 +208,7 @@ fn undoing_a_re_point_brings_the_old_hole_back_and_removes_the_new_one() {
 
 #[test]
 fn after_undoing_a_re_point_unknown_still_brings_the_unknown_system_back() {
-    // The new hole undo removes gives up the signature: shown again later,
+    // The new hole undo removes gives up the signature: added again later,
     // it doesn't claim it.
     let mut c = chain();
     let removed = c
@@ -381,7 +381,7 @@ fn re_pointing_to_the_system_it_already_leads_to_writes_nothing() {
 }
 
 #[test]
-fn a_signature_no_shown_connection_was_founded_on_is_not_re_pointed() {
+fn a_signature_no_connection_on_the_map_was_founded_on_is_not_re_pointed() {
     let mut c = chain();
     let def = key(S, "DEF-456");
     c.doc.upsert_signature(&wormhole_sig(def, 2_000)).unwrap();
@@ -758,20 +758,20 @@ fn undoing_a_re_point_onto_a_removed_hole_leaves_its_old_far_end_claim_to_a_remo
 }
 
 #[test]
-fn undoing_a_re_point_onto_a_hole_hidden_only_by_its_removed_end_leaves_the_hole() {
-    // S – X is on the map, unmarked, hidden because X is removed: like a
+fn undoing_a_re_point_onto_a_hole_off_the_map_only_for_its_removed_end_leaves_the_hole() {
+    // S – X is unmarked, and off the map because X is removed: like a
     // connection already on the map, it stays and gives up the claim.
     let mut c = chain();
     c.doc.add_system(X, t(4_000)).unwrap();
-    let hidden = ConnectionId::founded(S, X, c.abc).unwrap();
-    c.doc.add_connection_by_id(hidden, t(4_000)).unwrap();
+    let unmarked = ConnectionId::founded(S, X, c.abc).unwrap();
+    c.doc.add_connection_by_id(unmarked, t(4_000)).unwrap();
     c.doc.mark_system_removed(X, t(5_000)).unwrap();
     let removed = repoint_to(&mut c, X);
 
     c.doc.undo_removal(&removed).unwrap();
 
     let state = c.doc.state().unwrap();
-    let hole = &state.connections[&hidden];
+    let hole = &state.connections[&unmarked];
     assert_eq!(hole.removed_at, None);
     assert_eq!(hole.wormhole_in(S).unwrap().sig_id, None);
     assert_eq!(founded_on(&state, &c.abc), Some(c.founded));
@@ -801,7 +801,7 @@ fn undoing_a_re_point_back_onto_a_hole_it_was_moved_off_leaves_that_hole_without
 
 const Z: SystemId = SystemId(31000006);
 
-/// Asserts that ABC-123 leads only to `target`, over a shown hole founded on
+/// Asserts that ABC-123 leads only to `target`, over a hole on the map founded on
 /// it, and that its first hole, to T, is still removed.
 fn assert_leads_only_to(c: &Chain, target: SystemId) {
     let state = c.doc.state().unwrap();
@@ -876,11 +876,11 @@ fn undoing_a_re_point_leaves_the_same_system_named_again_after_unknown() {
 }
 
 #[test]
-fn undoing_a_re_point_leaves_a_later_one_back_onto_a_hole_its_removed_end_hid() {
+fn undoing_a_re_point_leaves_a_later_one_back_onto_a_hole_off_the_map_for_its_removed_end() {
     let mut c = chain();
     c.doc.add_system(X, t(4_000)).unwrap();
-    let hidden = ConnectionId::founded(S, X, c.abc).unwrap();
-    c.doc.add_connection_by_id(hidden, t(4_000)).unwrap();
+    let unmarked = ConnectionId::founded(S, X, c.abc).unwrap();
+    c.doc.add_connection_by_id(unmarked, t(4_000)).unwrap();
     c.doc.mark_system_removed(X, t(5_000)).unwrap();
     let removed = repoint_to(&mut c, X);
     repoint_at(&mut c, to(Z), 9_100);
@@ -1156,7 +1156,7 @@ fn re_pointed_by_an_earlier_version() -> Chain {
 }
 
 #[test]
-fn unknown_makes_hidden_holes_give_the_signature_up_and_undo_gives_it_back_to_them() {
+fn unknown_makes_removed_holes_give_the_signature_up_and_undo_gives_it_back_to_them() {
     let mut c = re_pointed_by_an_earlier_version();
 
     let removed = repoint_at(&mut c, Repoint::Unknown, 9_100);
@@ -1170,7 +1170,7 @@ fn unknown_makes_hidden_holes_give_the_signature_up_and_undo_gives_it_back_to_th
 }
 
 #[test]
-fn undoing_unknown_gives_nothing_back_to_a_hidden_hole_shown_again_since() {
+fn undoing_unknown_gives_nothing_back_to_a_removed_hole_added_again_since() {
     // Added again, S – T is a new hole: claiming ABC-123 beside S – X would
     // be a conflict nobody made.
     let mut c = re_pointed_by_an_earlier_version();

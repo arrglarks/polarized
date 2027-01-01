@@ -121,7 +121,7 @@ fn bare() -> ConnectionId {
     ConnectionId::new(S, T).unwrap()
 }
 
-/// What a member sees of the map: undo may leave hidden entries behind.
+/// What a member sees of the map: undo may leave removed entries behind.
 fn assert_same_view(now: &MapState, before: &MapState) {
     let shown = |s: &MapState| {
         s.connections

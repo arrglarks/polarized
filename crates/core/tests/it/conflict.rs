@@ -264,7 +264,7 @@ fn undoing_a_fix_leaves_the_sig_where_it_was_named_since() {
 #[test]
 fn undoing_a_fix_gives_nothing_back_to_a_loser_removed_since() {
     // Neither claimant is founded on the sig, so the fix removes nothing.
-    // S – Y, removed since, would claim it again once shown again.
+    // S – Y, removed since, would claim it again once it is added again.
     let (mut a, mut b, abc) = two_members();
     a.add_system(T, t(3_000)).unwrap();
     let other = a.add_connection(S, T, t(3_000)).unwrap();

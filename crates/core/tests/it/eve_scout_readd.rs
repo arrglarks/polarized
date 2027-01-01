@@ -260,7 +260,7 @@ fn relisted(e: &Entry, id: u64) -> Entry {
 }
 
 #[test]
-fn a_shown_import_adopts_a_relisting_under_a_greater_id() {
+fn an_import_on_the_map_adopts_a_relisting_under_a_greater_id() {
     let [e, _] = fan();
     let mut a = imported(std::slice::from_ref(&e));
     let id = e.connection_id();
