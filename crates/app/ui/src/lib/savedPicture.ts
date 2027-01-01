@@ -22,8 +22,8 @@ const MOST_GONE = 1000;
  * have gone, only those that a saved card left with are in it. Lines and labels
  * follow from the rest.
  */
-export function textToSave({ cards, connections, unfolded, removed }: Remembered): string {
-  const last = Object.entries(removed.cards).sort(([, p], [, q]) => q.went - p.went).slice(0, MOST_GONE);
+export function textToSave({ cards, connections, unfolded, gone }: Remembered): string {
+  const last = Object.entries(gone.cards).sort(([, p], [, q]) => q.went - p.went).slice(0, MOST_GONE);
   return JSON.stringify({ version: VERSION, cards, connections, unfolded, gone: Object.fromEntries(last) });
 }
 
@@ -46,7 +46,7 @@ export function restored(text: string | null): Remembered | null {
     return null;
   }
   const left = [...new Set(Object.values(gone).flatMap((card) => card.connections))].sort(compare);
-  return { cards, connections, unfolded, removed: { connections: left, cards: gone } };
+  return { cards, connections, unfolded, gone: { connections: left, cards: gone } };
 }
 
 type Fields = Record<string, unknown>;

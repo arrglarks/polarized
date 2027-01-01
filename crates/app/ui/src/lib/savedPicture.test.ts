@@ -81,7 +81,7 @@ const PICTURE: Picture = {
   cards: { 1: { x: 10, y: 0 }, 2: { x: 300, y: -40 } },
   lines: [], placed: {}, tries: 7, tidiedUp: false, fromScratch: false,
   connections: [{ ...CONNECTION, first_seen: 1000 }],
-  removed: { connections: ["c8", "c9 900"], cards: { 9: { x: 5, y: 5, connections: ["c9 900"], went: 3 } } },
+  gone: { connections: ["c8", "c9 900"], cards: { 9: { x: 5, y: 5, connections: ["c9 900"], went: 3 } } },
   unfolded: [HUB],
 };
 
@@ -91,7 +91,7 @@ test("the cards' places, the connections and the unfolded hubs are saved, and wh
     connections: PICTURE.connections,
     unfolded: [HUB],
     // Of the connections only those that a card left with: c8 went by itself.
-    removed: { connections: ["c9 900"], cards: PICTURE.removed.cards },
+    gone: { connections: ["c9 900"], cards: PICTURE.gone.cards },
   });
 });
 
@@ -99,7 +99,7 @@ test("of the cards that have gone, only the 1,000 that went last are saved (#745
   // The lower a system's ID the later it went, so that no order but that counts.
   const gone = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) =>
     [i + 100, { x: i, y: 0, connections: [`c${i}`], went: n - i }]));
-  const savedOf = (n: number) => restored(textToSave({ ...PICTURE, removed: { connections: [], cards: gone(n) } }))!.removed;
+  const savedOf = (n: number) => restored(textToSave({ ...PICTURE, gone: { connections: [], cards: gone(n) } }))!.gone;
   expect(Object.keys(savedOf(1000).cards)).toHaveLength(1000);
   const { cards, connections } = savedOf(1002);
   expect(Object.keys(cards)).toHaveLength(1000);
@@ -159,10 +159,10 @@ describe("a chain that comes back after a restart (#745 D44, D45)", () => {
     const third = row(51, 54);
     const all = web(before, mapWith(home, large, third));
     const start = restart(web(all, mapWith(home, third)), mapWith(home, third));
-    const { cards } = web(start, mapWith(home)).removed;
+    const { cards } = web(start, mapWith(home)).gone;
     expect(cards[51].went).toBeGreaterThan(cards[11].went);
     const other = restart(web(all, mapWith(home, large)), mapWith(home, large));
-    const { cards: turned } = web(other, mapWith(home)).removed;
+    const { cards: turned } = web(other, mapWith(home)).gone;
     expect(turned[11].went).toBeGreaterThan(turned[51].went);
   });
 

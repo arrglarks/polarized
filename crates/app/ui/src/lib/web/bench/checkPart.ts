@@ -68,7 +68,7 @@ export function checkPart(part: number): void {
       expect(i).toBeGreaterThan(0);
       const cards = (p: Picture) => Object.keys(p.cards).sort();
       expect(cards(pictures[i])).toEqual(cards(pictures[i - 1]));
-      if (pictures[i].tidiedUp) expect(pictures[i]).toMatchObject({ removed: { cards: {} }, unfolded: [] });
+      if (pictures[i].tidiedUp) expect(pictures[i]).toMatchObject({ gone: { cards: {} }, unfolded: [] });
     });
 
     test("no line as drawn passes behind a card, nor runs on top of another (D18, D19)", () => {

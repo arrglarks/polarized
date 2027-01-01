@@ -17,7 +17,7 @@ function pictureOf(map: WebMap, spots: Spots): Picture {
 /** The picture after `was`, drawn as `before`, has become `map`. Checks the rules, too. */
 function updated(was: WebMap, before: Picture, map: WebMap): Picture {
   const after = web(before, map);
-  const earlier = new Set([...before.removed.connections, ...was.connections.map((c) => c.id)]);
+  const earlier = new Set([...before.gone.connections, ...was.connections.map((c) => c.id)]);
   expect(brokenBy({ was, previous: before, map, picture: after, earlier })).toEqual([]);
   return after;
 }

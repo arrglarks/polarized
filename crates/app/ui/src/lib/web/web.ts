@@ -82,7 +82,7 @@ export function web(previous: Remembered | null, map: WebMap, occasion: Occasion
   const { away = false, labelWidths = {}, tidyUp = false, undoTidyUp } = occasion;
   if (undoTidyUp && previous !== null) {
     const next = web(undoTidyUp, map, { away, labelWidths });
-    return { ...next, removed: withGone(next.removed, previous, map) };
+    return { ...next, gone: withGone(next.gone, previous, map) };
   }
   const chains = chainsOf(map);
   const linesOf = (cards: Picture["cards"], before: Remembered | null) =>
