@@ -108,6 +108,11 @@ appTest("the box follows a character off the map", "destinations-character", asy
   await app.eve.putCharacter(PILOT, JITA);
   await waitForDestinations(browser, null, "Jita, you are here");
   await waitForSelected(browser, JITA);
+
+  // With nothing selected, routes still start where the character is.
+  await invoke(browser, "select_system", { systemId: null });
+  await waitForDestinations(browser, "From Jita, where Jump Pilot is.", "Jita, you are here");
+  await app.shot("nothing-selected");
 });
 
 appTest("the toolbar opens and closes the box, and Esc doesn't", "destinations-toggle", async (app, browser) => {

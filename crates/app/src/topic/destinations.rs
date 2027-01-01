@@ -41,8 +41,8 @@ pub struct RouteStart {
     /// As in [`SystemCard::id`](super::SystemCard::id).
     pub system_id: u32,
     pub system_name: String,
-    /// The followed character's name, if the start is its system and that
-    /// isn't showing.
+    /// The followed character's name, if the start is its system because no
+    /// system shows as selected. The start can be on the map then, or not.
     pub character: Option<String>,
 }
 

@@ -54,12 +54,12 @@ const shown = (line: Partial<Destination>, changes: Partial<Destinations> = {}) 
   lineParts(destination(line), topic(changes)).counts.map((c) => c.text);
 
 describe("the start line", () => {
-  it("says where the followed character is, off the map", () => {
+  it("says where the followed character is, with no system selected", () => {
     const start = { system_id: 30002510, system_name: "Rens", character: "Kaska Iskalar" };
     expect(startText(topic({ start }))).toBe("From Rens, where Kaska Iskalar is.");
   });
 
-  it("says nothing about a start on the map", () => {
+  it("says nothing about a start that is selected on the map", () => {
     expect(startText(topic())).toBeNull();
   });
 
