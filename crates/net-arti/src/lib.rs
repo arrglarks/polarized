@@ -402,3 +402,23 @@ async fn answer(request: StreamRequest, incoming: mpsc::Sender<BoxedStream>) {
         let _ = incoming.try_send(Box::new(stream));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arti_client::config::vanguards::VanguardConfig;
+
+    /// Vanguards keep an attacker from finding the relay an installation
+    /// enters Tor through. Without its `vanguards` feature, `arti-client`
+    /// switches them off and says nothing.
+    #[test]
+    fn onion_connections_use_light_vanguards() {
+        let data = tempfile::tempdir().unwrap();
+        let transport = ArtiTransport::open(&data.path().join("tor"));
+
+        let config = transport.config().unwrap();
+
+        let vanguards: &VanguardConfig = config.as_ref();
+        assert_eq!(vanguards.mode().to_string(), "lite");
+    }
+}
