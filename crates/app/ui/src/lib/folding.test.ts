@@ -93,6 +93,7 @@ const view: MapView = {
   dead_ends: [turnur, thera],
   kept_chains: [],
   eve_scout_import: { on: true, changed_at: null },
+  remove_expired: { on: false, changed_at: null },
 };
 
 const ids = (v: MapView) => v.systems.map((s) => s.id);

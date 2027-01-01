@@ -16,9 +16,9 @@ use polarized_sde::{EffectKind, Sde};
 use crate::topic::{
     Claimant, ConnectionLine, DeadEnds, EolReport, EstimateTimes, EveScoutImport, FarEnd,
     FarSystem, FollowedCharacter, HoleTypeDetails, KeptBy, KeptChain, Kilograms, MapView,
-    MassReport, OpenConnection, PossibleHoleType, RemovalOffer, Reported, RouteConnection,
-    SeenReports, SignatureLine, Size, Static, SystemCard, SystemHit, UnknownSystem, UtcMillis,
-    WormholeLine,
+    MassReport, OpenConnection, PossibleHoleType, RemovalOffer, RemoveExpired, Reported,
+    RouteConnection, SeenReports, SignatureLine, Size, Static, SystemCard, SystemHit,
+    UnknownSystem, UtcMillis, WormholeLine,
 };
 
 /// How many systems a search returns at most.
@@ -160,6 +160,10 @@ pub(crate) fn build(
         eve_scout_import: EveScoutImport {
             on: state.eve_scout_import.on,
             changed_at: state.eve_scout_import.changed_at.map(UtcMillis::from),
+        },
+        remove_expired: RemoveExpired {
+            on: state.remove_expired.on,
+            changed_at: state.remove_expired.changed_at.map(UtcMillis::from),
         },
     };
     let built = Built {

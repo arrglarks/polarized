@@ -69,12 +69,11 @@
       !(activeMap && !activeMap.arrived) &&
       !!mapView?.map,
   );
-  /** The active map's EVE-Scout switch, once its view has arrived. */
-  const eveScoutImport = $derived(
-    mapView?.map && mapView.map.map_id === activeMap?.map_id
-      ? mapView.map.eve_scout_import
-      : null,
+  /** The active map's view, once it has arrived: its shared switches. */
+  const activeView = $derived(
+    mapView?.map && mapView.map.map_id === activeMap?.map_id ? mapView.map : null,
   );
+  const eveScoutImport = $derived(activeView?.eve_scout_import ?? null);
   const waitingTrouble = $derived(
     activeMap
       ? waitingTroubleText(activeMap, characters?.gated_maps_without_character ?? [])
@@ -149,6 +148,7 @@
             <MapMenu
               map={activeMap}
               {eveScoutImport}
+              removeExpired={activeView?.remove_expired ?? null}
               onError={failed}
               onInfo={(message) => notices.show(message, true)}
               onOpenDialog={openDialog}

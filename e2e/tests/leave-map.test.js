@@ -19,7 +19,7 @@ async function waitForFocus(browser, element, what) {
 
 /** Tabs from the open Map menu's toggle to Leave map…. */
 async function tabToLeave(browser) {
-  for (let i = 0; i < 4; i++) await browser.keys("Tab");
+  for (let i = 0; i < 5; i++) await browser.keys("Tab");
   await waitForFocus(browser, await browser.$("button=Leave map…"), "Leave map…");
 }
 
@@ -40,8 +40,8 @@ appTest("the Map menu leaves a map, and cancels, from the keyboard", "leave-map"
   assert.equal(await network.getAttribute("aria-expanded"), "false", "the Network menu closed");
   assert.ok(await focused(browser, mapToggle), "opening keeps focus on the toggle");
 
-  // Tab goes into the menu: the name, EVE-Scout's switch, Copy invite, then
-  // Leave map…, which asks in its place.
+  // Tab goes into the menu: the name, the switches for EVE-Scout and for
+  // expired connections, Copy invite, then Leave map…, which asks in its place.
   await tabToLeave(browser);
   await browser.keys("Enter");
   const question = await browser.$(".map-panel [role=group]");

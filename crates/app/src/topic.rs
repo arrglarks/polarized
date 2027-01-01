@@ -1601,6 +1601,9 @@ pub struct MapView {
     /// The map's EVE-Scout import switch (spec #131 §9, §12.6): the Map
     /// menu's checkbox, and the Network menu reads "off" while it is off.
     pub eve_scout_import: EveScoutImport,
+    /// The map's switch for removing expired connections automatically (#720):
+    /// the Map menu's checkbox.
+    pub remove_expired: RemoveExpired,
 }
 
 /// The followed character on the map view (see [`MapView::followed`]).
@@ -1661,6 +1664,29 @@ pub struct EveScoutImport {
     /// When a member last flipped it ("Turned off 2 h ago"); `null` if
     /// nobody ever has (it is on).
     pub changed_at: Option<UtcMillis>,
+}
+
+/// Whether expired connections are removed from the map automatically, shared
+/// by every member (#720). `set_remove_expired(map_id, on)` flips it for
+/// everyone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+pub struct RemoveExpired {
+    pub on: bool,
+    /// When a member last flipped it; `null` if nobody ever has (it is off).
+    pub changed_at: Option<UtcMillis>,
+}
+
+/// What [`set_remove_expired`](crate::Shell::set_remove_expired) did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind")]
+pub enum RemoveExpiredOutcome {
+    /// The switch is set.
+    Switched,
+    /// Nothing changed: switching it on would remove `connections` expired
+    /// connections for everyone, those in hidden chains included, and `systems`
+    /// systems would go out of this member's view. There is no undo. Ask, and
+    /// on yes call `confirm_remove_expired`.
+    NeedsConfirmation { connections: u32, systems: u32 },
 }
 
 /// A non-blocking question about which signature is the hole of a
@@ -2037,7 +2063,8 @@ pub struct ConnectionLine {
     pub a: u32,
     /// The higher system ID.
     pub b: u32,
-    /// Its wormholes are gone. It still counts for layout until pruned.
+    /// Its wormholes are gone. It still counts for layout until it is removed
+    /// or pruned.
     pub collapsed: bool,
     /// The wormhole in system `a`.
     pub a_wormhole: WormholeLine,

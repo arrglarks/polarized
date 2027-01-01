@@ -181,6 +181,7 @@ impl<S: Sink> Shell<S> {
         if let Some(watcher) = self.watchers().remove(&id) {
             watcher.abort();
         }
+        self.shared.sync_waits().forget(id);
         {
             let mut model = self.model();
             model.forget_map(id);
@@ -403,7 +404,7 @@ pub(super) fn short(address: &str) -> String {
     format!("{}…", address.get(..10).unwrap_or(address))
 }
 
-fn count(n: usize) -> u32 {
+pub(super) fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 

@@ -148,6 +148,30 @@ pub async fn set_eve_scout_import(
     shell.set_eve_scout_import(map_id, on).await
 }
 
+/// Switches removing expired connections automatically on or off for everyone
+/// on the map `map_id` (#720). If that would remove any at once, it changes
+/// nothing and the outcome is `NeedsConfirmation`.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_remove_expired(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+    on: bool,
+) -> Result<topic::RemoveExpiredOutcome, CommandError> {
+    shell.set_remove_expired(map_id, on).await
+}
+
+/// Switches it on for `map_id`, after the user said yes to
+/// `NeedsConfirmation`.
+#[tauri::command]
+#[specta::specta]
+pub async fn confirm_remove_expired(
+    shell: AppShell<'_>,
+    map_id: UiMapId,
+) -> Result<(), CommandError> {
+    shell.confirm_remove_expired(map_id).await
+}
+
 /// Opens EVE-Scout's website in the system's default browser, never in the
 /// app's webview, which ignores `target="_blank"` links (#283).
 #[tauri::command]

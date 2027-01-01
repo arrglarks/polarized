@@ -53,6 +53,9 @@ pub use eve_scout::{
     Retire, Retirement, Skip, entry_of, eve_scout_actor, import_on, plan_import, plan_retirement,
     plan_switch_off, source_of,
 };
+pub use expired_removal::{
+    ExpiredRemoval, ExpiredRemovalPlan, RemoveExpiredSwitch, plan_expired_removal,
+};
 pub use hole::{
     connections_on_map, founded_in, hole_of, is_listed, listed_as, merged_connection, merged_twin,
     open_connections, same_connection, with_merged_twin, with_merged_twins,
@@ -97,6 +100,7 @@ pub mod chains;
 pub mod connection;
 pub mod document;
 pub mod eve_scout;
+pub mod expired_removal;
 pub mod hex;
 pub mod hole;
 pub mod jumps;

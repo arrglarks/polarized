@@ -7,12 +7,12 @@ use std::time::{Duration, SystemTime};
 
 use polarized_core::{
     AccessPolicy, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry, EolStage, Epoch,
-    GateGraph, Heads, HoleType, HoleTypes, ImportPlan, Kill, LedTo, Listings, MapDocument, MapId,
-    MapName, MapState, MappedJump, MassState, PeerSyncState, Removal, RemovalError, Removed,
-    Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup, SigId, Signature,
-    SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemId, TargetClass, Timestamp,
-    Unpinned, WormholeData, connection_removal, merge, missing_removal, parse_scan,
-    should_map_jump, signature_removal,
+    ExpiredRemoval, GateGraph, Heads, HoleType, HoleTypes, ImportPlan, Kill, LedTo, Listings,
+    MapDocument, MapId, MapName, MapState, MappedJump, MassState, PeerSyncState, Removal,
+    RemovalError, Removed, Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry,
+    ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemId,
+    TargetClass, Timestamp, Unpinned, WormholeData, connection_removal, merge, missing_removal,
+    parse_scan, should_map_jump, signature_removal,
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, KillNews, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES,
@@ -1086,6 +1086,23 @@ impl Member {
         at: Timestamp,
     ) -> Result<Vec<Retirement>, MemberError> {
         self.edit(move |doc| doc.set_eve_scout_import(on, at)).await
+    }
+
+    /// Switches removing expired connections automatically on or off for every
+    /// member (#720), as at `at`. See [`MapDocument::set_remove_expired`].
+    pub async fn set_remove_expired(&self, on: bool, at: Timestamp) -> Result<(), MemberError> {
+        self.edit(move |doc| doc.set_remove_expired(on, at)).await
+    }
+
+    /// Removes the connections that are due at `now`, in one edit, if the map
+    /// has that switched on. See [`MapDocument::remove_expired`]. Returns what
+    /// went; nothing due writes nothing.
+    pub async fn remove_expired(
+        &self,
+        data: &'static (impl WormholeData + Sync),
+        now: Timestamp,
+    ) -> Result<Vec<ExpiredRemoval>, MemberError> {
+        self.edit(move |doc| doc.remove_expired(data, now)).await
     }
 
     /// Puts this member's characters on the roster, in one edit: see

@@ -55,6 +55,17 @@ export const commands = {
 	 */
 	setEveScoutImport: (mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_eve_scout_import", { mapId, on }, options),
 	/**
+	 *  Switches removing expired connections automatically on or off for everyone
+	 *  on the map `map_id` (#720). If that would remove any at once, it changes
+	 *  nothing and the outcome is `NeedsConfirmation`.
+	 */
+	setRemoveExpired: (mapId: MapId, on: boolean, options?: InvokeOptions) => __TAURI_INVOKE<RemoveExpiredOutcome>("set_remove_expired", { mapId, on }, options),
+	/**
+	 *  Switches it on for `map_id`, after the user said yes to
+	 *  `NeedsConfirmation`.
+	 */
+	confirmRemoveExpired: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_remove_expired", { mapId }, options),
+	/**
 	 *  Opens EVE-Scout's website in the system's default browser, never in the
 	 *  app's webview, which ignores `target="_blank"` links (#283).
 	 */
@@ -673,7 +684,10 @@ export type ConnectionLine = {
 	a: number,
 	/**  The higher system ID. */
 	b: number,
-	/**  Its wormholes are gone. It still counts for layout until pruned. */
+	/**
+	 *  Its wormholes are gone. It still counts for layout until it is removed
+	 *  or pruned.
+	 */
 	collapsed: boolean,
 	/**  The wormhole in system `a`. */
 	a_wormhole: WormholeLine,
@@ -1669,6 +1683,11 @@ export type MapView = {
 	 *  menu's checkbox, and the Network menu reads "off" while it is off.
 	 */
 	eve_scout_import: EveScoutImport,
+	/**
+	 *  The map's switch for removing expired connections automatically (#720):
+	 *  the Map menu's checkbox.
+	 */
+	remove_expired: RemoveExpired,
 };
 
 /**
@@ -2189,6 +2208,29 @@ export type RemovalOffer = {
 	/**  Never empty. */
 	sig_ids: string[],
 };
+
+/**
+ *  Whether expired connections are removed from the map automatically, shared
+ *  by every member (#720). `set_remove_expired(map_id, on)` flips it for
+ *  everyone.
+ */
+export type RemoveExpired = {
+	on: boolean,
+	/**  When a member last flipped it; `null` if nobody ever has (it is off). */
+	changed_at: UtcMillis | null,
+};
+
+/**  What [`set_remove_expired`](crate::Shell::set_remove_expired) did. */
+export type RemoveExpiredOutcome = 
+/**  The switch is set. */
+{ kind: "Switched" } | 
+/**
+ *  Nothing changed: switching it on would remove `connections` expired
+ *  connections for everyone, those in hidden chains included, and `systems`
+ *  systems would go out of this member's view. There is no undo. Ask, and
+ *  on yes call `confirm_remove_expired`.
+ */
+{ kind: "NeedsConfirmation"; connections: number; systems: number };
 
 /**  A connection's reported state. */
 export type Reported = {
