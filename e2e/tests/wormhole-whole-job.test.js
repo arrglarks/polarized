@@ -21,6 +21,7 @@ import {
   resetPanelWidth,
   restoringSettings,
   setTextSize,
+  signatureRow,
   startWithWormholes,
   waitForConnection,
   waitForFocus,
@@ -33,6 +34,7 @@ import {
   waitForText,
   waitUntil,
   wormholeButton,
+  WRITE_TIMEOUT,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -406,6 +408,8 @@ appTest("with the panel at its narrowest, and with text at 200%, only names are 
       await invoke(browser, "report_eol", { connection, stage: "Eol1h" });
       await invoke(browser, "report_mass", { connection, mass: "Critical" });
       await pickKind(browser, sig, "Gas");
+      // Its warning pushes the rows below down, from under the next click.
+      await waitForText(browser, await signatureRow(browser, sig), /Its kind is Gas/, WRITE_TIMEOUT);
     }
     // An unknown system's, with a class set by hand that its type overrides;
     // and what an ordinary connection says at end of life.
