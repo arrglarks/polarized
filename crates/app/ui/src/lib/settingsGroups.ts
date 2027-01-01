@@ -4,6 +4,7 @@ import type { EveLogs, KillSettings, RouteSettings } from "./bindings";
 import { optionLabel } from "./choice.svelte";
 import { logTrouble } from "./eveLogs";
 import { KILLS, rangeText } from "./kills";
+import type { GroupValue } from "./panelGroups";
 import { preferenceText } from "./routeSettings";
 import { theme } from "./theme";
 
@@ -26,13 +27,6 @@ export interface SettingsShown {
   routes: RouteSettings;
   kills: KillSettings;
   eveLogs: EveLogs;
-}
-
-/** A group's current values, in a few words. */
-export interface GroupValue {
-  text: string;
-  /** Whether something is wrong, which the user should see at once. */
-  trouble: boolean;
 }
 
 /** What `group` is set to, or `null` if the list says nothing of it. */

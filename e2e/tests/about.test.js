@@ -39,7 +39,7 @@ async function tabTo(browser, element, what) {
 appTest("About shows the version, license and notices, and closes to the gear", "about", async (app, browser) => {
   // Settings has the version too, without the commit (#766).
   const settings = await openSettings(browser);
-  await waitForText(browser, await settings.$(".version"), new RegExp(`^Version ${VERSION}$`));
+  await waitForText(browser, await settings.$(".note"), new RegExp(`^Version ${VERSION}$`));
   let dialog = await openAbout(browser);
   assert.equal(await (await browser.$(".settings-panel")).isExisting(), false, "Settings closed");
   const close = await dialog.$("button=Close");

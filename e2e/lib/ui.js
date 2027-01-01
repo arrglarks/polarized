@@ -1120,12 +1120,23 @@ export async function openSettings(browser) {
   return panel;
 }
 
-/** Opens Settings if it is closed, shows `group` ("Map view") in it, from the
- * list or from the select that a narrow panel has instead, and returns the
- * element with its settings. */
+/** Opens Settings if it is closed, shows `group` ("Map view") in it, and
+ * returns the element with its settings. */
 export async function openSettingsGroup(browser, group) {
-  const panel = await openSettings(browser);
-  const select = await panel.$("select[aria-label='Settings group']");
+  return showGroup(browser, await openSettings(browser), group);
+}
+
+/** Opens the Network menu if it is closed, shows `group` ("Peers") in it, and
+ * returns the element with its contents. */
+export async function openNetworkGroup(browser, group) {
+  return showGroup(browser, await openNetwork(browser), group);
+}
+
+/** Picks `group` in `panel`, a menu in groups, from the list or from the
+ * select that a narrow panel has instead. Returns the element with the
+ * group's contents, whose name starts with the group's ("Peers of Home"). */
+async function showGroup(browser, panel, group) {
+  const select = await panel.$(".groups select");
   if (await select.isExisting()) {
     const value = await browser.execute(
       (el, group) => [...el.options].find((o) => o.textContent.startsWith(group)).value,
@@ -1136,18 +1147,19 @@ export async function openSettingsGroup(browser, group) {
   } else {
     await (await panel.$(`.//nav//button[starts-with(normalize-space(.), "${group}")]`)).click();
   }
-  const shown = await panel.$(`[role=group][aria-label="${group}"]`);
+  const shown = await panel.$(`.picked[aria-label^="${group}"]`);
   await shown.waitForDisplayed();
   return shown;
 }
 
-/** What the settings groups are set to, as the list in the open Settings
- * panel says it: "Kills: Off". */
-export function groupValues(browser) {
-  return browser.execute(() =>
-    [...document.querySelectorAll(".settings-panel nav button")].map((button) =>
+/** What the groups in the open `panel`, Settings or the Network menu, are at,
+ * as its list says it: "Kills: Off". */
+export function groupValues(browser, panel = ".settings-panel") {
+  return browser.execute((panel) =>
+    [...document.querySelectorAll(`${panel} nav button`)].map((button) =>
       [...button.childNodes].map((n) => n.textContent.trim()).filter(Boolean).join(": "),
     ),
+    panel,
   );
 }
 

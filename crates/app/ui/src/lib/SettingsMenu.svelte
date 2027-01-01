@@ -1,16 +1,15 @@
 <script lang="ts">
   // The top bar's Settings panel (#265): preferences of this installation
   // that no other member sees (GLOSSARY.md, Setting). What a map's members
-  // share is in the Map menu. The settings are in named groups (#766): the
-  // list of them on the left, and the picked one's settings on the right.
+  // share is in the Map menu. The settings are in named groups (#766), which
+  // `GroupedPanel` draws.
   // Text size, the theme and how the main view is arranged are the UI's own.
   // The others are Rust's, in the `installation` topic. The About dialog
   // opens from here too (#367).
   import { onMount } from "svelte";
   import { commands, type EveLogs, type KillSettings, type RouteSettings } from "./bindings";
   import DisclosureMenu from "./DisclosureMenu.svelte";
-  import { keepFocusAfter } from "./leavingControl.svelte";
-  import MenuPanel from "./MenuPanel.svelte";
+  import GroupedPanel from "./GroupedPanel.svelte";
   import { pressSteps } from "./pressSteps";
   import SettingsAppearance from "./SettingsAppearance.svelte";
   import { type GroupId, groupValue, SETTINGS_GROUPS } from "./settingsGroups";
@@ -62,28 +61,6 @@
       value: groupValue(group.id, { textSize, routes, kills, eveLogs }),
     })),
   );
-  const title = $derived(groups.find((g) => g.id === picked)!.title);
-  /** A closed group with something wrong, which the select can't show. */
-  const troubled = $derived(groups.filter((g) => g.value?.trouble && g.id !== picked));
-
-  /** Whether there is the width for the list beside the settings.
-   * Without it, a select of the groups is above them instead. */
-  let columns = $state(true);
-  /** The list or the select. */
-  let switcher = $state<HTMLElement>();
-  // The window can get narrower or wider with focus in it.
-  keepFocusAfter(
-    () => columns,
-    () => switcher,
-    () => switcher?.querySelector<HTMLElement>("select, [aria-current]"),
-  );
-
-  /** It keeps focus, which a click doesn't give it in WebKit on macOS, so Esc
-   * still closes the panel. */
-  function pick(control: HTMLElement, group: GroupId) {
-    control.focus();
-    picked = group;
-  }
 
   /** Without the commit, which the About dialog has. */
   let version = $state<string | null>(null);
@@ -100,10 +77,6 @@
     if (gear && (await close())) onOpenAbout(gear);
   }
 </script>
-
-{#snippet versionText()}
-  {#if version}<small class="version">Version {version}</small>{/if}
-{/snippet}
 
 <DisclosureMenu>
   {#snippet toggle(attrs)}
@@ -126,70 +99,34 @@
     </button>
   {/snippet}
   {#snippet children(close)}
-    <MenuPanel label="Settings" name="settings-panel" width="37rem">
-      <div
-        class="spare-width"
-        bind:clientWidth={null, (width) => (columns = (width ?? 0) > 0)}
-      ></div>
-      <div class="split" class:columns>
-        {#if columns}
-          <nav class="groups" aria-label="Settings groups" bind:this={switcher}>
-            <h2>Settings</h2>
-            {#each groups as { id, title, value } (id)}
-              <button
-                aria-current={id === picked ? "true" : undefined}
-                onclick={(e) => pick(e.currentTarget, id)}
-              >
-                {title}
-                {#if value}<small class:trouble={value.trouble}>{value.text}</small>{/if}
-              </button>
-            {/each}
-            {@render versionText()}
-          </nav>
-        {:else}
-          <div class="groups" bind:this={switcher}>
-            <div class="heading">
-              <h2>Settings</h2>
-              {@render versionText()}
-            </div>
-            <select
-              aria-label="Settings group"
-              value={picked}
-              onchange={(e) => pick(e.currentTarget, e.currentTarget.value as GroupId)}
-            >
-              {#each groups as { id, title, value } (id)}
-                <option value={id}>{value ? `${title} (${value.text})` : title}</option>
-              {/each}
-            </select>
-            {#each troubled as { id, title, value } (id)}
-              <small class="trouble">{title}: {value?.text}</small>
-            {/each}
-          </div>
-        {/if}
-        <div class="picked" role="group" aria-label={title}>
-          {#if columns}<h3>{title}</h3>{/if}
-          {#if picked === "appearance"}
-            <SettingsAppearance bind:textSize />
-          {:else if picked === "map"}
-            <SettingsMapView />
-          {:else if picked === "routes"}
-            <SettingsRoutes {routes} {onError} />
-          {:else if picked === "kills"}
-            <SettingsKills {kills} {pressRange} {onError} />
-          {:else if picked === "logs"}
-            <SettingsLogs {eveLogs} bind:refusal={logRefusal} />
-          {:else if picked === "app"}
-            <SettingSwitch
-              label="Check for new versions"
-              on={updateCheck}
-              write={commands.setUpdateCheck}
-              {onError}
-            />
-            <button class="about" onclick={() => openAbout(close)}>About Polarized…</button>
-          {/if}
-        </div>
-      </div>
-    </MenuPanel>
+    <GroupedPanel
+      label="Settings"
+      name="settings-panel"
+      {groups}
+      {picked}
+      onPick={(group) => (picked = group)}
+      note={version && `Version ${version}`}
+    >
+      {#if picked === "appearance"}
+        <SettingsAppearance bind:textSize />
+      {:else if picked === "map"}
+        <SettingsMapView />
+      {:else if picked === "routes"}
+        <SettingsRoutes {routes} {onError} />
+      {:else if picked === "kills"}
+        <SettingsKills {kills} {pressRange} {onError} />
+      {:else if picked === "logs"}
+        <SettingsLogs {eveLogs} bind:refusal={logRefusal} />
+      {:else if picked === "app"}
+        <SettingSwitch
+          label="Check for new versions"
+          on={updateCheck}
+          write={commands.setUpdateCheck}
+          {onError}
+        />
+        <button class="about" onclick={() => openAbout(close)}>About Polarized…</button>
+      {/if}
+    </GroupedPanel>
   {/snippet}
 </DisclosureMenu>
 
@@ -202,105 +139,6 @@
     display: block;
     width: 1.2rem;
     height: 1.2rem;
-  }
-
-  /* What the window has over the least that two columns need. Not measured on
-     the panel: its scrollbar can come and go with the columns, and would then
-     have them come and go too. */
-  .spare-width {
-    position: fixed;
-    left: 0;
-    width: calc(100vw - 32rem);
-  }
-
-  .split {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.75rem;
-  }
-
-  .split.columns {
-    grid-template-columns: 11rem minmax(0, 1fr);
-  }
-
-  .groups {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-  }
-
-  .heading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0 0.75rem;
-  }
-
-  .groups select {
-    padding: 0.3rem 0.4rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--surface);
-  }
-
-  nav.groups {
-    gap: 0.15rem;
-    padding-right: 0.75rem;
-    border-right: 1px solid var(--border);
-  }
-
-  nav h2 {
-    padding: 0.1rem 0.5rem 0.4rem;
-  }
-
-  nav button {
-    display: grid;
-    padding: 0.35rem 0.5rem;
-    border: none;
-    background: none;
-    text-align: left;
-  }
-
-  nav button:hover {
-    background: var(--bg);
-  }
-
-  nav button[aria-current] {
-    background: color-mix(in srgb, var(--accent) 18%, var(--surface));
-  }
-
-  small {
-    color: var(--muted);
-  }
-
-  small.trouble {
-    color: var(--danger);
-  }
-
-  nav .version {
-    margin-top: auto;
-    padding: 0.5rem 0.5rem 0;
-  }
-
-  .picked {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-content: start;
-    gap: 0.75rem;
-  }
-
-  /* In sight whichever group in the list was scrolled to and picked. */
-  .columns .picked {
-    position: sticky;
-    top: 0;
-    align-self: start;
-    padding-top: 0.1rem;
-  }
-
-  h3 {
-    margin: 0;
-    font-size: 0.9rem;
   }
 
   .about {

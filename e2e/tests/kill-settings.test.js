@@ -16,7 +16,7 @@ import {
   gear,
   groupValues,
   networkButton,
-  openNetwork,
+  openNetworkGroup,
   openSettingsGroup,
   panel,
   pickSetting,
@@ -53,7 +53,7 @@ async function waitForValue(browser, value) {
 
 /** The Network menu's section about zKillboard, once it reads like `pattern`. */
 async function waitForFeed(browser, pattern) {
-  const menu = await openNetwork(browser);
+  const menu = await openNetworkGroup(browser, "Integrations");
   await waitForText(browser, await menu.$("section[aria-label=zKillboard]"), pattern, 30000);
 }
 
