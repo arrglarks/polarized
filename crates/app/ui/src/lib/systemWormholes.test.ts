@@ -199,32 +199,6 @@ describe("which wormholes have a row", () => {
     ]);
   });
 
-  test("open connections with no signature come first, then rows with one, then collapsed ones with none", () => {
-    const to = (system: number, near: Partial<WormholeLine>, over: Partial<ConnectionLine> = {}) =>
-      connection(end(JITA, near), end(system), over);
-    const connections = [
-      to(J1, {}, { id: "1:collapsed", collapsed: true }),
-      to(J1, {}, { id: "2:open" }),
-      to(J1, { sig_id: "ABC-123" }, { id: "3:claimed", collapsed: true }),
-      to(J2, {}, { id: "4:open" }),
-      to(J2, { sig_id: "BBB-222" }, { id: "5:deleted" }),
-      to(J2, {}, { id: "6:collapsed", collapsed: true }),
-    ];
-    const signatures = [
-      sig("ABC-123", { far_end: claimedFor(J1, "J211936") }),
-      sig("DEF-456", { unknown: true, expires_at: 1 }),
-    ];
-    expect(rowsOf(signatures, { connections, unknowns: [unknown("DEF-456")] }).map((r) => r.key)).toEqual([
-      "2:open",
-      "4:open",
-      "ABC-123",
-      "5:deleted",
-      "DEF-456",
-      "1:collapsed",
-      "6:collapsed",
-    ]);
-  });
-
   test("other signatures and connections elsewhere have none", () => {
     expect(
       rowsOf([sig("ABC-123", { group: "Data" }), sig("DEF-456", { group: "Unknown" })], {

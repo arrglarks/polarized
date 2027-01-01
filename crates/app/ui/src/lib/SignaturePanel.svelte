@@ -1,9 +1,10 @@
 <script lang="ts">
-  // The selected system's signatures, sorted into sections by signature kind
-  // (#360), and adding, editing and removing them by hand. A row edits in
-  // place (spec #316 §16.2): its kind, picked from its icon and sig ID
-  // (#350, #364), applies at once and its name is an editable field. A
-  // wormhole's row is one line that opens onto its fields (spec #585).
+  // The selected system's signatures in one table that the user sorts, with
+  // the anomalies under it in another (#798), and adding, editing and removing
+  // them by hand. A row edits in place (spec #316 §16.2): its kind, picked from
+  // its icon and sig ID (#350, #364), applies at once and its name is an
+  // editable field. A wormhole's row is one line that opens onto its fields
+  // (spec #585).
   import {
     commands,
     type EveScoutState,
@@ -13,17 +14,19 @@
   } from "./bindings";
   import { tick, untrack } from "svelte";
   import EditableField from "./EditableField.svelte";
-  import { FocusFallback, focusIfLost, heldControl } from "./focusFallback";
+  import { firstOf, focusIfLost, heldControl, type Focusable } from "./focusFallback";
   import type { Outline } from "./flow";
   import { closingSurface } from "./closingSurface";
-  import { inSections } from "./kindSections";
   import { holdsDraft, keepDraft } from "./signatureSection";
   import KindPicker from "./KindPicker.svelte";
-  import { OpenRow, type RowFocus } from "./openRow.svelte";
+  import { OpenRow } from "./openRow.svelte";
   import { unknownKey } from "./picture";
   import StagedFormBox from "./StagedFormBox.svelte";
   import { sigIdInput } from "./sigIdInput";
   import { kindOf, UNKNOWN, type SignatureKind } from "./signatureKind";
+  import { signatureTable, type TableRow } from "./signatureTable";
+  import SortHeaders from "./SortHeaders.svelte";
+  import { anomalyOrder, signatureOrder } from "./sortOrder.svelte";
   import { systemWormholes, type WormholesView } from "./systemWormholes";
   import WormholeRow from "./WormholeRow.svelte";
 
@@ -93,7 +96,8 @@
   let adding = $state(false);
   let addButton = $state<HTMLButtonElement>();
   let added = $state(blank());
-  /** Says a new row was added, without moving focus to it. */
+  /** Says a new row was added or how the rows are sorted now, without moving
+   * focus. */
   let announced = $state("");
 
   async function startAdd() {
@@ -148,20 +152,31 @@
   const opened = new OpenRow({
     rows: () => wormholes,
     commit: async (slot) => (await holes[slot]?.commit()) ?? true,
-    holdsFocus: (slot) => !!rows[slot] && heldControl(rows[slot]) !== null,
-    moveFocus: (to) => void tick().then(() => focusIfLost(placeOf(to))),
+    focusRow: (slot) => void tick().then(() => focusIfLost(mainControl(rows[slot]))),
   });
 
-  /** Every row in section order, each by its slot. One list, so a row that
-   * changes section moves there with what is typed or open in it, instead of
-   * being made anew: only becoming a wormhole, or no longer being one,
-   * changes what the row is. */
-  const listed = $derived(
-    inSections(card.signatures, opened.rows).map((row) => ({
-      ...row,
-      slot: opened.slotOf(row.key),
-    })),
+  const table = $derived(
+    signatureTable(card.signatures, opened.rows, {
+      signatures: signatureOrder.current,
+      anomalies: anomalyOrder.current,
+    }),
   );
+  const slotted = (of: TableRow[]) => of.map((row) => ({ ...row, slot: opened.slotOf(row.key) }));
+  const signatures = $derived(slotted(table.signatures));
+  const anomalies = $derived(slotted(table.anomalies));
+  /** Every row in order, each by its slot. */
+  const listed = $derived([...signatures, ...anomalies]);
+
+  /** The rows, and the headers over each group that has some. One list, so a
+   * row that changes place or group moves there with what is typed or open in
+   * it, instead of being made anew: only becoming a wormhole, or no longer
+   * being one, changes what the row is. */
+  const items = $derived([
+    ...(signatures.length > 0 ? [{ headers: "signatures", slot: "signatures" } as const] : []),
+    ...signatures,
+    ...(anomalies.length > 0 ? [{ headers: "anomalies", slot: "anomalies" } as const] : []),
+    ...anomalies,
+  ]);
 
   const outline = $derived(listed.find((r) => r.slot === pointedAt)?.wormhole?.outline ?? null);
   $effect(() => onOutline(outline));
@@ -191,10 +206,6 @@
   /** Each wormhole's row, by its slot. */
   const holes: Record<string, WormholeRow> = $state({});
 
-  function placeOf(to: RowFocus): HTMLElement | null | undefined {
-    return to.kind === "row" ? mainControl(rows[to.slot]) : heading;
-  }
-
   /** A row's control that focus goes to when a row beside it goes: the
    * button a wormhole's row is, or another row's ×. */
   function mainControl(row: Element | null | undefined): HTMLElement | null {
@@ -217,41 +228,28 @@
     });
   });
 
-  /** The row open on the page as it is, to tell that it closes. */
-  let wasOpen: string | null = null;
-  $effect(() => {
-    wasOpen = opened.slot;
-  });
-
-  // Moving a row in the page drops focus from it: put it back, or on the
-  // row's kind (a wormhole's button) if the new kind took the focused control
-  // away. If a peer took the row, focus goes to one beside it (rule 21).
+  // Focus stays in a row that moves, though the browser drops it: on the same
+  // control, or on the row's button or kind if its new kind took that away. If
+  // the row has gone, whoever took it, focus goes to one beside it (rule 21).
   let list: HTMLElement;
-  let held: {
-    control: HTMLElement;
-    row: HTMLElement;
-    beside: ReturnType<typeof neighbours>;
-  } | null = null;
+  let held: { control: HTMLElement; focused: boolean; row: Element; beside: Focusable } | null = null;
   $effect.pre(() => {
-    void listed;
-    const control = document.activeElement;
-    const row = list?.contains(control) ? control?.closest("li") : null;
-    // Its wormhole left the section: focus in it doesn't follow the signature
-    // to another one (spec #585 W17).
-    const left = untrack(
-      () => wasOpen !== null && opened.slot === null && row === rows[wasOpen],
-    );
+    void items;
+    const control = list ? heldControl(list) : null;
+    const row = control instanceof Element ? control.closest("li") : null;
     held =
-      row && control instanceof HTMLElement && !left
-        ? { control, row, beside: neighbours(row) }
+      row && control instanceof HTMLElement
+        ? { control, focused: control === document.activeElement, row, beside: beside(row) }
         : null;
   });
   $effect(() => {
-    void listed;
+    void items;
     if (held && !held.row.isConnected) {
-      focusIfLost(held.beside.next, held.beside.previous, heading);
-    } else if (held) {
-      focusIfLost(held.control, held.row.querySelector<HTMLElement>(".line, .kind-toggle"));
+      focusIfLost(held.beside, heading);
+    } else if (held && !held.control.isConnected) {
+      focusIfLost(held.row.querySelector<HTMLElement>(".line, .kind-toggle"));
+    } else if (held?.focused) {
+      focusIfLost(held.control);
     }
     held = null;
   });
@@ -259,50 +257,21 @@
   /** The Signatures heading: where focus goes once no row is left. */
   let heading = $state<HTMLElement>();
 
-  const fallback = new FocusFallback();
-
-  // Rust's push deletes the rows; by now the DOM shows them gone.
-  $effect(() => {
-    void card.signatures;
-    fallback.settle();
-  });
-
-  /** The main control of the nearest row after `row` and before it, in any
-   * section. */
-  function neighbours(row: Element | undefined) {
-    const nearest = (way: "nextElementSibling" | "previousElementSibling") => {
-      for (let el = row?.[way]; el; el = el[way]) {
-        const control = mainControl(el);
-        if (control) return control;
-      }
-      return null;
-    };
-    return { next: nearest("nextElementSibling"), previous: nearest("previousElementSibling") };
+  /** The main control of the nearest row after `row`, or else before it, that
+   * is still on the page when this is used. */
+  function beside(row: Element): Focusable {
+    const all = [...list.children];
+    const at = all.indexOf(row);
+    const nearest = [...all.slice(at + 1), ...all.slice(0, at).reverse()];
+    return firstOf(...nearest.map((el) => () => (el.isConnected ? mainControl(el) : null)));
   }
 
-  /** Runs a delete that may take away `origin`, which may hold focus:
-   * focus then goes to `next`, `previous`, or else the heading (rule 21). */
-  async function deleting(
-    origin: HTMLElement,
-    places: { next?: HTMLElement | null; previous?: HTMLElement | null },
-    edit: () => Promise<unknown>,
-  ) {
-    fallback.leaving(origin, { ...places, container: heading });
-    if (!(await run(edit))) fallback.cancel();
-  }
-
-  /** The × on a row that isn't a wormhole's: no connection on the map claims
-   * its signature, so it is deleted at once with an undo. */
-  function removeOne(event: Event, sigId: string) {
-    const row = (event.currentTarget as HTMLElement).closest("li");
-    if (!row) return;
-    deleting(row, neighbours(row), () => commands.removeSignature(mapId, card.id, sigId));
-  }
+  const sorted = (what: string) => (how: string) => (announced = `${what} sorted ${how}`);
 </script>
 
 <section aria-label="Signatures">
   <header>
-    <h3 tabindex="-1" bind:this={heading}>Signatures ({card.signatures.length})</h3>
+    <h3 tabindex="-1" bind:this={heading}>Signatures ({card.signatures.length - anomalies.length})</h3>
     <button bind:this={addButton} onclick={startAdd} aria-expanded={adding}>Add</button>
   </header>
   <p class="visually-hidden" role="status">{announced}</p>
@@ -345,73 +314,86 @@
   {/if}
 
   <ul bind:this={list}>
-    {#each listed as { slot, section, count, wormhole, sig } (slot)}
-      {#if count !== null}
-        <li class="section"><h4>{section} ({count})</h4></li>
-      {/if}
-      {@const sigId = (wormhole ? wormhole.sigId : sig?.sig_id) ?? ""}
-      {@const offered = card.offered_for_removal?.sig_ids.includes(sigId) ?? false}
-      <li
-        bind:this={rows[slot]}
-        class:missing={offered}
-        onmouseenter={() => (pointedAt = slot)}
-        onmouseleave={pointerOut}
-        onfocusin={() => (pointedAt = slot)}
-        onfocusout={rowFocusOut}
-      >
-        {#if wormhole}
-          <WormholeRow
-            {mapId}
-            system={card.id}
-            row={wormhole}
-            classes={view.classes}
-            sizes={view.sizes}
-            {eveScout}
-            open={opened.slot === slot}
-            {offered}
-            {run}
-            onPress={() => opened.press(slot)}
-            onEsc={() => opened.close()}
-            onKind={(kind) => setKind(sigId, kind)}
-            onClaim={(claim) => opened.claim(claim)}
-            {onSelectSystem}
-            onLeadsTo={() => opened.followSignature()}
-            {onError}
-            bind:editing={() => rowsEditing[slot] ?? false, (v) => (rowsEditing[slot] = v)}
-            bind:this={holes[slot]}
-          />
-        {:else if sig}
-          <div class="row">
-            <KindPicker
-              label="Kind of {sig.sig_id}"
-              kind={kindOf(sig.scan_group, sig.group)}
-              onPick={(kind) => setKind(sig.sig_id, kind)}
-            >
-              <strong>{sig.sig_id}</strong>
-            </KindPicker>
-            <EditableField
-              label="Name of {sig.sig_id}"
-              labelHidden
-              placeholder="Name"
-              value={sig.name}
-              onCommit={(v) => commands.setSignatureName(mapId, card.id, sig.sig_id, v)}
+    {#each items as item (item.slot)}
+      {#if "headers" in item}
+        <li class={["headers", item.headers]}>
+          {#if item.headers === "signatures"}
+            <SortHeaders order={signatureOrder} name="Leads to / name" onSorted={sorted("Signatures")} />
+          {:else}
+            <h4>Anomalies ({anomalies.length})</h4>
+            <SortHeaders order={anomalyOrder} name="Name" onSorted={sorted("Anomalies")} />
+          {/if}
+        </li>
+      {:else}
+        {@const { slot, wormhole, sig } = item}
+        {@const sigId = (wormhole ? wormhole.sigId : sig?.sig_id) ?? ""}
+        {@const offered = card.offered_for_removal?.sig_ids.includes(sigId) ?? false}
+        <li
+          bind:this={rows[slot]}
+          class:missing={offered}
+          onmouseenter={() => (pointedAt = slot)}
+          onmouseleave={pointerOut}
+          onfocusin={() => (pointedAt = slot)}
+          onfocusout={rowFocusOut}
+        >
+          {#if wormhole}
+            <WormholeRow
+              {mapId}
+              system={card.id}
+              row={wormhole}
+              classes={view.classes}
+              sizes={view.sizes}
+              {eveScout}
+              open={opened.slot === slot}
+              {offered}
+              {run}
+              onPress={() => opened.press(slot)}
+              onEsc={() => opened.close()}
+              onKind={(kind) => setKind(sigId, kind)}
+              onClaim={(claim) => opened.claim(claim)}
+              {onSelectSystem}
+              onLeadsTo={() => opened.followSignature()}
+              {onError}
               bind:editing={() => rowsEditing[slot] ?? false, (v) => (rowsEditing[slot] = v)}
-              bind:this={names[slot]}
+              bind:this={holes[slot]}
             />
-            <button
-              class="icon danger remove"
-              onclick={(e) => removeOne(e, sig.sig_id)}
-              aria-label="Remove {sig.sig_id}">×</button
-            >
-          </div>
-        {/if}
-      </li>
+          {:else if sig}
+            <div class="row">
+              <KindPicker
+                label="Kind of {sig.sig_id}"
+                kind={kindOf(sig.scan_group, sig.group)}
+                onPick={(kind) => setKind(sig.sig_id, kind)}
+              >
+                <strong>{sig.sig_id}</strong>
+              </KindPicker>
+              <EditableField
+                label="Name of {sig.sig_id}"
+                labelHidden
+                placeholder="Name"
+                value={sig.name}
+                onCommit={(v) => commands.setSignatureName(mapId, card.id, sig.sig_id, v)}
+                bind:editing={() => rowsEditing[slot] ?? false, (v) => (rowsEditing[slot] = v)}
+                bind:this={names[slot]}
+              />
+              <button
+                class="icon danger remove"
+                onclick={() => run(() => commands.removeSignature(mapId, card.id, sig.sig_id))}
+                aria-label="Remove {sig.sig_id}">×</button
+              >
+            </div>
+          {/if}
+        </li>
+      {/if}
     {/each}
   </ul>
 </section>
 
 <style>
   section {
+    /* The first columns, as wide on every row as their headers. Any wider, and
+       a wormhole's row that says everything wouldn't fit on one line. */
+    --kind-width: 2rem;
+    --sig-id-width: 3.75rem;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 0.4rem;
@@ -432,20 +414,24 @@
   ul {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 0.2rem;
     margin: 0;
     padding: 0;
     list-style: none;
   }
 
   li {
-    padding: 0.25rem 0;
+    padding: 0.1rem 0;
     border-bottom: 1px solid var(--border);
     font-size: 0.9rem;
   }
 
-  li.section {
-    padding-top: 0.5rem;
+  li.headers {
+    padding: 0;
+    border: none;
+  }
+
+  li.anomalies {
+    padding-top: 0.9rem;
   }
 
   h4 {
@@ -465,10 +451,13 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.4rem 0.25rem;
+    font-size: 0.85rem;
   }
 
   strong {
+    width: var(--sig-id-width);
     font-family: ui-monospace, monospace;
+    text-align: left;
     white-space: nowrap;
   }
 
@@ -482,6 +471,8 @@
   .row > :global(.field > .anchor) {
     flex: 1 1 1.5rem;
     min-width: 0;
+    /* Its text starts where the column does, not its border. */
+    margin-left: -0.25rem;
   }
 
   .row > :global(.field > .anchor input) {
@@ -506,6 +497,15 @@
     display: contents;
   }
 
+  /* In line with a wormhole's. */
+  .row > :global(.disclosure > .kind-toggle) {
+    padding: 0.15rem 0 0.15rem 0.2rem;
+  }
+
+  .row > :global(.disclosure > .kind-toggle > svg) {
+    margin-right: calc(var(--kind-width) - 1.15rem);
+  }
+
   .hint {
     margin: 0;
     color: var(--muted);
@@ -516,6 +516,20 @@
     border: none;
     padding: 0 0.3rem;
     background: none;
+  }
+
+  /* Without room to spare, the rows come before lining up with the headers. */
+  @container (max-width: 18rem) {
+    section {
+      --kind-width: 1.15rem;
+    }
+  }
+
+  /* Narrow for its text (as MapView's own rules). */
+  @container (max-width: 14rem) {
+    section {
+      --sig-id-width: auto;
+    }
   }
 
   .visually-hidden {

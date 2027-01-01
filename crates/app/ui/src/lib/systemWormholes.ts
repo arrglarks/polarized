@@ -1,11 +1,11 @@
-// The rows of the System panel's Wormholes section (spec #585, W2 to W5): one
+// The wormholes that the System panel lists (spec #585, W2 to W4): a row
 // for each wormhole of a system, whether the map draws it as a connection or
 // as an unknown system, and whether or not a signature is known for it there.
-// Which signatures are wormholes, the rows' order, and what each row reads of
-// the view, is worked out here and nowhere else. Rust works out the facts
-// (ADR 0008); this only joins them, with one exception: that a claimed
-// signature's kind isn't Wormhole (`kindWarning`, W22) is found here, and
-// neither Rust's `warning` nor the map says it.
+// Which signatures are wormholes, and what each row reads of the view, is
+// worked out here and nowhere else; `signatureTable.ts` puts the rows in order.
+// Rust works out the facts (ADR 0008); this only joins them, with one
+// exception: that a claimed signature's kind isn't Wormhole (`kindWarning`,
+// W22) is found here, and neither Rust's `warning` nor the map says it.
 
 import type {
   Claimant,
@@ -45,7 +45,7 @@ export type OnMap =
    * map shows nothing for it. */
   | { kind: "removed" };
 
-/** A wormhole as the section lists it: a row's data, which `WormholeRow`
+/** A wormhole as the panel lists it: a row's data, which `WormholeRow`
  * draws. */
 export interface ListedWormhole {
   /** Which of the system's rows it is: its signature's ID here, or with no
@@ -75,9 +75,8 @@ export interface ListedWormhole {
   outline: Outline | null;
 }
 
-/** The rows of the wormholes in `card`'s system, in the order they show (W5):
- * open connections with no signature here, then rows with one by sig ID, then
- * collapsed connections with none. Rust sends connections in order of ID. */
+/** The rows of the wormholes in `card`'s system, in no order that matters:
+ * `signatureTable` sorts them. */
 export function systemWormholes(card: SystemCard, view: WormholesView): ListedWormhole[] {
   const listed = new Set(card.signatures.map((s) => s.sig_id));
   const rows = card.signatures.flatMap((sig) => {
@@ -90,10 +89,7 @@ export function systemWormholes(card: SystemCard, view: WormholesView): ListedWo
     const sigId = onMap.near.sig_id;
     if (sigId === null || !listed.has(sigId)) rows.push(rowOf(line.id, null, onMap, view));
   }
-  return rows.sort((a, b) => {
-    if (a.sigId === null || b.sigId === null) return group(a) - group(b);
-    return a.sigId < b.sigId ? -1 : a.sigId > b.sigId ? 1 : 0;
-  });
+  return rows;
 }
 
 /** What `row`'s wormhole still needs filling in at `now` (W9), as its dot
@@ -115,11 +111,6 @@ export function missingFrom(row: ListedWormhole, now: number): string[] {
   }
   if (lifeline.size === null) missing.push("size");
   return missing;
-}
-
-function group({ sigId, onMap }: ListedWormhole): number {
-  if (sigId !== null) return 1;
-  return onMap.kind === "connection" && onMap.line.collapsed ? 2 : 0;
 }
 
 /** `line` as a wormhole of `system`, or `null` if neither end is there. */

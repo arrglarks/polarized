@@ -38,8 +38,8 @@ function listed(browser) {
   );
 }
 
-/** The sections the panel shows, each heading followed by its sig IDs. */
-function sections(browser) {
+/** What the panel lists: the sig IDs, with the anomalies under their heading. */
+function groups(browser) {
   return browser.execute(() =>
     [...document.querySelectorAll("section[aria-label=Signatures] :is(li h4, li strong)")].map((e) =>
       e.textContent.trim(),
@@ -79,16 +79,10 @@ appTest("a pasted scan adds signatures and offers to remove missing ones", "sign
 
   await paste(browser, FULL_SCAN);
   await waitForScanPasted(browser, "Jita", "2 added");
-  await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123", {
+  await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123,DEF-456", {
     timeoutMsg: "the signatures never showed",
   });
   assert.match(await signatures.getText(), /Signatures \(2\)/);
-  assert.deepEqual(await sections(browser), [
-    "Unknown (1)",
-    "DEF-456",
-    "Wormholes (1)",
-    "ABC-123",
-  ]);
   await openWormhole(browser, "ABC-123");
   assert.deepEqual(await rowFields(browser, "ABC-123"), ["Wormhole", "Unstable Wormhole"]);
   await app.shot("pasted");
@@ -171,7 +165,7 @@ appTest("an offer to remove signatures is dismissed or times out, changing nothi
     await (await waitForCard(browser, system)).click();
     await waitForPanel(browser, `System ${name}`);
     await paste(browser, FULL_SCAN);
-    await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123", {
+    await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123,DEF-456", {
       timeoutMsg: `${name}'s signatures never showed`,
     });
     await paste(browser, SMALLER_SCAN);
@@ -179,7 +173,7 @@ appTest("an offer to remove signatures is dismissed or times out, changing nothi
   /** Waits for `selector`'s offer to go, and checks that nothing else did. */
   async function gone(selector, timeout) {
     await waitForGone(browser, selector, { timeout });
-    assert.deepEqual(await listed(browser), ["DEF-456", "ABC-123"], "a signature went too");
+    assert.deepEqual(await listed(browser), ["ABC-123", "DEF-456"], "a signature went too");
     assert.deepEqual(await struck(browser), [], "a row is still struck through");
     assert.equal(await browser.$(".toast").isExisting(), false, "dismissing an offer has an undo");
   }
@@ -289,7 +283,7 @@ appTest("deleting a signature gets an undo and keeps focus in the list", "signat
   const signatures = await browser.$("aside[aria-label='System Jita'] section[aria-label=Signatures]");
   await signatures.waitForDisplayed();
   await paste(browser, FULL_SCAN);
-  await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123", {
+  await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123,DEF-456", {
     timeoutMsg: "the signatures never showed",
   });
 
@@ -313,23 +307,22 @@ appTest("deleting a signature gets an undo and keeps focus in the list", "signat
   const toast = await browser.$(".toast");
   await waitForText(browser, toast, /Deleted signature DEF-456/);
   await browser.waitUntil(async () => (await focused()) === "ABC-123", {
-    timeoutMsg: "focus didn't go to the next row, in the next section",
+    timeoutMsg: "focus didn't go to the previous row",
   });
   await app.shot("deleted");
 
   await (await toast.$("button=Undo")).click();
-  await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123", {
+  await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123,DEF-456", {
     timeoutMsg: "Undo never brought DEF-456 back",
   });
   await toast.waitForExist({ reverse: true });
 
-  // A wormhole's: focus goes to the next one, the previous one, and with
-  // none left to the heading, not to another section.
+  // A wormhole's: focus goes to the next row, whatever its kind.
   await paste(browser, FULL_SCAN + wormholeScan("GHI-789", "JKL-012"));
-  await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123,GHI-789,JKL-012", {
+  await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123,GHI-789,JKL-012,DEF-456", {
     timeoutMsg: "the wormholes never showed",
   });
-  for (const [sig, to] of [["GHI-789", "JKL-012"], ["JKL-012", "ABC-123"], ["ABC-123", "H3"]]) {
+  for (const [sig, to] of [["GHI-789", "JKL-012"], ["JKL-012", "Remove DEF-456"], ["ABC-123", "Remove DEF-456"]]) {
     await openWormhole(browser, sig);
     await deleteByKey(sig);
     let last;
@@ -350,27 +343,30 @@ appTest("deleting a signature gets an undo and keeps focus in the list", "signat
   await app.shot("emptied");
 });
 
-// #360: a scan that resolves a signature moves its row to another section,
-// with the name being typed in it and focus.
-appTest("a paste moves a row to its section and keeps what is typed in it", "signature-sections", async (app, browser) => {
-  await createMap(browser, "Sections");
+// #360, #798: a scan that resolves a signature moves its row to its kind's
+// place, with the name being typed in it and focus.
+appTest("a paste moves a row to its place and keeps what is typed in it", "signature-moves", async (app, browser) => {
+  await createMap(browser, "Moves");
   await searchAndPick(browser, "Add a home", "Jita");
   await (await waitForCard(browser, JITA)).click();
   await (await browser.$("aside[aria-label='System Jita'] section[aria-label=Signatures]")).waitForDisplayed();
-  await paste(browser, `${FULL_SCAN}GHI-789\tCosmic Anomaly\tCombat Site\tBlood Den\t100.0%\t2.00 AU\n`);
-  const sectionsAre = (want) =>
-    browser.waitUntil(async () => (await sections(browser)).join() === want.join(), {
-      timeoutMsg: `the sections never were ${want}`,
+  const others =
+    "GHI-789\tCosmic Anomaly\tCombat Site\tBlood Den\t100.0%\t2.00 AU\n" +
+    "JKL-012\tCosmic Signature\tRelic Site\tRuined Site\t100.0%\t2.00 AU\n";
+  await paste(browser, FULL_SCAN + others);
+  const groupsAre = (want) =>
+    browser.waitUntil(async () => (await groups(browser)).join() === want.join(), {
+      timeoutMsg: `the rows never were ${want}`,
     });
-  await sectionsAre(["Unknown (1)", "DEF-456", "Wormholes (1)", "ABC-123", "Anomalies (1)", "GHI-789"]);
+  await groupsAre(["ABC-123", "DEF-456", "JKL-012", "Anomalies (1)", "GHI-789"]);
 
   const name = await (await signatureRow(browser, "DEF-456")).$("input");
   await name.setValue("Half ty");
   await paste(
     browser,
-    `${FULL_SCAN.replace("DEF-456\tCosmic Signature\t\t", "DEF-456\tCosmic Signature\tData Site\t")}GHI-789\tCosmic Anomaly\tCombat Site\tBlood Den\t100.0%\t2.00 AU\n`,
+    FULL_SCAN.replace("DEF-456\tCosmic Signature\t\t", "DEF-456\tCosmic Signature\tData Site\t") + others,
   );
-  await sectionsAre(["Wormholes (1)", "ABC-123", "Other Signatures (1)", "DEF-456", "Anomalies (1)", "GHI-789"]);
+  await groupsAre(["ABC-123", "JKL-012", "DEF-456", "Anomalies (1)", "GHI-789"]);
   assert.deepEqual(await rowFields(browser, "DEF-456"), ["Data", "Half ty"]);
   await browser.waitUntil(
     async () =>
@@ -388,7 +384,7 @@ appTest("a paste moves a row to its section and keeps what is typed in it", "sig
     scanGroup: "Signature",
     group: "Wormhole",
   });
-  await sectionsAre(["Wormholes (2)", "ABC-123", "DEF-456", "Anomalies (1)", "GHI-789"]);
+  await groupsAre(["ABC-123", "DEF-456", "JKL-012", "Anomalies (1)", "GHI-789"]);
   await browser.waitUntil(
     () =>
       browser.execute(
@@ -530,7 +526,7 @@ appTest("a signature's sig ID opens its kind picker", "signature-id-kind", async
   const signatures = await browser.$("aside[aria-label='System Jita'] section[aria-label=Signatures]");
   await signatures.waitForDisplayed();
   await paste(browser, FULL_SCAN);
-  await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123", {
+  await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123,DEF-456", {
     timeoutMsg: "the signatures never showed",
   });
 
@@ -613,7 +609,7 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   let signatures = await browser.$(`${panelSelector} section[aria-label=Signatures]`);
   await signatures.waitForDisplayed();
   await paste(browser, `${FULL_SCAN}GHI-789\tCosmic Signature\tData Site\tUnsecured Frontier\t100.0%\t2.00 AU\n`);
-  await browser.waitUntil(async () => (await listed(browser)).join() === "DEF-456,ABC-123,GHI-789", {
+  await browser.waitUntil(async () => (await listed(browser)).join() === "ABC-123,DEF-456,GHI-789", {
     timeoutMsg: "the signatures never showed",
   });
 
@@ -686,14 +682,6 @@ appTest("a signature row edits its name and kind in place", "signature-row", asy
   await browser.waitUntil(async () => (await focused()) === "Kind of DEF-456: Data", {
     timeoutMsg: "the pick never showed on the focused icon",
   });
-  // Its row moved to the Other Signatures section, focus with it (#360).
-  assert.deepEqual(await sections(browser), [
-    "Wormholes (1)",
-    "ABC-123",
-    "Other Signatures (2)",
-    "DEF-456",
-    "GHI-789",
-  ]);
   await reopen();
   assert.equal(await kind("DEF-456"), "Data");
 
