@@ -17,7 +17,14 @@
 //! [`io::ErrorKind::NotConnected`].
 //!
 //! Dialing takes an [`OnionAddr`] and goes through Tor only: there's no
-//! other path (security invariant 1).
+//! other path (security invariant 1). Now and then a dial gets stuck, and
+//! Arti alone would wait for minutes. So if it has neither connected nor
+//! failed after 20 s, a second attempt over other circuits starts alongside
+//! the first, and the first to connect wins. A dial that hasn't connected
+//! after 90 s fails with [`io::ErrorKind::TimedOut`]; the next one starts
+//! afresh.
+
+mod dialer;
 
 use std::collections::HashMap;
 use std::io;
@@ -28,7 +35,7 @@ use std::time::{Duration, SystemTime};
 use arti_client::config::onion_service::{OnionServiceConfig, OnionServiceConfigBuilder};
 use arti_client::config::{BoolOrAuto, TorClientConfigBuilder};
 use arti_client::status::BootstrapStatus;
-use arti_client::{BootstrapBehavior, IsolationToken, StreamPrefs, TorClient, TorClientConfig};
+use arti_client::{BootstrapBehavior, StreamPrefs, TorClient, TorClientConfig};
 use futures::StreamExt;
 use polarized_core::MapId;
 use polarized_net::{BoxFuture, BoxedStream, Listener, OnionAddr, Transport};
@@ -39,6 +46,8 @@ use tor_hsservice::{HsNickname, StreamRequest};
 use tor_keymgr::KeystoreSelector;
 use tor_proto::stream::IncomingStreamRequest;
 use tor_rtcompat::PreferredRuntime;
+
+use crate::dialer::Dialer;
 
 /// The virtual port every map's onion service listens on and every dial
 /// asks for. Requests for any other port are turned away like Tor does.
@@ -72,7 +81,7 @@ pub struct ArtiTransport {
     state_dir: PathBuf,
     status: watch::Sender<TorStatus>,
     services: Mutex<HashMap<String, Service>>,
-    isolation: Mutex<HashMap<MapId, IsolationToken>>,
+    dialer: Dialer,
     bootstrap_task: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -106,7 +115,7 @@ impl ArtiTransport {
             state_dir: tor_dir.join("state"),
             status,
             services: Mutex::default(),
-            isolation: Mutex::default(),
+            dialer: Dialer::default(),
             bootstrap_task: Mutex::default(),
         }
     }
@@ -299,17 +308,19 @@ impl Transport for ArtiTransport {
                     "Tor isn't bootstrapped yet",
                 ));
             };
-            let token = *lock(&self.isolation)
-                .entry(map)
-                .or_insert_with(IsolationToken::new);
-            let mut prefs = StreamPrefs::new();
-            prefs
-                .connect_to_onion_services(BoolOrAuto::Explicit(true))
-                .set_isolation(token);
-            let stream = client
-                .connect_with_prefs((to.as_str(), SERVICE_PORT), &prefs)
-                .await
-                .map_err(|e| io::Error::new(io::ErrorKind::ConnectionRefused, e))?;
+            let attempt = |token| {
+                let mut prefs = StreamPrefs::new();
+                prefs
+                    .connect_to_onion_services(BoolOrAuto::Explicit(true))
+                    .set_isolation(token);
+                async move {
+                    client
+                        .connect_with_prefs((to.as_str(), SERVICE_PORT), &prefs)
+                        .await
+                        .map_err(|e| io::Error::new(io::ErrorKind::ConnectionRefused, e))
+                }
+            };
+            let stream = self.dialer.dial(map, attempt).await?;
             Ok(Box::new(stream) as BoxedStream)
         })
     }
@@ -322,7 +333,7 @@ impl Transport for ArtiTransport {
                 drop(stop);
                 let _ = task.await;
             }
-            lock(&self.isolation).remove(&map);
+            self.dialer.forget(map);
             let dirs = service_dirs(&self.state_dir, nick);
             tokio::task::spawn_blocking(move || {
                 for dir in dirs {
