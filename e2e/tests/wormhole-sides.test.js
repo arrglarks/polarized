@@ -16,7 +16,7 @@ import {
   invoke,
   leadToFromRow,
   narrowPanel,
-  openWormhole,
+  openDetails,
   resetPanelWidth,
   restoringSettings,
   searchAndPick,
@@ -47,10 +47,11 @@ async function select(browser, name, id) {
   await waitForPanel(browser, `System ${name}`);
 }
 
-/** Leads ABC-123 to the C2, and returns the connection's ID. */
+/** Leads ABC-123 to the C2, opens its row with the details, and returns the connection's ID. */
 async function connect(browser) {
   await leadToFromRow(browser, "ABC-123", "J164417");
   await waitForLeadsTo(browser, "ABC-123", "J164417");
+  await openDetails(browser, "ABC-123");
   await fitView(browser);
   return connectionId(JITA, J164417, VIA);
 }
@@ -137,7 +138,7 @@ function pushView(browser, selected, farSignature = null) {
 
 appTest("a wormhole's row sets both hole types and claims the far signature", "wormhole-sides", async (app, browser) => {
   await startWithWormholes(browser, "Sides", "ABC-123");
-  await openWormhole(browser, "ABC-123");
+  await openDetails(browser, "ABC-123");
 
   // An unknown system: a possible type takes the place of what is typed. The
   // line never shows the typed one, so only the pick was written.
@@ -195,7 +196,7 @@ appTest("a wormhole's row sets both hole types and claims the far signature", "w
   await paste(browser, wormholeScan("YYY-888", "ZZZ-999"));
   await signatureRow(browser, "ZZZ-999").then((row) => row.waitForExist());
   await select(browser, "Jita", JITA);
-  await openWormhole(browser, "ABC-123");
+  await openDetails(browser, "ABC-123");
   const pick = await browser.$(await control(browser, FAR_SIG));
   await focusOn(browser, pick);
   await pick.selectByVisibleText("ZZZ-999");
@@ -222,7 +223,7 @@ appTest("a wormhole's row stays open as its far side's founding signature is swi
 
   // From Jita, where no signature is known for it.
   await select(browser, "Jita", JITA);
-  await openWormhole(browser, "no sig");
+  await openDetails(browser, "no sig");
   await setType(browser, NEAR, "K162");
   await waitForLine(browser, "no sig", /^no sig K162 C2 J164417/);
   const pick = await browser.$(await control(browser, FAR_SIG));
@@ -252,7 +253,7 @@ appTest("a wormhole's row warns on the side a warning is about", "wormhole-sides
   await select(browser, "Jita", JITA);
   // Seen to lead to a C5 by hand, which a C2 isn't.
   await invoke(browser, "set_signature_class", { systemId: JITA, sigId: "ABC-123", targetClass: "C5" });
-  await openWormhole(browser, "ABC-123");
+  await openDetails(browser, "ABC-123");
   const connection = await connect(browser);
   // Under its field with a Clear, and on the closed row.
   const overridden = "Class was set to C5 by hand, but it is C2.";
@@ -288,7 +289,7 @@ appTest("a wormhole's row warns on the side a warning is about", "wormhole-sides
   // them at once. The link shows the far one's row, in the far system.
   await pushView(browser, JITA, "ZZZ-999");
   await waitForPanel(browser, "System Jita");
-  await openWormhole(browser, "ABC-123");
+  await openDetails(browser, "ABC-123");
   const twice = (sig) => `${sig} is claimed by another connection too.`;
   await waitForWarnings(browser, [twice("ABC-123")], [`${twice("ZZZ-999")} Fix it on its row in J164417`]);
   await waitForMarks(browser, "ABC-123", { warned: `${twice("ABC-123")} ${twice("ZZZ-999")}` });

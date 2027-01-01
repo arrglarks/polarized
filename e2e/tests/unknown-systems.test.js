@@ -22,6 +22,7 @@ import {
   ghostLine,
   hasClass,
   invoke,
+  openDetails,
   resize,
   searchAndPick,
   startWithWormholes,
@@ -100,10 +101,10 @@ appTest("a pasted wormhole signature shows a ghost, filled in from its row", "un
   // With no hole type, a class set by hand shows on the card (#171).
   const meta = await abc.$(".meta");
   const badge = await abc.$(".badge");
-  const cls = await row.$("select[aria-label='Class']");
-  assert.equal(await cls.getValue(), "");
-  assert.ok(await cls.isEnabled(), "a class can be set while no hole type gives one");
-  await cls.selectByVisibleText("C3");
+  const c3 = await (await row.$("[role=group][aria-label='Class']")).$("button=C3");
+  assert.equal(await c3.getAttribute("aria-pressed"), "false");
+  assert.ok(await c3.isEnabled(), "a class can be set while no hole type gives one");
+  await c3.click();
   await waitForText(browser, meta, /^type \? → C3$/);
   assert.equal(await badge.getText(), "C3");
   await app.shot("class");
@@ -127,8 +128,8 @@ appTest("a pasted wormhole signature shows a ghost, filled in from its row", "un
   await holeType.setValue(" ");
   await (await systemPanel.$("h2")).click();
   await waitForText(browser, meta, /^type \? → C3$/);
-  // "not known" clears it.
-  await cls.selectByVisibleText("not known");
+  // Pressing it again clears it.
+  await c3.click();
   await waitForText(browser, meta, /^type \?$/);
   assert.equal(await badge.getText(), "?");
   // Typing a prefix lists the matching types (#311), with none active
@@ -164,6 +165,7 @@ appTest("a pasted wormhole signature shows a ghost, filled in from its row", "un
   await waitForOpenRow(browser, "ABC-123");
 
   // Remove takes the signature and its ghost.
+  await openDetails(browser, "ABC-123");
   await (await row.$("button[aria-label='Remove ABC-123']")).click();
   await waitForGhosts(browser, [`${JITA}/GHI-789`]);
   // Deleted at once, with an undo (#338).
@@ -203,6 +205,7 @@ appTest("a click on an unknown system or its line opens its row, and focuses the
   await waitForHighlighted(browser, "DEF-456");
 
   // What is typed in a row is written before another one takes its place.
+  await openDetails(browser, "DEF-456");
   await focusOn(browser, await browser.$("aside .opened input[placeholder=Name]"));
   await browser.execute(() => document.activeElement.select());
   await browser.keys([..."Way out"]);

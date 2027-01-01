@@ -13,6 +13,7 @@ import {
   invoke,
   leadToFromRow,
   narrowPanel,
+  openDetails,
   openLeadsTo,
   openWormhole,
   pickKind,
@@ -127,15 +128,30 @@ appTest("a wormhole's row opens onto its fields, one at a time", "wormhole-rows"
   await waitForOpen(browser, "ABC-123");
   assert.equal(await focused(browser), "row ABC-123");
   await browser.keys("Tab");
-  assert.equal(await focused(browser), "Leads to", "Tab didn't go into the row");
+  assert.equal(await focused(browser), "C1", "Tab didn't go into the row");
   await app.shot("opened");
+
+  // Its details are folded, and show on a press. Folding them commits what
+  // is being edited there.
+  const name = await nameField(browser, "ABC-123");
+  assert.equal(await name.isExisting(), false, "the details show at once");
+  await openDetails(browser, "ABC-123");
+  await app.shot("details");
+  await name.setValue("Hole");
+  await (await (await signatureRow(browser, "ABC-123")).$("button=Details")).click();
+  await name.waitForExist({ reverse: true });
+  await waitForFocus(browser, "Details");
+  await openDetails(browser, "ABC-123");
+  await browser.waitUntil(async () => (await (await nameField(browser, "ABC-123")).getValue()) === "Hole", {
+    timeoutMsg: "folding the details lost the name being edited",
+  });
 
   // Another row opens in its place, once the name being edited in it has
   // committed.
   await (await nameField(browser, "ABC-123")).setValue("Big hole");
   await (await wormholeButton(browser, "GHI-789")).click();
   await waitForOpen(browser, "GHI-789");
-  await openWormhole(browser, "ABC-123");
+  await openDetails(browser, "ABC-123");
   await browser.waitUntil(async () => (await (await nameField(browser, "ABC-123")).getValue()) === "Big hole", {
     timeoutMsg: "opening another row lost the name being edited",
   });
@@ -177,7 +193,7 @@ appTest("a wormhole's row stays open with a name that didn't commit", "wormhole-
   }, JITA);
   await waitForRows(browser, ["ABC-123", "XYZ-999"]);
 
-  const row = await openWormhole(browser, "XYZ-999");
+  const row = await openDetails(browser, "XYZ-999");
   await (await nameField(browser, "XYZ-999")).setValue("Mine");
   await (await wormholeButton(browser, "ABC-123")).click();
   const refusal = await row.$("[role=group] .failure");
@@ -185,18 +201,20 @@ appTest("a wormhole's row stays open with a name that didn't commit", "wormhole-
   await waitForOpen(browser, "XYZ-999");
   assert.equal(await (await nameField(browser, "XYZ-999")).getValue(), "Mine");
   await app.shot("refused");
-  // Nor does it close by its own button, once Rust has refused the name again
+  // Nor do its details fold over the error, or it close by its own button, once Rust has refused the name again
   // and the error shows anew. Esc puts the old name back, and then closes it.
-  await browser.execute(() => (document.querySelector("aside .opened .failure").seen = true));
-  await (await wormholeButton(browser, "XYZ-999")).click();
-  await browser.waitUntil(
-    () =>
-      browser.execute(() => {
-        const failure = document.querySelector("aside .opened .failure");
-        return failure !== null && !failure.seen;
-      }),
-    { timeoutMsg: "the press never tried the name again" },
-  );
+  for (const press of [await row.$("button=Details"), await wormholeButton(browser, "XYZ-999")]) {
+    await browser.execute(() => (document.querySelector("aside .opened .failure").seen = true));
+    await press.click();
+    await browser.waitUntil(
+      () =>
+        browser.execute(() => {
+          const failure = document.querySelector("aside .opened .failure");
+          return failure !== null && !failure.seen;
+        }),
+      { timeoutMsg: "the press never tried the name again" },
+    );
+  }
   assert.deepEqual(await openRows(browser), ["XYZ-999"]);
   await focusOn(browser, await nameField(browser, "XYZ-999"));
   await browser.keys("Escape");
@@ -296,10 +314,10 @@ appTest("a connection with no signature is listed, and claims one in its row", "
 
   // Opened, it says where it leads. That can't be changed, and there is no
   // signature to name.
-  const fields = await (await openWormhole(browser, "no sig")).$("[role=group]");
+  const fields = await (await openDetails(browser, "no sig")).$("[role=group]");
   const pick = await fields.$("select[aria-label='Signature on this side']");
   assert.equal(await pick.getValue(), "");
-  assert.match(await fields.getText(), /Leads to\s+C1\s+J214534/);
+  assert.match(await fields.getText(), /C1\s+J214534/);
   assert.doesNotMatch(await fields.getText(), /Change|Name|Kind/);
   await app.shot("no-signature");
 
@@ -341,6 +359,7 @@ appTest("a connection with no signature is listed, and claims one in its row", "
   await waitForOpen(browser, "no sig");
 
   // Removed: the row goes, and focus to the one before it.
+  await openDetails(browser, "no sig");
   await focusOn(browser, await fields.$("button=Remove"));
   await browser.keys("Enter");
   await waitForConnection(browser, JITA, J214534, { gone: true });
@@ -438,7 +457,7 @@ appTest("a wormhole's row goes with its wormhole, and only then", "wormhole-row-
 
   // A peer's change takes it the same way, and a name being typed in it is
   // committed.
-  await openWormhole(browser, "GHI-789");
+  await openDetails(browser, "GHI-789");
   await (await nameField(browser, "GHI-789")).setValue("Typed");
   await invoke(browser, "set_signature_kind", {
     systemId: JITA,
@@ -456,7 +475,7 @@ appTest("a wormhole's row goes with its wormhole, and only then", "wormhole-row-
   // A press that leaves focus on body moves it on too: to the next row,
   // whatever its kind.
   await pressesLikeMacWebKit(browser);
-  await (await (await openWormhole(browser, "JKL-012")).$("button=Remove")).click();
+  await (await (await openDetails(browser, "JKL-012")).$("button=Remove")).click();
   await waitForRows(browser, ["GHI-789", "ABC-123"]);
   await waitForFocus(browser, "Remove GHI-789");
 });
@@ -465,7 +484,7 @@ appTest("Remove takes a claimed signature's row and its connection at once", "wo
   await startInJita(browser, "Removal", wormholeScan("ABC-123", "GHI-789"));
   await leadToFromRow(browser, "ABC-123", "J214534");
   await waitForLeadsTo(browser, "ABC-123", "J214534");
-  const row = await openWormhole(browser, "ABC-123");
+  const row = await openDetails(browser, "ABC-123");
   await focusOn(browser, await row.$("button=Remove"));
   await browser.keys("Enter");
   await waitForRows(browser, ["GHI-789"]);
