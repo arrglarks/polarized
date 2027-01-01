@@ -482,18 +482,18 @@ impl<S: Sink> Shared<S> {
         (topic, routes)
     }
 
-    /// Where routes start on `placed`'s map, whose chains are `chains` (S1).
+    /// Where routes start on `placed`'s map, whose chains are `chains` (S1):
+    /// at the selected system, or if none shows as selected, where the
+    /// followed character is (#790).
     fn route_start(&self, placed: &Placed<'_>, chains: &Chains) -> Option<RouteStart> {
         // One picked by hand stays selected when it leaves the view.
-        let system = placed.selected()?;
-        let character = if chains.is_showing(system) {
-            None
-        } else {
-            let followed = self.followed_character(placed)?;
-            if followed.system != system.0 {
-                return None;
+        let selected = placed.selected().filter(|s| chains.is_showing(*s));
+        let (system, character) = match selected {
+            Some(system) => (system, None),
+            None => {
+                let followed = self.followed_character(placed)?;
+                (SystemId(followed.system), Some(followed.name))
             }
-            Some(followed.name)
         };
         Some(RouteStart {
             system_id: system.0,
