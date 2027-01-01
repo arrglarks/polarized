@@ -8,7 +8,7 @@ Research for [#779](https://github.com/arrglarks/polarized/issues/779), on the m
 
 ## Summary
 
-1. **Everyone starts from the bare hull.** All the mappers that count take the ship type from ESI and its mass from static data. None sees a propulsion module, and only HOLR can read a fit from EVE, with extra permissions.
+1. **Everyone starts from the bare hull.** All the mappers that count take the ship type from ESI and its mass from static data (Daytripper uses a round figure per hull class). None sees a propulsion module, and only HOLR can read a fit from EVE, with extra permissions.
 2. **Most show one number, not a range.** Wanderer and Tripwire only add up what passed. Pathfinder, WormholeSystems and Daytripper subtract that from the nominal total. Nexum and LGI.tools show a range from ±10%.
 3. **Where a report changes the count, it is mostly a floor at the nominal 50% or 90% gone.** That loses information: in Pathfinder, passes made after a report can change nothing. LGI.tools ties each report to the mass counted when it was made, and is the closest to what #777 asks for.
 4. **With two connections between the same systems, most take the first one they find**, or can't have two. HOLR counts nothing when it can't tell.
