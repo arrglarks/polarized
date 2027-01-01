@@ -518,7 +518,7 @@ async fn busy_map(latency: Duration) -> (f64, Duration) {
             // It lists the last one and everyone that one knows.
             Some(last) => {
                 let invite = last.invite().await.unwrap();
-                node.installation.join(invite).await.unwrap()
+                node.installation.join(invite).await.unwrap().member
             }
         };
         nodes.push(node);

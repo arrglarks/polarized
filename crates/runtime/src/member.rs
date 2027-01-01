@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use polarized_core::{
     AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
@@ -32,7 +32,7 @@ use crate::pace::{Pace, sleep_until};
 use crate::presence::{PeerCharacter, PresenceBook, as_shown, tidy};
 use crate::roles::RolesShared;
 use crate::switching::{OffReason, SwitchError, off_status};
-use crate::{MemberError, now};
+use crate::{JoinError, MemberError, now};
 
 /// How many commands may wait for a member's actor before senders wait.
 const COMMAND_QUEUE: usize = 64;
@@ -40,6 +40,11 @@ const COMMAND_QUEUE: usize = 64;
 /// How many status events a slow subscriber may fall behind before it sees
 /// [`broadcast::error::RecvError::Lagged`].
 const STATUS_QUEUE: usize = 256;
+
+/// How long a further invite to a map waits for the map's onion service, to
+/// tell this member's own address from the others. It is known at once unless
+/// the service can't be started.
+const OWN_ADDRESS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What a member reports on its status stream ([`Member::status`]).
 ///
@@ -86,7 +91,7 @@ pub enum Status {
     /// In a gated map, `peer` had been `NotAllowed` for
     /// [`FORGET_AFTER`](crate::FORGET_AFTER) without a break, so it is no
     /// longer a known peer (ADR 0014). If it dials in, it is checked
-    /// afresh.
+    /// afresh. Or, in any map, `peer` turned out to be this member itself.
     PeerForgotten { peer: OnionAddr },
     /// In a gated map, `peer`'s gate characters or this member's checks of
     /// them changed, or when a dropped `peer` is dialed again moved: read
@@ -254,6 +259,8 @@ struct NetShared {
     roster: watch::Sender<Vec<RosterEntry>>,
     /// Ticks each time a switch is written, for the network task.
     switched: watch::Sender<()>,
+    /// The addresses of each further invite to the map, for the network task.
+    invited: mpsc::UnboundedSender<Vec<OnionAddr>>,
     /// In a gated map, the known peers dropped or refused `NotAllowed` on
     /// either side, as in `map.json`. Written by the network task.
     gate_drops: Mutex<GateDrops>,
@@ -450,12 +457,76 @@ impl Member {
         Ok(Some(checked.map_err(MemberError::Store)?))
     }
 
-    /// The peers this member knows: the addresses in the invite it joined
-    /// with, plus every peer that completed a handshake. The most recently
+    /// The peers this member knows: the addresses in the invites it has
+    /// used, plus every peer that completed a handshake. The most recently
     /// connected come first, across restarts too. Members it has only heard
     /// of from others aren't among them.
     pub fn known_peers(&self) -> Vec<OnionAddr> {
         lock(&self.net.known).clone()
+    }
+
+    /// Refuses `invite` with [`JoinError::Mismatch`] unless it is for this
+    /// member's map: it has the same map ID, secret, access policy and owner
+    /// key, which all go into the handshake. Its name doesn't count, as the
+    /// map may have been renamed since.
+    pub fn check_invite(&self, invite: &Invite) -> Result<(), JoinError> {
+        let matches = invite.map_id() == self.map_id
+            && *invite.secret() == self.net.secret
+            && invite.policy() == self.policy()
+            && invite.owner_key() == self.owner_key();
+        matches.then_some(()).ok_or(JoinError::Mismatch)
+    }
+
+    /// Makes the addresses of a further `invite` to this map known peers,
+    /// after those it has, and saves them in `map.json`. Then has the network
+    /// task dial them, and the known peers among them, as soon as it may.
+    /// Returns how many are new.
+    ///
+    /// This member's own address isn't one of them. If its onion service
+    /// isn't up, this waits up to [`OWN_ADDRESS_TIMEOUT`] for it. After that
+    /// it can't tell, so its own address may be added and counted, until
+    /// [`forget_own_addr`](Self::forget_own_addr) removes it as the service
+    /// comes up.
+    pub(crate) async fn add_addresses(&self, invite: &Invite) -> Result<usize, JoinError> {
+        self.check_invite(invite)?;
+        let addresses = invite.addresses().to_vec();
+        let known = self.known_peers();
+        if !addresses.iter().all(|addr| known.contains(addr)) {
+            let own = self.wait_for_onion_service();
+            let _ = tokio::time::timeout(OWN_ADDRESS_TIMEOUT, own).await;
+        }
+        let net = self.net.clone();
+        let added = self.with_files(move |files| {
+            let mut new = addresses.clone();
+            {
+                let own = net.own_addr.borrow();
+                let known = lock(&net.known);
+                new.retain(|addr| Some(addr) != own.as_ref() && !known.contains(addr));
+            }
+            let mut seen = BTreeSet::new();
+            new.retain(|addr| seen.insert(addr.clone()));
+            files.update_record(|r| {
+                for addr in new.iter().map(OnionAddr::as_str) {
+                    if !r.known_peers.iter().any(|known| known == addr) {
+                        r.known_peers.push(addr.to_owned());
+                    }
+                }
+            })?;
+            let mut known = lock(&net.known);
+            for addr in &new {
+                // Unless it has connected meanwhile.
+                if !known.contains(addr) {
+                    known.push(addr.clone());
+                }
+            }
+            drop(known);
+            let _ = net.invited.send(addresses);
+            Ok(new.len())
+        });
+        match added.await {
+            Ok(added) => added.map_err(JoinError::Store),
+            Err(_) => Err(JoinError::ShutDown),
+        }
     }
 
     /// In a gated map, the known peers this member dropped or refused
@@ -1853,6 +1924,30 @@ impl Member {
         self.net.own_addr.send_replace(Some(addr));
     }
 
+    /// Takes `me`, this member's own address, off its known peers. An invite
+    /// may have listed it before the onion service was up
+    /// ([`add_addresses`](Self::add_addresses)). Best effort: a failed write
+    /// is made up for by the next start.
+    pub(crate) async fn forget_own_addr(&self, me: OnionAddr) {
+        let net = self.net.clone();
+        let own = me.clone();
+        // On the actor, so after any invite that came before the address was
+        // known.
+        let was_known = self.with_files(move |files| {
+            let was_known = {
+                let mut known = lock(&net.known);
+                let before = known.len();
+                known.retain(|addr| *addr != own);
+                known.len() < before
+            };
+            let _ = files.update_record(|r| r.known_peers.retain(|addr| addr != own.as_str()));
+            was_known
+        });
+        if was_known.await.unwrap_or_default() {
+            self.report(Status::PeerForgotten { peer: me });
+        }
+    }
+
     pub(crate) fn peer_state(&self, peer: &OnionAddr) -> Option<PeerState> {
         lock(&self.net.peers).get(peer).map(|p| p.state)
     }
@@ -1962,9 +2057,11 @@ impl Member {
             let _ = self
                 .with_files(move |files| {
                     let drops = lock(&net.gate_drops).clone();
+                    // An invite may have made it a known peer again meanwhile.
+                    let known = lock(&net.known).iter().any(|a| a.as_str() == addr);
                     files.update_record(|r| {
                         r.gate_drops = drops;
-                        if forget {
+                        if forget && !known {
                             r.known_peers.retain(|a| *a != addr);
                         }
                     })
@@ -2078,7 +2175,8 @@ pub(crate) fn not_yet_arrived(record: &MapRecord) -> MapDocument {
     MapDocument::empty(id, record.actor_id.clone())
 }
 
-/// Starts the actor for one map and returns its handle and task.
+/// Starts the actor for one map and returns its handle, the addresses of
+/// further invites as they come, and its task.
 ///
 /// `doc` must hold everything in `files` (or be [`not_yet_arrived`] if the
 /// map has no epoch yet). A gated map checks characters with `services`.
@@ -2087,9 +2185,14 @@ pub(crate) fn spawn(
     files: MapFiles,
     services: &Arc<dyn GateServices>,
     own_kills: Arc<Mutex<OwnKills>>,
-) -> (Member, tokio::task::JoinHandle<Result<(), StoreError>>) {
+) -> (
+    Member,
+    mpsc::UnboundedReceiver<Vec<OnionAddr>>,
+    tokio::task::JoinHandle<Result<(), StoreError>>,
+) {
     let (commands, rx) = mpsc::channel(COMMAND_QUEUE);
     let (status, _) = broadcast::channel(STATUS_QUEUE);
+    let (invited, invited_rx) = mpsc::unbounded_channel();
     let record = files.record();
     let roles = RolesShared::of(record);
     let gate = record.policy.clone().map(|policy| {
@@ -2118,6 +2221,7 @@ pub(crate) fn spawn(
         own_kills,
         roster: watch::Sender::new(doc.roster()),
         switched: watch::Sender::new(()),
+        invited,
         gate_drops: Mutex::new(record.gate_drops.clone()),
         gate_characters: Mutex::default(),
         roles,
@@ -2143,7 +2247,7 @@ pub(crate) fn spawn(
         sessions: HashMap::new(),
     };
     actor.take_signed_homes();
-    (member, tokio::spawn(actor.run(rx)))
+    (member, invited_rx, tokio::spawn(actor.run(rx)))
 }
 
 struct Actor {

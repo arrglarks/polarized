@@ -113,3 +113,7 @@ A member with too few sessions now also dials the addresses on the map's roster 
 - **An address on the roster isn't a known peer** until it passes the gate, just like one that was only heard of.
 - **The rules for dropped known peers stay as they are.** Being on the roster never makes one be dialed sooner.
 - **A forgotten peer can still be on the roster**, after 7 days of `NotAllowed` or a `NotAdmitted`. So it may be dialed again: at the earliest an hour after the last refusal (or once the ACL changes), about once per run while this member has a session, and hourly while it has none. We accept that: the gate still refuses it.
+
+## Amendment: a second invite can make a forgotten peer known again (ADR 0022)
+
+The addresses of a second invite to a map become known peers, as those of the first do ([#706](https://github.com/arrglarks/polarized/issues/706)). So a peer that was forgotten can be one again, and be in this member's own invites, until it is next refused. It isn't dialed sooner for that: at the earliest an hour after the last refusal, or once the ACL changes. Nothing is saved of that wait, so it ends with the run, as it does for one on the roster. A dropped peer that is still known keeps its record and its wait, also after a restart.

@@ -14,40 +14,41 @@ import {
   createMap,
   cutOff,
   gear,
+  groupValues,
   networkButton,
   openNetwork,
-  openSettings,
+  openSettingsGroup,
   panel,
   pickSetting,
   pressesLikeMacWebKit,
+  settingSelect,
+  shownSelects,
   waitForCard,
   waitForPanel,
   waitForText,
   WRITE_TIMEOUT,
 } from "../lib/ui.js";
+import { waitUntil } from "../lib/waitUntil.js";
 
 const JITA = 30000142;
 const SETTING = "Kills from zKillboard";
 const STRIP = `.svelte-flow__node[data-id="${JITA}"] .kills`;
 const LIST = "section[aria-label='Recent kills']";
 
-/** The setting's options in the open Settings panel, the picked one in brackets. */
-const options = (browser) =>
-  browser.execute(
-    (label) =>
-      [...document.querySelectorAll(`[role=radiogroup][aria-label="${label}"] [role=radio]`)].map((chip) =>
-        chip.getAttribute("aria-checked") === "true" ? `[${chip.textContent}]` : chip.textContent,
-      ),
-    SETTING,
-  );
+/** The setting's options, the picked one in brackets, with Kills open in
+ * Settings. */
+const options = async (browser) => (await shownSelects(browser))[SETTING];
 
-async function waitForOptions(browser, expected) {
+/** Waits until the list in the open Settings panel says `value` for Kills:
+ * what Rust has pushed, where the select shows a pick before that. */
+async function waitForValue(browser, value) {
   let last;
-  await browser.waitUntil(async () => String((last = await options(browser))) === String(expected), {
-    timeout: WRITE_TIMEOUT,
-    timeoutMsg: `the options never were ${expected}`,
-  });
-  return last;
+  await waitUntil(
+    browser,
+    async () => (last = await groupValues(browser)).includes(`Kills: ${value}`),
+    () => `Kills never was ${value}: ${last}`,
+    { timeout: WRITE_TIMEOUT },
+  );
 }
 
 /** The Network menu's section about zKillboard, once it reads like `pattern`. */
@@ -69,18 +70,16 @@ appTest(
     await (await (await panel(browser)).$(LIST)).waitForExist();
 
     await pressesLikeMacWebKit(browser);
-    const settings = await openSettings(browser);
-    assert.deepEqual(await options(browser), ["Off", "Show", "[Show and warn]"], "on, with warnings, by default");
-    // Pressing the default doesn't make it a choice, so nothing is stored.
+    const select = await settingSelect(browser, SETTING);
+    assert.equal(await options(browser), "Off, Show, [Show and warn]", "on, with warnings, by default");
+    await waitForValue(browser, "Warn: 3 jumps");
     const saved = () => JSON.parse(readFileSync(join(app.dataDir, "installation.json"), "utf8")).settings.kills;
-    await (await settings.$(`[role=radiogroup][aria-label="${SETTING}"]`).$("button=Show and warn")).click();
-    await browser.pause(500);
-    assert.equal(saved(), undefined);
-    const off = await settings.$(`[role=radiogroup][aria-label="${SETTING}"]`).$("button=Off");
-    await off.click();
-    await waitForOptions(browser, ["[Off]", "Show", "Show and warn"]);
+    assert.equal(saved(), undefined, "nobody chose it");
+    await select.selectByVisibleText("Off");
+    await waitForValue(browser, "Off");
+    assert.equal(await options(browser), "[Off], Show, Show and warn");
     assert.equal(saved(), "off");
-    assert.ok(await off.isFocused(), "focus stays on the chip");
+    assert.ok(await select.isFocused(), "focus stays on the select");
     await app.shot("off");
     await browser.keys("Escape");
     assert.ok(await (await gear(browser)).isFocused(), "Esc closed Settings");
@@ -108,8 +107,8 @@ appTest(
     const label = (await badge.isExisting()) ? await badge.getAttribute("aria-label") : "";
     assert.doesNotMatch(label, /zKillboard/);
     assert.equal(await (await browser.$(STRIP)).isExisting(), false);
-    await openSettings(browser);
-    assert.deepEqual(await options(browser), ["[Off]", "Show", "Show and warn"]);
+    await openSettingsGroup(browser, "Kills");
+    assert.equal(await options(browser), "[Off], Show, Show and warn");
 
     // On again, the kills come back.
     app.zkillboard.recover();
@@ -144,14 +143,18 @@ appTest(
     const saved = () =>
       JSON.parse(readFileSync(join(app.dataDir, "installation.json"), "utf8")).settings.kill_warning_range;
     await pressesLikeMacWebKit(browser);
-    await openSettings(browser);
+    await openSettingsGroup(browser, "Kills");
     await waitForRange(browser, "3 jumps");
     assert.equal(saved(), undefined, "nobody chose it");
     await app.shot("default");
 
     await press(less, 2);
     await waitForRange(browser, "1 jump");
-    await press(less, 1);
+    await press(more, 1);
+    // They count also when another group has shown in between (#766).
+    await openSettingsGroup(browser, "Routes");
+    await openSettingsGroup(browser, "Kills");
+    await press(less, 2);
     await waitForRange(browser, "Own system");
     assert.equal(await (await browser.$(less)).getAttribute("aria-disabled"), "true");
     await press(less, 1);
@@ -169,13 +172,13 @@ appTest(
     // Only Show and warn has it, and it is kept meanwhile.
     const group = await browser.$("[role=group][aria-label='Warning range']");
     await pickSetting(browser, SETTING, "Show");
-    await openSettings(browser);
+    await openSettingsGroup(browser, "Kills");
     assert.equal(await group.isExisting(), false);
     browser = await app.restart();
-    await openSettings(browser);
-    assert.deepEqual(await options(browser), ["Off", "[Show]", "Show and warn"]);
+    await openSettingsGroup(browser, "Kills");
+    assert.equal(await options(browser), "Off, [Show], Show and warn");
     await pickSetting(browser, SETTING, "Show and warn");
-    await openSettings(browser);
+    await openSettingsGroup(browser, "Kills");
     await waitForRange(browser, "7 jumps");
   },
   { kills: true },
@@ -206,7 +209,7 @@ appTest(
       });
 
     await pressesLikeMacWebKit(browser);
-    await openSettings(browser);
+    await openSettingsGroup(browser, "Kills");
     assert.deepEqual(await boxes(), ["on, locked", "on", "on"], "both by default");
     assert.deepEqual(await cutOff(browser), []);
     await app.shot("default");
@@ -223,11 +226,11 @@ appTest(
 
     // Only Show and warn has them, and they are kept meanwhile.
     await pickSetting(browser, SETTING, "Show");
-    await openSettings(browser);
+    await openSettingsGroup(browser, "Kills");
     assert.equal(await (await group()).isExisting(), false);
     browser = await app.restart();
     await pickSetting(browser, SETTING, "Show and warn");
-    await openSettings(browser);
+    await openSettingsGroup(browser, "Kills");
     await (await group()).waitForExist();
     assert.deepEqual(await boxes(), ["on, locked", "on", "off"]);
   },

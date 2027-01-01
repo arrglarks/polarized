@@ -87,7 +87,8 @@ pub async fn policy_suggestions(
 }
 
 /// What a pasted invite is for, without joining it: the map's name and, if
-/// it is gated, its policy and each character checked against it.
+/// it is gated, its policy and each character checked against it. For a map
+/// this installation is in already, only that and the name it has here.
 #[tauri::command]
 #[specta::specta]
 pub async fn preview_invite(
@@ -1152,7 +1153,9 @@ pub async fn copy_invite(shell: AppShell<'_>, map_id: UiMapId) -> Result<(), Com
 }
 
 /// Joins the map an invite (as pasted) is for and makes it active. Fails
-/// with `InvalidArgument`, saying why, if the invite can't be used.
+/// with `InvalidArgument`, saying why, if the invite can't be used. For a map
+/// this installation is in already, adds the invite's addresses to its known
+/// peers instead.
 #[tauri::command]
 #[specta::specta]
 pub async fn join_map(shell: AppShell<'_>, invite: String) -> Result<UiMapId, CommandError> {

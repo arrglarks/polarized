@@ -16,6 +16,7 @@ mod removal;
 mod remove_home_undo;
 mod roster;
 mod roster_dials;
+mod second_invite;
 mod session_limits;
 mod signatures;
 mod sync;

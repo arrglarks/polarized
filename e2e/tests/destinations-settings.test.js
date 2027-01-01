@@ -12,15 +12,20 @@ import {
   createMap,
   fitView,
   gear,
+  groupValues,
   invoke,
   openSettings,
+  openSettingsGroup,
   pickSetting,
   pressesLikeMacWebKit,
   searchAndPick,
+  settingSelect,
+  shownSelects,
   waitForCard,
   waitForPanel,
   waitForText,
 } from "../lib/ui.js";
+import { waitUntil } from "../lib/waitUntil.js";
 
 const JITA = 30000142;
 const AMARR = 30002187;
@@ -30,8 +35,14 @@ const J214534 = 31000100;
 async function waitForPreference(browser, preference) {
   await waitForText(browser, await preferenceLink(browser), new RegExp(`^${preference}$`));
   const settings = await openSettings(browser);
-  const picked = await settings.$("[role=radiogroup][aria-label=Routes]").$("[aria-checked=true]");
-  await waitForText(browser, picked, new RegExp(`^${preference}$`));
+  let last;
+  await waitUntil(
+    browser,
+    async () => (last = await groupValues(browser)).includes(`Routes: ${preference}`),
+    () => `the list never said ${preference}: ${last}`,
+  );
+  const select = await settingSelect(browser, "Prefer routes that are");
+  assert.equal(await browser.execute((el) => el.selectedOptions[0].textContent, select), preference);
   await (await gear(browser)).click();
   await settings.waitForExist({ reverse: true });
 }
@@ -62,11 +73,11 @@ appTest("which routes are preferred is chosen in the box and in Settings", "dest
   assert.equal(await link.getAttribute("aria-label"), "Routes: Safer");
   await waitForPreference(browser, "Safer");
 
-  await pickSetting(browser, "Routes", "Less secure");
+  await pickSetting(browser, "Prefer routes that are", "Less secure");
   await shows(lessSecure);
   await waitForPreference(browser, "Less secure");
   // Only for the picture, which is drawn some time after the page changes.
-  await openSettings(browser);
+  await openSettingsGroup(browser, "Routes");
   await browser.pause(1000);
   await app.shot("less-secure");
   await (await gear(browser)).click();
@@ -86,20 +97,6 @@ appTest("which routes are preferred is chosen in the box and in Settings", "dest
   await waitForPreference(browser, "Safer");
 });
 
-/** Each setting for routes: its options, with the picked one in brackets. */
-function routeChoices(browser) {
-  return browser.execute(() =>
-    [...document.querySelectorAll(".settings-panel [role=radiogroup]")]
-      .filter((group) => /routes/i.test(group.getAttribute("aria-label")))
-      .map((group) => {
-        const chips = [...group.querySelectorAll("[role=radio]")].map((chip) =>
-          chip.getAttribute("aria-checked") === "true" ? `[${chip.textContent}]` : chip.textContent,
-        );
-        return `${group.getAttribute("aria-label")}: ${chips.join(", ")}`;
-      }),
-  );
-}
-
 appTest("which connections routes may use is chosen in Settings", "route-connections", async (app, browser) => {
   await createMap(browser, "Holes");
   await addHome(browser, "Jita", JITA);
@@ -117,13 +114,13 @@ appTest("which connections routes may use is chosen in Settings", "route-connect
   const [throughHoles, byGate] = ["2 jumps, 1 J-space", "11 jumps, 1 low-sec"];
   await shows(throughHoles);
 
-  await openSettings(browser);
-  assert.deepEqual(await routeChoices(browser), [
-    "Routes: [Shorter], Safer, Less secure",
-    "Routes use end-of-life connections: None, [EOL 4h], EOL 4h and 1h",
-    "Routes use low-mass connections: None, [Reduced], Reduced and critical",
-    "Smallest hole for routes: [Any], M, L, XL",
-  ]);
+  await openSettingsGroup(browser, "Routes");
+  assert.deepEqual(await shownSelects(browser), {
+    "Prefer routes that are": "[Shorter], Safer, Less secure",
+    "End-of-life connections that routes use": "None, [EOL 4h], EOL 4h and 1h",
+    "Low-mass connections that routes use": "None, [Reduced], Reduced and critical",
+    "Smallest hole for routes": "[Any], M, L, XL",
+  });
   await (await gear(browser)).click();
 
   await pickSetting(browser, "Smallest hole for routes", "L");
@@ -132,19 +129,19 @@ appTest("which connections routes may use is chosen in Settings", "route-connect
   await shows(throughHoles);
 
   await pickSetting(browser, "Smallest hole for routes", "XL");
-  await pickSetting(browser, "Routes use end-of-life connections", "EOL 4h and 1h");
-  await pickSetting(browser, "Routes use low-mass connections", "None");
+  await pickSetting(browser, "End-of-life connections that routes use", "EOL 4h and 1h");
+  await pickSetting(browser, "Low-mass connections that routes use", "None");
   await shows(byGate);
 
   browser = await app.restart();
   await waitForCard(browser, JITA);
   await (await card(browser, JITA)).click();
   await shows(byGate);
-  await openSettings(browser);
-  assert.deepEqual(await routeChoices(browser), [
-    "Routes: [Shorter], Safer, Less secure",
-    "Routes use end-of-life connections: None, EOL 4h, [EOL 4h and 1h]",
-    "Routes use low-mass connections: [None], Reduced, Reduced and critical",
-    "Smallest hole for routes: Any, M, L, [XL]",
-  ]);
+  await openSettingsGroup(browser, "Routes");
+  assert.deepEqual(await shownSelects(browser), {
+    "Prefer routes that are": "[Shorter], Safer, Less secure",
+    "End-of-life connections that routes use": "None, EOL 4h, [EOL 4h and 1h]",
+    "Low-mass connections that routes use": "[None], Reduced, Reduced and critical",
+    "Smallest hole for routes": "Any, M, L, [XL]",
+  });
 });

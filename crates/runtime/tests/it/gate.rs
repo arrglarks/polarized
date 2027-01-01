@@ -7,6 +7,8 @@
 //! Each installation gets its own fake ESI and SSO (`FakeEsi`): the same
 //! corporations, but its own reachability and clock.
 
+mod second_invites;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -375,6 +377,7 @@ async fn join(b: &Node, map_a: &Member, characters: &[u64]) -> Member {
         .join_switched_on(invite, characters)
         .await
         .unwrap()
+        .member
 }
 
 /// The next of a member's own characters its `status` says was switched off,
@@ -2000,7 +2003,8 @@ async fn a_snapshot_signed_during_a_session_reaches_a_third_peer_through_a_secon
         .installation
         .join_switched_on(invite, &[CEE])
         .await
-        .unwrap();
+        .unwrap()
+        .member;
     wait_for_peer(&map_c, &addr_b, Kind::Connected).await;
     assert_eq!(acl_version(&map_c), None);
     // `address` needs the map.
@@ -5019,7 +5023,7 @@ async fn strangers(
         node.esi.believe_outsiders();
         let characters = [character];
         let join = (node.installation).join_switched_on(lost.clone(), &characters);
-        let member = join.await.unwrap();
+        let member = join.await.unwrap().member;
         let addr = member.wait_for_onion_service().await.unwrap();
         nodes.push((node, member, addr));
     }

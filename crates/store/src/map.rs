@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::fsutil::{self, Access};
 use crate::{DataDir, Lock, MAX_CHANGE_FILES, StoreError, read_json, write_json};
 
-const MAP_FILE: &str = "map.json";
+pub(crate) const MAP_FILE: &str = "map.json";
 const EPOCHS_DIR: &str = "epochs";
 const SNAPSHOT_FILE: &str = "snapshot.am";
 const CHANGES_DIR: &str = "changes";
@@ -48,9 +48,10 @@ pub struct MapRecord {
     /// this field existed default to `true`, as maps created then did.
     #[serde(default = "switched_on")]
     pub switch_default: bool,
-    /// The onion addresses this member tries to reach for the map: the
-    /// invite's, plus every peer that completed a handshake (ADR 0007). The
-    /// most recently connected come first, so invites can list them first.
+    /// The onion addresses this member tries to reach for the map: those of
+    /// its invites, plus every peer that completed a handshake (ADR 0007).
+    /// The most recently connected come first, so invites can list them
+    /// first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_peers: Vec<String>,
     /// Onion addresses of members this one has only heard of from others

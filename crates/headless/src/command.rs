@@ -8,8 +8,9 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use polarized_esi::Characters;
 use polarized_runtime::{
-    AccessPolicy, Character, Epoch, GateServices, Installation, Invite, JoinError, MapId, Member,
-    MemberError, OnionAddr, PeerState, PeerStatus, SwitchError, Timestamp, check_to_join,
+    AccessPolicy, Character, Epoch, GateServices, Installation, Invite, JoinError, JoinOutcome,
+    MapId, Member, MemberError, OnionAddr, PeerState, PeerStatus, SwitchError, Timestamp,
+    check_to_join,
 };
 
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,8 @@ use crate::error::{CommandError, ErrorKind};
 /// for the map's earlier writes after it has no limit.
 pub const INVITE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// What `join` says to a gated invite without `--character`.
+/// What `join` says to an invite without `--character` to a gated map this
+/// installation isn't in.
 pub const NEEDS_CHARACTER: &str = "this invite is for a gated map: give the gate character to \
     switch on for it with --character <name or ID> (log one in first with \
     `polarized-headless login`)";
@@ -39,7 +41,8 @@ const NOT_ARRIVED: &str = "(not arrived yet)";
 #[serde(rename_all = "kebab-case")]
 pub enum Request {
     /// Join the map an invite is for, with a gate character for a gated
-    /// map (by name or ID).
+    /// map (by name or ID). For a map this installation is in
+    /// already, add the invite's addresses.
     Join {
         invite: String,
         character: Option<String>,
@@ -66,21 +69,30 @@ pub enum Request {
     AddCharacter { id: u64, name: String },
 }
 
-/// Parses `text` as an invite and checks `--character` goes with it: one
-/// for a gated map, none for an ungated one. The check `join` makes before
-/// anything is written.
+/// Parses `text` as an invite and checks that no `--character` goes with one
+/// to an ungated map. The check `join` makes before anything is written.
+/// Whether a gated one [needs a character](needs_character) depends on the
+/// maps this installation is in.
 pub fn check_join(text: &str, character: Option<&str>) -> Result<Invite, CommandError> {
     let invite: Invite = text
         .trim()
         .parse()
         .map_err(|e| invalid(format!("that isn't a valid invite: {e}")))?;
-    match (invite.policy().is_some(), character.is_some()) {
-        (true, false) => Err(invalid(NEEDS_CHARACTER)),
-        (false, true) => Err(invalid(format!(
+    if invite.policy().is_none() && character.is_some() {
+        return Err(invalid(format!(
             "this invite is for an ungated map, and {NO_CHARACTER_ON_UNGATED}; leave out \
              --character"
-        ))),
-        _ => Ok(invite),
+        )));
+    }
+    Ok(invite)
+}
+
+/// Refuses `invite`, to a map this installation isn't in, if that is a gated
+/// one and there is no `--character`.
+pub fn needs_character(invite: &Invite, character: Option<&str>) -> Result<(), CommandError> {
+    match (invite.policy(), character) {
+        (Some(_), None) => Err(invalid(NEEDS_CHARACTER)),
+        _ => Ok(()),
     }
 }
 
@@ -106,25 +118,44 @@ pub async fn execute(
     match request {
         Request::Join { invite, character } => {
             let invite = check_join(invite, character.as_deref())?;
-            let name = invite.name().clone();
-            let switched_on = match character {
-                Some(query) => Some(find_character(&installation.characters(), query)?),
-                None => None,
+            let invited_to = invite.name().clone();
+            let switched_on = if installation.member(invite.map_id()).is_some() {
+                None
+            } else {
+                needs_character(&invite, character.as_deref())?;
+                match character {
+                    Some(query) => Some(find_character(&installation.characters(), query)?),
+                    None => None,
+                }
             };
             let ids: Vec<u64> = switched_on.iter().map(|c| c.id).collect();
-            let member = installation
+            let done = installation
                 .join_switched_on(invite, &ids)
                 .await
                 .map_err(|e| match (e, &switched_on) {
                     (JoinError::Refused { why, .. }, Some(character)) => refused(character, why),
                     (e, _) => CommandError::new(ErrorKind::Map, format!("couldn't join: {e}")),
                 })?;
-            joined(&member);
-            let mut out = format!("joined {} ({name})\n", member.map_id());
-            if let Some(character) = switched_on {
-                let _ = writeln!(out, "{} is switched on for it", label(&character));
+            match done.outcome {
+                JoinOutcome::NewMap => {
+                    joined(&done.member);
+                    let mut out = format!("joined {} ({invited_to})\n", done.member.map_id());
+                    if let Some(character) = switched_on {
+                        let _ = writeln!(out, "{} is switched on for it", label(&character));
+                    }
+                    Ok(out)
+                }
+                JoinOutcome::AddedAddresses(added) => {
+                    let mut out = addresses_added(&done.member, added).await;
+                    if character.is_some() {
+                        out.push_str(
+                            "you were in this map already, so no character was switched on or \
+                             off; use `polarized-headless switch` for that\n",
+                        );
+                    }
+                    Ok(out)
+                }
             }
-            Ok(out)
         }
         Request::Leave(map) => {
             let member = find(installation, map).await?;
@@ -201,6 +232,23 @@ pub async fn execute(
                  `polarized-headless join <invite> --character {id}` or `polarized-headless switch`\n"
             ))
         }
+    }
+}
+
+/// What `join` says when its invite was to `member`'s map, and `added` of the
+/// addresses in it were new.
+async fn addresses_added(member: &Member, added: usize) -> String {
+    let map_id = member.map_id();
+    let name = match name(member).await {
+        Some(name) => format!("({name})"),
+        None => NOT_ARRIVED.to_owned(),
+    };
+    match added {
+        0 => format!(
+            "you already had every address in this invite to {map_id} {name}; trying them again\n"
+        ),
+        1 => format!("added 1 address to {map_id} {name}\n"),
+        n => format!("added {n} addresses to {map_id} {name}\n"),
     }
 }
 

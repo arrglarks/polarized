@@ -65,7 +65,8 @@ async fn an_m1_data_directory_still_opens_and_its_map_can_be_shared() {
         .installation
         .join(member.invite().await.unwrap())
         .await
-        .unwrap();
+        .unwrap()
+        .member;
     converge(&[&member, &joined]).await;
     old.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();

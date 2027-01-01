@@ -32,11 +32,17 @@ fn invite(gated: bool) -> String {
 }
 
 fn invite_to(map: u8, gated: bool) -> String {
+    invite_listing(map, gated, &["someone"])
+}
+
+/// An invite to map `map` that lists the members `nicknames`.
+fn invite_listing(map: u8, gated: bool, nicknames: &[&str]) -> String {
+    let addresses = nicknames.iter().map(|n| MemoryNetwork::address_of(n));
     let invite = Invite::new(
         MapId([map; 16]),
         MapSecret([9; 32]),
         MapName::new("Gated".into()).unwrap(),
-        vec![MemoryNetwork::address_of("someone")],
+        addresses.collect(),
     )
     .unwrap();
     let invite = if gated {
@@ -45,6 +51,10 @@ fn invite_to(map: u8, gated: bool) -> String {
         invite
     };
     invite.to_string()
+}
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 fn stderr(out: &Output) -> String {
@@ -158,6 +168,75 @@ fn joining_an_ungated_map_switches_no_character_on() {
     assert!(!out.status.success());
     assert!(stderr(&out).contains("ungated"), "{}", stderr(&out));
     assert!(!data.exists(), "the data directory was created");
+}
+
+#[test]
+fn joining_a_map_it_is_in_adds_the_invites_addresses_while_nothing_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let dir = data.to_str().unwrap();
+    let join = |invite: &str| run(&["--data-dir", dir, "join", invite]);
+    let out = join(&invite(false));
+    assert!(out.status.success(), "{}", stderr(&out));
+    let map = MapId([7; 16]);
+
+    let second = invite_listing(7, false, &["one", "someone", "two"]);
+    let out = join(&second);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let map_label = format!("{map} (not arrived yet)");
+    assert_eq!(stdout(&out), format!("added 2 addresses to {map_label}\n"));
+    let list = stdout(&run(&["--data-dir", dir, "list"]));
+    for member in ["someone", "one", "two"] {
+        let address = MemoryNetwork::address_of(member);
+        assert!(list.contains(address.as_str()), "{member}: {list}");
+    }
+
+    let out = join(&second);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        format!("you already had every address in this invite to {map_label}; trying them again\n")
+    );
+
+    // The same map ID, but gated.
+    let map_json = data.join("maps").join(map.to_string()).join("map.json");
+    let before = fs::read(&map_json).unwrap();
+    let out = join(&invite_listing(7, true, &["three"]));
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("doesn't match"), "{}", stderr(&out));
+    assert_eq!(fs::read(&map_json).unwrap(), before);
+}
+
+#[test]
+fn joining_a_gated_map_it_is_in_needs_no_character_and_switches_none_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let dir = data.to_str().unwrap();
+    // A character with no gate login here, so it couldn't be switched on.
+    add_character(&data, 2112625428, "Arr Glarks");
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let installation = Installation::open(&data, Offline).await.unwrap();
+        let invite = invite(true).parse().unwrap();
+        installation.join(invite).await.unwrap();
+        installation.shutdown().await.unwrap();
+    });
+    let map = MapId([7; 16]);
+
+    let second = invite_listing(7, true, &["one"]);
+    let out = run(&["--data-dir", dir, "join", &second]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let added = format!("added 1 address to {map} (not arrived yet)\n");
+    assert_eq!(stdout(&out), added);
+
+    let third = invite_listing(7, true, &["two"]);
+    let character = "--character=Arr Glarks";
+    let out = run(&["--data-dir", dir, "join", &third, character]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let said = stdout(&out);
+    assert!(said.starts_with(&added), "{said}");
+    assert!(said.contains("polarized-headless switch"), "{said}");
+    let characters = stdout(&run(&["--data-dir", dir, "characters"]));
+    assert!(characters.contains("switched on in no map"), "{characters}");
 }
 
 #[test]

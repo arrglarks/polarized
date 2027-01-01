@@ -231,7 +231,7 @@ A member as seen from the network: the other end of a sync session.
 _Avoid_: Node, client (when meaning a member)
 
 **Known peer**:
-A member that another member has an address for and counts as part of the map: one listed in its invite, or one it has already connected to (in a gated map, connected to and seen pass the gate). A member it has only heard of through the **online list**, or knows only from the **roster**, isn't a known peer until the two connect.
+A member that another member has an address for and counts as part of the map: one listed in the invite it joined with or in a later invite to the same map, or one it has already connected to (in a gated map, connected to and seen pass the gate). A member it has only heard of through the **online list**, or knows only from the **roster**, isn't a known peer until the two connect.
 _Avoid_: Contact, bootstrap node
 
 **Online list**:

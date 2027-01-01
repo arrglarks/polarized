@@ -5,7 +5,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { appTest } from "../lib/harness.js";
-import { assert, openSettings, waitForText, WRITE_TIMEOUT } from "../lib/ui.js";
+import { assert, openSettingsGroup, waitForText, WRITE_TIMEOUT } from "../lib/ui.js";
 
 appTest(
   "the chosen folder of EVE's logs is kept, whatever comes after",
@@ -15,7 +15,7 @@ appTest(
     const logs = join(games, "logs");
     mkdirSync(join(logs, "Chatlogs"), { recursive: true });
 
-    let group = await (await openSettings(browser)).$(".eve-logs");
+    let group = await (await openSettingsGroup(browser, "EVE's logs")).$(".eve-logs");
     const press = async (label) => (await group.$(`button=${label}`)).click();
     /** Waits until the group says just `status` between its fixed text and `buttons`. */
     const says = (status, buttons) =>
@@ -46,7 +46,7 @@ appTest(
     assert.ok(await box.isSelected());
 
     browser = await app.restart();
-    group = await (await openSettings(browser)).$(".eve-logs");
+    group = await (await openSettingsGroup(browser, "EVE's logs")).$(".eve-logs");
     await says(`Reading ${logs}`, CHOSEN);
 
     // The button goes, and focus with it to the one that stays.

@@ -9,7 +9,7 @@ import {
   assert,
   createMap,
   openCharacters,
-  openSettings,
+  openSettingsGroup,
   waitForCharacterOn,
   waitForConnection,
   waitForText,
@@ -45,7 +45,7 @@ appTest(
     await app.shot("characters");
 
     // N1 and F4: Settings names the folder until the logs aren't read.
-    const settings = await openSettings(browser);
+    const settings = await openSettingsGroup(browser, "EVE's logs");
     const group = await settings.$(".eve-logs");
     await waitForText(browser, group, new RegExp(`Reading ${app.eveLogs}\\s`));
     await app.shot("settings");

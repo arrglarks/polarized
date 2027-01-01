@@ -434,12 +434,15 @@ export const commands = {
 	copyInvite: (mapId: MapId, options?: InvokeOptions) => __TAURI_INVOKE<null>("copy_invite", { mapId }, options),
 	/**
 	 *  What a pasted invite is for, without joining it: the map's name and, if
-	 *  it is gated, its policy and each character checked against it.
+	 *  it is gated, its policy and each character checked against it. For a map
+	 *  this installation is in already, only that and the name it has here.
 	 */
 	previewInvite: (invite: string, options?: InvokeOptions) => __TAURI_INVOKE<InvitePreview>("preview_invite", { invite }, options),
 	/**
 	 *  Joins the map an invite (as pasted) is for and makes it active. Fails
-	 *  with `InvalidArgument`, saying why, if the invite can't be used.
+	 *  with `InvalidArgument`, saying why, if the invite can't be used. For a map
+	 *  this installation is in already, adds the invite's addresses to its known
+	 *  peers instead.
 	 */
 	joinMap: (invite: string, options?: InvokeOptions) => __TAURI_INVOKE<MapId>("join_map", { invite }, options),
 	/**
@@ -1199,11 +1202,19 @@ export type Installation = {
 
 /**  What a pasted invite is for, shown in the join dialog before joining. */
 export type InvitePreview = {
-	/**  The map's name, as the invite has it. */
+	/**
+	 *  The map's name: as the invite has it, or as this installation has it
+	 *  if it is in the map.
+	 */
 	name: string,
 	/**
+	 *  This installation is in the map, so joining only adds the invite's
+	 *  addresses.
+	 */
+	already_in: boolean,
+	/**
 	 *  What a gated map allows, and how this installation's characters fare;
-	 *  `null` for an ungated map.
+	 *  `null` for an ungated map, and one it is in already.
 	 */
 	gate: GatePreview | null,
 };
@@ -1750,6 +1761,11 @@ until_panel_closes: boolean } |
  *  its access policy is switched on for it.
  */
 { kind: "GatedMapJoined"; map_id: MapId; name: string } | 
+/**
+ *  An invite to a map this installation is in already was used: `added` of
+ *  its addresses weren't known peers of the map yet, and are now.
+ */
+{ kind: "AddressesAdded"; map_id: MapId; name: string; added: number } | 
 /**
  *  In gated map `map`, a re-check found that none of a peer's
  *  characters pass any more, so it was dropped (#194).

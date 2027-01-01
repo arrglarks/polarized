@@ -74,7 +74,8 @@ async fn a_peer_sees_a_members_characters_on_connecting_and_within_a_second_of_a
         .installation
         .join(map_a.invite().await.unwrap())
         .await
-        .unwrap();
+        .unwrap()
+        .member;
     let addr_a = address(&map_a).await;
     wait_for_peer(&map_b, &addr_a, Kind::Connected).await;
     let connected = Instant::now();
@@ -119,7 +120,7 @@ async fn a_member_that_said_goodbye_is_still_heard_of_and_one_that_fell_silent_i
     let (a, map_a) = lone_member(&network, &dirs).await;
     let quits = Node::open(&network, &dirs, "quits").await;
     let invite = map_a.invite().await.unwrap();
-    let map_quits = quits.installation.join(invite).await.unwrap();
+    let map_quits = quits.installation.join(invite).await.unwrap().member;
     map_quits.set_presence(vec![pilot(1, "Alpha", Some(31000001))]);
     wait_seen(&map_a, 1, Some(Some(31000001))).await;
     let mut crashes = FakePeer::connect(&network, &map_a, "crashes").await;
