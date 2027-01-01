@@ -12,7 +12,7 @@ use crate::document::MapState;
 use crate::removal::is_on_map;
 use crate::system::SystemId;
 use crate::time::Timestamp;
-use crate::wormhole::{HoleSpawns, HoleTypes, SystemClasses, dies_at};
+use crate::wormhole::{WormholeData, dies_at};
 
 /// The entry shown as one connection with `id`, if any: for a pair's bare
 /// connection, its only signature-keyed one on the map; for that
@@ -140,7 +140,7 @@ pub fn open_connections(
     system: SystemId,
     target: SystemId,
     at: Timestamp,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    data: &impl WormholeData,
 ) -> Vec<ConnectionId> {
     let mut open = open_ends(state, system, target);
     if !open.is_empty() {
@@ -188,7 +188,7 @@ pub(crate) fn dead_between(
     a: SystemId,
     b: SystemId,
     at: Timestamp,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    data: &impl WormholeData,
 ) -> BTreeSet<ConnectionId> {
     joining(state, a, b)
         .filter(|c| at >= dies_at(&hole_of(state, c), data))

@@ -105,7 +105,7 @@ use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey
 use crate::system::{Homes, System, SystemId};
 use crate::time::Timestamp;
 use crate::unknown::{holds_claim, jump_candidates, stores_claim, taken_off_at};
-use crate::wormhole::{HoleSpawns, HoleTypes, Size, Space, SystemClasses, TargetClass, classify};
+use crate::wormhole::{HoleTypes, Size, Space, TargetClass, WormholeData, classify};
 
 const NAME: &str = "name";
 const EVE_SCOUT_IMPORT: &str = "eve_scout_import";
@@ -1236,7 +1236,7 @@ impl MapDocument {
         key: &SignatureKey,
         repoint: Repoint,
         at: Timestamp,
-        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+        data: &impl WormholeData,
     ) -> Result<Result<Removed, RemovalError>, EditError> {
         self.correct_founding(key, repoint, at, |state, target| {
             dead_removal(state, key.system_id, target, at, data)
@@ -2462,7 +2462,7 @@ impl MapDocument {
         target: SystemId,
         choice: ConnectionChoice,
         at: Timestamp,
-        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+        data: &impl WormholeData,
     ) -> Result<LedTo, EditError> {
         self.require_signature(key)?;
         let mut state = self.state().map_err(|_| EditError::NotInitialised)?;
@@ -2571,7 +2571,7 @@ impl MapDocument {
         a: SystemId,
         b: SystemId,
         at: Timestamp,
-        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+        data: &impl WormholeData,
     ) -> Result<ConnectionId, EditError> {
         match self.way_through(a, b, at, data)? {
             Some(connection) => Ok(connection),
@@ -2588,7 +2588,7 @@ impl MapDocument {
         a: SystemId,
         b: SystemId,
         at: Timestamp,
-        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+        data: &impl WormholeData,
     ) -> Result<Option<ConnectionId>, EditError> {
         ConnectionId::new(a, b).map_err(EditError::SelfConnection)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
@@ -2652,7 +2652,7 @@ impl MapDocument {
         from: SystemId,
         to: SystemId,
         at: Timestamp,
-        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+        data: &impl WormholeData,
     ) -> Result<MappedJump, EditError> {
         if let Some(connection) = self.way_through(from, to, at, data)? {
             return Ok(MappedJump {

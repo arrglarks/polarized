@@ -23,7 +23,7 @@ use crate::map::Epoch;
 use crate::signature::{SigId, Signature, SignatureKey};
 use crate::system::SystemId;
 use crate::time::Timestamp;
-use crate::wormhole::{HoleSpawns, HoleTypes, SystemClasses};
+use crate::wormhole::WormholeData;
 
 /// Why nothing can be removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,7 +199,7 @@ pub(crate) fn dead_removal(
     a: SystemId,
     b: SystemId,
     at: Timestamp,
-    data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+    data: &impl WormholeData,
 ) -> Removal {
     removal_of(state, dead_between(state, a, b, at, data))
 }

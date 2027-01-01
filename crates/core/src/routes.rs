@@ -22,8 +22,8 @@ use crate::hole::connections_on_map;
 use crate::system::SystemId;
 use crate::time::Timestamp;
 use crate::wormhole::{
-    Estimate, GateGraph, HoleSpawns, HoleTypes, LifeStatus, Size, SystemClasses, SystemSecurity,
-    dies_at_with, estimate, estimate_and_size,
+    Estimate, GateGraph, LifeStatus, Size, SystemSecurity, WormholeData, dies_at_with, estimate,
+    estimate_and_size,
 };
 
 /// No route passes through Zarzakh, as its gates would lock the pilot in
@@ -231,7 +231,7 @@ impl Routes {
     /// routes (R11).
     pub fn find(
         state: &MapState,
-        data: &(impl GateGraph + SystemSecurity + HoleTypes + HoleSpawns + SystemClasses),
+        data: &(impl GateGraph + SystemSecurity + WormholeData),
         settings: &RouteSettings,
         start: SystemId,
         at: Timestamp,
@@ -387,7 +387,7 @@ impl Candidate {
     /// (C2).
     fn new(
         connection: Connection,
-        data: &(impl HoleTypes + HoleSpawns + SystemClasses),
+        data: &impl WormholeData,
         settings: &RouteSettings,
     ) -> Option<Self> {
         if connection.is_collapsed() {
