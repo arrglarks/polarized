@@ -4,8 +4,8 @@
 //! entries in `eve_scout_import`.
 
 use crate::changes::settle;
-use crate::common::{Recorder, eventually, map_history};
-use crate::hidden_chains::{A, AMARR, ARR, B, HOME, JITA, Setup, drawn, shows, view};
+use crate::common::hidden_chain::{A, AMARR, ARR, B, HOME, JITA, Setup, drawn, shows};
+use crate::common::{Recorder, eventually, map_history, view};
 use polarized_app::Shell;
 use polarized_app::topic::{
     ActiveMapView, CharacterId, Destinations, KeptBy, KeptChain, MapView, MassState, Notice,

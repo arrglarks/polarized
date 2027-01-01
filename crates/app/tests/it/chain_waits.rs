@@ -5,9 +5,11 @@
 use std::sync::Arc;
 
 use crate::changes::settle;
-use crate::common::{Recorder, eventually, invite, offline_login, open_on_network, sso_login};
-use crate::hidden_chains::{
-    A, AMARR, ARR, B, BEE, HOME, JITA, Pair, Setup, drawn, hides_at, is_in, shows, view,
+use crate::common::hidden_chain::{
+    A, AMARR, ARR, B, BEE, HOME, JITA, Pair, Setup, drawn, hides_at, is_in, shows,
+};
+use crate::common::{
+    Recorder, eventually, invite, offline_login, open_on_network, sso_login, view,
 };
 use polarized_app::Shell;
 use polarized_app::topic::{

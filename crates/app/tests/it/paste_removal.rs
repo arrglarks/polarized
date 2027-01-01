@@ -4,9 +4,9 @@
 
 use std::path::Path;
 
-use crate::common::{Recorder, offline_login};
+use crate::common::{Recorder, add_signature, claim, link, offline_login, undo_toasts, view};
 use polarized_app::Shell;
-use polarized_app::topic::{MapView, Notice, ScanGroup, SignatureGroup, UiMapId, UndoAction};
+use polarized_app::topic::{MapView, UiMapId, UndoAction};
 
 const HOME: u32 = 31000709;
 const A: u32 = 31000007;
@@ -26,38 +26,6 @@ async fn map(dir: &Path, links: &[(u32, u32)]) -> (Shell<Recorder>, UiMapId) {
     (shell, id)
 }
 
-fn link(a: u32, b: u32) -> String {
-    format!("{}:{}", a.min(b), a.max(b))
-}
-
-async fn add_signature(shell: &Shell<Recorder>, id: &UiMapId, system: u32, sig: &str) {
-    shell
-        .add_signature(
-            id.clone(),
-            system,
-            sig.into(),
-            ScanGroup::Signature,
-            SignatureGroup::Wormhole,
-            None,
-        )
-        .await
-        .unwrap();
-}
-
-/// Claims `sig` in `system` for `system`'s wormhole of connection
-/// `system`-`other`.
-async fn claim(shell: &Shell<Recorder>, id: &UiMapId, system: u32, other: u32, sig: &str) {
-    add_signature(shell, id, system, sig).await;
-    shell
-        .claim_signature(id.clone(), link(system, other), system, Some(sig.into()))
-        .await
-        .unwrap();
-}
-
-async fn view(shell: &Shell<Recorder>) -> MapView {
-    shell.get_active_map_view().await.unwrap().map.unwrap()
-}
-
 fn shown(view: &MapView) -> Vec<u32> {
     view.systems.iter().map(|s| s.id).collect()
 }
@@ -72,18 +40,6 @@ fn signatures(view: &MapView, system: u32) -> Vec<String> {
 
 fn ids(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
-}
-
-/// What each undo toast said, in order: its action, and how many systems it
-/// hid.
-fn told(shell: &Shell<Recorder>) -> Vec<(UndoAction, u32)> {
-    let toasts = shell.sink().all::<Notice>().into_iter();
-    toasts
-        .filter_map(|notice| match notice {
-            Notice::Undoable { action, hidden, .. } => Some((action, hidden)),
-            _ => None,
-        })
-        .collect()
 }
 
 #[tokio::test]
@@ -103,7 +59,7 @@ async fn the_toast_counts_the_connections_and_the_systems_they_hid() {
 
     assert_eq!(shown(&view(&shell).await), [A, HOME]);
     assert_eq!(
-        told(&shell),
+        undo_toasts(&shell),
         [(UndoAction::Removed { connections: 2 }, 2)],
         "Removed 2 connections. 2 systems are now hidden."
     );

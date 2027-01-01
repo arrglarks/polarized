@@ -3,10 +3,8 @@
 
 use std::path::Path;
 
-use crate::common::{Recorder, offline_login};
-use polarized_app::topic::{
-    ConnectionPick, LeadsTo, MapView, Notice, ScanGroup, SignatureGroup, UiMapId, UndoAction,
-};
+use crate::common::{Recorder, add_signature, claim, link, offline_login, undo_toasts, view};
+use polarized_app::topic::{ConnectionPick, LeadsTo, MapView, UiMapId, UndoAction};
 use polarized_app::{ErrorKind, Shell};
 
 const HOME: u32 = 31000709;
@@ -29,52 +27,8 @@ async fn chain(dir: &Path) -> (Shell<Recorder>, UiMapId) {
     (shell, id)
 }
 
-fn link(a: u32, b: u32) -> String {
-    format!("{}:{}", a.min(b), a.max(b))
-}
-
-async fn add_signature(shell: &Shell<Recorder>, id: &UiMapId, system: u32, sig: &str) {
-    shell
-        .add_signature(
-            id.clone(),
-            system,
-            sig.into(),
-            ScanGroup::Signature,
-            SignatureGroup::Wormhole,
-            None,
-        )
-        .await
-        .unwrap();
-}
-
-/// Claims `sig` in `system` for `system`'s wormhole of connection
-/// `system`-`other`.
-async fn claim(shell: &Shell<Recorder>, id: &UiMapId, system: u32, other: u32, sig: &str) {
-    add_signature(shell, id, system, sig).await;
-    shell
-        .claim_signature(id.clone(), link(system, other), system, Some(sig.into()))
-        .await
-        .unwrap();
-}
-
-async fn view(shell: &Shell<Recorder>) -> MapView {
-    shell.get_active_map_view().await.unwrap().map.unwrap()
-}
-
 fn shown(view: &MapView) -> Vec<u32> {
     view.systems.iter().map(|s| s.id).collect()
-}
-
-/// What each undo toast said, in order: its action, and how many systems it
-/// hid.
-fn told(shell: &Shell<Recorder>) -> Vec<(UndoAction, u32)> {
-    let toasts = shell.sink().all::<Notice>().into_iter();
-    toasts
-        .filter_map(|notice| match notice {
-            Notice::Undoable { action, hidden, .. } => Some((action, hidden)),
-            _ => None,
-        })
-        .collect()
 }
 
 #[tokio::test]
@@ -107,7 +61,7 @@ async fn a_connection_the_map_does_not_have_is_refused() {
         .await
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::InvalidArgument);
-    assert_eq!(told(&shell), []);
+    assert_eq!(undo_toasts(&shell), []);
     shell.shutdown().await;
 }
 
@@ -122,7 +76,7 @@ async fn the_toast_counts_the_systems_it_hid() {
         .remove_connection(id.clone(), link(A, B))
         .await
         .unwrap();
-    assert_eq!(told(&shell), [removed(0)]);
+    assert_eq!(undo_toasts(&shell), [removed(0)]);
 
     shell.connect(id.clone(), A, B).await.unwrap();
     shell.unpin_system(id.clone(), D).await.unwrap();
@@ -130,7 +84,7 @@ async fn the_toast_counts_the_systems_it_hid() {
         .remove_connection(id.clone(), link(A, B))
         .await
         .unwrap();
-    assert_eq!(told(&shell).last(), Some(&removed(3)), "B, C and D");
+    assert_eq!(undo_toasts(&shell).last(), Some(&removed(3)), "B, C and D");
     shell.shutdown().await;
 }
 
@@ -185,7 +139,7 @@ async fn a_hole_recorded_as_two_entries_goes_as_one_connection() {
     let after = view(&shell).await;
     assert!(!shown(&after).contains(&C));
     assert_eq!(
-        told(&shell),
+        undo_toasts(&shell),
         [(UndoAction::Removed { connections: 1 }, 1)],
         "Removed the connection. 1 system is now hidden."
     );

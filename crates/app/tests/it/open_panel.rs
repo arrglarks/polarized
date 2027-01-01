@@ -6,8 +6,8 @@
 use std::time::{Duration, SystemTime};
 
 use crate::changes::settle;
-use crate::common::Recorder;
-use crate::hidden_chains::{A, AMARR, ARR, B, HOME, JITA, Setup, drawn, hides_at, view};
+use crate::common::hidden_chain::{A, AMARR, ARR, B, HOME, JITA, Setup, drawn, hides_at};
+use crate::common::{Recorder, view};
 use polarized_app::Shell;
 use polarized_app::topic::{
     ActiveMapView, ConnectionPick, KeptBy, KeptChain, LeadsTo, MapView, Notice, OnScreen,

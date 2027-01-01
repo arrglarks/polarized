@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use crate::changes::settle;
+use crate::common::hidden_chain::waits_over;
 use crate::common::kill_world::{KillWorld, MINUTE};
 use crate::common::{
     FakeClipboard, Recorder, eventually, invite, offline_login, open_on_network, sso_login,
 };
-use crate::hidden_chains::waits_over;
 use polarized_app::topic::{
     ActiveMapView, CharacterId, Kills, MapView, Notice, PresenceShown, ShipShown, SystemCard,
     UiMapId,
