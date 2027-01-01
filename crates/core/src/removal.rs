@@ -396,6 +396,23 @@ impl AddedFrom {
 }
 
 impl Removed {
+    /// The record of an edit in `epoch` at `at` that wrote nothing.
+    pub(crate) fn nothing(epoch: Epoch, at: Timestamp) -> Self {
+        Self {
+            epoch,
+            marks: Vec::new(),
+            signatures: Vec::new(),
+            at,
+            old_hole: Vec::new(),
+            new_hole: None,
+            after: None,
+            cleared_claims: Vec::new(),
+            written_claims: Vec::new(),
+            replaced_eol: Vec::new(),
+            added: Vec::new(),
+        }
+    }
+
     /// Whether it marked connection `id` removed.
     pub fn marked(&self, id: ConnectionId) -> bool {
         self.marks.iter().any(|m| m.connection == id)

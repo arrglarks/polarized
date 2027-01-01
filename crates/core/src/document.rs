@@ -1206,17 +1206,9 @@ impl MapDocument {
             }
         }
         Ok(Removed {
-            epoch: self.id.epoch,
             marks,
             signatures,
-            at,
-            old_hole: Vec::new(),
-            new_hole: None,
-            after: None,
-            cleared_claims: Vec::new(),
-            written_claims: Vec::new(),
-            replaced_eol: Vec::new(),
-            added: Vec::new(),
+            ..Removed::nothing(self.id.epoch, at)
         })
     }
 
@@ -1271,19 +1263,7 @@ impl MapDocument {
             Ok(removal) => removal,
             Err(refused) => return Ok(Err(refused)),
         };
-        let unchanged = Removed {
-            epoch: self.id.epoch,
-            marks: Vec::new(),
-            signatures: Vec::new(),
-            at,
-            old_hole: Vec::new(),
-            new_hole: None,
-            after: None,
-            cleared_claims: Vec::new(),
-            written_claims: Vec::new(),
-            replaced_eol: Vec::new(),
-            added: Vec::new(),
-        };
+        let unchanged = Removed::nothing(self.id.epoch, at);
         if let Some(target) = target
             && removal
                 .connections
@@ -1577,19 +1557,7 @@ impl MapDocument {
                 removed.old_hole = removal.connections.into_iter().collect();
                 removed
             }
-            Err(RemovalError::NotClaimed { .. }) => Removed {
-                epoch: self.id.epoch,
-                marks: Vec::new(),
-                signatures: Vec::new(),
-                at,
-                old_hole: Vec::new(),
-                new_hole: None,
-                after: None,
-                cleared_claims: Vec::new(),
-                written_claims: Vec::new(),
-                replaced_eol: Vec::new(),
-                added: Vec::new(),
-            },
+            Err(RemovalError::NotClaimed { .. }) => Removed::nothing(self.id.epoch, at),
             Err(refused) => return Ok(Err(refused)),
         };
         let losers = with_merged_twins(&state, losers);
