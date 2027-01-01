@@ -51,7 +51,7 @@ async function pushDeadEndsUntil(browser, hub, deadEnd, isDone, timeoutMsg) {
 
 /** Shows them again once `unfoldDeadEnds` has unfolded them, with their fold
  * button. */
-export async function showUnfoldedDeadEnds(browser, hub, deadEnd) {
+async function showUnfoldedDeadEnds(browser, hub, deadEnd) {
   const isShown = async () => (await browser.$(".folds button")).isDisplayed();
   await pushDeadEndsUntil(browser, hub, deadEnd, isShown, "the dead ends' fold button never showed");
 }

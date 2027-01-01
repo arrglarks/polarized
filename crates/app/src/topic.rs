@@ -2320,7 +2320,7 @@ pub struct OnScreen {
     /// Connection panel doesn't show.
     pub panel: Option<OpenPanel>,
     /// Which route of the picked destination shows, or `null` while neither
-    /// can, as the Destinations box is closed or folded. If the destination
+    /// can, as the Destinations box is folded. If the destination
     /// has only the other one, that shows.
     pub route: Option<RouteChoice>,
 }

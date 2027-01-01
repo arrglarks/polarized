@@ -7,11 +7,6 @@ import { focusOn, searchAndPick, waitUntil, WRITE_TIMEOUT } from "./ui.js";
 /** The box, by CSS. */
 export const BOX = "section[aria-labelledby='destinations-heading']";
 
-/** The toolbar's button that opens and closes the box. */
-export function destinationsButton(browser) {
-  return browser.$("button.destinations-toggle");
-}
-
 /** The heading's button, which folds the box to one line and unfolds it, by CSS. */
 export const FOLD = `${BOX} h2 button`;
 
@@ -72,7 +67,7 @@ export async function showMany(browser, n, jumps = null) {
 export const SELECT = "Select a system to see routes.";
 
 /** What the box says as it is read out: where routes start, or `null`, then
- * a sentence for each line. `null` while the box is closed. */
+ * a sentence for each line. `null` while there is no box. */
 export function destinations(browser) {
   return browser.execute((box) => {
     const el = document.querySelector(box);
