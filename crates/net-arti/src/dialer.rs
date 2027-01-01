@@ -50,22 +50,22 @@ impl Dialer {
     where
         A: Future<Output = io::Result<S>>,
     {
-        let current = self.token_of(map);
-        let token = *lock(&current);
+        let maps_token = self.token_of(map);
+        let token = *lock(&maps_token);
         let deadline = Instant::now() + DIAL_LIMIT;
         let mut first = pin!(attempt(token));
         if let Ok(ended) = timeout(SECOND_ATTEMPT_AFTER, &mut first).await {
             return ended;
         }
         let new_token = IsolationToken::new();
-        *lock(&current) = new_token;
+        *lock(&maps_token) = new_token;
         let second = pin!(attempt(new_token));
         match timeout_at(deadline, select_ok([first, second])).await {
             Ok(ended) => ended.map(|(stream, _)| stream),
             Err(_) => {
                 // The next dial would join the second attempt, unless another
                 // dial has replaced the token since.
-                let mut current = lock(&current);
+                let mut current = lock(&maps_token);
                 if *current == new_token {
                     *current = IsolationToken::new();
                 }
@@ -181,7 +181,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_stuck_attempt_is_joined_by_one_with_a_new_token() {
+    async fn a_stuck_attempt_is_raced_by_one_with_a_new_token() {
         let dialed = dial(&Dialer::default(), MAP, &[Stuck, Connects(2)]).await;
 
         assert_eq!(dialed.result, Ok(2));
