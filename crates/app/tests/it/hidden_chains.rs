@@ -10,8 +10,9 @@ use crate::common::kill_world::{KillWorld, MINUTE};
 use crate::common::timeline::Timeline;
 use crate::common::{Recorder, eventually, invite, map_history, offline_login, open_on_network};
 use polarized_app::topic::{
-    ActiveMapView, CharacterId, ConnectionPick, KeptBy, Kills, LeadsTo, MapView, MassState, Notice,
-    Presence, PresenceShown, ScanGroup, ShipShown, SignatureGroup, UiMapId, UndoAction, UtcMillis,
+    ActiveMapView, CharacterId, ConnectionPick, Destinations, KeptBy, Kills, LeadsTo, MapView,
+    MassState, Notice, Presence, PresenceShown, ScanGroup, ShipShown, SignatureGroup, UiMapId,
+    UndoAction, UtcMillis,
 };
 use polarized_app::{ErrorKind, Network, OpenOptions, Shell, TorStatus};
 use tokio::sync::watch;
@@ -606,6 +607,54 @@ async fn a_hidden_system_cannot_be_selected_and_takes_no_paste() {
     let card = shown.systems.iter().find(|s| s.id == A).unwrap();
     assert_eq!(card.signatures, vec![], "the scan stayed out");
     shell.shutdown().await;
+}
+
+/// D31.
+#[tokio::test]
+async fn a_destination_in_a_hidden_chain_is_listed_as_not_showing() {
+    let setup = Setup::new().await;
+    let (shell, map) = setup.with_hidden_chain().await;
+    shell.add_private_destination(JITA).await.unwrap();
+    let jita_is = async |showing: bool| {
+        eventually(&format!("Jita showing: {showing}"), || async {
+            let pushed = shell.sink().last::<Destinations>()?;
+            let jita = pushed.list.iter().find(|d| d.system_id == JITA)?;
+            (jita.showing == showing).then_some(())
+        })
+        .await;
+    };
+    jita_is(false).await;
+
+    shell.pin_system(map.clone(), A).await.unwrap();
+    jita_is(true).await;
+    shell.unpin_system(map, A).await.unwrap();
+    jita_is(false).await;
+    shell.shutdown().await;
+}
+
+/// D51: as an earlier version wrote them offline, before it was updated.
+#[tokio::test]
+async fn old_marks_that_arrive_from_a_peer_stay_whoever_logs_in_there() {
+    let setup = Setup::new().await;
+    let pair = setup.pair().await;
+    let (ours, peer, map) = (&pair.ours, &pair.peer, &pair.map);
+    ours.pin_system(map.clone(), JITA).await.unwrap();
+    pair.both_show("the pinned chain", &[JITA, A, B, HOME])
+        .await;
+
+    for system in [A, B] {
+        peer.mark_system_removed(map.clone(), system).await.unwrap();
+    }
+    pair.both_show("what has no mark", &[JITA, HOME]).await;
+
+    setup.log_in(ours, ARR, "Arr Glarks", A).await;
+    pair.both_show("Arr's own card", &[JITA, A, HOME]).await;
+    for shell in [ours, peer] {
+        assert_eq!(view(shell).await.connections, vec![]);
+    }
+    setup.log_off(ours, ARR).await;
+    pair.both_show("the card gone", &[JITA, HOME]).await;
+    pair.shutdown().await;
 }
 
 /// D31. Arr is in Amarr, which is on the map without connections, and in

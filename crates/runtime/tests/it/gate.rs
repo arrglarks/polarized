@@ -19,7 +19,7 @@ use crate::common::{
     Dirs, FakePeer, Kind, NoGates, PATIENCE, ScriptedFeed, add_system, address, converge,
     eventually, kill_at, listed, name, systems, wait_for_peer,
 };
-use polarized_core::{SystemId, Timestamp};
+use polarized_core::{EditError, SystemId, Timestamp};
 use polarized_net::{Invite, OnlineEntry, PeerMsg, Presence};
 use polarized_runtime::{
     AFFILIATION_FRESH_FOR, AccessPolicy, AclEdit, AffiliationLookup, BoxFuture,
@@ -4120,6 +4120,32 @@ async fn undoing_a_removed_signed_home_is_refused_once_the_member_may_not_edit_h
     assert!(is_not_permitted(map_b.undo_remove_home(removed).await));
 
     assert_eq!(homes(&map_b).await, [SECOND]);
+    a.installation.shutdown().await.unwrap();
+    b.installation.shutdown().await.unwrap();
+}
+
+// As for unsigned homes in `remove_home_undo`, another map stands in for the
+// new epoch.
+#[tokio::test]
+async fn undoing_a_removed_signed_home_is_refused_in_another_epoch() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let (a, map_a, b) = gated_map(&network, &dirs).await;
+    map_a.add_home(HOME, Timestamp(1)).await.unwrap();
+    map_a.add_home(SECOND, Timestamp(1)).await.unwrap();
+    let removed = map_a.remove_home(HOME).await.unwrap().unwrap().unwrap();
+    let create = (a.installation).create_gated_map_for(name("Chain"), policy(), &[ARR]);
+    let rebased = create.await.unwrap();
+    rebased.add_home(SECOND, Timestamp(1)).await.unwrap();
+    rebased.pin_system(HOME, Timestamp(1)).await.unwrap();
+
+    let refused = rebased.undo_remove_home(removed).await;
+
+    assert!(matches!(
+        refused,
+        Err(MemberError::Edit(EditError::OtherEpoch))
+    ));
+    assert_eq!(homes(&rebased).await, [SECOND]);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
 }

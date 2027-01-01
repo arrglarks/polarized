@@ -2,9 +2,9 @@
 //! system goes back to the end of the home list as it is by then. `gate` has
 //! the same for signed homes.
 
-use crate::common::{Dirs, converge, shared_map};
-use polarized_core::{SystemId, Timestamp};
-use polarized_runtime::{Member, MemoryNetwork, RemovedHome};
+use crate::common::{Dirs, Node, converge, name, shared_map};
+use polarized_core::{EditError, SystemId, Timestamp};
+use polarized_runtime::{Member, MemberError, MemoryNetwork, RemovedHome};
 
 const A: SystemId = SystemId(31000007);
 const B: SystemId = SystemId(31000023);
@@ -104,4 +104,29 @@ async fn undo_leaves_the_pin_on_the_system_as_it_is() {
     assert!(!map_a.state().await.unwrap().systems[&A].pinned);
     a.installation.shutdown().await.unwrap();
     b.installation.shutdown().await.unwrap();
+}
+
+/// Nothing starts a new epoch of a map yet, so another map, which is always in
+/// another epoch, stands in for it.
+#[tokio::test]
+async fn undo_is_refused_in_another_epoch() {
+    let network = MemoryNetwork::new();
+    let dirs = Dirs::new();
+    let node = Node::open(&network, &dirs, "a").await;
+    let map = node.installation.create_map(name("Chain")).await.unwrap();
+    add_homes(&map, &[A, B]).await;
+    let removed = remove_home(&map, A).await;
+    let rebased = node.installation.create_map(name("Chain")).await.unwrap();
+    add_homes(&rebased, &[B]).await;
+    rebased.pin_system(A, Timestamp(1)).await.unwrap();
+    assert_ne!(rebased.epoch(), map.epoch());
+
+    let refused = rebased.undo_remove_home(removed).await;
+
+    assert!(matches!(
+        refused,
+        Err(MemberError::Edit(EditError::OtherEpoch))
+    ));
+    assert_eq!(homes(&rebased).await, [B]);
+    node.installation.shutdown().await.unwrap();
 }

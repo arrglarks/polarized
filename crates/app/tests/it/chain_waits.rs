@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::changes::settle;
 use crate::common::{Recorder, eventually, invite, offline_login, open_on_network, sso_login};
 use crate::hidden_chains::{
-    A, ARR, B, BEE, HOME, JITA, Pair, Setup, drawn, hides_at, is_in, shows, view,
+    A, AMARR, ARR, B, BEE, HOME, JITA, Pair, Setup, drawn, hides_at, is_in, shows, view,
 };
 use polarized_app::Shell;
 use polarized_app::topic::{
@@ -21,6 +21,9 @@ const ALL: [u32; 4] = [JITA, A, B, HOME];
 const FIVE_MINUTES: u64 = 300;
 /// One stargate from Jita.
 const PERIMETER: u32 = 30000144;
+/// Amarr VIII (Oris) - Emperor Family Academy.
+const AMARR_STATION: u64 = 60008494;
+const CAPSULE: u32 = 670;
 
 impl Setup {
     /// The chain that waits, `systems`, hiding `secs` after the start.
@@ -126,6 +129,28 @@ async fn a_chain_waits_as_well_once_its_last_character_took_a_stargate_out() {
     let shown = view(&shell).await;
     assert_eq!(drawn(&shown), ALL);
     assert_eq!(shown.kept_chains[0].systems, [JITA, A, B]);
+    shell.shutdown().await;
+}
+
+/// Arr is in Amarr after that, which shows for nobody.
+#[tokio::test]
+async fn a_chain_waits_as_well_once_its_last_character_took_a_clone_jump_out() {
+    let setup = Setup::new().await;
+    let (shell, _) = setup.with_hidden_chain().await;
+    setup.log_in(&shell, ARR, "Arr Glarks", A).await;
+
+    (setup.time.sso).update_character(ARR, |arr| {
+        arr.solar_system_id = AMARR;
+        arr.station_id = Some(AMARR_STATION);
+        arr.ship_type_id = CAPSULE;
+    });
+    let left = setup.until_it_waits(&shell).await;
+
+    let shown = view(&shell).await;
+    assert_eq!(is_in(&shell, ARR), Some(AMARR));
+    let waits = setup.waits(&[JITA, A, B], left + FIVE_MINUTES);
+    assert_eq!((drawn(&shown), shown.kept_chains), (ALL.to_vec(), waits));
+    assert_eq!(shown.connections.len(), 2, "no jump was mapped");
     shell.shutdown().await;
 }
 
