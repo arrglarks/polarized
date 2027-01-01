@@ -38,7 +38,8 @@ export type Change =
   | { do: "connect"; a: number; b: number; connection: string; unknown?: string }
   | { do: "scan"; system: number; sig_ids: string[] }
   | { do: "collapse"; connection: string }
-  /** Removes a connection and all that no home reaches without it. */
+  /** Removes a connection, and takes off the view what no home reaches without it but the pinned systems. In the app a
+   * pin keeps its whole chain (ADR 0024): these maps only need cards that go together. */
   | { do: "cut"; connection: string }
   /** Brings back what the last cut took. */
   | { do: "undo" }
