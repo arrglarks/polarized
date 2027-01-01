@@ -1,11 +1,10 @@
 // #616: the Destinations box over the map lists the map's homes, with how
 // far each is from the selected system over stargates and connections. It
-// follows the selection and the followed character, opens and closes with
-// the toolbar's button, and lies over neither the side panel nor the zoom
-// controls.
+// follows the selection and the followed character, stays when Esc is pressed,
+// and lies over neither the side panel nor the zoom controls.
 
 import { appTest } from "../lib/harness.js";
-import { BOX, destinationsButton, FOLD, SELECT, showMany, waitForDestinations } from "../lib/destinations.js";
+import { BOX, FOLD, SELECT, showMany, waitForDestinations, waitForFolded } from "../lib/destinations.js";
 import { paste, wormholeScan } from "../lib/scans.js";
 import {
   addHome,
@@ -115,34 +114,28 @@ appTest("the box follows a character off the map", "destinations-character", asy
   await app.shot("nothing-selected");
 });
 
-appTest("the toolbar opens and closes the box, and Esc doesn't", "destinations-toggle", async (app, browser) => {
+appTest("Esc leaves the box as it is, and another map has it folded too", "destinations-stays", async (app, browser) => {
   await restoringSettings(app, async () => {
     await createMap(browser, "First");
     await addHome(browser, "Jita", JITA);
     await waitForDestinations(browser, SELECT, "Jita");
-    const box = await browser.$(BOX);
-    const button = await destinationsButton(browser);
-    assert.equal(await button.getText(), "Hide destinations");
 
-    // Esc after a press in the box, and with focus on its buttons.
-    await (await box.$("p")).click();
+    // Esc after a press in the box, and with focus on its heading.
+    await (await browser.$(`${BOX} p`)).click();
     await browser.keys("Escape");
-    for (const focus of [await browser.$(FOLD), button]) {
-      await focusOn(browser, focus);
-      await browser.keys("Escape");
-    }
+    await focusOn(browser, await browser.$(FOLD));
+    await browser.keys("Escape");
 
-    // Had Esc closed the box, this would open it.
-    await button.click();
-    await box.waitForExist({ reverse: true });
-    assert.equal(await button.getText(), "Destinations");
+    // Had Esc folded the box, this would unfold it.
+    await (await browser.$(FOLD)).click();
+    await waitForFolded(browser, true);
 
-    // It stays closed on another map, and opens with what is there now.
+    // It stays folded on another map, and unfolds with what is there now.
     await createMap(browser, "Second");
     await waitForSwitcher(browser, ["First", "Second"], "Second");
     await addHome(browser, "Maurasi", MAURASI);
-    assert.ok(!(await (await browser.$(BOX)).isExisting()), "the box opened with the other map");
-    await (await destinationsButton(browser)).click();
+    await waitForFolded(browser, true);
+    await (await browser.$(FOLD)).click();
     await waitForDestinations(browser, SELECT, "Maurasi");
     await switchTo(browser, "First");
     await waitForDestinations(browser, SELECT, "Jita");

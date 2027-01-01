@@ -1845,7 +1845,7 @@ export type OnScreen = {
 	panel: OpenPanel | null,
 	/**
 	 *  Which route of the picked destination shows, or `null` while neither
-	 *  can, as the Destinations box is closed or folded. If the destination
+	 *  can, as the Destinations box is folded. If the destination
 	 *  has only the other one, that shows.
 	 */
 	route: RouteChoice | null,

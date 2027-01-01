@@ -10,42 +10,32 @@ function memory(): UiStorage {
   };
 }
 
-test("the box is open and unfolded at first", () => {
-  const box = new DestinationsState(memory());
-  expect([box.open, box.folded]).toEqual([true, false]);
+test("the box is unfolded at first", () => {
+  expect(new DestinationsState(memory()).folded).toBe(false);
 });
 
-test("open and folded are each kept on this installation", () => {
+test("folded is kept on this installation", () => {
   const storage = memory();
-  const kept = () => {
-    const box = new DestinationsState(storage);
-    return [box.open, box.folded];
-  };
   const box = new DestinationsState(storage);
   box.toggleFolded();
-  expect(kept()).toEqual([true, true]);
-  box.toggle();
-  expect(kept()).toEqual([false, true]);
+  expect(new DestinationsState(storage).folded).toBe(true);
   box.toggleFolded();
-  expect(kept()).toEqual([false, false]);
-  box.toggle();
-  expect(kept()).toEqual([true, false]);
+  expect(new DestinationsState(storage).folded).toBe(false);
 });
 
-test("junk in the storage gives an open, unfolded box", () => {
+test("junk in the storage gives an unfolded box", () => {
   const box = new DestinationsState({ getItem: () => "maybe", setItem: () => {} });
-  expect([box.open, box.folded]).toEqual([true, false]);
+  expect(box.folded).toBe(false);
 });
 
-test("without a working storage the box still opens and folds", () => {
+test("without a working storage the box still folds", () => {
   const blocked = () => {
     throw new Error("blocked");
   };
   for (const storage of [null, { getItem: blocked, setItem: blocked }]) {
     const box = new DestinationsState(storage);
-    expect([box.open, box.folded]).toEqual([true, false]);
-    box.toggle();
+    expect(box.folded).toBe(false);
     box.toggleFolded();
-    expect([box.open, box.folded]).toEqual([false, true]);
+    expect(box.folded).toBe(true);
   }
 });

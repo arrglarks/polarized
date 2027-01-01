@@ -1,54 +1,41 @@
-// Whether the Destinations box is open, and whether it is folded to its
-// heading (spec #614, L2). Kept apart from the map's component, which is
-// made anew for each map, and on this installation, across restarts.
+// Whether the Destinations box is folded to its heading (spec #614, L2).
+// Kept apart from the map's component, which is made anew for each map, and
+// on this installation, across restarts.
 
 import { browserStorage, type UiStorage } from "./uiStorage";
 
-const OPEN = "polarized.destinationsOpen";
 const FOLDED = "polarized.destinationsFolded";
 
 export class DestinationsState {
   readonly #storage: UiStorage | null;
-  #open: boolean;
   #folded: boolean;
 
   constructor(storage = browserStorage()) {
     this.#storage = storage;
-    this.#open = $state(this.#load(OPEN, true));
-    this.#folded = $state(this.#load(FOLDED, false));
+    this.#folded = $state(this.#load());
   }
 
-  get open(): boolean {
-    return this.#open;
-  }
-
-  /** Whether it shows only its heading while open. */
+  /** Whether it shows only its heading. */
   get folded(): boolean {
     return this.#folded;
   }
 
-  toggle(): void {
-    this.#open = !this.#open;
-    this.#save(OPEN, this.#open);
-  }
-
   toggleFolded(): void {
     this.#folded = !this.#folded;
-    this.#save(FOLDED, this.#folded);
+    this.#save();
   }
 
-  #load(key: string, initial: boolean): boolean {
+  #load(): boolean {
     try {
-      const saved = this.#storage?.getItem(key);
-      return saved === "true" || saved === "false" ? saved === "true" : initial;
+      return this.#storage?.getItem(FOLDED) === "true";
     } catch {
-      return initial;
+      return false;
     }
   }
 
-  #save(key: string, value: boolean): void {
+  #save(): void {
     try {
-      this.#storage?.setItem(key, String(value));
+      this.#storage?.setItem(FOLDED, String(this.#folded));
     } catch {
       // Not remembered; it still applies for this session.
     }

@@ -1173,7 +1173,6 @@ const SETTINGS = [
   "layout",
   "treeDirection",
   "autoCentre",
-  "destinationsOpen",
   "destinationsFolded",
 ];
 
