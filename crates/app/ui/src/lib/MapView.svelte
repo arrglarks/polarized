@@ -376,8 +376,8 @@
     onError: (e) => onError(e),
   });
 
-  /** Whether the ribbon can show: not while the box is closed or folded. */
-  const showsRoute = $derived(destinationsState.open && !destinationsState.folded);
+  /** Whether the ribbon can show: not while the box is folded. */
+  const showsRoute = $derived(!destinationsState.folded);
 
   // Rust hears which panel is open and which route shows, as those keep their
   // chains on the view. Not when this map goes: a panel stays open until the
@@ -687,13 +687,13 @@
 
   // The notifications keep their corner, and what else is over the map makes
   // room: the Destinations box, the zoom controls and the "Fold … dead ends"
-  // buttons. The controls stay when the box opens or closes.
+  // buttons. The controls stay when the box comes or goes.
   const corner = $derived(notificationCorner.value);
   const controlsCorner = $derived(corner.endsWith("left") ? "bottom-right" : "bottom-left");
   let canvasHeight = $state(0);
   let boxHeight = $state(0);
   let ribbonHeight = $state(0);
-  const boxOpen = $derived(destinationsState.open && shownDestinations !== null);
+  const boxOpen = $derived(shownDestinations !== null);
   /** Whether the map area has the width for notifications beside the box. */
   let wide = $state(false);
   /** How far down the box and the ribbon beside or below it go, in px. With
@@ -842,11 +842,6 @@
   style:--panel-width="{panelWidth}px"
 >
   <div class="toolbar">
-    <!-- Above the box it opens, and beside a search: after the counts it
-         would take a row of its own in a narrow window with large text. -->
-    <button class="destinations-toggle" onclick={() => destinationsState.toggle()}>
-      {destinationsState.open ? "Hide destinations" : "Destinations"}
-    </button>
     {#if view.may_edit_homes}
       <div class="tool" bind:this={homeTool}>
         <SystemSearch
@@ -1163,11 +1158,6 @@
   .tool {
     flex: 1 1 6rem;
     max-width: 16rem;
-  }
-
-  .destinations-toggle {
-    align-self: center;
-    white-space: nowrap;
   }
 
   .hint {

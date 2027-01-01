@@ -3,8 +3,8 @@
 // `layout.test.js`) and the tree's direction. Each applies at once, is kept
 // across restarts and never changes another.
 
-import { push, raiseAll, showUnfoldedDeadEnds, unfoldDeadEnds } from "../lib/corners.js";
-import { BOX, destinationsButton } from "../lib/destinations.js";
+import { push, raiseAll, unfoldDeadEnds } from "../lib/corners.js";
+import { BOX } from "../lib/destinations.js";
 import { appTest } from "../lib/harness.js";
 import { paste, SMALLER_SCAN } from "../lib/scans.js";
 import { waitForWritten } from "../lib/storage.js";
@@ -359,28 +359,6 @@ appTest("prompts, notices and the toast stack in each corner, clear of the rest"
         assert.equal(folds.left < (map.left + map.right) / 2, corner === "Top right", `fold buttons: ${name}`);
       }
     }
-
-    // Without the box, and with the width for a toast beside the fold button, but not for a
-    // whole notice, the toast alone still has the corner.
-    await pickSetting(browser, "Side panel", "Right");
-    await pickSetting(browser, "Notifications", "Top right");
-    for (const dismiss of [".notices button", ".prompt .dismiss"]) {
-      while (await (await browser.$(dismiss)).isExisting()) {
-        await browser.execute((s) => document.querySelector(s)?.click(), dismiss);
-        await browser.pause(200);
-      }
-    }
-    // Rust's push after that has no dead ends.
-    await showUnfoldedDeadEnds(browser, JITA, J214534);
-    await holdToast(browser);
-    await (await destinationsButton(browser)).click();
-    await browser.setWindowSize(960, 800);
-    await browser.waitUntil(async () => (await browser.execute(() => innerWidth)) === 960);
-    await browser.pause(150);
-    await app.shot("toast-alone");
-    const [toast, folds, map] = await boxes(browser, ".toast", ".folds button", ".canvas");
-    assert.ok(!overlap(toast, folds), "the toast is over the fold button");
-    assert.ok(toast.top - map.top < 20 && map.right - toast.right < 20, "the toast left its corner");
   });
 });
 

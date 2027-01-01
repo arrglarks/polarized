@@ -7,7 +7,6 @@ import { appTest } from "../lib/harness.js";
 import { raiseAll, unfoldDeadEnds } from "../lib/corners.js";
 import {
   BOX,
-  destinationsButton,
   FOLD,
   plus,
   preferenceLink,
@@ -26,7 +25,6 @@ import {
   cutOff,
   focusOn,
   holdToast,
-  invoke,
   outOfReach,
   panel,
   pickSetting,
@@ -76,23 +74,6 @@ appTest("the box folds by its heading, and comes back as it was left", "destinat
     browser = await app.restart();
     await waitForFolded(browser, true);
 
-    await (await destinationsButton(browser)).click();
-    await (await browser.$(BOX)).waitForExist({ reverse: true });
-    await waitForWritten(browser, { destinationsOpen: "false", destinationsFolded: "true" });
-    browser = await app.restart();
-    await browser.waitUntil(async () => (await (await destinationsButton(browser)).getText()) === "Destinations", {
-      timeoutMsg: "the box wasn't closed after a restart",
-    });
-    // The box would come with the destinations, which the panel shows too.
-    await waitForCard(browser, JITA);
-    await (await card(browser, JITA)).click();
-    await invoke(browser, "add_private_destination", { system: JITA });
-    await (await (await panel(browser)).$("button=Remove destination")).waitForExist();
-    assert.ok(!(await (await browser.$(BOX)).isExisting()), "the box opened by itself");
-
-    // Folded as it was, for it is kept apart from being closed.
-    await (await destinationsButton(browser)).click();
-    await waitForFolded(browser, true);
     await (await browser.$(FOLD)).click();
     await waitForFolded(browser, false);
   });
@@ -153,8 +134,8 @@ async function clashes(browser) {
   ];
 }
 
-/** Runs the check with the box open with a long list, then with a long route
- * too, folded and closed, in windows of `sizes`, for each side of the panel and corner in `corners`. */
+/** Runs the check with a long list in the box, then with a long route too,
+ * and folded, in windows of `sizes`, for each side of the panel and corner in `corners`. */
 async function checkCorners(app, browser, { sizes, corners = CORNERS, percent = 100 }) {
   await createMap(browser, "Corners");
   await addHome(browser, "Jita", JITA);
@@ -174,17 +155,14 @@ async function checkCorners(app, browser, { sizes, corners = CORNERS, percent = 
       await holdToast(browser);
       for (const [width, height] of sizes) {
         await resize(browser, width, height);
-        for (const box of ["open", "with route", "folded", "closed"]) {
-          if (box === "open") await showMany(browser, 40);
+        for (const box of ["unfolded", "with route", "folded"]) {
+          if (box === "unfolded") await showMany(browser, 40);
           else if (box === "with route") await showMany(browser, 40, 45);
-          else if (box === "folded") {
+          else {
             // The route goes with the list, though it is still picked.
             await browser.execute((fold) => document.querySelector(fold).click(), FOLD);
             await waitForFolded(browser, true);
             await (await browser.$(RIBBON)).waitForExist({ reverse: true });
-          } else if (box === "closed") {
-            await (await destinationsButton(browser)).click();
-            await (await browser.$(BOX)).waitForExist({ reverse: true });
           }
           await holdToast(browser);
           await browser.pause(150);
@@ -194,8 +172,6 @@ async function checkCorners(app, browser, { sizes, corners = CORNERS, percent = 
             found.push(`${name}: ${problem}`);
           }
         }
-        await (await destinationsButton(browser)).click();
-        await waitForFolded(browser, true);
         await browser.execute((fold) => document.querySelector(fold).click(), FOLD);
         await waitForFolded(browser, false);
         await (await browser.$(RIBBON)).waitForExist();

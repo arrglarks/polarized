@@ -8,7 +8,6 @@ import { appTest } from "../lib/harness.js";
 import {
   BOX,
   destinationLine,
-  destinationsButton,
   FOLD,
   legs,
   plus,
@@ -188,12 +187,8 @@ appTest("a picked route shows in a ribbon, with its doubtful second route", "rou
     await (await square(browser, 1)).moveTo();
     await waitForPointed(browser, HOLE);
     await waitForRouteOnMap(browser, { ...DOUBTFUL_ON_MAP, rings: [JITA, AMARR], pointed: [J214534] });
-    // The map marks the route the ribbon shows.
-    await (await destinationsButton(browser)).click();
-    await waitForRouteOnMap(browser, {});
-    await (await destinationsButton(browser)).click();
-    await waitForRouteOnMap(browser, DOUBTFUL_ON_MAP);
-    // Folding the box hides the ribbon too, and the pick stays.
+    // The map marks the route the ribbon shows. Folding the box hides both,
+    // and the pick stays.
     await (await browser.$(FOLD)).click();
     await waitForRibbon(browser, null);
     await waitForRouteOnMap(browser, {});
