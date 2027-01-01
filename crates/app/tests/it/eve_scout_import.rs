@@ -9,8 +9,8 @@ use std::time::{Duration, SystemTime};
 
 use crate::common::{eventually, invite, offline_login, open_on_network, sso_login};
 use polarized_app::topic::{
-    CharacterId, EveScoutImport, MapView, PolicyIds, PresenceShown, ShipShown, SwitchOutcome,
-    UiMapId, UtcMillis,
+    CharacterId, EveScoutImport, KeptBy, MapView, OnScreen, PolicyIds, PresenceShown, RouteChoice,
+    ShipShown, SwitchOutcome, UiMapId, UtcMillis,
 };
 use polarized_app::{Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
@@ -349,6 +349,50 @@ async fn a_character_in_thera_brings_in_its_connections_unless_its_location_is_h
     let view = view_of(&shell, &map).await;
     assert_eq!(view.connections.len(), 1);
     assert_eq!(view.connections[0].eve_scout_entry.as_deref(), Some("1"));
+    shell.shutdown().await;
+}
+
+/// D38 of #745. It shows on this member's view alone.
+#[tokio::test]
+async fn a_chain_with_thera_that_shows_only_for_a_picked_route_gets_no_imports() {
+    const JITA: u32 = 30_000_142;
+    /// Next to Jita.
+    const PERIMETER: u32 = 30_000_144;
+    const AMARR: u32 = 30_002_187;
+    let dir = tempfile::tempdir().unwrap();
+    let setup = Setup::new().await;
+    let shell = setup.open(dir.path()).await;
+    let map = shell.create_map("Chain".into()).await.unwrap();
+    for end in [JITA, AMARR] {
+        shell.connect(map.clone(), THERA, end).await.unwrap();
+    }
+    shell.pin_system(map.clone(), PERIMETER).await.unwrap();
+    let selected = shell.select_system(map.clone(), Some(PERIMETER)).await;
+    selected.unwrap();
+    shell.add_private_destination(AMARR).await.unwrap();
+    let on_screen = OnScreen {
+        panel: None,
+        route: Some(RouteChoice::Main),
+    };
+    shell.set_on_screen(map.clone(), on_screen).unwrap();
+    shell.pick_destination(Some(AMARR)).unwrap();
+    let kept = eventually("the chain with Thera", || async {
+        view_of(&shell, &map).await.kept_chains.pop()
+    })
+    .await;
+    assert_eq!((kept.systems[2], kept.by), (THERA, KeptBy::Route));
+
+    setup.poll_with_entry_into(&shell, J150625).await;
+    let view = view_of(&shell, &map).await;
+    assert_eq!((view.systems.len(), view.connections.len()), (4, 2));
+
+    // It would with an anchor.
+    shell.pin_system(map.clone(), THERA).await.unwrap();
+    let later = now() + polarized_eve_scout::POLL_INTERVAL;
+    let entry = FakeEntry::new(1, J150625, now());
+    setup.eve_scout.list(&[entry], later);
+    shell.poll_eve_scout_at(later).await;
+    assert_eq!(view_of(&shell, &map).await.connections.len(), 3);
     shell.shutdown().await;
 }
 

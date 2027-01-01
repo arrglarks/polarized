@@ -49,7 +49,7 @@ How far a system is from a character on a map: the fewest open connections betwe
 _Avoid_: Range (that is the **warning range**), hops, distance in light years
 
 **Route**:
-A way from one system to another over stargates and open connections, mixed freely. It never uses a connection that is expired, or that has outlived every hole type while its own isn't known. Which one is best depends on a setting: shorter takes the fewest jumps, while safer and less secure avoid systems of unwanted security, J-space counting as null-sec, but never refuse them. Its length is counted in jumps, so it can be shorter than the system's **jumps away**, which leaves stargates out.
+A way from one system to another over stargates and open connections, mixed freely. It can go through a **hidden chain**, which shows while the picked route goes through it. It never uses a connection that is expired, or that has outlived every hole type while its own isn't known. Which one is best depends on a setting: shorter takes the fewest jumps, while safer and less secure avoid systems of unwanted security, J-space counting as null-sec, but never refuse them. Its length is counted in jumps, so it can be shorter than the system's **jumps away**, which leaves stargates out.
 _Avoid_: Path, autopilot route (that is the EVE client's own, which knows no connections)
 
 **Doubtful connection**:

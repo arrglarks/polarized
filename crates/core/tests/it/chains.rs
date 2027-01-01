@@ -411,6 +411,70 @@ fn an_open_panel_is_named_before_the_wait() {
     );
 }
 
+// A picked route (D9).
+
+/// A route that goes through these systems.
+fn route(systems: &[SystemId]) -> Kept {
+    Kept {
+        route: systems.iter().copied().collect(),
+        ..Kept::default()
+    }
+}
+
+#[test]
+fn a_picked_route_keeps_every_chain_it_goes_through_whole() {
+    let map = Map::new().home(H).link(A, B).link(B, K).link(C, L);
+    let chains = map.kept(&[], &route(&[H, K, B, C, L]));
+    assert_eq!(
+        all(&chains),
+        [
+            (vec![K, A, B], vec![Reason::Route]),
+            (vec![L, C], vec![Reason::Route]),
+            (vec![H], vec![Reason::Home]),
+        ]
+    );
+    let chains = map.kept(&[], &route(&[H, C, L]));
+    assert!(chains.is_showing(C) && !chains.is_showing(A));
+}
+
+#[test]
+fn a_picked_route_says_nothing_of_a_chain_with_an_anchor() {
+    let map = Map::new().home(H).link(H, A).link(C, L);
+    let chains = map.kept(&[L], &route(&[H, A, C, L]));
+    assert_eq!(
+        all(&chains),
+        [
+            (vec![L, C], vec![Reason::Character]),
+            (vec![H, A], vec![Reason::Home]),
+        ]
+    );
+}
+
+/// It has no connection to check. So a route from Jita shows no lone Jita.
+#[test]
+fn a_picked_route_shows_no_system_without_connections_or_off_the_map() {
+    let map = Map::new().system(K).link(A, B).off(A);
+    let chains = map.kept(&[], &route(&[K, A, B, C]));
+    assert_eq!(all(&chains), [(vec![K], vec![]), (vec![B], vec![])]);
+    assert!(!chains.is_showing(A) && !chains.is_showing(C));
+}
+
+/// D11.
+#[test]
+fn a_picked_route_is_named_after_an_open_panel_and_before_the_wait() {
+    let map = Map::new().link(A, B);
+    let all_three = Kept {
+        panel: Some(OpenPanel::System(A)),
+        route: BTreeSet::from([A, B]),
+        ..waits_in(&[(B, 5_000)])
+    };
+    let chains = map.kept(&[], &all_three);
+    assert_eq!(
+        all(&chains),
+        [(vec![A, B], vec![Reason::Panel, Reason::Route, waits(5_000)])]
+    );
+}
+
 // What an edit hides (D24): `before` it and after, for the same characters.
 
 #[test]
@@ -476,6 +540,17 @@ fn an_open_panel_keeps_all_of_what_an_edit_hid_or_only_some_of_it() {
     let hidden = after.hidden_since(&before);
     assert_eq!(hidden, BTreeSet::from([A, B]));
     assert!(!after.panel_keeps(&hidden), "A has gone");
+}
+
+/// D24: the chain says itself why it still shows.
+#[test]
+fn what_only_a_picked_route_still_shows_counts_as_hidden() {
+    let map = Map::new().home(H).link(H, A).link(A, B);
+    let before = map.kept(&[], &route(&[H, A, B]));
+    let after = map.removed(H, A).kept(&[], &route(&[A, B]));
+    let hidden = after.hidden_since(&before);
+    assert_eq!(hidden, BTreeSet::from([A, B]));
+    assert!(after.is_showing(A) && !after.panel_keeps(&hidden));
 }
 
 // What counts for imports (D38): the anchors alone.

@@ -12,7 +12,7 @@
 //! any number of destinations.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BTreeSet, BinaryHeap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -175,6 +175,24 @@ impl Route<'_> {
         self.steps.len() as u32
     }
 
+    /// The systems whose chains it goes through (D9 of #745): the one it
+    /// starts in, and both ends of every connection it takes. A chain that it
+    /// only enters and leaves by gate isn't, as it needs nothing of that.
+    ///
+    /// The start counts whichever way it leaves, as a chain that the route
+    /// shows can move the start into it: a character whose jump is held is
+    /// shown there then. If that let the chain hide again, the character would
+    /// go back, and so on.
+    pub fn goes_through(&self) -> BTreeSet<SystemId> {
+        let mut systems = BTreeSet::from([self.start]);
+        for step in &self.steps {
+            if let Entered::Connection { connection, .. } = step.entered {
+                systems.extend([connection.id.low(), connection.id.high()]);
+            }
+        }
+        systems
+    }
+
     /// What to know before flying it.
     pub fn notes(&self) -> Vec<Note> {
         let by_gate = |step: &Step| step.entered == Entered::Gate;
@@ -266,6 +284,11 @@ impl Routes {
             stops,
             index,
         }
+    }
+
+    /// Where they start.
+    pub fn start(&self) -> SystemId {
+        self.start
     }
 
     /// The routes to `destination`, on the map or not.

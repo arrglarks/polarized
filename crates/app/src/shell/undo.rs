@@ -90,11 +90,11 @@ impl UndoRecord {
 
 impl Model {
     /// Makes `active` the active map. A different map drops the undo
-    /// record and the picked destination.
+    /// record and the picked destination, with the routes found on the other.
     pub(super) fn set_active(&mut self, active: Option<MapId>) {
         if self.active != active {
             self.undo = None;
-            self.destinations.picked = None;
+            self.destinations.end_pick();
         }
         self.active = active;
     }

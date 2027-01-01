@@ -282,9 +282,10 @@ export const commands = {
 	 */
 	selectSystem: (mapId: MapId, systemId: number | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("select_system", { mapId, systemId }, options),
 	/**
-	 *  Says what the UI has on screen in the map now, such as the open panel,
-	 *  which keeps its chain on the view until it is closed (#745). It stays while
-	 *  another map is active.
+	 *  Says what the UI has on screen in the map now: the open panel, which keeps
+	 *  its chain on the view until it is closed, and whether and which of the
+	 *  picked destination's routes shows, which keeps the hidden chains it goes
+	 *  through (#745). It stays while another map is active.
 	 */
 	setOnScreen: (mapId: MapId, onScreen: OnScreen, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_on_screen", { mapId, onScreen }, options),
 	/**
@@ -1224,6 +1225,11 @@ export type KeptBy =
 /**  A panel is open in it (see `set_on_screen`), until it is closed. */
 { kind: "Panel" } | 
 /**
+ *  The picked destination's route goes through it, and the UI shows that
+ *  (see `set_on_screen`).
+ */
+{ kind: "Route" } | 
+/**
  *  Its last online character left less than five minutes ago. Rust pushes
  *  a view without it at `hides_at`.
  */
@@ -1643,8 +1649,8 @@ export type MapView = {
 	dead_ends: DeadEnds[],
 	/**
 	 *  The chains showing that nothing anchors, ordered by lowest system ID.
-	 *  This installation alone keeps them, while a panel is open in them or
-	 *  for a while.
+	 *  This installation alone keeps them: while a panel is open in them, for
+	 *  the picked route or for a while.
 	 */
 	kept_chains: KeptChain[],
 	/**
@@ -1794,7 +1800,7 @@ export type OfflineCharacter = {
 
 /**
  *  What the UI has on screen in a map that keeps a chain without an anchor on
- *  this member's view (D8 of #745). `set_on_screen` replaces it whole.
+ *  this member's view (D8 and D9 of #745). `set_on_screen` replaces it whole.
  */
 export type OnScreen = {
 	/**
@@ -1802,6 +1808,12 @@ export type OnScreen = {
 	 *  Connection panel doesn't show.
 	 */
 	panel: OpenPanel | null,
+	/**
+	 *  Which route of the picked destination shows, or `null` while neither
+	 *  can, as the Destinations box is closed or folded. If the destination
+	 *  has only the other one, that shows.
+	 */
+	route: RouteChoice | null,
 };
 
 /**
@@ -2196,6 +2208,9 @@ export type RoleMember = {
 	/**  Whether it is this member. */
 	you: boolean,
 };
+
+/**  One of a [`PickedDestination`]'s two routes. */
+export type RouteChoice = "Main" | "Doubtful";
 
 /**  A connection a route goes through. */
 export type RouteConnection = {

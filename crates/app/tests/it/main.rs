@@ -41,6 +41,7 @@ mod ownership;
 mod paste_removal;
 mod peer_presence;
 mod peer_removes_selected;
+mod picked_route;
 mod presence;
 mod repoint_founding;
 mod report_undo;

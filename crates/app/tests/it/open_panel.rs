@@ -28,7 +28,7 @@ fn connection(a: u32, b: u32) -> Option<OpenPanel> {
 
 /// The UI says which panel is open now.
 fn open(shell: &Shell<Recorder>, map: &UiMapId, panel: Option<OpenPanel>) {
-    let told = shell.set_on_screen(map.clone(), OnScreen { panel });
+    let told = shell.set_on_screen(map.clone(), OnScreen { panel, route: None });
     told.unwrap();
 }
 

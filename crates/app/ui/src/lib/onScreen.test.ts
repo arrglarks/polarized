@@ -2,9 +2,10 @@ import { expect, test } from "vitest";
 import type { OnScreen } from "./bindings";
 import { OnScreenReport } from "./onScreen";
 
-const JITA: OnScreen = { panel: { kind: "System", system_id: 30000142 } };
-const C1: OnScreen = { panel: { kind: "Connection", connection_id: "c1" } };
-const NOTHING: OnScreen = { panel: null };
+const JITA: OnScreen = { panel: { kind: "System", system_id: 30000142 }, route: null };
+const C1: OnScreen = { panel: { kind: "Connection", connection_id: "c1" }, route: null };
+const NOTHING: OnScreen = { panel: null, route: null };
+const ROUTE: OnScreen = { panel: null, route: "Main" };
 
 /** Lets everything that is only waiting for its turn run. */
 const settled = () => new Promise((resolve) => setTimeout(resolve));
@@ -29,9 +30,10 @@ test("Rust hears of what is on screen first, also if that is nothing, and then o
   report.now("map", NOTHING);
   await settled();
   expect(told).toEqual([NOTHING]);
-  for (const now of [{ ...NOTHING }, JITA, { panel: { ...JITA.panel! } }, C1]) report.now("map", now);
+  const same = { ...JITA, panel: { ...JITA.panel! } };
+  for (const now of [{ ...NOTHING }, JITA, same, C1, ROUTE]) report.now("map", now);
   await settled();
-  expect(told).toEqual([NOTHING, JITA, C1]);
+  expect(told).toEqual([NOTHING, JITA, C1, ROUTE]);
 });
 
 test("a change waits for the answer to the one before, as Rust can finish them in any order", async () => {

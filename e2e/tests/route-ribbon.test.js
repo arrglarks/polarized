@@ -1,7 +1,8 @@
 // #624: a picked destination's route shows in a ribbon beside the
 // Destinations box: a square per system, its legs in words (#625), a link to
 // the doubtful route and back, and a click on a square to centre the map on
-// its system. It follows the start, and works by keyboard alone.
+// its system. It follows the start, and works by keyboard alone. A route
+// through a hidden chain shows the chain meanwhile (#762).
 
 import { appTest } from "../lib/harness.js";
 import {
@@ -28,6 +29,7 @@ import {
   assert,
   boxes,
   card,
+  clickConnection,
   connectionId,
   createMap,
   cutOff,
@@ -44,11 +46,13 @@ import {
   restoringSettings,
   setTextSize,
   waitForCard,
+  waitForCardGone,
   waitForConnection,
   waitForFocus,
   waitForPanel,
   waitForRest,
   waitForSelected,
+  waitForText,
 } from "../lib/ui.js";
 
 const JITA = 30000142;
@@ -217,6 +221,55 @@ appTest("a picked route shows in a ribbon, with its doubtful second route", "rou
     await waitForLineFocus(browser, AMARR);
     await waitForRouteOnMap(browser, {});
   });
+});
+
+appTest("a picked route through a hidden chain shows it until it is closed", "route-ribbon-hidden", async (app, browser) => {
+  await createMap(browser, "Hidden");
+  await addHome(browser, "Perimeter", PERIMETER);
+  await invoke(browser, "connect", { a: JITA, b: J214534 });
+  await invoke(browser, "connect", { a: J214534, b: AMARR });
+  await invoke(browser, "add_private_destination", { system: AMARR });
+  await invoke(browser, "select_system", { systemId: PERIMETER });
+  // Nothing says that the way is hidden.
+  await waitForDestinations(browser, null, "Perimeter, you are here", "Amarr, 3 jumps, 1 J-space");
+  const chain = [JITA, J214534, AMARR];
+  const hidden = async () => {
+    for (const system of chain) await waitForCardGone(browser, system);
+  };
+  await hidden();
+
+  await (await destinationLine(browser, AMARR)).click();
+  await waitForRibbon(browser, { says: "Perimeter → Amarr: 3 jumps", link: null, systems: 4 });
+  for (const system of chain) {
+    await waitForCard(browser, system);
+    const dimmed = await browser.$(`.svelte-flow__node.kept[data-id="${system}"]`);
+    await dimmed.waitForExist({ timeoutMsg: `${system} isn't dimmed` });
+  }
+  await waitForText(browser, await browser.$(".kept-chain"), /^Nobody here, shown for the route$/);
+  await waitForRouteOnMap(browser, {
+    dashes: [connectionId(JITA, J214534), connectionId(J214534, AMARR)],
+    rings: [JITA, PERIMETER, AMARR, J214534],
+    exits: { [PERIMETER]: "1 gate → Jita" },
+  });
+  await fitView(browser);
+  await app.shot("shown");
+
+  // Its connections open, and the panel then keeps the chain first.
+  await clickConnection(browser, JITA, J214534);
+  await waitForPanel(browser, "Connection Jita to J214534");
+  await waitForText(browser, await browser.$(".kept-chain"), /hides once you close the panel$/);
+  await (await browser.$("aside button[aria-label='Close']")).click();
+  await waitForPanel(browser, "System Perimeter");
+  await waitForText(browser, await browser.$(".kept-chain"), /shown for the route$/);
+
+  await (await browser.$(FOLD)).click();
+  await hidden();
+  await (await browser.$(FOLD)).click();
+  await waitForCard(browser, J214534);
+  await (await browser.$(`${RIBBON} button[aria-label="Close"]`)).click();
+  await waitForRibbon(browser, null);
+  await hidden();
+  await waitForCard(browser, PERIMETER);
 });
 
 appTest("the ribbon works by keyboard alone, and says when there is no route", "route-ribbon-keys", async (app, browser) => {

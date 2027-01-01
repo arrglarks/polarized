@@ -142,7 +142,7 @@ pub async fn shows(shell: &Shell<Recorder>, what: &str, systems: &[u32]) -> MapV
 pub fn hides_at(view: &MapView) -> Option<UtcMillis> {
     match view.kept_chains.first()?.by {
         KeptBy::Wait { hides_at } => Some(hides_at),
-        KeptBy::Panel => None,
+        KeptBy::Panel | KeptBy::Route => None,
     }
 }
 

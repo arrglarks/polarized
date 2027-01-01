@@ -218,6 +218,7 @@ fn kept_chain(chain: &Chain) -> Option<KeptChain> {
     let by = match chain.reasons.first()? {
         Reason::Home | Reason::Pin | Reason::Character => return None,
         Reason::Panel => KeptBy::Panel,
+        Reason::Route => KeptBy::Route,
         Reason::Wait { until } => KeptBy::Wait {
             hides_at: (*until).into(),
         },
@@ -2229,7 +2230,14 @@ mod tests {
             systems: vec![C.0, B.0],
             by: KeptBy::Panel,
         };
-        assert_eq!(view(&with_panel_in(C, 5_000)), (all, vec![kept]));
+        assert_eq!(view(&with_panel_in(C, 5_000)), (all.clone(), vec![kept]));
+        let mut on_route = waiting(B, 5_000, &[]);
+        on_route.kept.route = BTreeSet::from([B, C]);
+        let kept = KeptChain {
+            systems: vec![C.0, B.0],
+            by: KeptBy::Route,
+        };
+        assert_eq!(view(&on_route), (all, vec![kept]));
         assert_eq!(view(&FromPresence::default()).1, vec![], "it is hidden");
     }
 

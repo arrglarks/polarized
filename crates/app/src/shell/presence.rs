@@ -183,6 +183,7 @@ impl<S: Sink> Shared<S> {
             stays: BTreeMap::new(),
             kept: Kept {
                 panel: (model.on_screen.get(&member.map_id())).and_then(|s| s.panel),
+                route: model.route_goes_through(member.map_id()),
                 waits: model.waits.of(member.map_id()),
             },
         };
@@ -234,8 +235,14 @@ impl<S: Sink> Shared<S> {
         before: &MapState,
         after: &MapState,
     ) -> Hidden {
-        let after = self.chains(model, member, after);
-        let systems = after.hidden_since(&self.chains(model, member, before));
+        // The routes in `model` can be from before the edit or after it.
+        let chains = |map| {
+            let mut placed = self.placed(model, member, Some(map));
+            placed.kept.route = model.route_would_go_through(member.map_id(), map);
+            placed.chains()
+        };
+        let after = chains(after);
+        let systems = after.hidden_since(&chains(before));
         Hidden {
             until_panel_closes: !systems.is_empty() && after.panel_keeps(&systems),
             systems,

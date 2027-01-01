@@ -63,7 +63,7 @@ impl Pair {
     fn open(&self, panel: OpenPanel) {
         let panel = Some(panel);
         (self.me)
-            .set_on_screen(self.map.clone(), OnScreen { panel })
+            .set_on_screen(self.map.clone(), OnScreen { panel, route: None })
             .unwrap();
     }
 
