@@ -31,6 +31,12 @@ A new worktree gets the local settings (sccache) through `.worktreeinclude` and 
 - On a Mac, run the e2e tests with `scripts/e2e-linux.sh` (OrbStack). It works from any worktree and keeps one Linux build volume per checkout, never touching the worktree's `target/` or the symlinked `node_modules`. `scripts/e2e-linux.sh --clean` deletes the checkout's volume and those of removed worktrees.
 - A branch that changes UI or e2e dependencies replaces that `node_modules` symlink with its own `npm ci`, so the main checkout's stays as it is.
 
+### Overlapping branches
+
+Before repeating tests 20 times or opening a PR, compare the files your branch changes with those of the other worktrees (`git worktree list`), uncommitted changes included. Two branches overlap when both change the same component, module or test file. Shared helpers and docs alone, such as `e2e/lib/ui.js` or an ADR, don't count.
+
+Combine overlapping branches: merge them into one `integration/<name>` branch, run the 20 repeats and the full end-to-end suite there once, and open one PR. Ask the user first if another session is working on the other branch. Branches that don't overlap each get their own PR.
+
 ### Merging
 
 Merging a PR includes its cleanup: the merge is done when the PR's worktree, local branch and remote branch are all gone.

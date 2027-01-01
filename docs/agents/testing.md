@@ -24,10 +24,18 @@ In `crates/<crate>/tests/it/`, one module per file, listed in `main.rs`. That ma
 
 ## Before you open the PR
 
-Run each waiting test you added or changed 20 times:
+Overlapping branches are combined first (`AGENTS.md`, Overlapping branches), so that the runs count for the code that merges.
+
+Run a test 20 times if its waiting is new or changed:
+
+- a new test that waits;
+- a test where you changed what a wait waits for, or the action before it;
+- for a changed wait in a shared helper, such as `e2e/lib/ui.js`, two or three tests that use it.
+
+A test that only got another selector, label or expected text runs once, with the full suite.
 
 - Rust: `scripts/repeat-test.sh -p <crate> --test it <file>::<test name>`
-- End-to-end: `scripts/e2e-linux.sh --repeat 20 '<test name>'`
+- End-to-end: `scripts/e2e-linux.sh --repeat 20 '<test name>|<test name>'`. Put all the tests in one command, by their full names: the pattern is a regular expression over every test, so `200%` also picks tests from other areas. The script lists the tests it matched after the first run that passes.
 
 Done when all 20 pass. Say so in the PR.
 
