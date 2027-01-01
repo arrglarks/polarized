@@ -48,7 +48,7 @@ impl WaitingScan {
             let system = map_view::system_name(*system);
             format!("EVE's servers say {character_name} isn't in {system}.")
         } else {
-            paste::not_on_map(*system).to_string()
+            paste::not_showing(*system).to_string()
         };
         self.over.get_or_insert(reason);
     }

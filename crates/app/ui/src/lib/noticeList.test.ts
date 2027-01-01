@@ -34,9 +34,9 @@ describe("NoticeList", () => {
     vi.useFakeTimers();
     const list = new NoticeList();
     list.received({ kind: "PasteWaiting", character: "Arr", system_name: "Jita" });
-    list.received({ kind: "PasteIgnored", reason: "Jita isn't on the map" });
+    list.received({ kind: "PasteIgnored", reason: "Jita isn't showing on the map" });
     vi.advanceTimersByTime(INFO_MS);
-    expect(list.shown.map((n) => n.text)).toEqual(["Scan ignored: Jita isn't on the map"]);
+    expect(list.shown.map((n) => n.text)).toEqual(["Scan ignored: Jita isn't showing on the map"]);
   });
 
   test("what a second invite added goes by itself", () => {

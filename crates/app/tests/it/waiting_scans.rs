@@ -244,7 +244,7 @@ async fn a_waiting_scan_is_ignored_if_the_held_jump_was_a_respawn() {
     time.run_to(&shell, 24).await;
 
     let told = notices_reach(&shell, 2).await;
-    assert_eq!(told, [waiting(), ignored("Jita isn't on the map")]);
+    assert_eq!(told, [waiting(), ignored("Jita isn't showing on the map")]);
     assert_eq!(sig_ids(&shell, J123555).await, Some(vec![]));
     assert_eq!(sig_ids(&shell, JITA).await, None);
     shell.shutdown().await;
@@ -593,7 +593,7 @@ async fn a_scan_that_waits_for_a_character_that_logs_out_is_ignored() {
     shell.logout_character(CharacterId(ARR)).await.unwrap();
 
     let told = notices_reach(&shell, 2).await;
-    assert_eq!(told, [waiting(), ignored("Jita isn't on the map")]);
+    assert_eq!(told, [waiting(), ignored("Jita isn't showing on the map")]);
     shell.shutdown().await;
 }
 

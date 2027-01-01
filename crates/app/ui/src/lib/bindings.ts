@@ -1721,7 +1721,7 @@ updated: number;
 missing: string[] } | 
 /**
  *  A scanner paste waits: `character`'s jump to `system_name` is held,
- *  and that system isn't on the map. A
+ *  and that system isn't showing. A
  *  [`PasteAccepted`](Self::PasteAccepted) or
  *  [`PasteIgnored`](Self::PasteIgnored) says what became of it.
  */
@@ -2121,7 +2121,7 @@ export type PresenceEntry = {
 	online: boolean,
 	/**
 	 *  The system it was last seen in, `null` if not known yet or hidden.
-	 *  While one of ours has a held jump to a system that isn't on the map,
+	 *  While one of ours has a held jump to a system that isn't showing,
 	 *  the system it jumped from.
 	 */
 	system_id: number | null,

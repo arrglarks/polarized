@@ -596,7 +596,7 @@ async fn a_hidden_system_cannot_be_selected_and_takes_no_paste() {
         .unwrap();
     let told = shell.sink().last::<Notice>().unwrap();
     let ignored = Notice::PasteIgnored {
-        reason: "J105443 isn't on the map".into(),
+        reason: "J105443 isn't showing on the map".into(),
     };
     assert_eq!(told, ignored);
 

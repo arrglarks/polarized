@@ -24,7 +24,7 @@ impl<S: Sink> Shell<S> {
         if let Some(system) = system
             && !(self.shared.chains(&model, &member, &state)).is_showing(system)
         {
-            return Err(not_on_map(system));
+            return Err(not_showing(system));
         }
         let selection = system.map_or(Selection::Cleared, Selection::Picked);
         model.selected.insert(id, selection);
@@ -230,7 +230,7 @@ impl<S: Sink> Shared<S> {
             return Ok(());
         };
         if !chains.is_showing(system) {
-            self.ignore_paste(not_on_map(system));
+            self.ignore_paste(not_showing(system));
             return Ok(());
         }
         self.add_scan(member, system, text).await
@@ -377,7 +377,15 @@ pub(super) fn poll_clipboard<S: Sink>(
     }
 }
 
-pub(super) fn not_on_map(system: SystemId) -> CommandError {
+/// `system` isn't showing: in a hidden chain, or not on the map at all.
+pub(super) fn not_showing(system: SystemId) -> CommandError {
+    CommandError::new(
+        ErrorKind::InvalidArgument,
+        format!("{} isn't showing on the map", map_view::system_name(system)),
+    )
+}
+
+fn not_on_map(system: SystemId) -> CommandError {
     CommandError::new(
         ErrorKind::InvalidArgument,
         format!("{} isn't on the map", map_view::system_name(system)),
