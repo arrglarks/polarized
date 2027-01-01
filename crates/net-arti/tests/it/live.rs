@@ -30,8 +30,7 @@ const EPOCH: Epoch = Epoch {
 };
 const BOOTSTRAP_LIMIT: Duration = Duration::from_secs(5 * 60);
 const REACHABLE_LIMIT: Duration = Duration::from_secs(10 * 60);
-/// Timed dials to each published service. Below [`MAP`]'s byte, so each is
-/// for another map.
+/// Timed dials to each published service.
 const DIALS: u8 = 3;
 
 struct Installation {
@@ -107,11 +106,13 @@ async fn handshake(from: &Installation, to: &mut Installation) -> Duration {
 }
 
 /// Times dials from `from` to `to`, whose service is already published. Each
-/// is for another map, so Tor can't reuse an earlier dial's circuit: it
-/// looks the service up and builds its circuits again.
+/// is for another map, so Tor can't reuse an earlier dial's circuits: it
+/// looks the service up again and needs new ones, which Arti may have begun
+/// to build in advance.
 async fn time_dials(from: &Installation, to: &mut Installation, name: &str) {
     for n in 1..=DIALS {
-        let (_stream, took) = reach(from, MapId([n; 16]), to.listener.onion_addr()).await;
+        let (_stream, took) =
+            reach(from, MapId([MAP.0[0] + n; 16]), to.listener.onion_addr()).await;
         to.listener.accept().await.expect("the service went down");
         println!("{name}'s published service dialed in {took:?}");
     }

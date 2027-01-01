@@ -408,9 +408,9 @@ mod tests {
     use super::*;
     use arti_client::config::vanguards::VanguardConfig;
 
-    /// Vanguards keep an attacker from finding the relay an installation
-    /// enters Tor through. Without its `vanguards` feature, `arti-client`
-    /// switches them off and says nothing.
+    /// Vanguards make it harder for an attacker to find the relay through
+    /// which an installation enters Tor. Without its `vanguards` feature,
+    /// `arti-client` switches them off and says nothing.
     #[test]
     fn onion_connections_use_light_vanguards() {
         let data = tempfile::tempdir().unwrap();
