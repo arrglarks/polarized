@@ -16,6 +16,9 @@
 //! eve_scout_fetched_at         Int   the newest time a member fetched a
 //!                                    good copy of EVE-Scout's feed and
 //!                                    imported it into the map (ADR 0015)
+//! remove_expired             Bool  whether expired connections are removed
+//!                                    automatically (#720); absent means off
+//! remove_expired_changed_at  Int   when that last changed
 //! roster/<member>/<character>/name       Str  the roster (ADR 0017): keys
 //! roster/<member>/<character>/joined_at  Int  of the root itself, written
 //!                                    once each by the member they name
@@ -82,6 +85,7 @@ use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarVal
 use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
+use crate::cleanup::{Cleanup, CleanupSwitch, plan_cleanup};
 use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, SourceMarkers,
     Wormhole,
@@ -111,6 +115,8 @@ const NAME: &str = "name";
 const EVE_SCOUT_IMPORT: &str = "eve_scout_import";
 const EVE_SCOUT_IMPORT_CHANGED_AT: &str = "eve_scout_import_changed_at";
 const EVE_SCOUT_FETCHED_AT: &str = "eve_scout_fetched_at";
+const REMOVE_EXPIRED: &str = "remove_expired";
+const REMOVE_EXPIRED_CHANGED_AT: &str = "remove_expired_changed_at";
 const HOMES: &str = "homes";
 const SYSTEMS: &str = "systems";
 const CONNECTIONS: &str = "connections";
@@ -149,6 +155,8 @@ pub struct MapState {
     /// imported it into the map, by that member's clock (ADR 0015). Other
     /// members skip their own fetch while it is recent.
     pub eve_scout_fetched_at: Option<Timestamp>,
+    /// Whether members' apps remove expired connections automatically (#720).
+    pub remove_expired: CleanupSwitch,
     /// Every character switched on in the map (ADR 0017), by member, then
     /// character ID.
     pub roster: Vec<RosterEntry>,
@@ -2174,6 +2182,44 @@ impl MapDocument {
         Ok(())
     }
 
+    /// Switches removing expired connections automatically on or off for
+    /// everyone on the map (#720), as at `at`: the switch and its change time,
+    /// last write wins. It removes nothing itself. Setting it to its current
+    /// value writes nothing.
+    pub fn set_remove_expired(&mut self, on: bool, at: Timestamp) -> Result<(), EditError> {
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        if state.remove_expired.on != on {
+            self.put(&ROOT, REMOVE_EXPIRED, on);
+            self.put(&ROOT, REMOVE_EXPIRED_CHANGED_AT, at.0);
+        }
+        Ok(())
+    }
+
+    /// Removes, in this one edit, the connections that are due at `now`, if the
+    /// map has that switched on: see [`plan_cleanup`]. Each is marked removed
+    /// at the time it died, with its merged twin, and the signatures it claimed
+    /// go at both ends, as in a removal by hand. Returns what went.
+    pub fn remove_expired(
+        &mut self,
+        data: &impl WormholeData,
+        now: Timestamp,
+    ) -> Result<Vec<Cleanup>, EditError> {
+        let state = self.state().map_err(|_| EditError::NotInitialised)?;
+        if !state.remove_expired.on {
+            return Ok(Vec::new());
+        }
+        let cleanups = plan_cleanup(&state, data, now).cleanups;
+        for Cleanup { at, removal, .. } in &cleanups {
+            for &id in &removal.connections {
+                self.mark_connection_removed(id, *at)?;
+            }
+            for key in &removal.signatures {
+                self.remove_signature(key)?;
+            }
+        }
+        Ok(cleanups)
+    }
+
     /// Restores `entry`'s imported connection, which the switch retired
     /// (spec #131 §9.3): clears its `removed_at` and `/source_off_at`, and
     /// adds again each end the switch removed, as it did before #745 (its mark
@@ -3451,6 +3497,16 @@ impl Reader<'_> {
                 .scalar(&ROOT, EVE_SCOUT_FETCHED_AT)
                 .and_then(|v| v.as_i64())
                 .map(Timestamp),
+            remove_expired: CleanupSwitch {
+                on: self
+                    .scalar(&ROOT, REMOVE_EXPIRED)
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                changed_at: self
+                    .scalar(&ROOT, REMOVE_EXPIRED_CHANGED_AT)
+                    .and_then(|v| v.as_i64())
+                    .map(Timestamp),
+            },
             roster: self.roster(),
             map_destinations: self.map_destinations(),
         })

@@ -43,6 +43,7 @@ mod peer_presence;
 mod peer_removes_selected;
 mod picked_route;
 mod presence;
+mod remove_expired;
 mod repoint_founding;
 mod report_undo;
 mod sharing;

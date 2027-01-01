@@ -35,7 +35,7 @@ These are interaction terms, not domain words, so they are defined here and not 
 
 10. **A destructive action gets undo afterwards, and no confirmation.** It asks first only when at least one of these holds:
     - (a) the app can't undo it, and redoing it costs effort outside the map: a new invite, an SSO login, a gate check;
-    - (c) it changes every member's map at once and isn't a routine map edit: switching off the EVE-Scout import;
+    - (c) it changes every member's map at once and isn't a routine map edit: switching off the EVE-Scout import, or switching on the automatic removal of expired connections while any are due ([#720](https://github.com/arrglarks/polarized/issues/720));
     - (d) it reveals something to peers that can't be taken back: letting two maps link your characters.
 
     There was a reason (b), for a removal that took more than you could see until it ran. A removal now takes only the connection, so it doesn't ask either. What lies beyond may be hidden, and the undo toast says how many systems were ([#754](https://github.com/arrglarks/polarized/issues/754)).

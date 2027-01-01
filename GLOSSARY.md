@@ -73,7 +73,7 @@ A system that is on the map only through one imported connection to a hub, with 
 _Avoid_: Leaf, the last system of a chain
 
 **Removed**:
-The state of a connection that a member or the app took off the map. Only the connection itself is removed; what lies beyond it stays on the map and shows while it has an **anchor**. It comes back if it is added again, and is left out at the next re-base. Earlier versions also removed systems, and those stay removed until they are added again.
+The state of a connection that a member or the app took off the map. Only the connection itself is removed; what lies beyond it stays on the map and shows while it has an **anchor**. A map can have its expired connections removed automatically, an option that its members share and that is off at first. A removed connection comes back if it is added again, and is left out at the next re-base. Earlier versions also removed systems, and those stay removed until they are added again.
 _Avoid_: Deleted, hidden (a **hidden chain** is still on the map), pruned (pruning is what the re-base does to it)
 
 **Wormhole**:
@@ -161,7 +161,7 @@ The state of a wormhole that can no longer exist by its remaining lifetime: the 
 _Avoid_: Collapsed (a member reports a collapse; expiry is only estimated), dead
 
 **Collapsed**:
-The state of a connection whose wormholes no longer exist; the connection is kept on the map until it is pruned.
+The state of a connection whose wormholes no longer exist; the connection is kept on the map until it is **removed** or pruned. With expired connections removed automatically, a collapsed one goes when it would have without the collapse.
 _Avoid_: Deleted, removed
 
 ## People and network

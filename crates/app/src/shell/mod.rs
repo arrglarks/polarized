@@ -38,6 +38,7 @@ mod presence;
 mod prompts;
 mod recheck;
 mod removal;
+mod remove_expired;
 mod sharing;
 mod undo;
 mod updates;
@@ -267,6 +268,9 @@ struct Shared<S> {
     /// When other members' fetches of the feed were first seen here (see
     /// [`eve_scout`]).
     peer_fetches: Mutex<eve_scout::PeerFetches>,
+    /// Which maps wait for a sync before expired connections are removed from
+    /// them (see [`remove_expired`]).
+    sync_waits: Mutex<remove_expired::SyncWaits>,
     /// The check for new versions.
     releases: Releases,
     /// When zKillboard's feed is read for the maps, if there is one to read.
@@ -677,6 +681,7 @@ impl<S: Sink> Shell<S> {
             }),
             retiring: Mutex::default(),
             peer_fetches: Mutex::default(),
+            sync_waits: Mutex::default(),
             sharing_confirmed,
             sink,
             model: Mutex::new(model),

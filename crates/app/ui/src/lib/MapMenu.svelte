@@ -1,16 +1,18 @@
 <script lang="ts">
   // The top bar's Map menu (spec #316 §5, #265). First this map: its name,
-  // edited in place, the shared switch "Import EVE-Scout connections" with
-  // when it last changed, Copy invite and Leave map…. Any member flips the
-  // switch for everyone; Rust retires and restores the imports. Any member
-  // renames the map too, except in one with an owner key: there only the
-  // owner and the managers do, and the others see the name as text (ADR
-  // 0018). Switching it on applies at once; switching it off asks first
-  // (rule 10c), and has no undo. The owner of a gated map is asked again
-  // before leaving, when Rust says so (#406). Then other maps: create or
-  // join one.
-  import { commands, type EveScoutImport, type MapEntry } from "./bindings";
-  import { switchAtOnce } from "./atOnce";
+  // edited in place, the shared switches "Import EVE-Scout connections" and
+  // "Remove expired connections automatically" (#720), each with when it last
+  // changed, Copy invite and Leave map…. Any member flips either switch for
+  // everyone; Rust retires and restores the imports. Any member renames the
+  // map too, except in one with an owner key: there only the owner and the
+  // managers do, and the others see the name as text (ADR 0018). Switching the
+  // import on applies at once; switching it off asks first (rule 10c), and has
+  // no undo. Removing expired connections is the other way round: switching it
+  // on asks first if Rust says that any are due. The owner of a gated map is
+  // asked again before leaving, when Rust says so (#406). Then other maps:
+  // create or join one.
+  import { commands, type EveScoutImport, type MapEntry, type RemoveExpired } from "./bindings";
+  import { switchAsAnswered, switchAtOnce } from "./atOnce";
   import { clock, useClock } from "./clock.svelte";
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import EditableField from "./EditableField.svelte";
@@ -20,11 +22,13 @@
   import { renameWith } from "./mapName";
   import MenuPanel from "./MenuPanel.svelte";
   import { leaveAnywayQuestion } from "./ownership";
+  import { removeExpiredQuestion } from "./removeExpired";
   import { onMount, tick } from "svelte";
 
   let {
     map,
     eveScoutImport,
+    removeExpired,
     onError,
     onInfo,
     onOpenDialog,
@@ -33,6 +37,8 @@
     map: MapEntry;
     /** The active map's switch, `null` until its view has arrived. */
     eveScoutImport: EveScoutImport | null;
+    /** The same for removing expired connections automatically. */
+    removeExpired: RemoveExpired | null;
     onError: (e: unknown) => void;
     onInfo: (message: string) => void;
     /** Opens a dialog; focus goes back to `opener` after it. */
@@ -47,8 +53,15 @@
   let leaveAnyway = $state.raw<{ message: string; detail: string } | null>(null);
   let leaveAnywayAsker = $state<{ open(): void } | null>(null);
 
+  /** What Rust asked after switching `removeExpired` on, and for which map. */
+  let removeAsked = $state.raw<{ message: string; detail?: string; mapId: string } | null>(null);
+  let removeAsker = $state<{ open(): void } | null>(null);
+
   const changed = $derived(eveScoutImport ? switchText(eveScoutImport, clock.now) : null);
   const pushedOn = () => eveScoutImport?.on ?? true;
+
+  const removeChanged = $derived(removeExpired ? switchText(removeExpired, clock.now) : null);
+  const pushedRemoveOn = () => removeExpired?.on ?? false;
 
   onMount(() => useClock());
 
@@ -77,6 +90,23 @@
       return;
     }
     await switchAtOnce(checkbox, pushedOn, () => commands.setEveScoutImport(map.map_id, true), onError);
+  }
+
+  /** The checkbox for removing expired connections changed: it applies at
+   * once, unless Rust says that switching it on asks first. */
+  async function changeRemoveExpired(checkbox: HTMLInputElement) {
+    const mapId = map.map_id;
+    const on = checkbox.checked;
+    let asked = null as ReturnType<typeof removeExpiredQuestion>;
+    const write = async () => {
+      asked = removeExpiredQuestion(await commands.setRemoveExpired(mapId, on));
+      return on && !asked;
+    };
+    await switchAsAnswered(checkbox, pushedRemoveOn, write, onError);
+    if (!asked || map.map_id !== mapId) return;
+    removeAsked = { ...asked, mapId };
+    await tick();
+    removeAsker?.open();
   }
 
   async function copyInvite(button: HTMLButtonElement) {
@@ -163,6 +193,31 @@
         </FollowUpQuestion>
         {#if changed}
           <p class="changed">{changed}</p>
+        {/if}
+        <!-- Opened only when Rust asks, in the checkbox's place. -->
+        <FollowUpQuestion
+          bind:this={removeAsker}
+          message={removeAsked?.message ?? ""}
+          detail={removeAsked?.detail}
+          verb="Remove for everyone"
+          busyVerb="Removing…"
+          danger
+          onConfirm={() => commands.confirmRemoveExpired(removeAsked?.mapId ?? mapId)}
+        >
+          {#snippet control()}
+            <label class="switch">
+              <input
+                type="checkbox"
+                checked={pushedRemoveOn()}
+                disabled={removeExpired === null}
+                onchange={(e) => changeRemoveExpired(e.currentTarget)}
+              />
+              Remove expired connections automatically
+            </label>
+          {/snippet}
+        </FollowUpQuestion>
+        {#if removeChanged}
+          <p class="changed">{removeChanged}</p>
         {/if}
         <div class="actions">
           <!-- aria-disabled, not disabled, while it copies: it keeps focus. -->

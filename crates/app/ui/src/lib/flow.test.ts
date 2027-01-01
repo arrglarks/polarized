@@ -107,6 +107,7 @@ const view: MapView = {
   dead_ends: [],
   kept_chains: [],
   eve_scout_import: { on: true, changed_at: null },
+  remove_expired: { on: false, changed_at: null },
 };
 
 /** `v` as the map draws it with the tree, left to right. */

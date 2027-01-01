@@ -9,6 +9,7 @@ import {
   type EveScoutFeed,
   type EveScoutImport,
   type EveScoutState,
+  type RemoveExpired,
 } from "./bindings";
 import { failureText, opensWebsite } from "./feeds";
 
@@ -82,11 +83,12 @@ export function eveScoutHelp(state: EveScoutState, importOn = true): string {
 }
 
 /**
- * When the Map menu's "Import EVE-Scout connections" switch last changed,
- * such as "Turned off 2 h ago" (spec #131 §12.6), with no character name;
+ * When one of the Map menu's shared switches, such as "Import EVE-Scout
+ * connections", last changed: "Turned off 2 h ago" (spec #131 §12.6), with no
+ * character name;
  * `null` for a map nobody ever switched.
  */
-export function switchText(sw: EveScoutImport, now: number): string | null {
+export function switchText(sw: EveScoutImport | RemoveExpired, now: number): string | null {
   if (sw.changed_at === null) return null;
   return `Turned ${sw.on ? "on" : "off"} ${agoText(sw.changed_at, now)}`;
 }

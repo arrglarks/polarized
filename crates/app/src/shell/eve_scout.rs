@@ -58,7 +58,9 @@ impl<S: Sink> Shell<S> {
 
     /// Polls EVE-Scout's feed every [`POLL_TICK`] until shutdown. Each poll
     /// fetches only when due. Retires expired imports first, so on launch
-    /// before any fetch, and then every [`CLOCK_TICK`].
+    /// before any fetch, and then every [`CLOCK_TICK`]. The same check removes
+    /// the expired connections of maps that have that option on (see
+    /// [`remove_expired`](super::remove_expired)).
     pub fn start_eve_scout(&self) {
         let shared = self.shared.clone();
         self.tasks().push(tokio::spawn(async move {
@@ -66,6 +68,7 @@ impl<S: Sink> Shell<S> {
                 let now = SystemTime::now();
                 if shared.retiring().clock_due(now) {
                     shared.retire_by_clock(now).await;
+                    shared.remove_expired(now).await;
                 }
                 shared.poll_eve_scout(now).await;
                 tokio::time::sleep(POLL_TICK).await;
@@ -80,7 +83,8 @@ impl<S: Sink> Shell<S> {
     }
 }
 
-/// How often each map's clock is checked for expired imports.
+/// How often each map's clock is checked for expired imports and other expired
+/// connections.
 pub const CLOCK_TICK: Duration = Duration::from_secs(60);
 
 /// What retiring imports remembers on this installation, never in a map.

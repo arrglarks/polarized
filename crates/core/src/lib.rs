@@ -39,6 +39,7 @@ pub use acl::{
 };
 pub use actor::ActorId;
 pub use chains::{Chain, Chains, Kept, OpenPanel, Reason, anchored, chains};
+pub use cleanup::{Cleanup, CleanupPlan, CleanupSwitch, plan_cleanup};
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
     Report, SelfConnection, SourceMarkers, Wormhole,
@@ -94,6 +95,7 @@ pub use wormhole::{
 pub mod acl;
 pub mod actor;
 pub mod chains;
+pub mod cleanup;
 pub mod connection;
 pub mod document;
 pub mod eve_scout;

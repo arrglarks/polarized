@@ -20,6 +20,7 @@ mod map_roles;
 mod no_data;
 mod readded_signature;
 mod removal;
+mod remove_expired;
 mod repoint;
 mod report_undo;
 mod role_snapshots;

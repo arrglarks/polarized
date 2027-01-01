@@ -181,6 +181,7 @@ impl<S: Sink> Shell<S> {
         if let Some(watcher) = self.watchers().remove(&id) {
             watcher.abort();
         }
+        self.shared.sync_waits().forget(id);
         {
             let mut model = self.model();
             model.forget_map(id);
