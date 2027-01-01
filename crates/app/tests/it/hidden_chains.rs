@@ -94,8 +94,12 @@ async fn an_empty_map_says_that_it_has_hidden_chains_until_a_pin_or_a_home_shows
     let setup = Setup::new().await;
     let (shell, map) = setup.with_only_the_hidden_chain().await;
     let all = [JITA, A, B];
-    let empty = shows(&shell, "an empty map", &[]).await;
-    assert!(empty.has_hidden_chains);
+    // Before it had the chain, the map was as empty.
+    eventually("an empty map with hidden chains", || async {
+        let pushed = shell.sink().last::<ActiveMapView>()?.map?;
+        (drawn(&pushed).is_empty() && pushed.has_hidden_chains).then_some(())
+    })
+    .await;
 
     shell.pin_system(map.clone(), JITA).await.unwrap();
     let shown = shows(&shell, "the pinned chain", &all).await;
