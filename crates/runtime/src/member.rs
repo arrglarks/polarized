@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use polarized_core::{
-    AccessPolicy, CascadeError, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry,
-    EolStage, Epoch, GateGraph, Heads, HoleSpawns, HoleType, HoleTypes, ImportPlan, Kill, LedTo,
-    Listings, MapDocument, MapId, MapName, MapState, MappedJump, MassState, PeerSyncState, Removal,
-    Removed, Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry, ScanGroup, SigId,
-    Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System, SystemClasses, SystemId,
-    TargetClass, Timestamp, Unpinned, connection_removal, merge, missing_removal, parse_scan,
-    should_map_jump, signature_removal,
+    AccessPolicy, ConnectionChoice, ConnectionId, DocumentId, EditError, Entry, EolStage, Epoch,
+    GateGraph, Heads, HoleSpawns, HoleType, HoleTypes, ImportPlan, Kill, LedTo, Listings,
+    MapDocument, MapId, MapName, MapState, MappedJump, MassState, PeerSyncState, Removal,
+    RemovalError, Removed, Repoint, ReportWritten, Retirement, RoleSnapshots, RosterEntry,
+    ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, Size, SkippedLine, System,
+    SystemClasses, SystemId, TargetClass, Timestamp, Unpinned, connection_removal, merge,
+    missing_removal, parse_scan, should_map_jump, signature_removal,
 };
 use polarized_net::{
     CharacterPresence, GateReason, Invite, KillNews, MAX_GATE_CHARACTERS, MAX_INVITE_ADDRESSES,
@@ -1560,14 +1560,14 @@ impl Member {
         &self,
         id: ConnectionId,
         at: Timestamp,
-    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+    ) -> Result<Result<Removed, RemovalError>, MemberError> {
         self.write_removal(at, move |state| connection_removal(state, id))
             .await
     }
 
     /// Removes claimed signature `key`, as Remove in its row does: the
     /// connection that claims it goes with it (see [`signature_removal`]).
-    /// Refused with [`CascadeError::NotClaimed`], writing nothing, if no
+    /// Refused with [`RemovalError::NotClaimed`], writing nothing, if no
     /// connection on the map claims it.
     ///
     /// What goes is worked out from the map as it is when the edit runs, and
@@ -1576,7 +1576,7 @@ impl Member {
         &self,
         key: SignatureKey,
         at: Timestamp,
-    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+    ) -> Result<Result<Removed, RemovalError>, MemberError> {
         self.write_removal(at, move |state| signature_removal(state, &key))
             .await
     }
@@ -1592,7 +1592,7 @@ impl Member {
         system: SystemId,
         sig_ids: BTreeSet<SigId>,
         at: Timestamp,
-    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+    ) -> Result<Result<Removed, RemovalError>, MemberError> {
         self.write_removal(at, move |state| {
             Ok(missing_removal(state, system, &sig_ids))
         })
@@ -1611,7 +1611,7 @@ impl Member {
         repoint: Repoint,
         at: Timestamp,
         data: &'static (impl HoleTypes + HoleSpawns + SystemClasses + Sync),
-    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+    ) -> Result<Result<Removed, RemovalError>, MemberError> {
         self.edit(move |doc| doc.repoint_founding(&key, repoint, at, data))
             .await
     }
@@ -1640,7 +1640,7 @@ impl Member {
         key: SignatureKey,
         keep: Option<ConnectionId>,
         at: Timestamp,
-    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+    ) -> Result<Result<Removed, RemovalError>, MemberError> {
         self.edit(move |doc| doc.resolve_conflict(&key, keep, at))
             .await
     }
@@ -1651,8 +1651,8 @@ impl Member {
     async fn write_removal(
         &self,
         at: Timestamp,
-        plan: impl FnOnce(&MapState) -> Result<Removal, CascadeError> + Send + 'static,
-    ) -> Result<Result<Removed, CascadeError>, MemberError> {
+        plan: impl FnOnce(&MapState) -> Result<Removal, RemovalError> + Send + 'static,
+    ) -> Result<Result<Removed, RemovalError>, MemberError> {
         self.edit(move |doc| {
             let removal = match plan(&read(doc)?) {
                 Ok(planned) => planned,

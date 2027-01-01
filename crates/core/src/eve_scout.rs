@@ -116,9 +116,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
-use crate::cascade::{claimed_by, is_on_map};
 use crate::chains::anchored;
 use crate::hole::{merged_connection, merged_twin};
+use crate::removal::{claimed_by, is_on_map};
 use crate::signature::{ScanGroup, Signature, SignatureGroup};
 use crate::unknown::stores_claim;
 use crate::wormhole::EOL_4H_LIFETIME;

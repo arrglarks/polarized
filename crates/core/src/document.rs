@@ -82,10 +82,6 @@ use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarVal
 use serde::{Deserialize, Serialize};
 
 use crate::actor::ActorId;
-use crate::cascade::{
-    AddedConnection, AddedFrom, CascadeError, Mark, Removal, Removed, ReplacedEol, conflict_losers,
-    conflict_removal, dead_removal, founded_on, is_on_map, repoint_removal,
-};
 use crate::connection::{
     Connection, ConnectionId, EolStage, HoleType, MassState, Report, SelfConnection, SourceMarkers,
     Wormhole,
@@ -100,6 +96,10 @@ use crate::hole::{
     with_merged_twins,
 };
 use crate::map::{DocumentId, Epoch, MapId, MapMeta, MapName};
+use crate::removal::{
+    AddedConnection, AddedFrom, Mark, Removal, RemovalError, Removed, ReplacedEol, conflict_losers,
+    conflict_removal, dead_removal, founded_on, is_on_map, repoint_removal,
+};
 use crate::roster::RosterEntry;
 use crate::signature::{ScanGroup, SigId, Signature, SignatureGroup, SignatureKey};
 use crate::system::{Homes, System, SystemId};
@@ -1237,7 +1237,7 @@ impl MapDocument {
     ///   claimed gives it up too, so none claims it if it comes back.
     ///
     /// Returns what was written, for [`MapDocument::undo_removal`]. A
-    /// refusal ([`CascadeError::NotClaimed`] if no connection on the
+    /// refusal ([`RemovalError::NotClaimed`] if no connection on the
     /// map is founded on `key`) writes nothing.
     pub fn repoint_founding(
         &mut self,
@@ -1245,7 +1245,7 @@ impl MapDocument {
         repoint: Repoint,
         at: Timestamp,
         data: &(impl HoleTypes + HoleSpawns + SystemClasses),
-    ) -> Result<Result<Removed, CascadeError>, EditError> {
+    ) -> Result<Result<Removed, RemovalError>, EditError> {
         self.correct_founding(key, repoint, at, |state, target| {
             dead_removal(state, key.system_id, target, at, data)
         })
@@ -1259,7 +1259,7 @@ impl MapDocument {
         repoint: Repoint,
         at: Timestamp,
         dead: impl Fn(&MapState, SystemId) -> Removal,
-    ) -> Result<Result<Removed, CascadeError>, EditError> {
+    ) -> Result<Result<Removed, RemovalError>, EditError> {
         self.require_signature(key)?;
         let target = match repoint {
             Repoint::Unknown => None,
@@ -1562,7 +1562,7 @@ impl MapDocument {
         key: &SignatureKey,
         keep: Option<ConnectionId>,
         at: Timestamp,
-    ) -> Result<Result<Removed, CascadeError>, EditError> {
+    ) -> Result<Result<Removed, RemovalError>, EditError> {
         self.require_signature(key)?;
         let state = self.state().map_err(|_| EditError::NotInitialised)?;
         let Some(losers) = conflict_losers(&state, key, keep) else {
@@ -1577,7 +1577,7 @@ impl MapDocument {
                 removed.old_hole = removal.connections.into_iter().collect();
                 removed
             }
-            Err(CascadeError::NotClaimed { .. }) => Removed {
+            Err(RemovalError::NotClaimed { .. }) => Removed {
                 epoch: self.id.epoch,
                 marks: Vec::new(),
                 signatures: Vec::new(),

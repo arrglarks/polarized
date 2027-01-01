@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use polarized_core::cascade::is_on_map;
+use polarized_core::removal::is_on_map;
 use polarized_core::{
     ActorId, ConnectionId, Entry, EntryAction, EntryId, HoleType, HoleTypeInfo, HoleTypes, Homes,
     ImportSwitch, MapDocument, MapId, MapName, PeerSyncState, Repoint, Retire, SigId, Signature,

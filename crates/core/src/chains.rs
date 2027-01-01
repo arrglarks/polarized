@@ -15,9 +15,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::cascade::is_on_map;
 use crate::connection::ConnectionId;
 use crate::document::MapState;
+use crate::removal::is_on_map;
 use crate::system::SystemId;
 use crate::time::Timestamp;
 use crate::wormhole::{Space, classify};

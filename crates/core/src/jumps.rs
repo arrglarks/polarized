@@ -3,9 +3,9 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::cascade::is_on_map;
 use crate::document::MapState;
 use crate::hole::merged_twin;
+use crate::removal::is_on_map;
 use crate::system::SystemId;
 
 /// Every system that open connections lead to from `from`, with the fewest

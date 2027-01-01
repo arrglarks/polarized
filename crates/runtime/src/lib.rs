@@ -351,13 +351,13 @@ pub use network::{REDIAL_INTERVAL, ROLES_FETCH_INTERVAL};
 pub use offline::Offline;
 pub use pace::{MESSAGE_BURST, MESSAGE_INTERVAL, SYNC_BURST, SYNC_INTERVAL};
 pub use polarized_core::{
-    AccessPolicy, CascadeError, Chain, Chains, Connection, ConnectionChoice, ConnectionId,
-    EditError, EndFacts, EndNarrowing, Entered, Entry, EntryAction, EntryId, EolStage, Epoch,
-    Estimate, GateGraph, HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch,
-    InvalidConnectionId, InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kept, Kill,
-    KillmailId, LastHome, LedTo, Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark,
-    MarkOp, MassState, Narrowing, Note, OpenPanel, Ownership, PairFacts, Possible, Preference,
-    Provenance, RECENT_KILL, Reason, Removal, Removed, RemovedMapDestination, Repoint, Report,
+    AccessPolicy, Chain, Chains, Connection, ConnectionChoice, ConnectionId, EditError, EndFacts,
+    EndNarrowing, Entered, Entry, EntryAction, EntryId, EolStage, Epoch, Estimate, GateGraph,
+    HoleSpawns, HoleType, HoleTypeInfo, HoleTypes, ImportPlan, ImportSwitch, InvalidConnectionId,
+    InvalidHoleType, InvalidMapId, InvalidMapName, InvalidSigId, Kept, Kill, KillmailId, LastHome,
+    LedTo, Listings, MapId, MapName, MapRoles, MapState, MappedJump, Mark, MarkOp, MassState,
+    Narrowing, Note, OpenPanel, Ownership, PairFacts, Possible, Preference, Provenance,
+    RECENT_KILL, Reason, Removal, RemovalError, Removed, RemovedMapDestination, Repoint, Report,
     ReportWritten, Resolved, Retire, Retirement, RoleSnapshots, RosterEntry, Route, RouteSettings,
     Routes, RoutesTo, ScanGroup, Security, SigId, Signature, SignatureGroup, SignatureKey,
     SigningPublicKey, Size, Skip, SkippedLine, Space, Step, SystemClasses, SystemId, TargetClass,

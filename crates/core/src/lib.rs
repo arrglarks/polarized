@@ -38,11 +38,6 @@ pub use acl::{
     Snapshot,
 };
 pub use actor::ActorId;
-pub use cascade::{
-    AddedConnection, AddedFrom, CascadeError, Mark, Removal, Removed, ReplacedEol, claimed_by,
-    conflict_losers, conflict_removal, connection_removal, dead_removal, founded_on, is_on_map,
-    missing_removal, removal_of, repoint_removal, signature_removal,
-};
 pub use chains::{Chain, Chains, Kept, OpenPanel, Reason, anchored, chains};
 pub use connection::{
     Connection, ConnectionId, EolStage, HoleType, InvalidConnectionId, InvalidHoleType, MassState,
@@ -70,6 +65,11 @@ pub use narrowing::{
     hole_type_matches, narrow, narrow_connection, narrow_signature,
 };
 pub use policy::{AccessPolicy, InvalidAccessPolicy};
+pub use removal::{
+    AddedConnection, AddedFrom, Mark, Removal, RemovalError, Removed, ReplacedEol, claimed_by,
+    conflict_losers, conflict_removal, connection_removal, dead_removal, founded_on, is_on_map,
+    missing_removal, removal_of, repoint_removal, signature_removal,
+};
 pub use roster::RosterEntry;
 pub use routes::{
     Entered, Note, Preference, Route, RouteSettings, Routes, RoutesTo, Security, Step,
@@ -93,7 +93,6 @@ pub use wormhole::{
 
 pub mod acl;
 pub mod actor;
-pub mod cascade;
 pub mod chains;
 pub mod connection;
 pub mod document;
@@ -105,6 +104,7 @@ pub mod kill;
 pub mod map;
 pub mod narrowing;
 pub mod policy;
+pub mod removal;
 pub mod roster;
 pub mod routes;
 pub mod scan;

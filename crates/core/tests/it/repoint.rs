@@ -5,8 +5,8 @@
 use std::collections::BTreeSet;
 
 use polarized_core::{
-    ActorId, CascadeError, Connection, ConnectionChoice, ConnectionId, EditError, EolStage,
-    HoleType, Homes, MapDocument, MapId, MapName, MapState, MassState, PeerSyncState, Removal,
+    ActorId, Connection, ConnectionChoice, ConnectionId, EditError, EolStage, HoleType, Homes,
+    MapDocument, MapId, MapName, MapState, MassState, PeerSyncState, Removal, RemovalError,
     Removed, Repoint, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, System, SystemId,
     Timestamp, Wormhole, chains, founded_on, is_claimed, repoint_removal, unknown_systems,
 };
@@ -389,7 +389,7 @@ fn a_signature_no_connection_on_the_map_was_founded_on_is_not_re_pointed() {
     assert_eq!(
         c.doc
             .repoint_founding(&def, Repoint::Unknown, t(9_000), &NoData),
-        Ok(Err(CascadeError::NotClaimed { system: S }))
+        Ok(Err(RemovalError::NotClaimed { system: S }))
     );
 }
 

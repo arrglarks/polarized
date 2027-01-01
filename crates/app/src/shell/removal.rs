@@ -5,7 +5,7 @@
 //! wrote is kept for undo, with a toast that says how many systems it hid. So
 //! does correcting where a founding signature leads (`edits`).
 
-use polarized_runtime::{CascadeError, ConnectionId, Removed, SignatureKey};
+use polarized_runtime::{ConnectionId, RemovalError, Removed, SignatureKey};
 
 use super::presence::Hidden;
 use super::*;
@@ -71,7 +71,7 @@ impl<S: Sink> Shell<S> {
         };
         let before = member.state().await?;
         let (removed, action) = match member.remove_claimed_signature(key, now()).await? {
-            Err(CascadeError::NotClaimed { .. }) => {
+            Err(RemovalError::NotClaimed { .. }) => {
                 let editing = self.shared.editing_in(&member, key.system_id);
                 let deleted = editing.remove_signatures(key.system_id, vec![key.sig_id], now());
                 let deleted = deleted.await?;
@@ -177,10 +177,10 @@ fn holes(before: &MapState, removed: &Removed) -> BTreeSet<ConnectionId> {
         .collect()
 }
 
-pub(super) fn cannot_remove(e: CascadeError) -> CommandError {
+pub(super) fn cannot_remove(e: RemovalError) -> CommandError {
     let message = match e {
-        CascadeError::NotOnMap(id) => format!("connection {id} isn't on the map"),
-        CascadeError::NotClaimed { system } => format!(
+        RemovalError::NotOnMap(id) => format!("connection {id} isn't on the map"),
+        RemovalError::NotClaimed { system } => format!(
             "no connection claims that signature in {}",
             map_view::system_name(system)
         ),

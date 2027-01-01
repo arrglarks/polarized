@@ -1,11 +1,11 @@
 //! Unknown systems: the far side of a wormhole signature no connection has
 //! claimed yet. They are worked out on read and never stored (ADR 0009).
 
-use crate::cascade::is_on_map;
 use crate::connection::{Connection, ConnectionId};
 use crate::document::MapState;
 use crate::eve_scout::left_by_imports;
 use crate::hole::{is_listed, listed_as, with_merged_twin};
+use crate::removal::is_on_map;
 use crate::signature::{Signature, SignatureGroup, SignatureKey};
 use crate::system::SystemId;
 use crate::time::Timestamp;

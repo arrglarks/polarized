@@ -7,8 +7,8 @@
 use std::collections::BTreeSet;
 
 use polarized_core::{
-    ActorId, CascadeError, ConnectionId, Homes, MapDocument, MapId, MapName, MapState, MassState,
-    PeerSyncState, Removal, Removed, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
+    ActorId, ConnectionId, Homes, MapDocument, MapId, MapName, MapState, MassState, PeerSyncState,
+    Removal, RemovalError, Removed, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey,
     SystemId, Timestamp, Wormhole, claimants, connection_removal, missing_removal,
     signature_removal, unknown_systems,
 };
@@ -230,7 +230,7 @@ fn a_connection_off_the_map_cannot_be_removed() {
     let mut doc = map(&[(H, A)]);
     let refused = |doc: &MapDocument, connection| {
         let removal = connection_removal(&doc.state().unwrap(), connection);
-        assert_eq!(removal, Err(CascadeError::NotOnMap(connection)));
+        assert_eq!(removal, Err(RemovalError::NotOnMap(connection)));
     };
     refused(&doc, id(A, B));
     doc.mark_connection_removed(id(H, A), t(5_000)).unwrap();
@@ -255,7 +255,7 @@ fn removing_a_claimed_signature_takes_the_connections_signatures_at_both_ends() 
     let unclaimed = scan(&mut doc, A, "GHI-789");
     assert_eq!(
         signature_removal(&doc.state().unwrap(), &unclaimed),
-        Err(CascadeError::NotClaimed { system: A })
+        Err(RemovalError::NotClaimed { system: A })
     );
 }
 

@@ -7,9 +7,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::cascade::is_on_map;
 use crate::connection::{Connection, ConnectionId, Report, Wormhole};
 use crate::document::MapState;
+use crate::removal::is_on_map;
 use crate::system::SystemId;
 use crate::time::Timestamp;
 use crate::wormhole::{HoleSpawns, HoleTypes, SystemClasses, dies_at};

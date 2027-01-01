@@ -3,8 +3,8 @@
 //! conflict exists only on read, until a member keeps one claim or none.
 
 use polarized_core::{
-    ActorId, CascadeError, ConnectionId, EditError, MapDocument, MapId, MapName, PeerSyncState,
-    Removal, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SystemId, Timestamp,
+    ActorId, ConnectionId, EditError, MapDocument, MapId, MapName, PeerSyncState, Removal,
+    RemovalError, ScanGroup, SigId, Signature, SignatureGroup, SignatureKey, SystemId, Timestamp,
     claimants, conflict_removal, is_claimed, is_conflicting, merged_twin, unknown_systems,
 };
 
@@ -307,7 +307,7 @@ fn keeping_the_founding_claim_un_claims_the_later_one_as_a_plain_edit() {
     let state = c.a.state().unwrap();
     assert_eq!(
         conflict_removal(&state, &c.abc, Some(c.founded)),
-        Err(CascadeError::NotClaimed { system: S }),
+        Err(RemovalError::NotClaimed { system: S }),
         "no connection goes"
     );
 
