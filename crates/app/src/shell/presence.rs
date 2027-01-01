@@ -69,8 +69,7 @@ impl<S: Sink> Shared<S> {
                 model.saw(member.map_id(), id, peer.last_heard_at);
             }
         }
-        self.renew_waits(&mut model, None);
-        self.changed(&model, Change::PeersPresence);
+        self.anchors_changed(&mut model, Change::PeersPresence, None);
     }
 
     /// The `presence` topic for `model`'s active map: our characters that

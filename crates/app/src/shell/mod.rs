@@ -1146,8 +1146,7 @@ impl<S: Sink> Shared<S> {
             renamed: model.names.get(&id) != Some(&name),
         };
         model.names.insert(id, name);
-        self.renew_waits(&mut model, None);
-        self.changed(&model, Change::Document(id, reread));
+        self.anchors_changed(&mut model, Change::Document(id, reread), None);
     }
 
     /// `member`'s signed snapshots changed, and with them the homes may
@@ -1168,8 +1167,7 @@ impl<S: Sink> Shared<S> {
         {
             kept.homes = state.homes;
             kept.map_destinations = state.map_destinations;
-            self.renew_waits(&mut model, None);
-            self.changed(&model, Change::SignedHomes(id));
+            self.anchors_changed(&mut model, Change::SignedHomes(id), None);
         }
     }
 }

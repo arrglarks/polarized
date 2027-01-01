@@ -6,9 +6,9 @@
 //! They run on in every map, whichever is active.
 //!
 //! What starts and ends them is that something changed which characters are
-//! where, or what is on a map. So whoever changes either has the waits renewed
-//! ([`Shared::renew_waits`]) before saying what happened with
-//! [`Shared::changed`]. Time ends them too: see [`Shell::end_waits_at`].
+//! where, or what is on a map. So whoever changes either says what happened
+//! with [`Shared::anchors_changed`] instead of [`Shared::changed`]. Time ends
+//! them too: see [`Shell::end_waits_at`].
 
 use super::*;
 
@@ -132,12 +132,16 @@ impl<S: Sink> Shared<S> {
         }
     }
 
-    /// Characters may have moved, come or gone in any map, or a map may have
-    /// changed: starts and ends the waits this brings. `at` is when, if the
-    /// caller knows better than the last look at the clock.
-    ///
-    /// For before [`Shared::changed`], which goes by the waits.
-    pub(super) fn renew_waits(&self, model: &mut Model, at: Option<Timestamp>) {
+    /// [`Shared::changed`] for a `change` with which characters may have moved,
+    /// come or gone in any map, or a map may have changed: first starts and
+    /// ends the waits this brings. `at` is when, if the caller knows better
+    /// than the last look at the clock.
+    pub(super) fn anchors_changed(&self, model: &mut Model, change: Change, at: Option<Timestamp>) {
+        self.renew_waits(model, at);
+        self.changed(model, change);
+    }
+
+    fn renew_waits(&self, model: &mut Model, at: Option<Timestamp>) {
         let at = at.or(model.waits.now).unwrap_or_else(now);
         for member in self.installation.members() {
             let id = member.map_id();
@@ -153,12 +157,10 @@ impl<S: Sink> Shared<S> {
         }
     }
 
-    /// [`Shared::changed`] for a `change` that only our characters or their
-    /// switches are new in.
+    /// [`Shared::anchors_changed`] for a `change` that only our characters or
+    /// their switches are new in.
     pub(super) fn characters_changed(&self, change: Change) {
-        let mut model = self.model();
-        self.renew_waits(&mut model, None);
-        self.changed(&model, change);
+        self.anchors_changed(&mut self.model(), change, None);
     }
 
     /// Ends the waits in the chain of `system` on `map`, which has just lost

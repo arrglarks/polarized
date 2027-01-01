@@ -13,7 +13,8 @@
 //! To add a change: give [`Change`] a variant that says what happened, not
 //! what to push, give it an arm in [`Shared::changed`], and name it where
 //! it happens, once the model is up to date. If an existing variant's
-//! description fits, use that one.
+//! description fits, use that one. If characters or a map are new with it, say
+//! it with [`Shared::anchors_changed`].
 //!
 //! To add a topic: give it a `push_*` function here (or, if it is pushed by
 //! a task of its own, a [`Notify`] in [`Wakes`]) and go through every arm of
