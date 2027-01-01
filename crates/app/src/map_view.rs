@@ -29,6 +29,9 @@ const SEARCH_LIMIT: usize = 20;
 pub(crate) struct FromPresence {
     /// The systems with an online character in them.
     pub(crate) online: BTreeSet<SystemId>,
+    /// Those with one in them that doesn't count there, as its jump there is
+    /// held and the chain shows without an anchor.
+    pub(crate) visited: BTreeSet<SystemId>,
     /// What keeps chains without an anchor.
     pub(crate) kept: Kept,
     /// The selected system, which can be that of the followed character.
@@ -39,6 +42,12 @@ pub(crate) struct FromPresence {
 impl FromPresence {
     fn chains(&self, state: &MapState) -> Chains {
         chains(state, &self.online).with_kept(state, &self.kept)
+    }
+
+    /// Every system with an online character in it, whether it counts there or
+    /// not.
+    fn occupied(&self) -> BTreeSet<SystemId> {
+        &self.online | &self.visited
     }
 }
 
@@ -121,7 +130,7 @@ pub(crate) fn build(
         .collect();
     let systems = mark_imports(systems, &joining);
     let all_dead_ends = dead_ends(&systems, &joining);
-    let dead_ends = group_dead_ends(&all_dead_ends, &presence.online);
+    let dead_ends = group_dead_ends(&all_dead_ends, &presence.occupied());
     let connections = joining.iter().map(|c| connection_line(state, c)).collect();
     let unknowns = unknown_systems(state)
         .filter(|sig| chains.is_showing(sig.system_id))
@@ -197,7 +206,8 @@ struct Shown {
 impl Shown {
     fn of(chains: &Chains, presence: &FromPresence, dead_ends: &BTreeSet<SystemId>) -> Self {
         let FromPresence {
-            online,
+            online: _,
+            visited: _,
             kept: _,
             selected,
             followed,
@@ -206,7 +216,10 @@ impl Shown {
         Self {
             systems: chains.showing().collect(),
             kept: chains.iter().filter_map(kept_chain).collect(),
-            unfolded: dead_ends.intersection(online).copied().collect(),
+            unfolded: dead_ends
+                .intersection(&presence.occupied())
+                .copied()
+                .collect(),
             selected: selected.filter(|system| chains.is_showing(*system)),
             followed: followed.filter(|f| chains.is_showing(SystemId(f.system))),
         }
@@ -2266,6 +2279,21 @@ mod tests {
         assert!(is_outdated(&doc, &[D], &[HOME]));
         assert!(is_outdated(&doc, &[D], &[LS]));
         assert!(!is_outdated(&doc, &[D], &[D, A]));
+    }
+
+    #[test]
+    fn a_character_that_does_not_count_in_a_dead_end_yet_takes_it_out_of_the_group_as_well() {
+        let state = fanned().state().unwrap();
+        let visiting = FromPresence {
+            visited: BTreeSet::from([D]),
+            ..FromPresence::default()
+        };
+        let nobody = FromPresence::default();
+
+        let (v, built) = build(state.meta.id, &state, &visiting, &BTreeMap::new());
+
+        assert!(!group(&v, THERA).unwrap().systems.contains(&D.0));
+        assert!(built.is_outdated(&state, &nobody));
     }
 
     #[test]

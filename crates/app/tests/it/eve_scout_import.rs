@@ -7,10 +7,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use crate::common::timeline::Timeline;
 use crate::common::{eventually, invite, offline_login, open_on_network, sso_login};
 use polarized_app::topic::{
-    CharacterId, EveScoutImport, KeptBy, MapView, OnScreen, PolicyIds, PresenceShown, RouteChoice,
-    ShipShown, SwitchOutcome, UiMapId, UtcMillis,
+    CharacterId, EveScoutImport, KeptBy, MapView, OnScreen, OpenPanel, PolicyIds, PresenceShown,
+    RouteChoice, ShipShown, SwitchOutcome, UiMapId, UtcMillis,
 };
 use polarized_app::{Network, OpenOptions, Shell, Sink, TorStatus, UiEvent};
 use polarized_esi::fake::{FakeCharacter, FakeSso, MemoryKeychain};
@@ -393,6 +394,53 @@ async fn a_chain_with_thera_that_shows_only_for_a_picked_route_gets_no_imports()
     setup.eve_scout.list(&[entry], later);
     shell.poll_eve_scout_at(later).await;
     assert_eq!(view_of(&shell, &map).await.connections.len(), 3);
+    shell.shutdown().await;
+}
+
+/// D38 of #745. Arr is shown in the chain with Thera, which an open panel
+/// keeps, but whether it jumped there is only known once ESI says so.
+#[tokio::test]
+async fn a_held_jump_into_a_chain_that_shows_without_an_anchor_gets_it_no_imports() {
+    const JITA: u32 = 30_000_142;
+    let setup = Setup::new().await;
+    let time = Timeline::new().await;
+    let options = OpenOptions {
+        eve_scout: setup.eve_scout.config(),
+        ..OpenOptions::default()
+    };
+    let shell = time.open_with(options).await;
+    let map = shell.create_map("Chain".into()).await.unwrap();
+    shell.add_home(map.clone(), J105443).await.unwrap();
+    shell.connect(map.clone(), THERA, JITA).await.unwrap();
+    time.start_log(ARR);
+    time.log(ARR, "J105443");
+    time.log_in(&shell, ARR, "Arr Glarks", J105443).await;
+    time.run_to(&shell, 5).await;
+    let on_screen = OnScreen {
+        panel: Some(OpenPanel::System { system_id: THERA }),
+        route: None,
+    };
+    shell.set_on_screen(map.clone(), on_screen).unwrap();
+    time.log(ARR, "Jita");
+    time.run_to(&shell, 6).await;
+    let arr = &shell.get_presence().characters[0];
+    assert_eq!(arr.system_id, Some(JITA));
+
+    let connections = async || {
+        let view = shell.get_active_map_view().await.unwrap().map.unwrap();
+        view.connections.len()
+    };
+    let entry = FakeEntry::new(1, J150625, now());
+    setup.eve_scout.list(std::slice::from_ref(&entry), now());
+    shell.poll_eve_scout_at(now()).await;
+    assert_eq!(connections().await, 1);
+
+    (time.sso).update_character(ARR, |arr| arr.solar_system_id = JITA);
+    time.run_to(&shell, 15).await;
+    let later = now() + polarized_eve_scout::POLL_INTERVAL;
+    setup.eve_scout.list(&[entry], later);
+    shell.poll_eve_scout_at(later).await;
+    assert_eq!(connections().await, 3, "the import and the way from home");
     shell.shutdown().await;
 }
 

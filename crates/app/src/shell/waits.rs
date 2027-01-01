@@ -24,6 +24,10 @@ const TICK: Duration = Duration::from_secs(1);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Stay {
     pub(super) system: SystemId,
+    /// It came from another chain with a jump that is held, so it may not be
+    /// here. Something else anchors this chain too: without that, it would
+    /// count in the system it left.
+    pub(super) is_unsure: bool,
     /// The member that reported it; `None` for one of ours.
     pub(super) peer: Option<OnionAddr>,
 }
@@ -69,7 +73,7 @@ impl MapWaits {
         let systems = |stays: &BTreeMap<u64, Stay>| stays.values().map(|s| s.system).collect();
         let is_at = |id: &u64, system| stays.get(id).is_some_and(|now| now.system == system);
         let left: BTreeSet<SystemId> = (self.stays.iter())
-            .filter(|(id, was)| !is_at(id, was.system))
+            .filter(|(id, was)| !was.is_unsure && !is_at(id, was.system))
             .filter(|(id, was)| stays.contains_key(id) || !dropped(was))
             .map(|(_, was)| was.system)
             .collect();

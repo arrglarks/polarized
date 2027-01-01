@@ -158,7 +158,7 @@ pub async fn waits_over(shell: &Shell<Recorder>) {
 }
 
 /// The system our character `id` is shown in on the active map.
-fn is_in(shell: &Shell<Recorder>, id: u64) -> Option<u32> {
+pub fn is_in(shell: &Shell<Recorder>, id: u64) -> Option<u32> {
     let characters = shell.get_presence().characters;
     let found = characters.into_iter().find(|c| c.character_id.0 == id)?;
     found.system_id

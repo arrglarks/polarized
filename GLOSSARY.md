@@ -223,7 +223,7 @@ What a character's jumps are currently taken from: its **Local chat log** or ESI
 _Avoid_: Leader, leading log, primary
 
 **Held jump**:
-A change of system in the **Local chat log** that may be a **respawn**, so it isn't mapped until ESI settles which it was, or stays silent too long. Meanwhile, on a map where the new system isn't showing, the character and the **selected system** stay where they were.
+A change of system in the **Local chat log** that may be a **respawn**, so it isn't mapped until ESI settles which it was, or stays silent too long. Meanwhile, on a map where the new system isn't showing, the character and the **selected system** stay where they were. Where it shows without an **anchor**, they move there, but the character anchors its old **chain** until the jump is settled.
 _Avoid_: Pending jump, provisional jump, unconfirmed jump
 
 **Peer**:
