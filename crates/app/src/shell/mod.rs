@@ -377,7 +377,7 @@ struct Model {
     /// notification, by ID (see [`alerts`]).
     alerting: BTreeMap<u32, topic::KillWarning>,
     /// What the Destinations list needs to remember.
-    destinations: destinations::Kept,
+    destinations: destinations::Memory,
     /// The view last built, to tell when presence changes it.
     built_view: Option<BuiltView>,
     /// What the view last built took from its map's signed snapshots, to

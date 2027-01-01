@@ -2,7 +2,7 @@
 //! the `destinations` topic. What a route may use and which one is best is
 //! [`Routes`]' to decide. Here is which systems are listed
 //! ([`listed`]), where routes start ([`Shared::route_start`]), by
-//! which settings they are chosen ([`Kept::settings`]) and which
+//! which settings they are chosen ([`Memory::settings`]) and which
 //! destination is picked ([`Shell::pick_destination`]). The rule numbers are
 //! the spec's.
 //!
@@ -29,7 +29,7 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// What the Destinations list needs to remember, in memory only.
 #[derive(Debug, Default)]
-pub(super) struct Kept {
+pub(super) struct Memory {
     /// The private destinations, as the installation's settings have them.
     private: BTreeSet<SystemId>,
     /// By which settings routes are chosen, as the installation's settings
@@ -48,7 +48,7 @@ pub(super) struct Kept {
     picked: Option<SystemId>,
 }
 
-impl Kept {
+impl Memory {
     /// Another map is active: nothing is picked there yet, and no routes were
     /// searched.
     pub(super) fn end_pick(&mut self) {
@@ -323,7 +323,7 @@ impl Model {
     /// last searched. `None` if it shows none.
     fn route_shown(&self, map: MapId) -> Option<(RouteChoice, SystemId, &Routes)> {
         let choice = self.on_screen.get(&map)?.route?;
-        let Kept { picked, routes, .. } = &self.destinations;
+        let Memory { picked, routes, .. } = &self.destinations;
         let is_active = self.active == Some(map);
         Some((choice, (*picked).filter(|_| is_active)?, routes.as_ref()?))
     }
@@ -331,7 +331,7 @@ impl Model {
     /// The routes from `start` on the map `state` as of now, by the settings.
     fn find_routes(&self, state: &MapState, start: SystemId) -> Routes {
         let now = now();
-        let Kept {
+        let Memory {
             settings,
             checked_at,
             ..

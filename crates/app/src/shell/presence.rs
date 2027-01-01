@@ -319,7 +319,7 @@ impl<S: Sink> Shared<S> {
         let model = self.model();
         let map = model.maps.get(&member.map_id());
         // Without a map there is nothing to edit yet.
-        if map.is_some_and(|map| (self.chains(&model, member, map)).is_kept_by_character(system)) {
+        if map.is_some_and(|map| (self.chains(&model, member, map)).shows_for_character(system)) {
             member.adding(system, now())
         } else {
             member.clone()

@@ -262,9 +262,9 @@ fn a_character_keeps_its_j_space_system_whatever_the_map_says_of_it() {
     // What an edit in the system asks, as the map may have lost it by then.
     let map = Map::new().link(H, A).link(A, K).system(B).off(B);
     let chains = map.chains(&[A, B, C, K]);
-    assert!([A, B, C].iter().all(|s| chains.is_kept_by_character(*s)));
-    assert!(!chains.is_kept_by_character(K), "K-space");
-    assert!(!chains.is_kept_by_character(H), "nobody is in it");
+    assert!([A, B, C].iter().all(|s| chains.shows_for_character(*s)));
+    assert!(!chains.shows_for_character(K), "K-space");
+    assert!(!chains.shows_for_character(H), "nobody is in it");
 }
 
 // The wait after a chain's last character left (D7).
