@@ -3,7 +3,6 @@
  * or as near to it along the line as there is room, or else beside it.
  */
 import { groupCardId, samePlaces, sameRoute, type Box, type PictureLine, type Point } from "../picture";
-import { aloneAmong } from "./lines";
 import { boxesOn, type SignaturesInto } from "./signatures";
 import type { Places } from "./stack";
 import { boxOf, drawnOf, measured, meet, passes, type Drawn } from "./stroke";
@@ -74,10 +73,10 @@ export function placeLabels(
     lines.every((l) => !hasLabel(l) || spotBefore(l) !== null);
   const changed = sameWays ? lines.flatMap((l) => boxesOn(l, signatures, before.get(l.id))) : [];
   if (sameWays && changed.length === 0) return lines.map((l) => ({ ...l, label: spotBefore(l) }));
-  const stays = ({ was }: Label) => sameWays && !changed.some((box) => meet(was!.box, box, FROM_SIGNATURES));
+  const stays = ({ was }: Label) => sameWays && !changed.some((box) => meet(was!.box, box, 0));
 
   const drawn = lines.map((l) => drawnOf(l.route));
-  const isAlone = aloneAmong(lines);
+  const isAlone = (l: PictureLine) => lines.every((o) => o === l || o.source !== l.source || o.target !== l.target);
   const labels = lines.flatMap((l, line): Label[] => {
     if (!hasLabel(l)) return [];
     const width = widths[l.id] ?? NO_TEXT;

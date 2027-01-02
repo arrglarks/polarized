@@ -104,7 +104,7 @@ export function checkPart(part: number): void {
           const moved = picture.lines.filter((l) => l.label?.x !== before.get(l.id)?.x || l.label?.y !== before.get(l.id)?.y);
           const unasked = moved.filter((l) => {
             const label = drawn.labels.find((o) => o.line === l.id);
-            return label && !now.some((s) => meet(s.box, label.box, 1));
+            return label && !now.some((s) => meet(s.box, label.box, 0));
           });
           expect(unasked.map((l) => l.id), names[i]).toEqual([]);
         }

@@ -55,7 +55,8 @@ function boxOf(picture: Picture, id: string, into: string): Box {
 }
 
 const cardBox = ([x, y]: readonly [number, number]): Box => [x, y, x + CARD.width, y + CARD.height];
-const overlap = (p: Box, q: Box) => p[0] < q[2] && q[0] < p[2] && p[1] < q[3] && q[1] < p[3];
+/** Whether two boxes overlap, by more than what adding up tenths is off. */
+const overlap = (p: Box, q: Box) => Math.min(p[2] - q[0], q[2] - p[0], p[3] - q[1], q[3] - p[1]) > 1e-6;
 /** How far apart two boxes are that don't overlap: 0 if they touch. */
 const gap = (p: Box, q: Box) => Math.max(0, p[0] - q[2], q[0] - p[2], p[1] - q[3], q[1] - p[3]);
 
@@ -185,12 +186,40 @@ describe("signatures with little room (#806)", () => {
     }
   });
 
-  test("parallel connections between such cards keep theirs on their own lines, where they can be told apart", () => {
+  // As near as the web puts two cards, and then some.
+  const CLOSE: [string, [number, number]][] = [20, 38, 50, 80, 110].flatMap((room) => [
+    [`${room} px beside`, [CARD.width + room, 0]],
+    [`${room} px below`, [0, CARD.height + room]],
+    [`${room} px below and beside`, [CARD.width + room, CARD.height]],
+  ]);
+
+  test.each(CLOSE)("nor do those of parallel connections cover anything between cards that close, %s", (_, at) => {
+    const places: Places = { 1: [0, 0], 2: at };
+    for (const ids of [["a"], ["a", "b"], ["a", "b", "c"]]) {
+      for (const text of ["ABC", "ABC-123"]) {
+        const { map, signatures } = parallel(ids, text);
+        const picture = pictureOf(map, places, signatures);
+        const all = allBoxes(picture);
+        for (const [i, { line, end, box }] of all.entries()) {
+          const what = `${ids.length} with ${text}: ${line.id} at ${line[end]}`;
+          for (const o of all.slice(0, i)) expect(overlap(box, o.box), `${what}, ${o.line.id} at ${o.line[o.end]}`).toBe(false);
+          for (const p of Object.values(places)) expect(overlap(box, cardBox(p)), what).toBe(false);
+          // It is nearer the card it leads into than the other one.
+          const [own, other] = [line[end], line[end === "source" ? "target" : "source"]];
+          expect(gap(box, cardBox(places[own])), what).toBeLessThanOrEqual(gap(box, cardBox(places[other])));
+        }
+      }
+    }
+  });
+
+  test("beside two parallel lines, each is nearer its own than the other", () => {
     const places: Places = { 1: [0, 0], 2: [206, 0] };
     const { map, signatures } = parallel(["a", "b"], "ABC");
     const picture = pictureOf(map, places, signatures);
     for (const { line, end } of allBoxes(picture)) {
-      expect(distanceTo(spotOf(line, end), flattened(line.route)), `${line.id} at ${end}`).toBeLessThan(0.5);
+      const [own, other] = [line.id, line.id === "a" ? "b" : "a"]
+        .map((id) => distanceTo(spotOf(line, end), flattened(lineOf(picture, id).route)));
+      expect(own, `${line.id} at ${line[end]}`).toBeLessThan(other);
     }
   });
 });

@@ -77,14 +77,6 @@ export function drawLines(chains: readonly Chain[], places: Places): PictureLine
   })));
 }
 
-/** Tells whether a line is the only one of `lines` between its two cards. */
-export function aloneAmong(lines: readonly PictureLine[]): (line: PictureLine) => boolean {
-  const pair = (l: PictureLine) => `${l.source} ${l.target}`;
-  const joining = new Map<string, number>();
-  for (const l of lines) joining.set(pair(l), (joining.get(pair(l)) ?? 0) + 1);
-  return (line) => joining.get(pair(line)) === 1;
-}
-
 /** The faults a member sees between cards at `places`: how often `lines` as drawn cross, or pass behind a card. */
 export function faultsOf(lines: readonly PictureLine[], places: Places): number {
   const cards = Object.entries(places).map(([id, p]) => ({ id, box: boxOf(p) }));

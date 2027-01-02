@@ -17,5 +17,5 @@ test("the web puts every card of the test maps where it was saved", { timeout: S
   // D22, with the widths made up in `labels.ts`.
   expect(covered).toBeLessThanOrEqual(0.25);
   // #806, with the signatures made up there.
-  expect(coveredSignatures).toBeLessThanOrEqual(0.25);
+  expect(coveredSignatures).toBeLessThanOrEqual(0.05);
 });

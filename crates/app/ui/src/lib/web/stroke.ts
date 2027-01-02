@@ -143,7 +143,8 @@ export function mix(p: Point, q: Point, t: number): Point {
   return { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t };
 }
 
-const rounded = (p: Point): Point => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
+/** `p` to a tenth of a pixel. */
+export const rounded = (p: Point): Point => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
 
 /** Whether two boxes meet with `room` added around them. */
 export function meet(a: Box, b: Box, room: number): boolean {
