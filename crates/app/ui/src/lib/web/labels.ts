@@ -3,9 +3,10 @@
  * or as near to it along the line as there is room, or else beside it.
  */
 import { groupCardId, samePlaces, sameRoute, type Box, type PictureLine, type Point } from "../picture";
+import { aloneAmong } from "./lines";
 import { boxesOn, type SignaturesInto } from "./signatures";
 import type { Places } from "./stack";
-import { aloneAmong, boxOf, drawnOf, measured, meet, passes, type Drawn } from "./stroke";
+import { boxOf, drawnOf, measured, meet, passes, type Drawn } from "./stroke";
 
 /** The width of each line's label in px, by the line's ID. A line that shows none is left out. */
 export type LabelWidths = Readonly<Record<string, number>>;

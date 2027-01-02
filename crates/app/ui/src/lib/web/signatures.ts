@@ -6,8 +6,9 @@ import {
   LINE_ENDS, routeEnd, samePoint, signatureSpot,
   type Box, type LeadingSignature, type LineEnd, type PictureLine, type Point,
 } from "../picture";
+import { aloneAmong } from "./lines";
 import type { Places } from "./stack";
-import { aloneAmong, boxOf, drawnOf, measured } from "./stroke";
+import { boxOf, drawnOf, measured } from "./stroke";
 
 /** A signature, and how wide it is on the page, in px. */
 export interface SizedSignature extends LeadingSignature {

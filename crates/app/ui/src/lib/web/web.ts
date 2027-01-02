@@ -51,26 +51,30 @@ export interface Picture extends Memory {
 /** Most tries for a first drawing (D3). */
 const MOST_TRIES = 250_000;
 
+/** What stands on the map's lines, as far as it takes room there. Only the page knows that. */
+export interface Written {
+  /**
+   * How wide each line's label is on the page, in px, by the line's ID (D22):
+   * only the page can measure text. A line that shows no label is left out,
+   * and still gets a spot, for when time gives it one.
+   */
+  labelWidths: LabelWidths;
+  /**
+   * The signatures to show on the lines, and how wide each is on the page
+   * (#806). `map` has them as well, but not whether their first letters are
+   * enough: that depends on signatures it leaves out.
+   */
+  signatures: SignaturesInto;
+}
+
 /** What the map itself doesn't say about an update. */
-export interface Occasion {
+export interface Occasion extends Partial<Written> {
   /**
    * The map wasn't shown as a web since `previous`: the app was closed, or
    * showed another map or the tree. Only then may an update that brings much
    * draw the map from scratch, homes included (D32).
    */
   away?: boolean;
-  /**
-   * How wide each line's label is on the page, in px, by the line's ID (D22):
-   * only the page can measure text. A line that shows no label is left out,
-   * and still gets a spot, for when time gives it one.
-   */
-  labelWidths?: LabelWidths;
-  /**
-   * The signatures to show on the lines, and how wide each is on the page
-   * (#806). `map` has them as well, but not whether their first letters are
-   * enough: that depends on signatures it leaves out.
-   */
-  signatures?: SignaturesInto;
   /**
    * Draws everything from scratch, whatever `previous` looks like, unless that
    * makes the picture worse or changes nothing (D46, D47). `Picture.tidiedUp`

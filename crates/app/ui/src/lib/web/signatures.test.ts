@@ -38,7 +38,7 @@ function boxAround({ x, y }: Point, width: number, height: number): Box {
   return [x - width / 2, y - height / 2, x + width / 2, y + height / 2];
 }
 
-/** Where the signature at the card `into` is on `line`, by its middle. */
+/** Where the signature at this `end` of `line` is, by its middle. */
 function spotOf(line: PictureLine, end: LineEnd): Point {
   const { x, y, shift } = signatureSpot({ whole: line.route, signatures: line.signatures }, end)!;
   expect(shift).toEqual([0, 0]);

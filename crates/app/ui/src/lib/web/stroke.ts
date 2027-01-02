@@ -1,5 +1,5 @@
 /** The geometry of lines: curves cut into points, and what those meet. */
-import { CARD, type Box, type Curve, type LineRoute, type PictureLine, type Point } from "../picture";
+import { CARD, type Box, type Curve, type LineRoute, type Point } from "../picture";
 
 /** A line, or a part of one, as straight pieces. */
 export interface Drawn {
@@ -70,14 +70,6 @@ export function drawnOf(route: LineRoute): Drawn {
     box[3] = Math.max(box[3], points[i + 1]);
   }
   return { points, box };
-}
-
-/** Tells whether a line is the only one of `lines` between its two cards. */
-export function aloneAmong(lines: readonly PictureLine[]): (line: PictureLine) => boolean {
-  const pair = (l: PictureLine) => `${l.source} ${l.target}`;
-  const joining = new Map<string, number>();
-  for (const l of lines) joining.set(pair(l), (joining.get(pair(l)) ?? 0) + 1);
-  return (line) => joining.get(pair(line)) === 1;
 }
 
 /** The straight piece from `p` to `q`. */

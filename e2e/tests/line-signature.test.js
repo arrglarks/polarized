@@ -1,6 +1,6 @@
 // The signature that leads into a system stays on the map once the system is
 // known: on the line, in front of the system's card. The tree shows the one
-// that leads away from its root (#805), the web both of a connection's (#806).
+// on the way out from the home (#805), the web both of a connection's (#806).
 
 import { push } from "../lib/corners.js";
 import { appTest } from "../lib/harness.js";
@@ -216,10 +216,16 @@ appTest("in the web, both signatures of a connection are at the cards they lead 
     ])));
     await waitForRest(browser);
     await fitView(browser);
+    // The line that was there may still be bending into its new way.
+    let all;
+    await waitUntil(
+      browser,
+      async () => {
+        all = await signaturesAtCards(browser);
+        return all.length === 6 && all.every((p, i) => all.slice(0, i).every((q) => !overlap(p.box, q.box)));
+      },
+      () => `the six signatures were never clear of each other; last: ${JSON.stringify(all)}`,
+    );
     await app.shot("parallel");
-    const all = await signaturesAtCards(browser);
-    for (const [i, p] of all.entries()) {
-      for (const q of all.slice(0, i)) assert.ok(!overlap(p.box, q.box), `${p.text} and ${q.text} overlap: ${JSON.stringify(all)}`);
-    }
   });
 });

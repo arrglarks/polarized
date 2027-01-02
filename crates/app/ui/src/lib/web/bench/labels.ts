@@ -1,7 +1,7 @@
 /** What stands on the lines of the test maps, and how wide that is: no map says what its connections are like, so that is made up here. */
 import { unknownCardId } from "../../picture";
 import type { SignaturesInto } from "../signatures";
-import type { Occasion, WebMap } from "../web";
+import type { WebMap, Written } from "../web";
 
 /**
  * Labels as the System panel's rows word them (#688 D23), and how wide the
@@ -57,7 +57,7 @@ export function signaturesIntoOf(map: WebMap, seed = ""): SignaturesInto {
 }
 
 /** What the page tells the web about the lines of `map`. */
-export function writtenOn(map: WebMap): Required<Pick<Occasion, "labelWidths" | "signatures">> {
+export function writtenOn(map: WebMap): Written {
   return { labelWidths: labelWidthsOf(map), signatures: signaturesIntoOf(map) };
 }
 

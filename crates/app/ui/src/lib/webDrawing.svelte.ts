@@ -3,7 +3,7 @@
 
 import type { MapId } from "./bindings";
 import { errorMessage } from "./errors";
-import type { Picture, WebMap } from "./web/web";
+import type { Picture, WebMap, Written } from "./web/web";
 import type { MapAndFolds } from "./webMap";
 import { webPictures, type LastPicture, type WebPictures } from "./webPictures";
 import type { Answer, Order } from "./webWorker";
@@ -20,9 +20,6 @@ type Drawer = Pick<Worker, "terminate"> & {
 // `new URL` is how Vite finds the worker's script and builds a file of it,
 // which the content security policy lets load, as it comes with the app.
 const startWorker = (): Drawer => new Worker(new URL("./webWorker.ts", import.meta.url), { type: "module" });
-
-/** What stands on the map's lines, as far as the web has to know it. */
-type Written = Pick<Order, "labelWidths" | "signatures">;
 
 /** A map to work out. */
 interface Wanted extends Written, Pick<Order, "map"> {
