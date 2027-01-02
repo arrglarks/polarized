@@ -70,9 +70,9 @@ export interface Written {
   signatures: SignaturesInto;
   /**
    * Which parts of all this the member has lines show, as text (#586). What is
-   * switched off isn't in the rest. With others than in the picture
-   * before, every label is placed again: otherwise labels would stay out of
-   * the way of what no longer shows, or in the way of what does now.
+   * switched off isn't in the rest. With others than in the picture before,
+   * every label is placed again: otherwise labels would stay out of the way of
+   * what no longer shows, or in the way of what does now.
    */
   partsKey: string;
 }

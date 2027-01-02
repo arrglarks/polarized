@@ -10,6 +10,7 @@ import {
   cutOff,
   fitView,
   openSettingsGroup,
+  pickSetting,
   pressesLikeMacWebKit,
   restoringSettings,
   waitForGone,
@@ -47,7 +48,7 @@ function everyPart(map) {
 
 /** What the lines say: their labels and their signatures. */
 const ALL = ["S · <10%", "L", "collapsed", "expired", "⚠ XL · 3h · <50%"];
-const SIGNATURES = { Tree: ["ABC", "GHI"], Web: ["ABC", "GHI", "XYZ"] };
+const SIGNATURES = { Tree: ["ABC", "GHI"], "Top to bottom": ["ABC", "GHI"], Web: ["ABC", "GHI", "XYZ"] };
 
 /** Waits until the lines have exactly these labels and signatures. */
 async function waitForLines(browser, labels, signatures) {
@@ -122,7 +123,8 @@ appTest("what lines show is switched on and off in Settings, in the tree and the
     await app.shot("settings");
     await browser.keys("Escape");
 
-    for (const layout of ["Tree", "Web"]) {
+    for (const layout of Object.keys(SIGNATURES)) {
+      if (layout === "Top to bottom") await pickSetting(browser, "Tree direction", layout);
       if (layout === "Web") await pickLayout(browser, layout);
       await showMap(browser, map, [1, 2, 3, 4, 5, "unknown:1/QKD-418"]);
       await waitForLines(browser, ALL, SIGNATURES[layout]);
@@ -132,7 +134,7 @@ appTest("what lines show is switched on and off in Settings, in the tree and the
       const before = await drawing(browser);
       // What is switched off goes at once, and not with the web's next picture.
       if (layout === "Web") await holdWeb(browser);
-      await app.shot(`${layout}-all`);
+      await app.shot(`${layout.replaceAll(" ", "-")}-all`);
 
       const without = {
         Signature: [ALL, []],
@@ -156,7 +158,7 @@ appTest("what lines show is switched on and off in Settings, in the tree and the
       await drawAgain(browser);
       await waitForLines(browser, ["collapsed", "⚠"], []);
       assert.deepEqual(await drawing(browser), before, `${layout} with every part off`);
-      await app.shot(`${layout}-none`);
+      await app.shot(`${layout.replaceAll(" ", "-")}-none`);
       // All the rest says what it always does.
       assert.match(await (await browser.$('.svelte-flow__node[data-id="unknown:1/QKD-418"]')).getText(), /QKD-418/);
       await clickConnection(browser, 1, 2);
