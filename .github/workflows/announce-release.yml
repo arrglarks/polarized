@@ -1,8 +1,9 @@
 name: Announce release
 
-# Posts a release's notes to Discord once its draft is published. Editing the
-# notes afterwards doesn't change the message. To post them again, or after a
-# failure, run it by hand: `gh workflow run "Announce release" -f tag=v<version>`.
+# Posts a release's notes to Discord, with a ping to @everyone, once its draft is
+# published. Editing the notes afterwards doesn't change the message. To post
+# them again, or after a failure, run it by hand, which pings everyone too:
+# `gh workflow run "Announce release" -f tag=v<version>`.
 #
 # The secret DISCORD_WEBHOOK_URL holds the URL of the Discord channel's webhook.
 # Whoever has it can post there.

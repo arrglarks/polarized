@@ -30,12 +30,18 @@ test("the paragraph about installing is left out", () => {
 });
 
 test("short notes make one embed, titled with a link to the release", () => {
-  const { embeds, allowed_mentions } = announcement(release("## Fixes\n\n- One @everyone"));
+  const { embeds } = announcement(release("## Fixes\n\n- One"));
   assert.equal(embeds.length, 1);
   assert.equal(embeds[0].title, "Polarized 1.2.0");
   assert.equal(embeds[0].url, `${REPO}/releases/tag/v1.2.0`);
-  assert.equal(embeds[0].description, "## Fixes\n\n- One @everyone");
-  assert.deepEqual(allowed_mentions, { parse: [] });
+  assert.equal(embeds[0].description, "## Fixes\n\n- One");
+});
+
+test("everyone is pinged", () => {
+  const { content, allowed_mentions } = announcement(release("- One"));
+  assert.equal(content, "@everyone");
+  // Without this, Discord shows the mention but notifies nobody.
+  assert.deepEqual(allowed_mentions, { parse: ["everyone"] });
 });
 
 test("longer notes are split at a heading", () => {
