@@ -34,7 +34,7 @@ describe("the rule checker, on an update", () => {
   const was = mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [2, 4]], { homes: [1] });
   const connected = mapOf([1, 2, 3, 4], [[1, 2], [2, 3], [2, 4], [3, 4]], { homes: [1] });
   const pictureOf = (places: Picture["cards"], placed: Picture["cards"] = {}): Picture =>
-    ({ cards: places, lines: [], choice: "", placed, tries: 0, connections: [], gone: { connections: [], cards: {} }, unfolded: [], tidiedUp: false, fromScratch: false });
+    ({ cards: places, lines: [], partsKey: "", placed, tries: 0, connections: [], gone: { connections: [], cards: {} }, unfolded: [], tidiedUp: false, fromScratch: false });
   const check = (map: WebMap, places: Picture["cards"], placed: Picture["cards"] = {}, earlier: string[] = []) =>
     brokenBy({ was, previous: pictureOf(cards), map, picture: pictureOf(places, placed), earlier: new Set(earlier) })
       .map((what) => what.slice(0, 2));

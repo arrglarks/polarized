@@ -3,7 +3,7 @@
   // and what shows on its lines (#586).
   import { mapLayout, notificationCorner, panelSide, treeDirection } from "./arrangement";
   import { lineParts } from "./lineParts";
-  import SettingGroup from "./SettingGroup.svelte";
+  import SettingSubgroup from "./SettingSubgroup.svelte";
   import SettingSelect from "./SettingSelect.svelte";
   import SettingSwitch from "./SettingSwitch.svelte";
 </script>
@@ -20,7 +20,7 @@
 {/if}
 <SettingSelect choice={panelSide} />
 <SettingSelect choice={notificationCorner} />
-<SettingGroup label="Show on lines">
+<SettingSubgroup label="Show on lines">
   {#each Object.values(lineParts) as part (part.setting.key)}
     <SettingSwitch
       label={part.setting.label}
@@ -28,4 +28,4 @@
       write={(on) => part.pick(on ? "on" : "off")}
     />
   {/each}
-</SettingGroup>
+</SettingSubgroup>

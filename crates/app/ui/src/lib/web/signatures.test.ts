@@ -293,7 +293,7 @@ describe("when only signatures change (#806)", () => {
 
   test("once the member has lines show something else, every label is placed for what shows now (#586)", () => {
     const signatures = { ...before, "1-5": { 1: sig("RMV-277"), 5: sig("XYZ") } };
-    const shows = { all: { signatures, labelWidths, choice: "all" }, less: { signatures: {}, labelWidths: { "1-5": 20 }, choice: "less" } };
+    const shows = { all: { signatures, labelWidths, partsKey: "all" }, less: { signatures: {}, labelWidths: { "1-5": 20 }, partsKey: "less" } };
     const drawnFor = (occasion: Occasion) => {
       const cards = Object.fromEntries(Object.entries(places).map(([id, [x, y]]) => [id, { x, y }]));
       return web({ ...web(null, map), cards, lines: [] }, map, occasion);

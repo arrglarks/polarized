@@ -102,6 +102,15 @@ async function switchOver(browser, ...parts) {
   await waitForGone(browser, ".settings-panel");
 }
 
+/** Lets the web's worker, held by `holdWeb`, draw the map with what was switched
+ * over, and waits until the map shows that. In the tree nothing waits. */
+async function drawAgain(browser) {
+  while (await browser.execute(() => window.__orders?.length > 0)) {
+    await letGo(browser);
+    await waitForWorkers(browser);
+  }
+}
+
 appTest("what lines show is switched on and off in Settings, in the tree and the web", "line-parts", async (app, browser) => {
   await restoringSettings(app, async () => {
     await createParts(browser, "Parts");
@@ -121,6 +130,8 @@ appTest("what lines show is switched on and off in Settings, in the tree and the
       await waitForGone(browser, ".svelte-flow__edge.marked");
       await fitView(browser);
       const before = await drawing(browser);
+      // What is switched off goes at once, and not with the web's next picture.
+      if (layout === "Web") await holdWeb(browser);
       await app.shot(`${layout}-all`);
 
       const without = {
@@ -132,12 +143,17 @@ appTest("what lines show is switched on and off in Settings, in the tree and the
       for (const [part, [labels, signatures]] of Object.entries(without)) {
         await switchOver(browser, part);
         await waitForLines(browser, labels, signatures);
+        await drawAgain(browser);
+        await waitForLines(browser, labels, signatures);
         assert.deepEqual(await drawing(browser), before, `${layout} without ${part}`);
         await switchOver(browser, part);
+        await drawAgain(browser);
         await waitForLines(browser, ALL, SIGNATURES[layout]);
       }
 
       await switchOver(browser, ...PARTS);
+      await waitForLines(browser, ["collapsed", "⚠"], []);
+      await drawAgain(browser);
       await waitForLines(browser, ["collapsed", "⚠"], []);
       assert.deepEqual(await drawing(browser), before, `${layout} with every part off`);
       await app.shot(`${layout}-none`);
@@ -150,16 +166,9 @@ appTest("what lines show is switched on and off in Settings, in the tree and the
       await (await browser.$("aside button[aria-label=Close]")).click();
       await waitForPanel(browser, null);
       await switchOver(browser, ...PARTS);
+      await drawAgain(browser);
       await waitForLines(browser, ALL, SIGNATURES[layout]);
     }
-
-    // In the web too, a signature goes at once, and not with the next picture.
-    await holdWeb(browser);
-    await switchOver(browser, "Signature");
-    await waitForLines(browser, ALL, []);
-    await letGo(browser, { last: true });
-    await waitForWorkers(browser);
-    await waitForLines(browser, ALL, []);
   });
 });
 
@@ -171,10 +180,10 @@ appTest("what lines show is picked by keyboard, for every map, and kept", "line-
     await browser.execute((el) => [...el.querySelectorAll("select")].at(-1).focus(), group);
     await browser.keys("Tab");
     await browser.keys(" ");
-    assert.deepEqual(await switchedOn(browser), ["Size", "Time left", "Mass"]);
+    await waitForWritten(browser, { lineSignature: "off", lineMass: null });
     for (let i = 0; i < 3; i++) await browser.keys("Tab");
     await browser.keys(" ");
-    assert.deepEqual(await switchedOn(browser), ["Size", "Time left"]);
+    await waitForWritten(browser, { lineSignature: "off", lineSize: null, lineTimeLeft: null, lineMass: "off" });
     await browser.keys("Escape");
     await waitForGone(browser, ".settings-panel");
 

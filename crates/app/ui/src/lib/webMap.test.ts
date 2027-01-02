@@ -51,6 +51,7 @@ test("each label's width is that of its short text and the room beside it, by it
     },
     H / 2,
     (text) => 10 * text.length,
+    ALL_PARTS,
   );
   // "⚠ XL · 3h", "⚠" and "L", each with 3 px on both sides.
   expect(widths).toEqual({ "1:2": 96, "1:4": 16, "unknown:1/AAA-111": 16 });
@@ -82,7 +83,7 @@ test("both signatures of a connection are at the card they lead into, with the r
   });
 });
 
-test("what is switched off takes no room on the lines, and the web is told that the choice is another (#586)", () => {
+test("what is switched off takes no room on the lines, and the web is told that others show (#586)", () => {
   const estimate = { eol4h_at: 0, eol1h_at: 3 * H, expires_at: 4 * H };
   const mass = { mass: "Reduced" as const, at: 0 };
   const drawn = {
@@ -108,9 +109,9 @@ test("what is switched off takes no room on the lines, and the web is told that 
   expect(noSignature.labelWidths).toEqual(every.labelWidths);
   expect(Object.values(noSignature.signatures).flatMap(Object.values)).toEqual([]);
 
-  expect(written({}).choice).toBe(every.choice);
-  const choices = [{}, { signature: false }, { size: false }, { timeLeft: false }, { mass: false }].map((off) => written(off).choice);
-  expect(new Set(choices).size).toBe(5);
+  expect(written({}).partsKey).toBe(every.partsKey);
+  const keys = [{}, { signature: false }, { size: false }, { timeLeft: false }, { mass: false }].map((off) => written(off).partsKey);
+  expect(new Set(keys).size).toBe(5);
 });
 
 describe("while a new picture is worked out (#688 D28)", () => {

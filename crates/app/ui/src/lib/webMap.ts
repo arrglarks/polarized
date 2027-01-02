@@ -4,7 +4,7 @@ import { isConflicted } from "./conflict";
 import type { DrawnMap } from "./flow";
 import { signatureSize } from "./labelSpot";
 import { leadingSignatures } from "./leadingSignature";
-import { ALL_PARTS, type ShownParts } from "./lineParts";
+import type { ShownParts } from "./lineParts";
 import { systemCardId, unknownCardId } from "./picture";
 import type { SignaturesInto } from "./web/signatures";
 import type { WebMap, Written } from "./web/web";
@@ -94,7 +94,7 @@ export function labelWidthsOf(
   { connections, unknowns }: { connections: readonly ConnectionLine[]; unknowns: readonly UnknownSystem[] },
   now: number,
   widthOf: (text: string) => number,
-  parts: ShownParts = ALL_PARTS,
+  parts: ShownParts,
 ): Record<string, number> {
   const labels: [id: string, label: LineText | null][] = [
     ...connections.map((c) => [c.id, shortLabel(c, now, { conflict: isConflicted(c), parts })] as [string, LineText | null]),
@@ -129,7 +129,7 @@ export function writtenOn(
   return {
     labelWidths: labelWidthsOf(map, now, widthOf, parts),
     signatures: parts.signature ? signaturesIntoOf(map) : {},
-    choice: JSON.stringify(parts),
+    partsKey: JSON.stringify(parts),
   };
 }
 
