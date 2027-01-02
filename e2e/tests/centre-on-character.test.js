@@ -13,6 +13,7 @@ import {
   fitView,
   hasClass,
   offCentre,
+  closeCharacters,
   openCharacters,
   searchAndPick,
   switchTo,
@@ -39,7 +40,7 @@ appTest("the centre button pans to the followed character", "centre-on-character
   const characters = await openCharacters(browser);
   await (await characters.$("button=Log in a character")).click();
   await waitForText(browser, characters, /Jump Pilot\s+Logged in/);
-  await (await browser.$("//button[starts-with(normalize-space(.), 'Characters')]")).click();
+  await closeCharacters(browser);
 
   // In Jita, which isn't shown: nothing to centre on.
   const button = await browser.$(".svelte-flow__controls .centre-on-character");

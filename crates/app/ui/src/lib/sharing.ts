@@ -96,7 +96,7 @@ export function affiliationText(line: GateCharacterLine): string {
 /** Which of your characters a gated map's members see. */
 export function shownAsText(names: string[]): string {
   return names.length === 0
-    ? "You're shown as nobody yet: switch a character on in Characters"
+    ? "You're shown as nobody yet: switch a character on in the Characters menu"
     : `You're shown as ${names.join(", ")}`;
 }
 

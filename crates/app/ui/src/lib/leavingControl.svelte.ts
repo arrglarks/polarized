@@ -32,15 +32,15 @@ export function keepFocusWhenHidden(
 }
 
 /**
- * Keeps focus when an update takes away one of the controls in `place`: if
- * that one had focus, focus goes to `next` (ADR 0016 rule 21). `changed`
- * reads the state whose changes can take a control away. Call it while a
- * component is set up.
+ * Keeps focus when an update takes away one of the controls in `place`, or
+ * hides it (`hidden`): if that one had focus, focus goes to `next` (ADR 0016
+ * rule 21), which gets the control. `changed` reads the state whose changes
+ * can take a control away. Call it while a component is set up.
  */
 export function keepFocusAfter(
   changed: () => unknown,
   place: () => Element | null | undefined,
-  next: () => Focusable | null | undefined,
+  next: (left: Element) => Focusable | null | undefined,
 ) {
   let held: unknown = null;
   // Before the DOM changes: the control is still there, with its focus.
@@ -51,8 +51,12 @@ export function keepFocusAfter(
   });
   $effect(() => {
     changed();
-    if (held instanceof Element && !held.isConnected) focusIfLost(next());
+    const left = held;
     held = null;
+    if (!(left instanceof Element) || (left.isConnected && !left.closest("[hidden]"))) return;
+    // A hidden one still has focus until the browser next draws the page.
+    if (left === document.activeElement) next(left)?.focus();
+    else focusIfLost(next(left));
   });
 }
 

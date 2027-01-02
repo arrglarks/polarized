@@ -243,9 +243,9 @@ appTest("a gated map's access is a group of its own, which keeps what is under w
 appTest("with no maps, a character logs in from the bar", "no-maps-login", async (app, browser) => {
   await app.eve.putCharacter(90000001, 30000142);
   await app.eve.willLogIn(90000001, "Test Pilot");
-  await (await browser.$("//button[starts-with(normalize-space(.), 'Characters')]")).click();
-  await (await browser.$("button=Log in a character")).click();
-  await waitForText(browser, await browser.$("[role=region][aria-label=Characters]"), /Test Pilot\s+Logged in/);
+  const characters = await openCharacters(browser);
+  await (await characters.$("button=Log in a character")).click();
+  await waitForText(browser, characters, /Test Pilot\s+Logged in/);
   assert.ok(await (await browser.$("h1=No maps yet")).isDisplayed());
 });
 
@@ -278,23 +278,18 @@ appTest("the Network button is yellow while Tor connects, and red once it fails"
   await shows({ kind: "Ready" }, "ok", "everything is running");
 });
 
-/** Shows `count` characters, which makes the Characters button wider, until
- * Rust's next push of them. */
-async function pushCharacters(browser, count) {
-  const characters = Array.from({ length: count }, (_, i) => ({
-    character_id: 90000001 + i,
-    name: `Pilot ${i + 1}`,
-    status: { kind: "Ok" },
-    switches: [],
-    needs_login_for_gating: false,
-    jump_source: null,
-  }));
-  await push(browser, "characters", { characters, login: null, gated_maps_without_character: [] });
+/** Has the bar need `extra` pixels more than it does, before the Characters
+ * button. */
+function widenBar(browser, extra) {
+  return browser.execute((extra) => {
+    const button = document.querySelector("header button[aria-label^='Characters: ']");
+    button.style.marginLeft = `${extra}px`;
+  }, extra);
 }
 
-/** What the Characters button reads, the row of the open menu's button and of
- * the gear (0 is the top bar's first), where the former is, how far the menu
- * is below the lowest button of its bar, and where it is, all at one moment. */
+/** The row of the open menu's button and of the gear (0 is the top bar's
+ * first), where the former is, how far the menu is below the lowest button of
+ * its bar, and where it is, all at one moment. */
 function barAndMenu(browser) {
   return browser.execute(() => {
     const box = (el) => el.getBoundingClientRect();
@@ -302,11 +297,9 @@ function barAndMenu(browser) {
     const row = (el) => (box(el).top < firstRow.bottom ? 0 : 1);
     const open = document.querySelector("[data-menu-toggle][aria-expanded=true]");
     const bar = open.closest("header, .toolbar");
-    const toggles = [...document.querySelectorAll("header [data-menu-toggle]")];
     const bottoms = [...bar.querySelectorAll("[data-menu-toggle]")].map((el) => box(el).bottom);
     const { left, top } = box(bar.querySelector(".menu-panel"));
     return {
-      characters: toggles.map((el) => el.textContent.trim()).find((text) => text.startsWith("Characters")),
       rows: { open: row(open), gear: row(document.querySelector("header [aria-label='Open settings']")) },
       toggleLeft: box(open).left,
       gap: top - Math.max(...bottoms),
@@ -318,7 +311,7 @@ function barAndMenu(browser) {
 appTest("an open menu stays put while the map's name gets longer", "network-menus-stay", async (app, browser) => {
   await createMap(browser, "Home");
   await waitForSwitcher(browser, ["Home"], "Home");
-  await openCharacters(browser);
+  await openMapMenu(browser);
   const before = await barAndMenu(browser);
   await app.shot("before");
 
@@ -327,26 +320,26 @@ appTest("an open menu stays put while the map's name gets longer", "network-menu
   await invoke(browser, "rename_map", { name: NAME });
   await waitForSwitcher(browser, [NAME], NAME);
   const after = await barAndMenu(browser);
-  assert.ok(after.toggleLeft > before.toggleLeft + 20, "the Characters button didn't move");
+  assert.ok(after.toggleLeft > before.toggleLeft + 20, "the Map button didn't move");
   assert.deepEqual(after.menu, before.menu);
   await app.shot("longer-name");
 });
 
-/** Shows `count` characters until the bar is laid out as `rows`, and the open
- * menu is right under its bar's buttons, so that it covers none. Returns
- * where the menu and its button are. */
-async function menuClearOfBar(browser, count, rows) {
+/** Makes the bar `extra` pixels wider, and waits until it is laid out as
+ * `rows`, and the open menu is right under its bar's buttons, so that it
+ * covers none. Returns where the menu and its button are. */
+async function menuClearOfBar(browser, extra, rows) {
+  await widenBar(browser, extra);
   let last;
   await waitUntil(
     browser,
     async () => {
-      await pushCharacters(browser, count);
       last = await barAndMenu(browser);
       const inRows = last.rows.open === rows.open && last.rows.gear === rows.gear;
-      return last.characters === `Characters (${count})` && inRows && last.gap > 0 && last.gap < 8;
+      return inRows && last.gap > 0 && last.gap < 8;
     },
     () =>
-      `no menu right under the bar with ${count} characters in rows ${JSON.stringify(rows)}; last: ${JSON.stringify(last)}`,
+      `no menu right under the bar ${extra} px wider in rows ${JSON.stringify(rows)}; last: ${JSON.stringify(last)}`,
   );
   return { menu: last.menu, toggleLeft: last.toggleLeft };
 }
@@ -354,7 +347,7 @@ async function menuClearOfBar(browser, count, rows) {
 appTest("in a small window, the Map menu stays put too", "network-menus-stay-small", async (app, browser) => {
   await restoringSettings(app, async () => {
     // The switcher before the Map menu cuts this name short, by as much as
-    // the Characters button needs.
+    // the other buttons need.
     const NAME = "The home chain of Hole Dwellers";
     await createMap(browser, NAME);
     await waitForSwitcher(browser, [NAME], NAME);
@@ -363,16 +356,19 @@ appTest("in a small window, the Map menu stays put too", "network-menus-stay-sma
     await openMapMenu(browser);
     const before = await menuClearOfBar(browser, 0, { open: 0, gear: 0 });
     await app.shot("before");
-    const after = await menuClearOfBar(browser, 100, { open: 0, gear: 0 });
+    const after = await menuClearOfBar(browser, 30, { open: 0, gear: 0 });
     assert.ok(after.toggleLeft < before.toggleLeft - 10, "the Map button didn't move");
     assert.deepEqual(after.menu, before.menu);
-    await app.shot("more-characters");
+    await app.shot("wider-bar");
   });
 });
 
-/** Makes the window just wide enough for the bar to fit one row with no
- * characters, with its switcher as narrow as it gets: with 100, the Network
- * button and the gear wrap. */
+/** Without this much more, the bar fits one row of the smallest window. */
+const WIDE = 200;
+
+/** Makes the window just wide enough for the bar to fit one row, with its
+ * switcher as narrow as it gets: 30 pixels more, and the buttons at its far
+ * end wrap. */
 async function fitBarInOneRow(browser) {
   const width = await browser.execute(() => {
     const header = document.querySelector("header");
@@ -393,17 +389,17 @@ appTest("an open menu makes way when the bar wraps", "network-menus-wrap", async
   await restoringSettings(app, async () => {
     await createMap(browser, "The home chain of Hole Dwellers");
     await setTextSize(browser, 200);
-    await pushCharacters(browser, 0);
+    await widenBar(browser, WIDE);
     await fitBarInOneRow(browser);
 
-    await openCharacters(browser);
-    const oneRow = await menuClearOfBar(browser, 0, { open: 0, gear: 0 });
+    await openMapMenu(browser);
+    const oneRow = await menuClearOfBar(browser, WIDE, { open: 0, gear: 0 });
     await app.shot("one-row");
-    const wrapped = await menuClearOfBar(browser, 100, { open: 0, gear: 1 });
+    const wrapped = await menuClearOfBar(browser, WIDE + 30, { open: 0, gear: 1 });
     await app.shot("gear-wrapped");
-    const wider = await menuClearOfBar(browser, 1000, { open: 0, gear: 1 });
+    const wider = await menuClearOfBar(browser, WIDE + 60, { open: 0, gear: 1 });
     assert.deepEqual(wider.menu, wrapped.menu, "it moved though the rows stayed");
-    const unwrapped = await menuClearOfBar(browser, 0, { open: 0, gear: 0 });
+    const unwrapped = await menuClearOfBar(browser, WIDE, { open: 0, gear: 0 });
     assert.deepEqual(unwrapped.menu, oneRow.menu, "it isn't back where it was");
     await app.shot("unwrapped");
   });
@@ -413,15 +409,15 @@ appTest("a menu below the bar makes way too when the bar wraps", "network-counts
   await restoringSettings(app, async () => {
     await createMap(browser, "The home chain of Hole Dwellers");
     await setTextSize(browser, 200);
-    await pushCharacters(browser, 0);
+    await widenBar(browser, WIDE);
     await fitBarInOneRow(browser);
 
     await (await browser.$("button.online-count")).click();
-    const oneRow = await menuClearOfBar(browser, 0, { open: 1, gear: 0 });
+    const oneRow = await menuClearOfBar(browser, WIDE, { open: 1, gear: 0 });
     await app.shot("one-row");
-    await menuClearOfBar(browser, 100, { open: 1, gear: 1 });
+    await menuClearOfBar(browser, WIDE + 30, { open: 1, gear: 1 });
     await app.shot("wrapped");
-    const unwrapped = await menuClearOfBar(browser, 0, { open: 1, gear: 0 });
+    const unwrapped = await menuClearOfBar(browser, WIDE, { open: 1, gear: 0 });
     assert.deepEqual(unwrapped.menu, oneRow.menu, "it isn't back where it was");
     await app.shot("unwrapped");
   });

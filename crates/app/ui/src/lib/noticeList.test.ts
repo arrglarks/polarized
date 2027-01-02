@@ -63,9 +63,9 @@ describe("NoticeList", () => {
   describe("a gated map that needs a character switched on", () => {
     const created = { kind: "GatedMapCreated", map_id: "a", name: "Night Ops" } as const;
     const joined = { kind: "GatedMapJoined", map_id: "b", name: "Day Ops" } as const;
-    const CREATED = "Switch on a character for Night Ops in Characters to start syncing.";
+    const CREATED = "Switch on a character for Night Ops in the Characters menu to start syncing.";
     const JOINED =
-      "Switch on a character for Day Ops in Characters: the map can't arrive until one passes.";
+      "Switch on a character for Day Ops in the Characters menu: the map can't arrive until one passes.";
 
     test("each map's notice stays until that map has one", () => {
       vi.useFakeTimers();

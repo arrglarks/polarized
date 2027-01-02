@@ -7,6 +7,7 @@ import { FULL_SCAN } from "../lib/scans.js";
 import {
   assert,
   createMap,
+  closeCharacters,
   openCharacters,
   searchAndPick,
   waitForCard,
@@ -27,7 +28,7 @@ appTest("a scan copied to the clipboard is applied within a second", "clipboard"
   const panel = await openCharacters(browser);
   await (await panel.$("button=Log in a character")).click();
   await waitForText(browser, panel, new RegExp(`${NAME}\\s+Logged in`));
-  await (await browser.$("//button[starts-with(normalize-space(.), 'Characters')]")).click();
+  await closeCharacters(browser);
   const jita = await waitForCard(browser, JITA);
   await waitForText(browser, await jita.$(".characters"), new RegExp(`^${NAME}`), 20000);
   await jita.click();

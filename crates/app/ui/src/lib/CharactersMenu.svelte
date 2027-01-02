@@ -1,8 +1,13 @@
 <script lang="ts">
+  // The top bar's Characters menu, with a character at a time (#803,
+  // `GroupedPanel`): its status and login, the maps its jumps go into, and
+  // what their other members see of it. Its button's colour says how all of
+  // them are (`charactersHealth`).
   import { onMount, tick } from "svelte";
   import {
     commands,
     events,
+    type CharacterEntry,
     type CharacterId,
     type Characters,
     type LoginPhase,
@@ -13,28 +18,34 @@
   import { changeAtOnce, switchAtOnce } from "./atOnce";
   import { clock, useClock } from "./clock.svelte";
   import {
+    characterGroups,
+    characterHealth,
+    charactersHealth,
     checkMark,
     checkingText,
-    gatedWithoutCharacterText,
     gatingLoginText,
     loginText,
     logoutQuestion,
-    menuNeedsAttention,
-    needsAttention,
+    mapsWithoutCharacter,
+    mapWithoutCharacterText,
     othersSeeText,
+    pickedAfter,
     statusText,
     switchNote,
     switchQuestion,
     switchRows,
     type SwitchNote,
     type SwitchQuestion,
+    type SwitchRow,
   } from "./characters";
+  import CharactersButton from "./CharactersButton.svelte";
   import DisclosureMenu from "./DisclosureMenu.svelte";
   import { isCommandError } from "./errors";
   import { jumpSourceText } from "./eveLogs";
-  import { FocusFallback } from "./focusFallback";
   import FollowUpQuestion from "./FollowUpQuestion.svelte";
-  import MenuPanel from "./MenuPanel.svelte";
+  import GroupedPanel from "./GroupedPanel.svelte";
+  import type { Health } from "./health";
+  import { keepFocusAfter } from "./leavingControl.svelte";
   import { subscribe } from "./topic";
   import { verdictTitle } from "./verdict";
 
@@ -43,16 +54,18 @@
   let characters = $state.raw<Characters | null>(null);
   let maps = $state.raw<Maps | null>(null);
   let loggingIn = $state(false);
-  let loginButton = $state<HTMLButtonElement>();
+  let loginBox = $state<HTMLDivElement>();
+  let details = $state<HTMLDivElement>();
+  /** The character that shows, by its group's ID, also when the menu opens
+   * again. `""` without any. */
+  let picked = $state("");
+  /** One that has just logged in, until it is listed. */
+  let arriving: CharacterId | null = null;
 
   /** Each switch row's question, by `character:map`: what Rust last asked. */
   let questions = $state.raw<Record<string, SwitchQuestion>>({});
   /** Each switch row's follow-up question, to open it once Rust asks. */
   const askers: Record<string, { open(): void } | null> = {};
-  /** Each character's row, by id, for focus after a log out. */
-  const rows: Record<CharacterId, HTMLLIElement | null> = {};
-  /** Focus after a log out: the next row, or else "Log in a character". */
-  const afterLogout = new FocusFallback();
 
   /**
    * A gated switch row's state while it is worked on, by `character:map`:
@@ -70,11 +83,17 @@
   }
 
   const list = $derived(characters?.characters ?? []);
+  const mapList = $derived(maps?.maps ?? []);
   const gatedWithoutCharacter = $derived(characters?.gated_maps_without_character ?? []);
-  const trouble = $derived(menuNeedsAttention(list, gatedWithoutCharacter));
+  const unused = $derived(mapsWithoutCharacter(list, mapList, gatedWithoutCharacter));
+  const groups = $derived(characterGroups(list, clock.now));
+  const health: Health = $derived(
+    characters
+      ? charactersHealth(list, mapList, gatedWithoutCharacter, clock.now)
+      : { level: "ok", text: "loading" },
+  );
   /** Characters whose new login, asked for from their row, is in the browser. */
   let renewing = $state.raw<CharacterId[]>([]);
-  const mapName = (mapId: string) => maps?.maps.find((m) => m.map_id === mapId)?.name ?? "";
   /** The last phase the topic showed for the login this menu started. */
   let lastPhase = $state<LoginPhase | null>(null);
   // The topic says how far the login has got. Before its first push, a login
@@ -90,7 +109,9 @@
       events.characters,
       commands.getCharacters,
       (v) => {
+        picked = pickedAfter(list, v.characters, picked);
         characters = v;
+        pickArriving();
         if (v.login !== null) lastPhase = v.login;
       },
       onError,
@@ -106,12 +127,20 @@
     };
   });
 
+  /** Shows the character that has just logged in, once it is listed. */
+  function pickArriving() {
+    if (arriving === null || !list.some((c) => c.character_id === arriving)) return;
+    picked = String(arriving);
+    arriving = null;
+  }
+
   /** Logs in whichever character is picked in the browser; whether one was. */
   async function login(): Promise<boolean> {
     lastPhase = null;
     loggingIn = true;
     try {
-      await commands.loginCharacter();
+      arriving = (await commands.loginCharacter()).character_id;
+      pickArriving();
       return true;
     } catch (e) {
       if (!(isCommandError(e) && e.kind === "Cancelled")) onError(e);
@@ -186,8 +215,14 @@
     const loggedIn = await login();
     // Cancel may come once the login is done, too late to stop it.
     if (pending[key(id, mapId)]?.kind !== "browser") return;
-    if (loggedIn) await setSwitch(id, mapId, true, true);
-    else setPending(id, mapId, null);
+    if (loggedIn) {
+      // Where the question is, should Rust ask for the login again.
+      arriving = id;
+      pickArriving();
+      await setSwitch(id, mapId, true, true);
+    } else {
+      setPending(id, mapId, null);
+    }
   }
 
   /**
@@ -222,275 +257,280 @@
     await cancelLogin();
   }
 
-  /**
-   * Log out's verb. Its row goes once the topic says so; if focus was in
-   * it, it moves to the next row, or else to "Log in a character".
-   */
-  async function logout(id: CharacterId) {
-    const row = rows[id];
-    if (row) {
-      afterLogout.leaving(row, {
-        next: row.nextElementSibling as HTMLElement | null,
-        container: loginButton,
-      });
-    }
-    try {
-      await commands.logoutCharacter(id);
-    } catch (e) {
-      afterLogout.cancel();
-      throw e;
-    }
-  }
-
-  $effect(() => {
-    void list;
-    afterLogout.settle();
-  });
+  const loginButton = () => loginBox?.querySelector("button");
+  // Cancel goes when a login ends, however it does.
+  keepFocusAfter(() => phase, () => loginBox, loginButton);
+  // "Log in again" and a login's Cancel come and go by themselves in a
+  // character's details: focus stays in the part they are in.
+  keepFocusAfter(
+    () => [renewing, pending, list],
+    () => details,
+    (left) => {
+      const part = document.getElementById(left.getAttribute("data-part") ?? "");
+      return part?.querySelector<HTMLElement>("button, input") ?? loginButton();
+    },
+  );
 </script>
+
+{#snippet loginNew()}
+  <div class="login" bind:this={loginBox}>
+    <!-- aria-disabled, not disabled, while one runs: it keeps focus. -->
+    <button aria-disabled={phase !== null} onclick={() => phase === null && login()}>
+      {loginLabels.button}
+    </button>
+    {#if phase !== null}
+      <button onclick={cancelLogin}>Cancel</button>
+    {/if}
+    {#if loginLabels.hint}
+      <p class="muted" role="status">{loginLabels.hint}</p>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet state(character: CharacterEntry)}
+  {@const id = character.character_id}
+  {@const { level } = characterHealth(character, clock.now)}
+  {@const { kind } = character.status}
+  {@const source = character.jump_source && jumpSourceText(character.jump_source)}
+  {@const loginNeeded = gatingLoginText(character)}
+  <div class="state">
+    <p
+      class="status"
+      class:trouble={level === "failed"}
+      class:mild={level === "trouble" && kind === "EsiError"}
+    >
+      {statusText(character.status, clock.now)}
+    </p>
+    {#if source}
+      <p class="muted">{source.text}</p>
+      {#if source.reason}
+        <p class="muted">{source.reason}</p>
+      {/if}
+    {/if}
+    {#if renewing.includes(id)}
+      <div class="row-note" id="login-{id}">
+        <p class="muted" role="status">{loginLabels.hint}</p>
+        <button data-part="login-{id}" onclick={cancelLogin}>Cancel</button>
+      </div>
+    {:else if loginNeeded || kind === "TokenExpired"}
+      <div class="row-note" id="login-{id}">
+        {#if loginNeeded}<p class="mild" role="alert">{loginNeeded}</p>{/if}
+        <button data-part="login-{id}" onclick={() => renewLogin(id)}>Log in again</button>
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet mapSwitch(character: CharacterEntry, row: SwitchRow)}
+  {@const id = character.character_id}
+  {@const k = key(id, row.mapId)}
+  {@const state = pending[k]}
+  {@const question = questions[k]}
+  {@const working = state?.kind === "checking" || state?.kind === "browser"}
+  <div class="map" id="map-{k}">
+    <FollowUpQuestion
+      bind:this={askers[k]}
+      message={question?.message ?? ""}
+      detail={question?.detail}
+      verb={question?.verb ?? ""}
+      busyVerb={question?.busyVerb}
+      danger={question?.danger ?? false}
+      onConfirm={() => confirmQuestion(id, row.mapId, question.kind)}
+      onAnswered={() => questionAnswered(id, row.mapId, question.kind, row.gated)}
+    >
+      {#snippet control()}
+        <label class="switch" title="Map this character's jumps into {row.name}">
+          <!-- aria-disabled, not disabled, while it works: focus
+               comes back to it after its question. -->
+          <input
+            type="checkbox"
+            checked={row.on}
+            aria-disabled={working}
+            onchange={(e) => {
+              const on = e.currentTarget.checked;
+              // The checkbox shows the topic: it changes when a push
+              // says the switch did, not before (it may need asking).
+              e.currentTarget.checked = row.on;
+              if (!working) setSwitch(id, row.mapId, on, row.gated);
+            }}
+          />
+          {#if row.gated}<span title="Gated map">🔒</span>{/if}
+          {row.name}
+          {#if row.gated && row.check !== null}
+            <span class="check" class:trouble={row.check !== "Passes"} title={verdictTitle(row.check)}
+              >{checkMark(row.check)}</span
+            >
+          {/if}
+        </label>
+      {/snippet}
+    </FollowUpQuestion>
+    {#if row.on}
+      {@const open = shownOpen.includes(k)}
+      <div class="shown">
+        <button
+          class="summary"
+          aria-expanded={open}
+          aria-controls="shown-{k}"
+          onclick={() => toggleShown(k)}>{othersSeeText(row.shown)}</button
+        >
+        <div id="shown-{k}" hidden={!open}>
+          <label>
+            <input
+              type="checkbox"
+              checked={row.shown.location}
+              onchange={(e) =>
+                switchAtOnce(
+                  e.currentTarget,
+                  () => row.shown.location,
+                  () => setShown(id, row.mapId, { ...row.shown, location: e.currentTarget.checked }),
+                  onError,
+                )}
+            />
+            Location
+          </label>
+          <label>
+            Ship
+            <select
+              value={row.shown.ship}
+              onchange={(e) =>
+                changeAtOnce(
+                  e.currentTarget,
+                  () => row.shown.ship,
+                  () =>
+                    setShown(id, row.mapId, {
+                      ...row.shown,
+                      ship: e.currentTarget.value as ShipShown,
+                    }),
+                  onError,
+                )}
+            >
+              {#each SHIP_OPTIONS as option (option.value)}
+                <option value={option.value}>{option.label}</option>
+              {/each}
+            </select>
+          </label>
+          {#if !row.shown.location}
+            <p class="muted">Its jumps still show on the map.</p>
+          {/if}
+        </div>
+      </div>
+    {/if}
+    {#if state?.kind === "checking"}
+      <p class="muted" role="status">{checkingText(character.name)}</p>
+    {:else if state?.kind === "browser"}
+      <div class="row-note">
+        <p class="muted" role="status">{loginLabels.hint}</p>
+        <button data-part="map-{k}" onclick={() => cancelLoginThenSwitch(id, row.mapId)}>Cancel</button>
+      </div>
+    {:else if state?.kind === "failure"}
+      <p class="trouble" role="alert">{state.text}</p>
+    {/if}
+  </div>
+{/snippet}
 
 <DisclosureMenu>
   {#snippet toggle(attrs)}
-    <button
-      {...attrs}
-      class:trouble
-      title={trouble ? "A character needs attention" : "Characters"}
-    >
-      Characters ({list.length}){#if trouble}<span class="badge" role="img" aria-label="needs attention">!</span>{/if}
-    </button>
+    <CharactersButton {health} {attrs} />
   {/snippet}
   {#snippet children()}
-    <MenuPanel label="Characters" name="characters-panel">
-      {#each gatedWithoutCharacter as mapId (mapId)}
-        <p class="trouble">{gatedWithoutCharacterText(mapName(mapId))}</p>
-      {/each}
+    <GroupedPanel
+      label="Characters"
+      name="characters-panel"
+      {groups}
+      {picked}
+      onPick={(id) => (picked = id)}
+      listsOne={false}
+      warnings={unused.map(mapWithoutCharacterText)}
+      below={loginNew}
+    >
       {#if list.length === 0}
-        <p class="muted">
-          Log in your EVE characters so their jumps can be mapped.
-        </p>
-      {:else}
-        <ul>
-          {#each list as character (character.character_id)}
-            {@const loginNeeded = gatingLoginText(character)}
-            {@const leave = logoutQuestion(character.name)}
-            {@const source = character.jump_source && jumpSourceText(character.jump_source)}
-            <li bind:this={rows[character.character_id]} tabindex="-1">
-              <span class="name">{character.name}</span>
-              <span class="status" class:trouble={needsAttention(character.status)}>
-                {statusText(character.status, clock.now)}
-              </span>
+        <p class="muted">Log in your EVE characters so their jumps can be mapped.</p>
+      {/if}
+      <!-- Hidden, not gone, while another character shows: a question, a
+           refusal or a login in it is there on the way back. -->
+      <div bind:this={details}>
+        {#each list as character (character.character_id)}
+          {@const rows = switchRows(character.switches, mapList)}
+          {@const leave = logoutQuestion(character.name)}
+          <div class="character" hidden={String(character.character_id) !== picked}>
+            {@render state(character)}
+            {#if rows.length > 0}
+              <section aria-label="Maps">
+                <h4>Map its jumps into</h4>
+                {#each rows as row (row.mapId)}
+                  {@render mapSwitch(character, row)}
+                {/each}
+              </section>
+            {/if}
+            <section aria-label="Log out">
               <FollowUpQuestion
                 message={leave.message}
                 detail={leave.detail}
                 verb="Log out"
                 busyVerb="Logging out…"
                 danger
-                onConfirm={() => logout(character.character_id)}
+                onConfirm={() => commands.logoutCharacter(character.character_id)}
               >
                 {#snippet control(ask)}
                   <button class="danger logout" onclick={ask}>Log out…</button>
                 {/snippet}
               </FollowUpQuestion>
-              {#if source}
-                <p class="row-note">{source.text}</p>
-                {#if source.reason}
-                  <p class="row-note muted">{source.reason}</p>
-                {/if}
-              {/if}
-              {#if renewing.includes(character.character_id)}
-                <div class="row-note">
-                  <p class="muted" role="status">{loginLabels.hint}</p>
-                  <button onclick={cancelLogin}>Cancel</button>
-                </div>
-              {:else if loginNeeded}
-                <div class="row-note">
-                  <p class="trouble" role="alert">{loginNeeded}</p>
-                  <button onclick={() => renewLogin(character.character_id)}>Log in again</button>
-                </div>
-              {/if}
-              {#each switchRows(character.switches, maps?.maps ?? []) as row (row.mapId)}
-                {@const k = key(character.character_id, row.mapId)}
-                {@const state = pending[k]}
-                {@const question = questions[k]}
-                {@const working = state?.kind === "checking" || state?.kind === "browser"}
-                <FollowUpQuestion
-                  bind:this={askers[k]}
-                  message={question?.message ?? ""}
-                  detail={question?.detail}
-                  verb={question?.verb ?? ""}
-                  busyVerb={question?.busyVerb}
-                  danger={question?.danger ?? false}
-                  onConfirm={() => confirmQuestion(character.character_id, row.mapId, question.kind)}
-                  onAnswered={() =>
-                    questionAnswered(character.character_id, row.mapId, question.kind, row.gated)}
-                >
-                  {#snippet control()}
-                    <label class="switch" title="Map this character's jumps into {row.name}">
-                      <!-- aria-disabled, not disabled, while it works: focus
-                           comes back to it after its question. -->
-                      <input
-                        type="checkbox"
-                        checked={row.on}
-                        aria-disabled={working}
-                        onchange={(e) => {
-                          const on = e.currentTarget.checked;
-                          // The checkbox shows the topic: it changes when a push
-                          // says the switch did, not before (it may need asking).
-                          e.currentTarget.checked = row.on;
-                          if (!working) setSwitch(character.character_id, row.mapId, on, row.gated);
-                        }}
-                      />
-                      {#if row.gated}<span title="Gated map">🔒</span>{/if}
-                      {row.name}
-                      {#if row.gated && row.check !== null}
-                        <span
-                          class="check"
-                          class:trouble={row.check !== "Passes"}
-                          title={verdictTitle(row.check)}
-                          >{checkMark(row.check)}</span
-                        >
-                      {/if}
-                    </label>
-                  {/snippet}
-                </FollowUpQuestion>
-                {#if row.on}
-                  {@const open = shownOpen.includes(k)}
-                  <div class="shown">
-                    <button
-                      class="summary"
-                      aria-expanded={open}
-                      aria-controls="shown-{k}"
-                      onclick={() => toggleShown(k)}>{othersSeeText(row.shown)}</button
-                    >
-                    <div id="shown-{k}" hidden={!open}>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={row.shown.location}
-                          onchange={(e) =>
-                            switchAtOnce(
-                              e.currentTarget,
-                              () => row.shown.location,
-                              () =>
-                                setShown(character.character_id, row.mapId, {
-                                  ...row.shown,
-                                  location: e.currentTarget.checked,
-                                }),
-                              onError,
-                            )}
-                        />
-                        Location
-                      </label>
-                      <label>
-                        Ship
-                        <select
-                          value={row.shown.ship}
-                          onchange={(e) =>
-                            changeAtOnce(
-                              e.currentTarget,
-                              () => row.shown.ship,
-                              () =>
-                                setShown(character.character_id, row.mapId, {
-                                  ...row.shown,
-                                  ship: e.currentTarget.value as ShipShown,
-                                }),
-                              onError,
-                            )}
-                        >
-                          {#each SHIP_OPTIONS as option (option.value)}
-                            <option value={option.value}>{option.label}</option>
-                          {/each}
-                        </select>
-                      </label>
-                      {#if !row.shown.location}
-                        <p class="muted">Its jumps still show on the map.</p>
-                      {/if}
-                    </div>
-                  </div>
-                {/if}
-                {#if state?.kind === "checking"}
-                  <p class="row-note muted" role="status">{checkingText(character.name)}</p>
-                {:else if state?.kind === "browser"}
-                  <div class="row-note">
-                    <p class="muted" role="status">{loginLabels.hint}</p>
-                    <button onclick={() => cancelLoginThenSwitch(character.character_id, row.mapId)}
-                      >Cancel</button
-                    >
-                  </div>
-                {:else if state?.kind === "failure"}
-                  <p class="row-note trouble" role="alert">{state.text}</p>
-                {/if}
-              {/each}
-            </li>
-          {/each}
-        </ul>
-      {/if}
-      <div class="login">
-        <button bind:this={loginButton} onclick={login} disabled={phase !== null}>
-          {loginLabels.button}
-        </button>
-        {#if phase !== null}
-          <button onclick={cancelLogin}>Cancel</button>
-        {/if}
+            </section>
+          </div>
+        {/each}
       </div>
-      {#if loginLabels.hint}
-        <p class="muted" role="status">{loginLabels.hint}</p>
-      {/if}
-    </MenuPanel>
+    </GroupedPanel>
   {/snippet}
 </DisclosureMenu>
 
 <style>
-  ul {
+  .character:not([hidden]),
+  section {
     display: grid;
-    gap: 0.4rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+
+  .character:not([hidden]) {
+    gap: 0.75rem;
+  }
+
+  section {
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .state,
+  .map {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+
+  h4,
+  p {
     margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: center;
-    column-gap: 0.5rem;
-  }
-
-  .name {
-    font-weight: 600;
-  }
-
-  .status {
-    grid-column: 1;
-    color: var(--muted);
     font-size: 0.9rem;
   }
 
-  .logout {
-    grid-column: 2;
-    grid-row: 1 / span 2;
+  h4 {
+    color: var(--muted);
+    font-weight: 500;
   }
 
-  /* A row's follow-up question takes the row's whole width, in its
-     control's place. */
-  li :global(.ask) {
-    grid-column: 1 / -1;
+  .logout {
+    justify-self: start;
   }
 
   .switch {
-    grid-column: 1 / span 2;
     display: flex;
     align-items: center;
     gap: 0.4rem;
     font-size: 0.9rem;
   }
 
-  .trouble {
-    color: var(--danger);
-  }
-
   /* What the map's other members see, under a switch that is on. */
   .shown {
-    grid-column: 1 / span 2;
     margin-left: 1.4rem;
     font-size: 0.85rem;
   }
@@ -513,13 +553,8 @@
   }
 
   .row-note {
-    grid-column: 1 / span 2;
-    margin: 0;
-    font-size: 0.9rem;
-  }
-
-  div.row-note {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
@@ -529,30 +564,30 @@
     font-weight: 700;
   }
 
-  p.trouble {
-    margin: 0;
-  }
-
-  button.trouble {
-    border-color: var(--danger);
-  }
-
-  .badge {
-    margin-left: 0.35rem;
-    font-weight: 700;
-  }
-
   .login {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
   }
 
+  /* On a line of its own if the two don't fit one. */
   .login button:first-child {
-    flex: 1;
+    flex: 1 1 auto;
+  }
+
+  .login p {
+    flex-basis: 100%;
   }
 
   .muted {
-    margin: 0;
     color: var(--muted);
+  }
+
+  .trouble {
+    color: var(--danger);
+  }
+
+  .mild {
+    color: var(--eol-4h);
   }
 </style>

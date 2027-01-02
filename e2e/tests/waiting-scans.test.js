@@ -10,6 +10,7 @@ import {
   assert,
   card,
   createMap,
+  closeCharacters,
   openCharacters,
   waitForCharacterOn,
   waitForConnection,
@@ -38,7 +39,7 @@ appTest(
     const panel = await openCharacters(browser);
     await (await panel.$("button=Log in a character")).click();
     await waitForText(browser, panel, /Held Pilot\s+Logged in/);
-    await (await browser.$("//button[starts-with(normalize-space(.), 'Characters')]")).click();
+    await closeCharacters(browser);
 
     const log = await logInToEve(app, browser, PILOT, J214534);
     await app.eve.putCharacter(PILOT.id, J214534.id);

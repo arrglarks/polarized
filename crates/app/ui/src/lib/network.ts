@@ -6,15 +6,12 @@
 import type { EveScoutFeed, KillFeed, MapEntry, TorState } from "./bindings";
 import { eveScoutDanger } from "./eveScout";
 import { feedsTrouble } from "./feeds";
+import type { Health } from "./health";
 import { refusalText } from "./sharing";
 
-export interface NetworkHealth {
-  level: "ok" | "trouble" | "failed";
+export interface NetworkHealth extends Health {
   /** Whether it is yellow only because something is still connecting. */
   connecting: boolean;
-  /** Everything that isn't as it should be, worst first, for the button's
-   * name and tooltip. */
-  text: string;
 }
 
 /**

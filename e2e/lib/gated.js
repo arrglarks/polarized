@@ -6,6 +6,8 @@
 import {
   addHome,
   assert,
+  characterRow,
+  closeCharacters,
   copyInvite,
   joinMap,
   openCharacters,
@@ -117,11 +119,6 @@ export async function createGatedMap(browser, name, exactNames) {
   await waitForMapSaved(dialog);
 }
 
-/** The characters panel's row for `name`. */
-export function characterRow(panel, name) {
-  return panel.$(`.//li[span[contains(@class, "name") and normalize-space(.)="${name}"]]`);
-}
-
 /** The row's switch for map `map` (a gated map's label also has 🔒 and a mark). */
 export function mapSwitch(row, map) {
   return row.$(`.//label[contains(normalize-space(.), "${map}")]/input`);
@@ -148,15 +145,9 @@ export async function waitForCheckMark(browser, row, map, want) {
   );
 }
 
-/** Closes the characters menu if it is open. */
-export async function closeCharacters(browser) {
-  const button = await browser.$("//button[starts-with(normalize-space(.), 'Characters')]");
-  if ((await button.getAttribute("aria-expanded")) === "true") await button.click();
-}
-
 /**
- * Logs `character` in through the fake SSO, and returns its row in the
- * (open) characters menu.
+ * Logs `character` in through the fake SSO, and returns what the (open)
+ * characters menu shows of it.
  */
 export async function logIn(app, character) {
   const browser = app.browser;

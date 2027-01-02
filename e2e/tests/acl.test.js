@@ -19,9 +19,7 @@ import {
   CEE,
   OUTSIDERS,
   SCOUT,
-  characterRow,
   clickSwitch,
-  closeCharacters,
   gatedMapWithArr,
   joinWith,
   logIn,
@@ -34,6 +32,8 @@ import {
 } from "../lib/gated.js";
 import {
   assert,
+  characterRow,
+  closeCharacters,
   closeNetwork,
   copyInvite,
   openCharacters,

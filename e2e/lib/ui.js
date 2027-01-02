@@ -931,11 +931,49 @@ export async function waitForCharacterOn(browser, systemId, systemName, name) {
     .waitForDisplayed();
 }
 
+/** The header's Characters button, whose name says what is wrong. */
+export function charactersButton(browser) {
+  return browser.$("header button[aria-label^='Characters: ']");
+}
+
 /** Opens the characters menu if it is closed. */
 export async function openCharacters(browser) {
-  const button = await browser.$("//button[starts-with(normalize-space(.), 'Characters')]");
+  const button = await charactersButton(browser);
   if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
   return browser.$("[role=region][aria-label=Characters]");
+}
+
+/** Closes the characters menu if it is open. */
+export async function closeCharacters(browser) {
+  const button = await charactersButton(browser);
+  if ((await button.getAttribute("aria-expanded")) === "true") await button.click();
+}
+
+/** What the characters `panel` shows of `name`, once it is listed, after
+ * picking it there if another one shows. */
+export async function characterRow(panel, name) {
+  const row = panel.$(
+    `.//div[contains(@class, "picked") and @aria-label="${name}"]//div[contains(@class, "character") and not(@hidden)]`,
+  );
+  await panel.waitUntil(
+    async () => {
+      if (await row.isExisting()) return true;
+      const entry = await panel.$(`.//nav//button[starts-with(normalize-space(.), "${name}")]`);
+      if (await entry.isExisting()) await entry.click();
+      const option = await panel.$(`.//select//option[starts-with(normalize-space(.), "${name}")]`);
+      if (await option.isExisting()) {
+        await (await panel.$(".groups select")).selectByAttribute("value", await option.getAttribute("value"));
+      }
+      return row.isExisting();
+    },
+    { timeout: WRITE_TIMEOUT, timeoutMsg: `the characters menu never showed ${name}` },
+  );
+  return row;
+}
+
+/** Waits until the Characters button is at `level`, as `waitForNetwork`. */
+export function waitForCharacters(browser, level, pattern, timeout) {
+  return waitForHealth(browser, "Characters", level, pattern, timeout);
 }
 
 /**
@@ -977,18 +1015,22 @@ export function networkButton(browser) {
 
 /** Waits until the Network button is at `level` ("ok", "trouble" or
  * "failed"), and its name after "Network: " matches `pattern`. */
-export async function waitForNetwork(browser, level, pattern, timeout = 30000) {
+export function waitForNetwork(browser, level, pattern, timeout) {
+  return waitForHealth(browser, "Network", level, pattern, timeout);
+}
+
+async function waitForHealth(browser, menu, level, pattern, timeout = 30000) {
   let last;
   await waitUntil(
     browser,
     async () => {
-      last = await browser.execute(() => {
-        const button = document.querySelector("header button[aria-label^='Network: ']");
-        return button && { level: button.dataset.level, text: button.ariaLabel.replace("Network: ", "") };
-      });
+      last = await browser.execute((name) => {
+        const button = document.querySelector(`header button[aria-label^='${name}']`);
+        return button && { level: button.dataset.level, text: button.ariaLabel.replace(name, "") };
+      }, `${menu}: `);
       return last?.level === level && pattern.test(last.text);
     },
-    () => `the Network button was never at ${level} with ${pattern}; last: ${JSON.stringify(last)}`,
+    () => `the ${menu} button was never at ${level} with ${pattern}; last: ${JSON.stringify(last)}`,
     { timeout },
   );
 }

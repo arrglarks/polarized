@@ -7,9 +7,10 @@
 // A is the map's owner, with ARR; B joins with BEE.
 
 import { sharedTest } from "../lib/harness.js";
-import { BEE, gatedMapWithArr, joinWith, closeCharacters, logIn, setUpEve, switchOnGated } from "../lib/gated.js";
+import { BEE, gatedMapWithArr, joinWith, logIn, setUpEve, switchOnGated } from "../lib/gated.js";
 import {
   assert,
+  closeCharacters,
   mapMenuToggle,
   openMapMenu,
   openMapName,

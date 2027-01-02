@@ -1,8 +1,9 @@
 <!--
   A top bar menu's popover with its contents in named groups, one showing at
-  a time (#766, #796): the list of them on the left, each with its current
-  state, and the picked one's contents on the right. Settings and the Network
-  menu use it. Put it in a DisclosureMenu's `children`.
+  a time (#766, #796, #803): the list of them on the left, each with its
+  current state, and the picked one's contents on the right. Settings, the
+  Network menu and the Characters menu, whose groups are the characters, use
+  it. Put it in a DisclosureMenu's `children`.
 
   Picking a group is not a layer: Esc closes the whole menu (ADR 0016 rule 17).
 -->
@@ -19,6 +20,9 @@
     picked,
     onPick,
     note,
+    listsOne = true,
+    warnings,
+    below,
     children,
   }: {
     /** The menu's name, over the list: "Settings". */
@@ -26,19 +30,35 @@
     /** Which menu it is, as a class: "settings-panel". */
     name: string;
     groups: readonly PanelGroup<Id>[];
-    /** The group that shows: one of `groups`. */
+    /** The group that shows: one of `groups`, if there are any. */
     picked: Id;
     onPick: (group: Id) => void;
     /** Small and muted, below the list. */
     note?: string | null;
+    /** Whether there is a list with fewer than two groups, too. Without one,
+     * the only group's contents are under its title, or under the menu's name
+     * if there is none. */
+    listsOne?: boolean;
+    /** What is wrong with no group in particular, in orange: above both
+     * columns. With this, a panel without the width for them says only how
+     * many things need attention, if several do, until asked what. */
+    warnings?: readonly string[];
+    /** Below the list, whichever group is picked, or else below the contents. */
+    below?: Snippet;
     /** The picked group's contents. */
     children: Snippet;
   } = $props();
 
-  const shown = $derived(groups.find((g) => g.id === picked)!);
-  const heading = $derived(shown.heading ?? shown.title);
-  /** A closed group with something wrong, which the select can't show. */
-  const troubled = $derived(groups.filter((g) => g.value?.trouble && g.id !== picked));
+  const shown = $derived(groups.find((g) => g.id === picked));
+  const heading = $derived(shown?.heading ?? shown?.title ?? label);
+  const listed = $derived(listsOne || groups.length > 1);
+  /** Each closed group with something wrong, which the select can't show. */
+  const troubled = $derived(
+    groups.flatMap(({ id, title, value }) =>
+      value?.trouble && id !== picked ? [{ text: `${title}: ${value.text}`, mild: value.mild }] : [],
+    ),
+  );
+  const general = $derived((warnings ?? []).map((text) => ({ text, mild: true })));
   const ids = $derived(groups.map((g) => g.id).join());
 
   /** Whether there is the width for the list beside the contents.
@@ -46,11 +66,16 @@
   let columns = $state(true);
   let split = $state<HTMLElement>();
   // The window can get narrower or wider with focus in the list or the
-  // select, and a group can go with focus in it.
+  // select, a group can go with focus in it, and so can what is wrong.
   keepFocusAfter(
-    () => [columns, ids, picked],
+    () => [columns, ids, picked, general.length, troubled.length],
     () => split,
-    () => split?.querySelector<HTMLElement>(".groups select, .groups [aria-current]"),
+    (left) => {
+      const control = (selector: string) => split?.querySelector<HTMLElement>(selector);
+      const inList = control(".groups select, .groups [aria-current]");
+      const inBelow = control(".below button");
+      return left.closest(".below") ? (inBelow ?? inList) : (inList ?? inBelow);
+    },
   );
 
   /** It keeps focus, which a click doesn't give it in WebKit on macOS, so Esc
@@ -65,13 +90,41 @@
   {#if note}<small class="note">{note}</small>{/if}
 {/snippet}
 
-<MenuPanel {label} {name} width="37rem">
+{#snippet belowList()}
+  {#if below}<div class="below">{@render below()}</div>{/if}
+{/snippet}
+
+{#snippet lines(wrong: { text: string; mild?: boolean }[])}
+  {#each wrong as { text, mild }, i (i)}
+    <small class="trouble" class:mild>{text}</small>
+  {/each}
+{/snippet}
+
+<!-- Without columns. -->
+{#snippet briefly(wrong: { text: string; mild?: boolean }[])}
+  {#if warnings && wrong.length > 1}
+    <details class="wrong">
+      <summary class="trouble" class:mild={wrong.every((w) => w.mild)}>
+        {wrong.length} need attention
+      </summary>
+      {@render lines(wrong)}
+    </details>
+  {:else}
+    {@render lines(wrong)}
+  {/if}
+{/snippet}
+
+<MenuPanel {label} {name} width={listed ? "37rem" : undefined}>
   <div
     class="spare-width"
     bind:clientWidth={null, (width) => (columns = (width ?? 0) > 0)}
   ></div>
-  <div class="split" class:columns bind:this={split}>
-    {#if columns}
+  {#if columns}{@render lines(general)}{/if}
+  <div class="split" class:columns={columns && listed} bind:this={split}>
+    {#if !listed}
+      {#if !columns}{@render briefly(general)}{/if}
+      <h2>{heading}</h2>
+    {:else if columns}
       <nav class="groups" aria-label="{label} groups">
         <h2>{label}</h2>
         {#each groups as { id, title, value } (id)}
@@ -80,9 +133,12 @@
             onclick={(e) => pick(e.currentTarget, id)}
           >
             {title}
-            {#if value}<small class:trouble={value.trouble}>{value.text}</small>{/if}
+            {#if value}
+              <small class:trouble={value.trouble} class:mild={value.mild}>{value.text}</small>
+            {/if}
           </button>
         {/each}
+        {@render belowList()}
         {@render noteText()}
       </nav>
     {:else}
@@ -102,16 +158,16 @@
             <option value={id}>{value && !value.trouble ? `${title} (${value.text})` : title}</option>
           {/each}
         </select>
-        {#each troubled as { id, title, value } (id)}
-          <small class="trouble">{title}: {value?.text}</small>
-        {/each}
+        {@render briefly([...general, ...troubled])}
+        {@render belowList()}
       </div>
     {/if}
     <div class="picked" role="group" aria-label={heading}>
       <!-- The select has the title already, and the room is the contents'. -->
-      {#if columns}<h3>{heading}</h3>{/if}
+      {#if columns && listed}<h3>{heading}</h3>{/if}
       {@render children()}
     </div>
+    {#if !listed}{@render belowList()}{/if}
   </div>
 </MenuPanel>
 
@@ -186,8 +242,25 @@
     color: var(--muted);
   }
 
-  small.trouble {
+  .trouble {
     color: var(--danger);
+  }
+
+  .trouble.mild {
+    color: var(--eol-4h);
+  }
+
+  .wrong small {
+    display: block;
+    margin-top: 0.25rem;
+  }
+
+  summary {
+    font-size: 0.9rem;
+  }
+
+  nav .below {
+    padding-top: 0.4rem;
   }
 
   nav .note {

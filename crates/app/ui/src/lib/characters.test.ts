@@ -1,13 +1,15 @@
 import { describe, expect, test } from "vitest";
-import type { CharacterEntry, EsiReason, MapEntry, PresenceShown } from "./bindings";
+import type { CharacterEntry, CharacterStatus, EsiReason, MapEntry, PresenceShown } from "./bindings";
 import {
+  characterGroups,
+  charactersHealth,
   checkMark,
   checkingText,
   gatingLoginText,
-  gatedWithoutCharacterText,
   loginText,
-  menuNeedsAttention,
-  needsAttention,
+  mapsWithoutCharacter,
+  mapWithoutCharacterText,
+  pickedAfter,
   logoutQuestion,
   othersSeeText,
   statusText,
@@ -19,6 +21,15 @@ import {
 const now = 1_800_000_000_000;
 const EVERYTHING: PresenceShown = { location: true, ship: "WithName" };
 const HIDDEN: PresenceShown = { location: false, ship: "Hidden" };
+const SECOND = 1_000;
+const MINUTE = 60 * SECOND;
+
+/** EVE's servers, gone for `ms`. */
+const down = (ms: number): CharacterStatus => ({
+  kind: "EsiError",
+  since: now - ms,
+  retry_at: now + 20 * SECOND,
+});
 
 describe("statusText", () => {
   test("says a working login is logged in", () => {
@@ -32,14 +43,21 @@ describe("statusText", () => {
   });
 
   test("says when an ESI error is retried", () => {
-    expect(statusText({ kind: "EsiError", retry_at: now + 90_000 }, now)).toBe(
-      "EVE servers unreachable, retrying in 2 min",
+    const since = now - MINUTE;
+    expect(statusText({ kind: "EsiError", since, retry_at: now + 90_000 }, now)).toBe(
+      "EVE servers didn't answer, trying again in 2 min",
     );
-    expect(statusText({ kind: "EsiError", retry_at: now + 20_000 }, now)).toBe(
-      "EVE servers unreachable, retrying in 20 s",
+    expect(statusText({ kind: "EsiError", since, retry_at: now + 20_000 }, now)).toBe(
+      "EVE servers didn't answer, trying again in 20 s",
     );
-    expect(statusText({ kind: "EsiError", retry_at: now - 1 }, now)).toBe(
-      "EVE servers unreachable, retrying",
+    expect(statusText({ kind: "EsiError", since, retry_at: now - 1 }, now)).toBe(
+      "EVE servers didn't answer, trying again",
+    );
+  });
+
+  test("says how long they have been gone once that is long", () => {
+    expect(statusText(down(12 * MINUTE + 50 * SECOND), now)).toBe(
+      "EVE servers not reached for 12 min, trying again in 20 s",
     );
   });
 
@@ -48,17 +66,8 @@ describe("statusText", () => {
   });
 });
 
-describe("needsAttention", () => {
-  test("flags expired logins and ESI errors only", () => {
-    expect(needsAttention({ kind: "Ok" })).toBe(false);
-    expect(needsAttention({ kind: "Offline" })).toBe(false);
-    expect(needsAttention({ kind: "TokenExpired" })).toBe(true);
-    expect(needsAttention({ kind: "EsiError", retry_at: now })).toBe(true);
-  });
-});
-
-describe("switchRows", () => {
-  const entry = (map_id: string, name: string, active: boolean): MapEntry => ({
+function entry(map_id: string, name: string, active: boolean, gated = false): MapEntry {
+  return {
     map_id,
     name,
     active,
@@ -67,10 +76,13 @@ describe("switchRows", () => {
     known_peers: 0,
     last_synced_at: null,
     refusal: null,
-    gated: false,
+    gated,
     may_rename: true,
-  });
-  const maps =[entry("a", "Corp", false), entry("b", "Home", true)];
+  };
+}
+
+describe("switchRows", () => {
+  const maps = [entry("a", "Corp", false), entry("b", "Home", true)];
 
   test("names each map's switch, in the switcher's order", () => {
     const switches = [
@@ -231,13 +243,168 @@ describe("gated switches", () => {
     ).toBeNull();
   });
 
-  test("flags the menu when a gated map has no character on", () => {
-    expect(menuNeedsAttention([character({})], [])).toBe(false);
-    expect(menuNeedsAttention([character({})], ["m"])).toBe(true);
-    expect(menuNeedsAttention([character({ status: { kind: "TokenExpired" } })], [])).toBe(true);
-    expect(gatedWithoutCharacterText("Night Ops")).toBe(
+});
+
+/** A character's switch for map `map_id`. */
+const on = (map_id: string, on = true) => ({
+  map_id,
+  on,
+  gated: false,
+  check: null,
+  presence_shown: EVERYTHING,
+});
+
+describe("charactersHealth", () => {
+  const HOME = entry("home", "Home", true);
+  const OLD = entry("old", "Old chain", false);
+  const arr = (fields: Partial<CharacterEntry> = {}) => character({ switches: [on("home")], ...fields });
+  const bee = (fields: Partial<CharacterEntry> = {}) =>
+    character({ character_id: 2, name: "Bee", switches: [], ...fields });
+  const health = (list: CharacterEntry[], maps = [HOME], gatedWithout: string[] = []) =>
+    charactersHealth(list, maps, gatedWithout, now);
+
+  test("is green while all is well, also with a character offline", () => {
+    const fine = { level: "ok", text: "everything is fine" };
+    expect(health([arr()])).toEqual(fine);
+    expect(health([arr({ status: { kind: "Offline" } }), bee()])).toEqual(fine);
+  });
+
+  test("turns from orange to red once EVE's servers have been gone for 5 minutes", () => {
+    expect(health([arr({ status: down(5 * MINUTE - 1) })])).toEqual({
+      level: "trouble",
+      text: "EVE servers didn't answer, trying again",
+    });
+    expect(health([arr({ status: down(5 * MINUTE) })])).toEqual({
+      level: "failed",
+      text: "EVE servers not reached for 5 min",
+    });
+  });
+
+  test("says an outage once, by the character it has hit longest", () => {
+    const list = [arr({ status: down(2 * MINUTE) }), bee({ status: down(12 * MINUTE) })];
+    expect(health(list)).toEqual({ level: "failed", text: "EVE servers not reached for 12 min" });
+  });
+
+  test("is red for an expired login, named once", () => {
+    const expired = arr({ status: { kind: "TokenExpired" }, needs_login_for_gating: true });
+    expect(health([expired, bee()])).toEqual({ level: "failed", text: "Arr: login expired" });
+  });
+
+  test("is orange for a login that can't sync gated maps", () => {
+    expect(health([arr({ needs_login_for_gating: true })])).toEqual({
+      level: "trouble",
+      text: "Arr: log in again to sync gated maps",
+    });
+  });
+
+  test("is orange while the active map or any gated map has no character on", () => {
+    const night = entry("night", "Night Ops", false, true);
+    expect(health([character({ switches: [on("home", false)] })])).toEqual({
+      level: "trouble",
+      text: "no character on for Home",
+    });
+    expect(health([arr()], [HOME, night], ["night"])).toEqual({
+      level: "trouble",
+      text: "no character on for Night Ops",
+    });
+  });
+
+  test("leaves out an old map that is neither gated nor active", () => {
+    expect(health([arr()], [OLD, HOME]).level).toBe("ok");
+  });
+
+  test("is orange with maps but nobody logged in, and green with neither", () => {
+    expect(health([], [HOME], ["home"])).toEqual({ level: "trouble", text: "nobody is logged in" });
+    expect(health([], [])).toEqual({ level: "ok", text: "nobody is logged in" });
+  });
+
+  test("says everything that is wrong, worst first", () => {
+    const list = [
+      arr({ needs_login_for_gating: true, switches: [] }),
+      bee({ status: { kind: "TokenExpired" } }),
+      character({ character_id: 3, name: "Cee", status: down(6 * MINUTE) }),
+    ];
+    expect(health(list)).toEqual({
+      level: "failed",
+      text:
+        "EVE servers not reached for 6 min, Bee: login expired, " +
+        "Arr: log in again to sync gated maps, no character on for Home",
+    });
+  });
+});
+
+describe("the warnings above the characters", () => {
+  const home = entry("home", "Home", true);
+  const night = entry("night", "Night Ops", false, true);
+
+  test("say what a map misses with no character on", () => {
+    expect(mapWithoutCharacterText(night)).toBe(
       "Night Ops is gated and none of your characters is switched on for it, so it can't sync.",
     );
+    expect(mapWithoutCharacterText(home)).toBe(
+      "None of your characters is switched on for Home, so their jumps aren't mapped there.",
+    );
+  });
+
+  test("leave out the active map while there is nobody to switch on", () => {
+    expect(mapsWithoutCharacter([character({})], [home, night], ["night"])).toEqual([home, night]);
+    expect(mapsWithoutCharacter([], [home, night], ["night"])).toEqual([night]);
+  });
+
+  test("name an active map that is gated once", () => {
+    const active = entry("night", "Night Ops", true, true);
+    expect(mapsWithoutCharacter([character({})], [active], ["night"])).toEqual([active]);
+  });
+});
+
+describe("characterGroups", () => {
+  const value = (fields: Partial<CharacterEntry>) => characterGroups([character(fields)], now)[0].value;
+
+  test("lists each character by its state and number of maps", () => {
+    expect(characterGroups([character({ switches: [on("a"), on("b"), on("c", false)] })], now)).toEqual([
+      { id: "1", title: "Arr", value: { text: "Logged in, 2 maps", trouble: false } },
+    ]);
+    expect(value({ switches: [on("a")] })?.text).toBe("Logged in, 1 map");
+    expect(value({ status: { kind: "Offline" } })?.text).toBe("Offline, no maps");
+  });
+
+  test("lists what is wrong instead, in red or orange", () => {
+    expect(value({ status: { kind: "TokenExpired" }, switches: [on("a")] })).toEqual({
+      text: "Login expired",
+      trouble: true,
+    });
+    expect(value({ status: down(7 * MINUTE) })).toEqual({
+      text: "EVE servers not reached for 7 min",
+      trouble: true,
+    });
+    expect(value({ status: down(MINUTE) })).toEqual({
+      text: "EVE servers didn't answer, trying again",
+      trouble: true,
+      mild: true,
+    });
+    expect(value({ needs_login_for_gating: true })).toEqual({
+      text: "Log in again",
+      trouble: true,
+      mild: true,
+    });
+  });
+});
+
+describe("pickedAfter", () => {
+  const ids = (...ids: number[]) => ids.map((character_id) => character({ character_id }));
+
+  test("keeps the picked character while it is there", () => {
+    expect(pickedAfter(ids(1, 2, 3), ids(0, 1, 2), "2")).toBe("2");
+  });
+
+  test("picks the next one once it has logged out, or else the previous one", () => {
+    expect(pickedAfter(ids(1, 2, 3), ids(1, 3), "2")).toBe("3");
+    expect(pickedAfter(ids(1, 2, 3), ids(1, 2), "3")).toBe("2");
+  });
+
+  test("has the first one picked at first, and none without characters", () => {
+    expect(pickedAfter([], ids(1, 2), "")).toBe("1");
+    expect(pickedAfter(ids(1), [], "1")).toBe("");
   });
 });
 
@@ -246,20 +413,18 @@ test("jumps from EVE's servers are nothing to look at, whatever the reason", () 
   const reasons: EsiReason[] = ["NoLog", "MissedJump", "Mismatch", "Unreadable", "NotUnderstood"];
   for (const reason of reasons) {
     const arr = character({ jump_source: { kind: "Esi", reason } });
-    expect(menuNeedsAttention([arr], [])).toBe(false);
+    expect(charactersHealth([arr], [], [], now).level).toBe("ok");
   }
 });
 
 describe("a character on for a gated map whose login can't prove it", () => {
-  test("flags the menu and its row", () => {
+  test("is told to log in again", () => {
     const arr = character({ needs_login_for_gating: true });
-    expect(menuNeedsAttention([arr], [])).toBe(true);
     expect(gatingLoginText(arr)).toBe("Log in again to sync gated maps");
   });
 
   test("is fine once it has logged in again", () => {
     const arr = character({ needs_login_for_gating: false });
-    expect(menuNeedsAttention([arr], [])).toBe(false);
     expect(gatingLoginText(arr)).toBeNull();
   });
 });

@@ -17,6 +17,8 @@ import {
   fitView,
   invoke,
   joinMap,
+  characterRow,
+  closeCharacters,
   openCharacters,
   openPresence,
   pickSetting,
@@ -58,17 +60,10 @@ async function logIn(a) {
   await closeCharacters(a.browser);
 }
 
-async function closeCharacters(browser) {
-  const button = await browser.$("//button[starts-with(normalize-space(.), 'Characters')]");
-  if ((await button.getAttribute("aria-expanded")) === "true") await button.click();
-}
-
 /** Flips the pilot's switch for "Shared chain" in A. */
 async function toggleSwitch(a) {
   const panel = await openCharacters(a.browser);
-  const input = await panel.$(
-    `.//li[span[contains(@class, "name") and normalize-space(.)="${NAME}"]]//label[normalize-space(.)="Shared chain"]/input`,
-  );
+  const input = await (await characterRow(panel, NAME)).$('.//label[normalize-space(.)="Shared chain"]/input');
   const was = await input.isSelected();
   await input.click();
   await a.browser.waitUntil(async () => (await input.isSelected()) !== was, {

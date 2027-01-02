@@ -5,13 +5,13 @@
 
 import { appTest } from "../lib/harness.js";
 import { FULL_SCAN, paste } from "../lib/scans.js";
-import { closeCharacters } from "../lib/gated.js";
 import { waitForWritten } from "../lib/storage.js";
 import {
   addHome,
   assert,
   card,
   clickConnection,
+  closeCharacters,
   createMap,
   cutOff,
   fitView,
