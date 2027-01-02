@@ -621,8 +621,11 @@ export type CharacterId = number;
 export type CharacterStatus = { kind: "Ok" } | 
 /**  The login has expired or was revoked: log in again. */
 { kind: "TokenExpired" } | 
-/**  ESI or EVE SSO failed; it is tried again at `retry_at`. */
-{ kind: "EsiError"; retry_at: UtcMillis } | 
+/**
+ *  ESI or EVE SSO failed; it is tried again at `retry_at`. `since` is the
+ *  first failure after ESI last answered or the character logged in.
+ */
+{ kind: "EsiError"; since: UtcMillis; retry_at: UtcMillis } | 
 /**  The character isn't logged in to the game. */
 { kind: "Offline" };
 

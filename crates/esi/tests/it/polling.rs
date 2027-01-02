@@ -146,6 +146,14 @@ impl Setup {
             .status
     }
 
+    /// ESI has failed since `since`, and is asked again at `retry_at`.
+    fn failing(&self, since: u64, retry_at: u64) -> CharacterStatus {
+        CharacterStatus::EsiError {
+            since: self.millis_at(since),
+            retry_at: self.millis_at(retry_at),
+        }
+    }
+
     fn millis_at(&self, secs: u64) -> i64 {
         (self.start + Duration::from_secs(secs))
             .duration_since(UNIX_EPOCH)
@@ -369,12 +377,7 @@ async fn a_429_pauses_only_that_character_until_retry_after() {
 
     setup.poll_at(0).await;
 
-    assert_eq!(
-        setup.status(ARR),
-        CharacterStatus::EsiError {
-            retry_at: setup.millis_at(30)
-        }
-    );
+    assert_eq!(setup.status(ARR), setup.failing(0, 30));
     assert_eq!(setup.status(BEE), CharacterStatus::Ok);
     let asked = setup.requested();
     assert_eq!(asked[0], (ARR, "online".to_string()));
@@ -399,9 +402,7 @@ async fn a_420_pauses_every_character_until_retry_after() {
 
     setup.poll_at(0).await;
 
-    let paused = CharacterStatus::EsiError {
-        retry_at: setup.millis_at(40),
-    };
+    let paused = setup.failing(0, 40);
     assert_eq!(setup.status(ARR), paused);
     assert_eq!(setup.status(BEE), paused);
     assert_eq!(setup.requested(), routes(ARR, &["online"]));
@@ -441,12 +442,81 @@ async fn a_server_error_is_shown_and_retried_later() {
 
     setup.poll_at(0).await;
 
-    assert_eq!(
-        setup.status(ARR),
-        CharacterStatus::EsiError {
-            retry_at: setup.millis_at(60)
-        }
-    );
+    assert_eq!(setup.status(ARR), setup.failing(0, 60));
+}
+
+/// The retry moves with every try, and the start of the outage stays.
+#[tokio::test]
+async fn an_outage_is_dated_from_its_first_failure_until_esi_answers_again() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+    setup.poll_at(0).await;
+
+    setup.sso.set_routes_down(&["location", "online", "ship"]);
+    for secs in 5..=400 {
+        setup.poll_at(secs).await;
+        let CharacterStatus::EsiError { since, retry_at } = setup.status(ARR) else {
+            panic!("{:?} at {secs}", setup.status(ARR));
+        };
+        assert_eq!(since, setup.millis_at(5), "at {secs}");
+        assert!(retry_at > setup.millis_at(secs), "at {secs}");
+    }
+
+    setup.sso.set_routes_down(&[]);
+    setup.poll_at(470).await;
+    assert_eq!(setup.status(ARR), CharacterStatus::Ok);
+
+    // The next outage is another one.
+    setup.sso.set_routes_down(&["location", "online", "ship"]);
+    setup.poll_at(475).await;
+    assert_eq!(setup.status(ARR), setup.failing(475, 477));
+}
+
+/// EVE SSO is another server: that it still refreshes the login doesn't end
+/// an outage of ESI.
+#[tokio::test]
+async fn a_login_refreshed_during_an_outage_does_not_restart_it() {
+    let setup = Setup::new(&[]).await;
+    // Every use refreshes.
+    setup.sso.set_access_token_lifetime(1);
+    setup.sso.set_character(ARR, FakeCharacter::in_space(JITA));
+    setup.sso.will_log_in(ARR, "Arr Glarks");
+    setup.characters.login().await.unwrap();
+
+    setup.sso.set_routes_down(&["online"]);
+    for minute in 0..=6 {
+        setup.poll_at(60 * minute).await;
+        let failing = setup.failing(0, 60 * (minute + 1));
+        assert_eq!(setup.status(ARR), failing);
+    }
+}
+
+/// A single route that fails is no outage: ESI is reached in between.
+#[tokio::test]
+async fn a_route_that_keeps_failing_alone_counts_from_its_last_failure() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+    setup.sso.set_routes_down(&["online"]);
+    setup.poll_at(0).await;
+    setup.sso.set_routes_down(&["ship"]);
+
+    setup.asked_between(60, 119).await;
+    assert_eq!(setup.status(ARR), setup.failing(60, 120));
+    setup.asked_between(120, 400).await;
+    assert_eq!(setup.status(ARR), setup.failing(360, 420));
+}
+
+/// Logging in again reaches EVE's servers, so an outage from before it is
+/// over.
+#[tokio::test]
+async fn a_new_login_ends_an_outage() {
+    let setup = Setup::new(&[(ARR, FakeCharacter::in_space(JITA))]).await;
+    setup.sso.set_routes_down(&["online"]);
+    setup.poll_at(0).await;
+    assert_eq!(setup.status(ARR), setup.failing(0, 60));
+
+    setup.sso.will_log_in(ARR, "Arr Glarks");
+    setup.characters.login().await.unwrap();
+    setup.poll_at(60).await;
+    assert_eq!(setup.status(ARR), setup.failing(60, 120));
 }
 
 /// Podded or self-destructed: awake in a capsule in a station.
@@ -893,12 +963,7 @@ async fn a_ship_that_keeps_failing_is_not_asked_again_and_again() {
         ships.extend(asked.filter(|(_, route)| route == "ship").map(|_| secs));
     }
     assert_eq!(ships, [5, 8]);
-    assert_eq!(
-        setup.status(ARR),
-        CharacterStatus::EsiError {
-            retry_at: setup.millis_at(68)
-        }
-    );
+    assert_eq!(setup.status(ARR), setup.failing(5, 68));
     assert_eq!(setup.poll_at(68).await, vec![]);
     assert_eq!(setup.status(ARR), CharacterStatus::Ok);
 }
@@ -1362,9 +1427,7 @@ async fn a_jump_is_reported_while_a_ship_or_online_request_that_failed_waits() {
 
         setup.sso.set_routes_down(&[route]);
         assert_eq!(setup.poll_at(due).await, vec![]);
-        let waits = CharacterStatus::EsiError {
-            retry_at: setup.millis_at(due + 60),
-        };
+        let waits = setup.failing(due, due + 60);
         assert_eq!(setup.status(ARR), waits);
         setup.sso.set_routes_down(&[]);
 
@@ -1403,12 +1466,7 @@ async fn a_jump_is_reported_after_a_ship_request_that_timed_out() {
         let polled = tokio::time::timeout(Duration::from_secs(7), setup.poll_at(due)).await;
         assert_eq!(polled, Ok(vec![]), "gave up in time");
         setup.sso.answer_again(ARR);
-        assert_eq!(
-            setup.status(ARR),
-            CharacterStatus::EsiError {
-                retry_at: setup.millis_at(due + 60)
-            }
-        );
+        assert_eq!(setup.status(ARR), setup.failing(due, due + 60));
 
         let next = if system == JITA { J1 } else { J2 };
         setup
@@ -1470,9 +1528,7 @@ async fn jumps_are_reported_however_long_the_online_status_keeps_failing() {
         assert!(setup.poller.presence(ARR).unwrap().online);
         assert_eq!(
             setup.status(ARR),
-            CharacterStatus::EsiError {
-                retry_at: setup.millis_at(60 * minute + 60)
-            }
+            setup.failing(60 * minute, 60 * minute + 60)
         );
         from = to;
     }
@@ -1548,12 +1604,7 @@ async fn a_character_not_known_to_be_online_is_not_asked_where_it_is() {
         let asked = setup.asked_between(60, 179).await;
         let online = |secs| (secs, "online".to_string());
         assert_eq!(asked, [online(60), online(120)]);
-        assert_eq!(
-            setup.status(ARR),
-            CharacterStatus::EsiError {
-                retry_at: setup.millis_at(180)
-            }
-        );
+        assert_eq!(setup.status(ARR), setup.failing(60, 180));
         assert_eq!(setup.poller.presence(ARR).is_some(), polled_before);
     }
 }
@@ -1673,13 +1724,15 @@ async fn nothing_is_asked_without_an_access_token_while_the_ship_waits() {
 
     setup.sso.set_down(true);
     setup.poll_at(5).await;
-    let CharacterStatus::EsiError { retry_at } = setup.status(ARR) else {
-        panic!("{:?}", setup.status(ARR));
-    };
+    let failing = setup.status(ARR);
+    assert!(
+        matches!(failing, CharacterStatus::EsiError { .. }),
+        "{failing:?}"
+    );
     // By then the refresh would work again, but isn't tried yet.
     setup.sso.set_down(false);
     assert_eq!(setup.asked_between(6, 50).await, vec![]);
-    assert_eq!(setup.status(ARR), CharacterStatus::EsiError { retry_at });
+    assert_eq!(setup.status(ARR), failing);
     assert_eq!(locations(setup.asked_between(100, 100).await), [100]);
 }
 

@@ -1284,8 +1284,10 @@ pub enum CharacterStatus {
     Ok,
     /// The login has expired or was revoked: log in again.
     TokenExpired,
-    /// ESI or EVE SSO failed; it is tried again at `retry_at`.
+    /// ESI or EVE SSO failed; it is tried again at `retry_at`. `since` is the
+    /// first failure after ESI last answered or the character logged in.
     EsiError {
+        since: UtcMillis,
         retry_at: UtcMillis,
     },
     /// The character isn't logged in to the game.
@@ -1298,7 +1300,8 @@ impl From<polarized_esi::CharacterStatus> for CharacterStatus {
         match status {
             Esi::Ok => Self::Ok,
             Esi::TokenExpired => Self::TokenExpired,
-            Esi::EsiError { retry_at } => Self::EsiError {
+            Esi::EsiError { since, retry_at } => Self::EsiError {
+                since: UtcMillis(since),
                 retry_at: UtcMillis(retry_at),
             },
             Esi::Offline => Self::Offline,

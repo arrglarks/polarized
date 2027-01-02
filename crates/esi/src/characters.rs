@@ -16,8 +16,11 @@ pub enum CharacterStatus {
     Ok,
     /// The refresh token is missing, expired or revoked: log in again.
     TokenExpired,
-    /// ESI or SSO failed; the next try is at `retry_at` (Unix milliseconds).
+    /// ESI or SSO failed; the next try is at `retry_at`. `since` is the first
+    /// failure after ESI last answered or the character logged in, and stays
+    /// over further tries that fail. Both are Unix milliseconds.
     EsiError {
+        since: i64,
         retry_at: i64,
     },
     /// The character isn't logged in to the game (set by [`crate::Poller`]).
@@ -93,9 +96,23 @@ struct Current {
     cancel: Option<oneshot::Sender<()>>,
 }
 
+/// Requests for a character that failed, with no answer from ESI and no new
+/// login in between.
+#[derive(Clone, Copy)]
+struct Outage {
+    /// When the first one did, in Unix milliseconds.
+    since: i64,
+    /// One of those came since, or nothing failed yet: the next failure
+    /// starts another outage.
+    over: bool,
+}
+
 struct Known {
     name: String,
     status: CharacterStatus,
+    /// The latest one. Kept apart from the status, which is `Ok` for a moment
+    /// when SSO refreshes the login while ESI is still down.
+    outage: Outage,
     access: Option<(AccessToken, i64)>,
     /// The last access token for showing to peers, from the gate login or
     /// narrowed from the tracking login. It was checked before it was put
@@ -115,6 +132,10 @@ impl Known {
         Self {
             name,
             status: CharacterStatus::Ok,
+            outage: Outage {
+                since: 0,
+                over: true,
+            },
             access: None,
             gate_access: None,
             can_narrow: None,
@@ -127,6 +148,32 @@ impl Known {
         if status != CharacterStatus::Ok {
             self.access = None;
         }
+    }
+
+    /// Notes a request that failed at `now`.
+    fn fail(&mut self, now: i64) {
+        if self.outage.over {
+            self.outage = Outage {
+                since: now,
+                over: false,
+            };
+        }
+    }
+
+    /// The status while a request that [failed](Self::fail) waits until
+    /// `retry_at`.
+    fn failing(&self, retry_at: i64) -> CharacterStatus {
+        CharacterStatus::EsiError {
+            since: self.outage.since,
+            retry_at,
+        }
+    }
+
+    /// SSO failed: no access token until it is asked again after `wait`.
+    fn fail_refresh(&mut self, wait: Duration) {
+        let now = now_millis();
+        self.fail(now);
+        self.set_status(self.failing(now + wait.as_millis() as i64));
     }
 
     /// The tracking login is gone or revoked: only another one helps.
@@ -234,6 +281,7 @@ impl Characters {
             .or_insert_with(|| Known::new(session.name.clone()));
         entry.name.clone_from(&session.name);
         entry.status = CharacterStatus::Ok;
+        entry.outage.over = true;
         entry.access = Some((session.access_token, session.expires_at));
         entry.can_narrow = Some(session.has_public_data);
         Ok(CharacterState {
@@ -547,6 +595,24 @@ impl Characters {
         }
     }
 
+    /// The same for a request that [failed](Self::esi_failed), and is made
+    /// again at `retry_at`.
+    pub(crate) fn set_polled_failure(&self, id: u64, retry_at: i64) -> bool {
+        let failing = self.logins.with(id, |k| k.failing(retry_at));
+        failing.is_ok_and(|status| self.set_polled_status(id, status))
+    }
+
+    /// Notes that ESI failed to answer a request for `id` at `now`, in Unix
+    /// milliseconds.
+    pub(crate) fn esi_failed(&self, id: u64, now: i64) {
+        let _ = self.logins.with(id, |k| k.fail(now));
+    }
+
+    /// Notes that ESI answered a request for `id`.
+    pub(crate) fn esi_answered(&self, id: u64) {
+        let _ = self.logins.with(id, |k| k.outage.over = true);
+    }
+
     fn lock(&self) -> MutexGuard<'_, BTreeMap<u64, Known>> {
         self.logins.lock()
     }
@@ -586,7 +652,6 @@ impl Logins {
     /// noted. Updates the character's status. The caller holds the
     /// [`turn`](Self::turn).
     async fn refresh(&self, id: u64) -> Result<AccessToken, TokenErrorOrKeychain> {
-        let set_status = |status| self.with(id, |k| k.set_status(status));
         let stored = match self.load(Kind::Tracking, id).await {
             Ok(Some(token)) => token,
             Ok(None) => {
@@ -604,9 +669,6 @@ impl Logins {
             }
         };
         let answer = self.sso.refresh(&stored).await;
-        let failed = |retry_after: Duration| CharacterStatus::EsiError {
-            retry_at: now_millis() + retry_after.as_millis() as i64,
-        };
         match answer {
             Ok(session) if session.character_id == id => {
                 let access = session.access_token.clone();
@@ -644,9 +706,8 @@ impl Logins {
                 reason,
                 refresh_token,
             }) => {
-                let status = failed(DEFAULT_RETRY);
                 self.settle(Kind::Tracking, id, stored, Some(refresh_token), |k| {
-                    k.set_status(status)
+                    k.fail_refresh(DEFAULT_RETRY)
                 })
                 .await?;
                 Err(TokenError::Failed(reason.to_string()).into())
@@ -655,7 +716,7 @@ impl Logins {
                 reason,
                 retry_after,
             }) => {
-                set_status(failed(retry_after))?;
+                self.with(id, |k| k.fail_refresh(retry_after))?;
                 Err(TokenError::Failed(reason).into())
             }
         }

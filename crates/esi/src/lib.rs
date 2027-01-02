@@ -31,12 +31,13 @@
 //!   too.
 //! - [`Characters::check_all`] refreshes every character's token at start-up,
 //!   which sets each status: `Ok`, or `TokenExpired` when the token is gone,
-//!   expired or revoked, or `EsiError { retry_at }` when SSO can't be reached.
+//!   expired or revoked, or `EsiError { since, retry_at }` when SSO can't be
+//!   reached.
 //! - [`Characters::access_token`] hands out a verified access token, refreshed
 //!   when needed, for ESI calls.
 //! - [`Poller::poll`] asks ESI what is due for every character, reports the
-//!   [`Jump`]s it saw, and sets `Offline` or `EsiError { retry_at }`. See the
-//!   [`Poller`] docs for the rate limits, cache times and intervals.
+//!   [`Jump`]s it saw, and sets `Offline` or `EsiError { since, retry_at }`.
+//!   See the [`Poller`] docs for the rate limits, cache times and intervals.
 //! - [`Poller::affiliations`], [`Poller::names`] and [`Poller::resolve_name`]
 //!   ask ESI's public routes (no token) for characters' corporations and
 //!   alliances and for corporation and alliance names, with the same user
