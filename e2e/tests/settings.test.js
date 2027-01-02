@@ -23,6 +23,7 @@ import {
   openCharacters,
   openMapMenu,
   openNetwork,
+  openNetworkGroup,
   openSettings,
   openSettingsGroup,
   pickSetting,
@@ -292,8 +293,10 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
     // The bar's second row is under the open menu: Esc, in it, gets it back.
     await browser.keys("Escape");
     await browser.keys("Escape");
-    await openNetwork(browser);
-    await look("network");
+    for (const group of ["Peers", "Integrations"]) {
+      await openNetworkGroup(browser, group);
+      await look(`network-${group}`);
+    }
     await (await networkButton(browser)).click();
     await app.eve.putCharacter(90000001, JITA);
     await app.eve.willLogIn(90000001, "Test Pilot");
@@ -308,7 +311,7 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
       const inSight = await browser.execute(
         (...els) => els.map((el) => el.getBoundingClientRect().bottom <= innerHeight),
         await shown.$("select, input, button"),
-        await browser.$(".settings-panel .version"),
+        await browser.$(".settings-panel .note"),
       );
       assert.deepEqual(inSight, [true, true], `${group}: its first setting and the version in sight`);
     }

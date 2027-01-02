@@ -11,7 +11,7 @@ import {
   openJoin,
   networkButton,
   openMapMenu,
-  openNetwork,
+  openNetworkGroup,
   waitForNotice,
   waitForMapSaved,
   waitForSwitcher,
@@ -33,7 +33,7 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   await addHome(ba, "Jita", JITA);
   await waitForTor(ba);
 
-  let peers = await openNetwork(ba);
+  let peers = await openNetworkGroup(ba, "Peers");
   assert.match(await peers.getText(), /Nobody else is on this map yet/);
   const invite = await copyInvite(a);
   await waitForNotice(ba, "Invite copied");
@@ -65,7 +65,7 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   await b.shot("joined");
 
   // Both see each other connected and synced.
-  peers = await openNetwork(bb);
+  peers = await openNetworkGroup(bb, "Peers");
   await waitForText(bb, peers, /connected[\s\S]*synced (just now|\d+ min ago)/, 30000);
   assert.match(await (await networkButton(bb)).getText(), /1\/1 peer/);
   await b.shot("peers-connected");
@@ -110,7 +110,7 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   await b.shot("left");
 
   // A only finds B unreachable.
-  peers = await openNetwork(ba);
+  peers = await openNetworkGroup(ba, "Peers");
   await waitForText(ba, peers, /unreachable since/, 30000);
   await a.shot("peer-unreachable");
 });

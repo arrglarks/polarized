@@ -4,21 +4,27 @@
 // the app's window stays where it is. So does zkillboard.com's.
 // #713: an open menu stays put while that button gets wider or narrower,
 // #716: unless the bar wraps or unwraps, when the menu would cover it.
+// #796: it shows one group at a time, as Settings does.
 
 import { push } from "../lib/corners.js";
+import { createGatedMap, DWELLERS, setUpEve } from "../lib/gated.js";
 import { appTest } from "../lib/harness.js";
 import {
   assert,
   closeNetwork,
   createMap,
+  cutOff,
+  groupValues,
   invoke,
   networkButton,
   openCharacters,
   openMapMenu,
   openNetwork,
+  openNetworkGroup,
   resize,
   restoringSettings,
   setTextSize,
+  switchTo,
   waitForSwitcher,
   waitForText,
   waitForTor,
@@ -33,6 +39,13 @@ function headerControls(browser) {
     ),
   );
 }
+
+/** What the menu's list says of its groups. */
+const values = (browser) => groupValues(browser, ".network-panel");
+
+/** The name of the group that shows in the open menu. */
+const shownGroup = (browser) =>
+  browser.execute(() => document.querySelector(".network-panel .picked").getAttribute("aria-label"));
 
 /** The menu's section named `name`, such as "zKillboard". */
 const section = (menu, name) => menu.$(`section[aria-label="${name}"]`);
@@ -54,7 +67,7 @@ appTest("the Network menu shows Tor, peers and EVE-Scout", "network-menu", async
   let menu = await openNetwork(browser);
   assert.match(await (await menu.$("section[aria-label=EVE-Scout]")).getText(), /not checked without a map/);
   assert.match(await (await menu.$("section[aria-label=Tor]")).getText(), /Tor connected\s+Maps sync with their members over Tor\./);
-  assert.equal(await (await menu.$(".peers")).isExisting(), false, "peers with no map");
+  assert.deepEqual(await values(browser), ["Integrations: Tor connected"], "only Integrations with no map");
   assert.equal(await (await button.$(".badge")).isExisting(), false, "a badge with no map");
   await app.shot("no-maps");
   await closeNetwork(browser);
@@ -68,10 +81,14 @@ appTest("the Network menu shows Tor, peers and EVE-Scout", "network-menu", async
   const badge = await button.$(".badge");
   await badge.waitForExist({ timeout: 30000 });
   assert.equal(await badge.getAttribute("aria-label"), "EVE-Scout not reached");
+  // It opens on Peers, and says in the list what is wrong in another group.
   menu = await openNetwork(browser);
-  await waitForText(browser, await menu.$("section[aria-label=EVE-Scout]"), /not reached/);
-  assert.match(await (await menu.$(".peers")).getText(), /Peers of Home chain\s+Nobody else is on this map yet/);
+  assert.match(await (await menu.$(".picked")).getText(), /Peers of Home chain\s+Nobody else is on this map yet/);
+  assert.deepEqual(await values(browser), ["Peers: no peers yet", "Integrations: EVE-Scout not reached"]);
   await app.shot("with-map");
+  await openNetworkGroup(browser, "Integrations");
+  await waitForText(browser, await menu.$("section[aria-label=EVE-Scout]"), /not reached/);
+  await app.shot("integrations");
 
   // The link opens the default browser.
   const before = await browser.getUrl();
@@ -92,7 +109,9 @@ appTest("the Network menu shows Tor, peers and EVE-Scout", "network-menu", async
   // With the import off, EVE-Scout is "off" and the badge goes.
   await switchEveScoutOff(browser);
   await badge.waitForExist({ reverse: true });
+  // It opens on the group picked last.
   menu = await openNetwork(browser);
+  assert.equal(await shownGroup(browser), "Integrations");
   const eveScout = await menu.$("section[aria-label=EVE-Scout]");
   assert.match(await eveScout.getText(), /off\s+The EVE-Scout import is off for this map\. Turn it on in the Map menu\./);
   await app.shot("import-off");
@@ -107,7 +126,7 @@ appTest("the Network menu shows how zKillboard's feed is read", "network-zkillbo
   app.zkillboard.publish({ system: 30000142, minutesAgo: 3 });
   await createMap(browser, "Home chain");
   await switchEveScoutOff(browser);
-  menu = await openNetwork(browser);
+  menu = await openNetworkGroup(browser, "Integrations");
   const kills = await section(menu, "zKillboard");
   await waitForText(browser, kills, /reading, latest kill [34] min ago/, 30000);
   assert.match(await kills.getText(), /This computer reads zKillboard's feed for the map's other members\./);
@@ -157,9 +176,75 @@ appTest("the badge names every feed that isn't reached", "network-badge", async 
     async () => (await badge.isExisting()) && (await badge.getAttribute("aria-label")) === both,
     { timeout: 30000, timeoutMsg: `the badge never read "${both}"` },
   );
-  const kills = await section(await openNetwork(browser), "zKillboard");
+  const kills = await section(await openNetworkGroup(browser, "Integrations"), "zKillboard");
   assert.match(await kills.getText(), /not reached\s+zKillboard not reached: couldn't connect\./);
   await app.shot("both");
+});
+
+appTest("a gated map's access is a group of its own, which keeps what is under way in it", "network-access", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    await setUpEve(app);
+    await waitForTor(browser);
+    await createMap(browser, "Open chain");
+    await waitForSwitcher(browser, ["Open chain"], "Open chain");
+    await createGatedMap(browser, "Gated chain", [DWELLERS.name]);
+    await waitForSwitcher(browser, ["Gated chain", "Open chain"], "Gated chain");
+
+    // By keyboard, from the Network button: Enter shows a group, and focus stays.
+    await openNetwork(browser);
+    for (const [group, name] of [
+      ["Peers", "Peers of Gated chain"],
+      ["Access", "Access"],
+    ]) {
+      await browser.keys("Tab");
+      await browser.keys("Enter");
+      assert.equal(await shownGroup(browser), name);
+      assert.equal(await browser.execute(() => document.activeElement.firstChild.textContent.trim()), group);
+    }
+    const access = await openNetworkGroup(browser, "Access");
+    await waitForText(browser, access, /Gated: members must be in[\s\S]*ACL: Off/);
+    assert.equal((await values(browser))[1], "Access: ACL off");
+
+    // A refusal and a name half typed are there after a look at another group.
+    await (await access.$("button=Turn the ACL on")).click();
+    const refusal = await access.$(".refusal");
+    await refusal.waitForDisplayed({ timeoutMsg: "an ACL that locks this member out wasn't refused" });
+    const why = await refusal.getText();
+    const box = () => browser.$('.network-panel input[aria-label="Exact character name"]');
+    await (await box()).setValue("Bee Kee");
+    await app.shot("access");
+    await openNetworkGroup(browser, "Peers");
+    assert.equal(await (await box()).isDisplayed(), false, "the ACL's controls show under Peers");
+    await openNetworkGroup(browser, "Access");
+    assert.equal(await (await box()).getValue(), "Bee Kee");
+    assert.equal(await (await browser.$(".network-panel .refusal")).getText(), why);
+    await closeNetwork(browser);
+
+    // A map that isn't gated has no Access, so Peers shows instead.
+    await switchTo(browser, "Open chain");
+    await waitForSwitcher(browser, ["Gated chain", "Open chain"], "Open chain");
+    await openNetwork(browser);
+    assert.equal(await shownGroup(browser), "Peers of Open chain");
+    assert.equal((await values(browser)).length, 2);
+    await closeNetwork(browser);
+    await switchTo(browser, "Gated chain");
+    await waitForSwitcher(browser, ["Gated chain", "Open chain"], "Gated chain");
+    await openNetwork(browser);
+    assert.equal(await shownGroup(browser), "Access");
+    await closeNetwork(browser);
+
+    // Without the width for the list, a select has the groups, and what is
+    // wrong in a closed one shows below it.
+    await resize(browser, 640, 480);
+    await setTextSize(browser, 200);
+    await openNetworkGroup(browser, "Access");
+    await waitForText(browser, await browser.$(".network-panel .groups"), /Integrations: .*EVE-Scout not reached/, 30000);
+    assert.deepEqual(await cutOff(browser), []);
+    await app.shot("select");
+    await browser.keys("Escape");
+    await (await browser.$(".network-panel")).waitForExist({ reverse: true });
+    assert.ok(await (await networkButton(browser)).isFocused(), "Esc gave focus back to the button");
+  });
 });
 
 appTest("with no maps, a character logs in from the bar", "no-maps-login", async (app, browser) => {
@@ -293,7 +378,7 @@ appTest("an open menu makes way when the bar wraps", "network-menus-wrap", async
     await resize(browser, 640, 480);
 
     // The longer status leaves no room for the gear beside Characters.
-    await setTextSize(browser, 150);
+    await setTextSize(browser, 140);
     await pushTor(browser, connecting(5));
     await openCharacters(browser);
     const oneRow = await menuClearOfBar(browser, connecting(5), "Tor 5 %", { open: 0, gear: 0 });
@@ -308,10 +393,10 @@ appTest("an open menu makes way when the bar wraps", "network-menus-wrap", async
     await (await browser.$("header [data-menu-toggle][aria-expanded=true]")).click();
 
     // Here Characters itself goes to the second row, where the gear is already.
-    await setTextSize(browser, 160);
-    await pushTor(browser, connecting(100));
+    await setTextSize(browser, 150);
+    await pushTor(browser, connecting(5));
     await openCharacters(browser);
-    await menuClearOfBar(browser, connecting(100), "Tor 100 %", { open: 0, gear: 1 });
+    await menuClearOfBar(browser, connecting(5), "Tor 5 %", { open: 0, gear: 1 });
     await app.shot("characters-above");
     await menuClearOfBar(browser, { kind: "Ready" }, "no peers yet", { open: 1, gear: 1 });
     await app.shot("characters-wrapped");
@@ -322,7 +407,7 @@ appTest("a menu below the bar makes way too when the bar wraps", "network-counts
   await restoringSettings(app, async () => {
     await createMapWithoutBadge(browser, "The home chain of Hole Dwellers");
     await resize(browser, 640, 480);
-    await setTextSize(browser, 150);
+    await setTextSize(browser, 140);
     await pushTor(browser, connecting(5));
     await (await browser.$("button.online-count")).click();
     const oneRow = await menuClearOfBar(browser, connecting(5), "Tor 5 %", { open: 1, gear: 0 });
