@@ -18,6 +18,8 @@ export const OPTIONS = {
   alike: ["full", "short"],
   /** Lines that aren't part of the tree: no signature, that of the end drawn first, or of both. */
   loops: ["none", "one", "both"],
+  /** The other information on a line: `XL · 3h · <50%`, or `XL · EOL · 3h 07m · reduced`. */
+  labels: ["short", "long"],
   /** Whether the far side's signature, which leads back, shows too. */
   back: ["no", "yes"],
 } as const;

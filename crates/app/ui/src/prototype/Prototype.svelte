@@ -21,7 +21,7 @@
 
 <svelte:window onkeydown={keydown} />
 
-{#snippet choice(label: string, key: "map" | "length" | "alike" | "loops" | "back", options: [string, string][], off = false)}
+{#snippet choice(label: string, key: "map" | "length" | "alike" | "loops" | "back" | "labels", options: [string, string][], off = false)}
   <label class:off>
     {label}
     <select value={params[key]} onchange={(e) => setParam(key, e.currentTarget.value as never)}>
@@ -44,6 +44,7 @@
     {@render choice("Sig ID", "length", [["short", "ABC"], ["full", "ABC-123"]])}
     {@render choice("Same letters twice", "alike", [["full", "ABC-123"], ["short", "ABC"]], params.length === "full")}
     {@render choice("Loop lines", "loops", [["none", "no signature"], ["one", "one end's"], ["both", "both ends'"]])}
+    {@render choice("Line labels", "labels", [["short", "XL · 3h · <50%"], ["long", "XL · EOL · 3h 07m · reduced"]], params.variant === "today")}
     {@render choice("Way back", "back", [["no", "hidden"], ["yes", "shown"]])}
     <button onclick={() => jump(params.map)} disabled={view.unknowns.length === 0}>Jump into an unknown system</button>
     <button onclick={() => reset(params.map)}>Reset</button>

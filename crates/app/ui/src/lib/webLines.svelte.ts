@@ -7,6 +7,7 @@ import type { ConnectionPath, MapEdge } from "./flow";
 import { gapsIn, type LineLook } from "./gaps";
 import { svgPath, type LineRoute, type PictureLine } from "./picture";
 import { lineLabel, shortLabel } from "./wormhole";
+import { params } from "../prototype/params.svelte"; // PROTOTYPE #805
 
 /** A line, and the way it is drawn. */
 type DrawnWay = Pick<PictureLine, "id" | "source" | "target" | "route">;
@@ -48,7 +49,9 @@ export class WebLines {
 
   /** The words of a line's label (#688 D23). */
   get label(): typeof lineLabel {
-    return this.#shown() ? shortLabel : lineLabel;
+    // PROTOTYPE #805: short in the tree too.
+    const short = params.variant !== "today" && params.labels === "short";
+    return this.#shown() || short ? shortLabel : lineLabel;
   }
 
   /** The path to draw of line `id`, whose whole way now is `route`: without its
