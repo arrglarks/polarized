@@ -324,13 +324,13 @@ appTest("a question for a character that isn't showing waits for it", "character
 
   // Rust's answer, which is a question, comes once another character shows.
   await browser.execute(() => {
-    const { fetch } = window;
-    window.fetch = async (...call) => {
-      const answer = await fetch(...call);
-      if (String(call[0]).endsWith("set_character_switch")) {
-        await new Promise((go) => (window.answerSwitch = go));
-      }
-      return answer;
+    const { callbacks } = window.__TAURI_INTERNALS__;
+    callbacks.get = (id) => {
+      const answer = Map.prototype.get.call(callbacks, id);
+      return (data) => {
+        if (data?.kind === "NeedsConfirmation") window.answerSwitch = () => answer(data);
+        else answer?.(data);
+      };
     };
   });
   await pressSwitch(await mapSwitch(await row(menu, NAME), "Second"));
