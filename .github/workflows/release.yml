@@ -4,7 +4,7 @@ name: Release
 # macOS (.dmg) and x86_64 Windows (NSIS .exe), and polarized-headless tarballs
 # for x86_64 and aarch64 Linux, and attaches them all to a draft GitHub
 # Release for the tag, once CI has passed on all three platforms. A human
-# publishes the draft.
+# publishes the draft, and announce-release.yml then posts its notes to Discord.
 #
 # Pushing a tag v<version> runs it; the version must equal
 # workspace.package.version in Cargo.toml. It can also be run by hand
