@@ -635,11 +635,16 @@ export async function openWormhole(browser, sig) {
 }
 
 /** Opens a wormhole's row and the details in it: its far side, its name and
- * kind, when it was first seen, and Collapsed and Remove. Returns the row. */
+ * kind, when it was first seen, and Collapsed and Remove. By keyboard, as a
+ * change that is still to show can move the button from under a click. Returns
+ * the row. */
 export async function openDetails(browser, sig) {
   const row = await openWormhole(browser, sig);
   const details = await row.$("button=Details");
-  if ((await details.getAttribute("aria-expanded")) !== "true") await details.click();
+  if ((await details.getAttribute("aria-expanded")) !== "true") {
+    await focusOn(browser, details);
+    await browser.keys("Enter");
+  }
   await (await row.$("button.details[aria-expanded=true]")).waitForExist({ timeoutMsg: `${sig}'s details never opened` });
   return row;
 }
