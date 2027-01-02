@@ -19,6 +19,9 @@
     picked,
     onPick,
     note,
+    top,
+    listStart,
+    listEnd,
     children,
   }: {
     /** The menu's name, over the list: "Settings". */
@@ -31,6 +34,10 @@
     onPick: (group: Id) => void;
     /** Small and muted, below the list. */
     note?: string | null;
+    /** PROTOTYPE (#803): over both columns, above the list, below it. */
+    top?: Snippet;
+    listStart?: Snippet;
+    listEnd?: Snippet;
     /** The picked group's contents. */
     children: Snippet;
   } = $props();
@@ -70,19 +77,22 @@
     class="spare-width"
     bind:clientWidth={null, (width) => (columns = (width ?? 0) > 0)}
   ></div>
+  {@render top?.()}
   <div class="split" class:columns bind:this={split}>
     {#if columns}
       <nav class="groups" aria-label="{label} groups">
         <h2>{label}</h2>
+        {@render listStart?.()}
         {#each groups as { id, title, value } (id)}
           <button
             aria-current={id === picked ? "true" : undefined}
             onclick={(e) => pick(e.currentTarget, id)}
           >
             {title}
-            {#if value}<small class:trouble={value.trouble}>{value.text}</small>{/if}
+            {#if value}<small class:trouble={value.trouble} class:mild={value.mild}>{value.text}</small>{/if}
           </button>
         {/each}
+        {@render listEnd?.()}
         {@render noteText()}
       </nav>
     {:else}
@@ -103,8 +113,10 @@
           {/each}
         </select>
         {#each troubled as { id, title, value } (id)}
-          <small class="trouble">{title}: {value?.text}</small>
+          <small class="trouble" class:mild={value?.mild}>{title}: {value?.text}</small>
         {/each}
+        {@render listStart?.()}
+        {@render listEnd?.()}
       </div>
     {/if}
     <div class="picked" role="group" aria-label={heading}>
@@ -188,6 +200,10 @@
 
   small.trouble {
     color: var(--danger);
+  }
+
+  small.trouble.mild {
+    color: var(--eol-4h);
   }
 
   nav .note {

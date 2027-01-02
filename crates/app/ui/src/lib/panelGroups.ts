@@ -8,6 +8,8 @@ export interface GroupValue {
   text: string;
   /** Whether something is wrong, which the user should see at once. */
   trouble: boolean;
+  /** PROTOTYPE (#803): whether that is orange, not red. */
+  mild?: boolean;
 }
 
 export interface PanelGroup<Id extends string> {
