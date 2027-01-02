@@ -7,6 +7,7 @@
   import { clock } from "./clock.svelte";
   import { isConflicted } from "./conflict";
   import type { ConnectionPath } from "./flow";
+  import { shownParts } from "./lineParts";
   import { getOpenLine } from "./openLine";
   import LineLabel from "./LineLabel.svelte";
   import LineLabelText from "./LineLabelText.svelte";
@@ -26,7 +27,8 @@
   const conflict = $derived(isConflicted(line));
   // One mark for a conflict or a warning (#261): facts that can't all be
   // true. The size leads, in the inferred style when inferred (#259).
-  const label = $derived(shortLabel(line, clock.now, { conflict }));
+  const parts = $derived(shownParts());
+  const label = $derived(shortLabel(line, clock.now, { conflict, parts }));
   // An import's label dims with it, and lights up with it on hover, next to
   // the selected system or on the picked route (spec #131 §12.2): labels are drawn apart from
   // their line, so the line's state is carried over. So are its signatures.
@@ -60,7 +62,8 @@
     <LineLabelText {label} />
   </LineLabel>
 {/if}
-{#each LINE_ENDS as end (end)}
+<!-- Switched off, they go at once, and not with the web's next picture (#586). -->
+{#each parts.signature ? LINE_ENDS : [] as end (end)}
   {@const signature = drawn.signatures?.[end]}
   {#if signature}
     <LineLabel

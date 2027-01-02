@@ -79,7 +79,7 @@ const HUB = {
 };
 const PICTURE: Picture = {
   cards: { 1: { x: 10, y: 0 }, 2: { x: 300, y: -40 } },
-  lines: [], placed: {}, tries: 7, tidiedUp: false, fromScratch: false,
+  lines: [], choice: "", placed: {}, tries: 7, tidiedUp: false, fromScratch: false,
   connections: [{ ...CONNECTION, first_seen: 1000 }],
   gone: { connections: ["c8", "c9 900"], cards: { 9: { x: 5, y: 5, connections: ["c9 900"], went: 3 } } },
   unfolded: [HUB],

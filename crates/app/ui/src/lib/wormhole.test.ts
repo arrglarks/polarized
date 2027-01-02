@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ConnectionLine } from "./bindings";
+import { ALL_PARTS, type LinePart } from "./lineParts";
 import {
   connectionLabel,
   countdown,
@@ -215,6 +216,39 @@ describe("shortLabel", () => {
 
   test("is nothing when there is nothing to show", () => {
     expect(shortLabel(line(), T0)).toBeNull();
+  });
+
+  describe("with parts switched off (#586)", () => {
+    const at3h = T0 + 20 * H + 1;
+    const reported = { eol: null, mass: { mass: "Reduced" as const, at: T0 }, collapsed: null };
+    const full = line({ size: "XL", reported });
+    /** What `l` says with `off` switched off. */
+    const without = (off: LinePart[], l: ConnectionLine, now: number, conflict = false) => {
+      const parts = { ...ALL_PARTS, ...Object.fromEntries(off.map((part) => [part, false])) };
+      const label = shortLabel(l, now, { conflict, parts });
+      return label && [label.mark, label.size?.text, label.rest].filter(Boolean).join("|");
+    };
+
+    test("leaves out those and no others", () => {
+      expect(without([], full, at3h)).toBe("XL|3h · <50%");
+      expect(without(["size"], full, at3h)).toBe("3h · <50%");
+      expect(without(["timeLeft"], full, at3h)).toBe("XL|<50%");
+      expect(without(["mass"], full, at3h)).toBe("XL|3h");
+      expect(without(["signature"], full, at3h)).toBe("XL|3h · <50%");
+      expect(without(["size", "timeLeft", "mass"], full, at3h)).toBeNull();
+    });
+
+    test("always says ⚠ and collapsed", () => {
+      const all: LinePart[] = ["signature", "size", "timeLeft", "mass"];
+      expect(without(all, full, at3h, true)).toBe("⚠");
+      expect(without(all, line({ collapsed: true, warning: true }), T0)).toBe("⚠|collapsed");
+    });
+
+    test("an expired line without its time left says nothing in its place", () => {
+      expect(without(["timeLeft"], full, T0 + 25 * H)).toBeNull();
+      expect(without(["timeLeft"], full, T0 + 25 * H, true)).toBe("⚠");
+      expect(without(["size", "mass"], full, T0 + 25 * H)).toBe("expired");
+    });
   });
 });
 

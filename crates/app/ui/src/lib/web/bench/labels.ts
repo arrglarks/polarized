@@ -58,7 +58,7 @@ export function signaturesIntoOf(map: WebMap, seed = ""): SignaturesInto {
 
 /** What the page tells the web about the lines of `map`. */
 export function writtenOn(map: WebMap): Written {
-  return { labelWidths: labelWidthsOf(map), signatures: signaturesIntoOf(map) };
+  return { labelWidths: labelWidthsOf(map), signatures: signaturesIntoOf(map), choice: "" };
 }
 
 /** A whole number that follows from the letters of `id`. */

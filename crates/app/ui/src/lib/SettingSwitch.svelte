@@ -1,20 +1,23 @@
 <script lang="ts">
-  // One setting that Rust keeps and is on or off, in the Settings panel: a
-  // checkbox that applies at once.
+  // One setting that is on or off, in the Settings panel: a checkbox that
+  // applies at once.
   import { switchAtOnce } from "./atOnce";
 
   let {
     label,
     on,
     write,
-    onError,
+    onError = (e) => {
+      throw e;
+    },
   }: {
     label: string;
-    /** As last pushed. */
+    /** As last pushed, if Rust keeps it. */
     on: boolean;
-    write: (on: boolean) => Promise<unknown>;
-    /** Shows a refusal in the notices. */
-    onError: (e: unknown) => void;
+    write: (on: boolean) => void | Promise<unknown>;
+    /** Shows a refusal in the notices. A setting that Rust keeps needs it:
+     * only Rust refuses any. */
+    onError?: (e: unknown) => void;
   } = $props();
 
   /** The checkbox keeps focus, which a click doesn't give it in WebKit on
@@ -22,7 +25,7 @@
   function change(checkbox: HTMLInputElement) {
     checkbox.focus();
     const to = checkbox.checked;
-    void switchAtOnce(checkbox, () => on, () => write(to), onError);
+    void switchAtOnce(checkbox, () => on, async () => write(to), onError);
   }
 </script>
 

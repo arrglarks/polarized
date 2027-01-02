@@ -82,6 +82,7 @@
   import { CANVAS_ID, canvas, FocusFallback, focusOnceShown, heldControl } from "./focusFallback";
   import { leadingSignatures } from "./leadingSignature";
   import { keepFocusWhenHidden } from "./leavingControl.svelte";
+  import { lineParts, shownParts } from "./lineParts";
   import { subscribe } from "./topic";
   import { treePicture } from "./tree";
   import SystemNodeCard from "./SystemNode.svelte";
@@ -95,7 +96,7 @@
   import type { Picture as WebPicture } from "./web/web";
   import { WebDrawing } from "./webDrawing.svelte";
   import { WebLines, setWebLines } from "./webLines.svelte";
-  import { labelTextWidth, labelWidthsOf, signaturesIntoOf, stillShown, webMapOf, type MapAndFolds } from "./webMap";
+  import { stillShown, webMapOf, writtenOn, type MapAndFolds } from "./webMap";
   import {
     clampWidth,
     DEFAULT_WIDTH,
@@ -174,14 +175,10 @@
       });
     }
     waitedForWeb = !showsWeb;
-    const map = newest;
+    const [map, parts] = [newest, shownParts()];
     untrack(() => {
       const drawn = drawnMap(folded(map.view, map.unfolded));
-      const written = {
-        labelWidths: labelWidthsOf(drawn, clock.now, labelTextWidth),
-        signatures: signaturesIntoOf(drawn),
-      };
-      web.draw(webMapOf(map), written, map);
+      web.draw(webMapOf(map), writtenOn(drawn, { now: clock.now, parts }), map);
     });
   });
 
@@ -460,11 +457,12 @@
 
   // What the map draws, and the layout's picture of it. Worked out again on
   // every push, when a hub is folded or unfolded and when an unknown system
-  // expires, and the picture when the tree direction changes too.
+  // expires, and the picture when the tree direction or what lines show changes too.
   const drawn = $derived(drawnMap(fold));
   const NOTHING: Picture = { cards: {}, lines: [] };
+  const signatures = $derived(lineParts.signature.value === "on" ? leadingSignatures(drawn) : undefined);
   const picture: Picture = $derived(
-    showsWeb ? (web.picture ?? NOTHING) : treePicture(drawn, treeDirection.value, leadingSignatures(drawn)),
+    showsWeb ? (web.picture ?? NOTHING) : treePicture(drawn, treeDirection.value, signatures),
   );
 
   // How `nodes` are laid out: as the web, or as a tree in this direction. When

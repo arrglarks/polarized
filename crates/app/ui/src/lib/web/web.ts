@@ -31,9 +31,12 @@ export interface Picture extends Memory {
   /**
    * Every line, by its ID. They depend on nothing but the cards' places and
    * what is connected, and their signatures on how wide those are as well
-   * (#806). Their labels also depend on where they were (D23).
+   * (#806). Their labels also depend on where they were (D23), unless the
+   * member has lines show something else since (#586).
    */
   lines: PictureLine[];
+  /** `Written.choice`, as its labels were placed for it. */
+  choice: string;
   /**
    * Where each card that is new was put before any other card moved, and each
    * of a chain without a home that moved to its new connection (D11): with
@@ -65,6 +68,13 @@ export interface Written {
    * enough: that depends on signatures it leaves out.
    */
   signatures: SignaturesInto;
+  /**
+   * Which parts of all this the member has lines show, as text (#586). What is
+   * switched off isn't in the rest. With another choice than in the picture
+   * before, every label is placed again: otherwise labels would stay out of
+   * the way of what no longer shows, or in the way of what does now.
+   */
+  choice: string;
 }
 
 /** What the map itself doesn't say about an update. */
@@ -91,26 +101,28 @@ export interface Occasion extends Partial<Written> {
 
 /** The picture of `map` that follows `previous`, or a first drawing if there is none. */
 export function web(previous: Remembered | null, map: WebMap, occasion: Occasion = {}): Picture {
-  const { away = false, labelWidths = {}, signatures = {}, tidyUp = false, undoTidyUp } = occasion;
+  const { away = false, labelWidths = {}, signatures = {}, choice = "", tidyUp = false, undoTidyUp } = occasion;
   if (undoTidyUp && previous !== null) {
-    const next = web(undoTidyUp, map, { away, labelWidths, signatures });
+    const next = web(undoTidyUp, map, { away, labelWidths, signatures, choice });
     return { ...next, gone: withGone(next.gone, previous, map) };
   }
   const chains = chainsOf(map);
-  const linesOf = (cards: Picture["cards"], before: Remembered | null) =>
-    placeLabels(placeSignatures(drawLines(chains, cards), cards, signatures), cards, labelWidths, signatures, before);
+  const linesOf = (cards: Picture["cards"], before: Remembered | null) => {
+    const lines = placeSignatures(drawLines(chains, cards), cards, signatures);
+    return placeLabels(lines, cards, labelWidths, signatures, before?.choice === choice ? before : null);
+  };
   const anew = (before: Picture["cards"] = {}): Picture => {
     const next = fromScratch(chains, before);
     // Places in the earlier picture mean nothing in this one.
     const memory = remember(previous && forgetPlaces(previous), map, Object.keys(next.cards));
-    return { ...next, lines: linesOf(next.cards, null), ...memory, tidiedUp: false, fromScratch: true };
+    return { ...next, lines: linesOf(next.cards, null), choice, ...memory, tidiedUp: false, fromScratch: true };
   };
   if (previous === null || isAnother(previous, map, chains, away)) return anew();
 
   const next = update(previous, map, chains);
   const kept: Picture = {
-    ...next, lines: linesOf(next.cards, previous), ...remember(previous, map, Object.keys(next.cards)), tidiedUp: false,
-    fromScratch: false,
+    ...next, lines: linesOf(next.cards, previous), choice, ...remember(previous, map, Object.keys(next.cards)),
+    tidiedUp: false, fromScratch: false,
   };
   if (!tidyUp) return kept;
   const tidy = anew(previous.cards);

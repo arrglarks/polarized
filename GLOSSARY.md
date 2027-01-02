@@ -113,7 +113,7 @@ A wormhole signature that a connection's wormhole has been matched to, by a jump
 _Avoid_: Root signature, linked signature
 
 **Leading signature**:
-The signature that leads into a system from one it is connected to: the one to warp to there. The map shows it, by its first letters if they tell it apart, on the connection's line at the card of the system it leads into. The **web** shows both of a connection's signatures, each at the other system's card. The **tree** shows only the one on the way out, from the system before it, and which of the two that is depends on the home.
+The signature that leads into a system from one it is connected to: the one to warp to there. The map shows it, by its first letters if they tell it apart, on the connection's line at the card of the system it leads into. The **web** shows both of a connection's signatures, each at the other system's card. The **tree** shows only the one on the way out, from the system before it, and which of the two that is depends on the home. A setting can hide them on the lines, in both; an unknown system's card always has its own.
 _Avoid_: Entry signature, way in
 
 **Founding signature**:

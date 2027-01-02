@@ -291,6 +291,28 @@ describe("when only signatures change (#806)", () => {
     expect(labels(web(next, map, { signatures: before, labelWidths }))).toEqual(labels(next));
   });
 
+  test("once the member has lines show something else, every label is placed for what shows now (#586)", () => {
+    const signatures = { ...before, "1-5": { 1: sig("RMV-277"), 5: sig("XYZ") } };
+    const shows = { all: { signatures, labelWidths, choice: "all" }, less: { signatures: {}, labelWidths: { "1-5": 20 }, choice: "less" } };
+    const drawnFor = (occasion: Occasion) => {
+      const cards = Object.fromEntries(Object.entries(places).map(([id, [x, y]]) => [id, { x, y }]));
+      return web({ ...web(null, map), cards, lines: [] }, map, occasion);
+    };
+    const first = drawnFor(shows.all);
+    const less = web(first, map, shows.less);
+    // Without signatures in its way, the label is back in the middle.
+    expect(labels(first)["1-5"]).not.toEqual(labels(drawnFor(shows.less))["1-5"]);
+    expect(labels(less)).toEqual(labels(drawnFor(shows.less)));
+    expect(ways(less)).toEqual(ways(first));
+    const again = web(less, map, shows.all);
+    expect(labels(again)).toEqual(labels(first));
+    expect(ways(again)).toEqual(ways(first));
+
+    // From then on, time moves none of them.
+    const later = web(less, map, { ...shows.less, labelWidths: { "1-2": 300, "1-5": 200 } });
+    expect(labels(later)).toEqual(labels(less));
+  });
+
   test("when only time passes, a label that has come to cover one stays", () => {
     const first = pictureOf(map, places, { "1-5": { 1: sig("RMV"), 5: sig("XYZ") } }, { "1-5": 20 });
     const next = web(first, map, { signatures: { "1-5": { 1: sig("RMV"), 5: sig("XYZ") } }, labelWidths: { "1-5": 120 } });

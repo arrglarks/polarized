@@ -4,9 +4,10 @@ import { isConflicted } from "./conflict";
 import type { DrawnMap } from "./flow";
 import { signatureSize } from "./labelSpot";
 import { leadingSignatures } from "./leadingSignature";
+import { ALL_PARTS, type ShownParts } from "./lineParts";
 import { systemCardId, unknownCardId } from "./picture";
 import type { SignaturesInto } from "./web/signatures";
-import type { WebMap } from "./web/web";
+import type { WebMap, Written } from "./web/web";
 import { shortLabel, type LineText } from "./wormhole";
 
 /** A map with the hubs this screen has unfolded. */
@@ -93,10 +94,11 @@ export function labelWidthsOf(
   { connections, unknowns }: { connections: readonly ConnectionLine[]; unknowns: readonly UnknownSystem[] },
   now: number,
   widthOf: (text: string) => number,
+  parts: ShownParts = ALL_PARTS,
 ): Record<string, number> {
   const labels: [id: string, label: LineText | null][] = [
-    ...connections.map((c) => [c.id, shortLabel(c, now, { conflict: isConflicted(c) })] as [string, LineText | null]),
-    ...unknowns.map((u) => [unknownCardId(u), shortLabel(u, now)] as [string, LineText | null]),
+    ...connections.map((c) => [c.id, shortLabel(c, now, { conflict: isConflicted(c), parts })] as [string, LineText | null]),
+    ...unknowns.map((u) => [unknownCardId(u), shortLabel(u, now, { parts })] as [string, LineText | null]),
   ];
   return Object.fromEntries(
     labels.flatMap(([id, label]) => (label === null ? [] : [[id, widthOf(textOf(label)) + 2 * PADDING]])),
@@ -116,6 +118,19 @@ export function signaturesIntoOf(map: Pick<DrawnMap, "systems" | "connections">)
     });
     return [id, Object.fromEntries(into)];
   }));
+}
+
+/** What stands on the lines of `map` at `now`, with only the `parts` that the
+ * member has them show (#586). `widthOf` measures a label's text. */
+export function writtenOn(
+  map: Pick<DrawnMap, "systems" | "connections" | "unknowns">,
+  { now, parts, widthOf = labelTextWidth }: { now: number; parts: ShownParts; widthOf?: (text: string) => number },
+): Written {
+  return {
+    labelWidths: labelWidthsOf(map, now, widthOf, parts),
+    signatures: parts.signature ? signaturesIntoOf(map) : {},
+    choice: JSON.stringify(parts),
+  };
 }
 
 /** A label's text as `LineLabelText.svelte` puts it together. */

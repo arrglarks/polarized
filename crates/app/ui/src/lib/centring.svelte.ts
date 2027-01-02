@@ -2,19 +2,16 @@
 // (GLOSSARY.md, #730). This says when, and `MapView.svelte` pans.
 
 import type { Viewport } from "@xyflow/svelte";
-import { Choice } from "./choice.svelte";
+import { Choice, ON_OFF, type OnOff } from "./choice.svelte";
 import type { FollowedCard } from "./follow";
 import { pageStage, type Stage } from "./playback.svelte";
 
 /** Whether auto-centre is on: one switch for every map of this installation.
  * The centre button switches it. */
-export const autoCentre = new Choice<"on" | "off">({
+export const autoCentre = new Choice<OnOff>({
   key: "polarized.autoCentre",
   label: "Auto-centre",
-  options: [
-    { value: "on", label: "On" },
-    { value: "off", label: "Off" },
-  ],
+  options: ON_OFF,
   initial: "off",
 });
 

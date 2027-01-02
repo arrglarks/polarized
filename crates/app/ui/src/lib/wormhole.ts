@@ -11,6 +11,7 @@ import type {
   MassState,
   Size,
 } from "./bindings";
+import { ALL_PARTS, type ShownParts } from "./lineParts";
 import type { Shown } from "./unknown";
 
 /**
@@ -114,22 +115,26 @@ function timeLeft(ms: number): string {
  * enough to leave the far system's name its room. An expired or collapsed
  * one says only that. `life` gives the colour. The tooltip says it in full,
  * with `connectionLabel`. An unknown system also expires at its own
- * `expires_at`, which it has with no estimate too.
+ * `expires_at`, which it has with no estimate too. A row has every part. A
+ * label on the map (`shortLabel`) has those that `shows` says, and "expired"
+ * goes with the time left.
  */
 export function shortState(
   line: Lifeline & { size_inferred: boolean; expires_at?: number },
   now: number,
+  shows: ShownParts = ALL_PARTS,
 ): { life: LifeState; size: Shown | null; rest: string } {
   const gone = line.expires_at !== undefined && now >= line.expires_at;
   const life = gone ? "expired" : lifeState(line, now);
-  if (life === "expired" || life === "collapsed") return { life, size: null, rest: life };
+  if (life === "collapsed") return { life, size: null, rest: life };
+  if (life === "expired") return { life, size: null, rest: shows.timeLeft ? life : "" };
   const parts: string[] = [];
-  if (line.estimate !== null && (life === "eol4h" || life === "eol1h")) {
+  if (shows.timeLeft && line.estimate !== null && (life === "eol4h" || life === "eol1h")) {
     parts.push(timeLeft(line.estimate.expires_at - now));
   }
   const mass = line.reported.mass;
-  if (mass !== null) parts.push(MASS_LEFT[mass.mass]);
-  const size = line.size === null ? null : { text: line.size, inferred: line.size_inferred };
+  if (shows.mass && mass !== null) parts.push(MASS_LEFT[mass.mass]);
+  const size = !shows.size || line.size === null ? null : { text: line.size, inferred: line.size_inferred };
   return { life, size, rest: parts.join(" · ") };
 }
 
@@ -139,14 +144,16 @@ export function shortState(
  * System panel's rows, as long labels cover more of the map (#688 D23, #805).
  * The size is in the inferred style (italic with a dotted underline) when Rust
  * inferred it (#258, #259). `null` when there is nothing to show, so the line
- * has no label. The exact countdown is in the connection's panel.
+ * has no label. The exact countdown is in the connection's panel. Only the
+ * `parts` that the member has lines show are in it; the mark and "collapsed"
+ * always are (#586).
  */
 export function shortLabel(
   line: Lifeline & { size_inferred: boolean; warning: boolean },
   now: number,
-  { conflict = false }: { conflict?: boolean } = {},
+  { conflict = false, parts = ALL_PARTS }: { conflict?: boolean; parts?: ShownParts } = {},
 ): LineText | null {
-  const { size, rest } = shortState(line, now);
+  const { size, rest } = shortState(line, now, parts);
   return lineText(warningMark({ conflict, warning: line.warning }), size, rest);
 }
 

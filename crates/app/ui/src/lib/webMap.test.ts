@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { ConnectionLine, MapView, SystemCard, UnknownSystem } from "./bindings";
-import { labelWidthsOf, signaturesIntoOf, stillShown, webMapOf } from "./webMap";
+import { ALL_PARTS } from "./lineParts";
+import { labelWidthsOf, signaturesIntoOf, stillShown, webMapOf, writtenOn } from "./webMap";
 
 const H = 60 * 60 * 1000;
 const connection = (id: string, a: number, b: number, more: Partial<ConnectionLine> = {}) =>
@@ -79,6 +80,37 @@ test("both signatures of a connection are at the card they lead into, with the r
     "1:3": { 3: { text: "RMV-277", title: "RMV-277 in J114337 leads here", width: 50 } },
     "2:3": {},
   });
+});
+
+test("what is switched off takes no room on the lines, and the web is told that the choice is another (#586)", () => {
+  const estimate = { eol4h_at: 0, eol1h_at: 3 * H, expires_at: 4 * H };
+  const mass = { mass: "Reduced" as const, at: 0 };
+  const drawn = {
+    systems: [{ id: 1, name: "One", signatures: [{ sig_id: "ABC-123" }] }, { id: 2, name: "Two", signatures: [] }] as unknown as SystemCard[],
+    connections: [
+      connection("1:2", 1, 2, { size: "XL", estimate, reported: { eol: null, mass, collapsed: null } }),
+      connection("1:3", 1, 2, { size: "L" }),
+    ],
+    unknowns: [unknown(1, "AAA-111", 9 * H, { size: "L", reported: { eol: null, mass } })],
+  };
+  const written = (off: Partial<typeof ALL_PARTS>) =>
+    writtenOn(drawn, { now: H / 2, parts: { ...ALL_PARTS, ...off }, widthOf: (text) => 10 * text.length });
+  const every = written({});
+  // "XL · 3h · <50%", "L" and "L · <50%", each with 3 px on both sides.
+  expect(every.labelWidths).toEqual({ "1:2": 146, "1:3": 16, "unknown:1/AAA-111": 86 });
+  expect(every.signatures["1:2"][2].text).toBe("ABC");
+
+  // "3h · <50%" and "<50%".
+  const noSize = written({ size: false });
+  expect(noSize.labelWidths).toEqual({ "1:2": 96, "unknown:1/AAA-111": 46 });
+  expect(noSize.signatures).toEqual(every.signatures);
+  const noSignature = written({ signature: false });
+  expect(noSignature.labelWidths).toEqual(every.labelWidths);
+  expect(Object.values(noSignature.signatures).flatMap(Object.values)).toEqual([]);
+
+  expect(written({}).choice).toBe(every.choice);
+  const choices = [{}, { signature: false }, { size: false }, { timeLeft: false }, { mass: false }].map((off) => written(off).choice);
+  expect(new Set(choices).size).toBe(5);
 });
 
 describe("while a new picture is worked out (#688 D28)", () => {

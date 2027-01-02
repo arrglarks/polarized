@@ -8,6 +8,7 @@
   import type { UnknownPath } from "./flow";
   import LineLabel from "./LineLabel.svelte";
   import LineLabelText from "./LineLabelText.svelte";
+  import { shownParts } from "./lineParts";
   import MapLine from "./MapLine.svelte";
   import { getOpenLine } from "./openLine";
   import { getPlayback } from "./playback.svelte";
@@ -21,7 +22,7 @@
   const unknown = $derived(data!.unknown);
   const life = $derived(lifeState(unknown, clock.now));
   // Led by a ⚠ when facts about its wormhole can't all be true (#261).
-  const label = $derived(shortLabel(unknown, clock.now));
+  const label = $derived(shortLabel(unknown, clock.now, { parts: shownParts() }));
   const mass = $derived(unknown.reported.mass?.mass ?? null);
   let hovered = $state(false);
 </script>

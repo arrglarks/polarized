@@ -23,7 +23,7 @@ const startWorker = (): Drawer => new Worker(new URL("./webWorker.ts", import.me
 
 /** A map to work out. */
 interface Wanted extends Written, Pick<Order, "map"> {
-  /** `map` and `signatures` as text: with the same, it has the same picture. */
+  /** `map`, `signatures` and `choice` as text: with the same, it has the same picture. */
   key: string;
   /** What `map` was made of. */
   of: MapAndFolds;
@@ -143,11 +143,12 @@ export class WebDrawing {
    * waits for it to finish, and then everything since is worked out as one
    * update (D34). A tidy up starts over with the first change instead, so
    * that both show together (D49). A map drawn already, with the same
-   * signatures on its lines, isn't worked out again: only its labels can say
-   * something else, and then they stay where they are (D23).
+   * signatures on its lines and the same choice of what those show, isn't
+   * worked out again: only its labels can say something else, and then they
+   * stay where they are (D23).
    */
-  draw(map: WebMap, { labelWidths, signatures }: Written, of: MapAndFolds): void {
-    const wanted = { map, labelWidths, signatures, of, key: JSON.stringify([map, signatures]) };
+  draw(map: WebMap, { labelWidths, signatures, choice }: Written, of: MapAndFolds): void {
+    const wanted = { map, labelWidths, signatures, choice, of, key: JSON.stringify([map, signatures, choice]) };
     this.#newest = wanted;
     const { tidyUp, again, key } = this.#current ?? {};
     if (this.#loading !== "done") {
@@ -221,14 +222,14 @@ export class WebDrawing {
   }
 
   #ask(wanted: Wanted): void {
-    const { map, labelWidths, signatures, tidyUp, undoTidyUp } = wanted;
+    const { map, labelWidths, signatures, choice, tidyUp, undoTidyUp } = wanted;
     this.#current = wanted;
     try {
       this.#worker ??= this.#started();
       // With none of its pictures showing, the map wasn't open, or showed as a tree.
       const away = this.#shown === null;
       const previous = this.#last?.picture ?? null;
-      this.#worker.postMessage({ previous, map, labelWidths, signatures, away, tidyUp, undoTidyUp });
+      this.#worker.postMessage({ previous, map, labelWidths, signatures, choice, away, tidyUp, undoTidyUp });
     } catch (e) {
       this.#breakDown(errorMessage(e));
     }
