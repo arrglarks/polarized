@@ -32,7 +32,7 @@ import {
   createMap,
   focusOn,
   invoke,
-  openNetwork,
+  openNetworkGroup,
   waitForFocus,
   waitForGone,
   waitForNotice,
@@ -121,7 +121,7 @@ sharedTest("a member's map-wide mark becomes a button as it is made a manager", 
 
   // A makes B a manager, and B takes A's off and makes its own map-wide.
   // Looked up afresh each time, as the menu redraws.
-  const managers = async () => (await openNetwork(ba)).$('section[aria-label="Managers"]');
+  const managers = async () => (await openNetworkGroup(ba, "Access")).$('section[aria-label="Managers"]');
   const make = await (await managers()).$(`button[aria-label="Make ${BEE.name} a manager"]`);
   await make.waitForDisplayed({ timeout: 30000, timeoutMsg: "B was never offered as a manager" });
   await make.click();

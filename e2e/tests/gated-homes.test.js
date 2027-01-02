@@ -23,7 +23,7 @@ import {
   assert,
   card,
   copyInvite,
-  openNetwork,
+  openNetworkGroup,
   waitForCard,
   waitForSwitcher,
   waitForSyncedCard,
@@ -70,7 +70,7 @@ sharedTest("only the owner and managers get the home controls, live", "gated-hom
 
   // A makes B a manager: the controls appear, and B adds a home.
   // Looked up afresh each time, as the menu redraws.
-  const managers = async () => (await openNetwork(ba)).$('section[aria-label="Managers"]');
+  const managers = async () => (await openNetworkGroup(ba, "Access")).$('section[aria-label="Managers"]');
   const make = await (await managers()).$(`button[aria-label="Make ${BEE.name} a manager"]`);
   await make.waitForDisplayed({ timeout: 30000, timeoutMsg: "B was never offered as a manager" });
   await make.click();

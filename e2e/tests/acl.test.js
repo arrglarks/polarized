@@ -37,7 +37,7 @@ import {
   closeNetwork,
   copyInvite,
   openCharacters,
-  openNetwork,
+  openNetworkGroup,
   pressSwitch,
   waitForNotice,
   waitForSyncedCard,
@@ -49,9 +49,9 @@ import {
 const JITA = 30000142;
 const MAP = "Listed chain";
 
-/** Opens the Network menu and returns its ACL section. */
+/** Opens the Network menu on its Access group and returns the ACL section. */
 async function openAcl(browser) {
-  const panel = await openNetwork(browser);
+  const panel = await openNetworkGroup(browser, "Access");
   const section = await panel.$("section[aria-label=ACL]");
   await section.waitForDisplayed({ timeoutMsg: "the Network menu never showed the ACL" });
   return section;
@@ -142,7 +142,7 @@ async function joinWithBee(b, invite) {
 
 /** Waits until `browser`'s Network menu shows `count` peers, all connected. */
 async function waitForConnectedPeers(browser, count) {
-  await openNetwork(browser);
+  await openNetworkGroup(browser, "Peers");
   let last = [];
   await waitUntil(
     browser,
@@ -270,7 +270,7 @@ sharedTest(
       `from ${MAP}: none of its characters is in an allowed corp or alliance any more.`,
       30000,
     );
-    const peers = await openNetwork(ba);
+    const peers = await openNetworkGroup(ba, "Peers");
     const item = await peerItem(peers);
     await waitForText(ba, await item.$(".state"), /^dropped: no character allowed/);
     await a.shot("dropped-outsider");
@@ -336,7 +336,7 @@ sharedTest(
 
     // B goes away: with BEE off it is disconnected, and hears nothing.
     await switchOffLast(b, BEE);
-    await waitForText(ba, await (await peerItem(await openNetwork(ba))).$(".state"), /^(?!connected$)/, 30000);
+    await waitForText(ba, await (await peerItem(await openNetworkGroup(ba, "Peers"))).$(".state"), /^(?!connected$)/, 30000);
 
     // A takes BEE off while B is away.
     const section = await openAcl(ba);
@@ -372,7 +372,7 @@ sharedTest(
 
     // A makes B a manager; B gets the controls.
     // Looked up afresh each time, as the menu redraws.
-    const managers = async () => (await openNetwork(ba)).$('section[aria-label="Managers"]');
+    const managers = async () => (await openNetworkGroup(ba, "Access")).$('section[aria-label="Managers"]');
     const make = await (await managers()).$(`button[aria-label="Make ${BEE.name} a manager"]`);
     await make.waitForDisplayed({ timeout: 30000, timeoutMsg: "B was never offered as a manager" });
     // B's key, as its characters are named by the roster, which may change.
@@ -392,7 +392,7 @@ sharedTest(
 
     // B switches BEE off, so it's disconnected and hears nothing.
     await switchOffLast(b, BEE);
-    await waitForText(ba, await (await peerItem(await openNetwork(ba))).$(".state"), /^(?!connected$)/, 30000);
+    await waitForText(ba, await (await peerItem(await openNetworkGroup(ba, "Peers"))).$(".state"), /^(?!connected$)/, 30000);
 
     // A removes B as manager; B, not knowing, turns the ACL off.
     await (await (await asManager()).$("button=Remove")).click();
@@ -424,7 +424,7 @@ sharedTest(
     const aSection = await openAcl(ba);
     await waitForAclOn(ba, aSection, true);
     await waitForAclNames(ba, aSection, [ARR, BEE]);
-    await waitForText(ba, await (await peerItem(await openNetwork(ba))).$(".state"), /^connected/, 30000);
+    await waitForText(ba, await (await peerItem(await openNetworkGroup(ba, "Peers"))).$(".state"), /^connected/, 30000);
     await a.shot("ignored");
   },
 );

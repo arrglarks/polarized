@@ -219,7 +219,8 @@ export async function switchOnGated(app, character, map) {
   return row;
 }
 
-/** A peer's item in the open Network menu: the only one, or the first. */
+/** A peer's item in the Network menu, open on Peers: the only one, or the
+ * first. */
 export function peerItem(panel) {
   return panel.$(".peer-list > li");
 }

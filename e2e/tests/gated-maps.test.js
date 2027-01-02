@@ -43,7 +43,7 @@ import {
   openJoin,
   mapMenuToggle,
   openMapMenu,
-  openNetwork,
+  openNetworkGroup,
   pressSwitch,
   waitForNotice,
   waitForMapSaved,
@@ -154,8 +154,8 @@ appTest(
     await waitForNotice(browser, `Switch on a character for ${MAP} in Characters to start syncing.`);
 
     // The Network menu shows the policy; nobody is shown yet.
-    const peers = await openNetwork(browser);
-    const policy = await peers.$('section[aria-label="Access policy"]');
+    const access = await openNetworkGroup(browser, "Access");
+    const policy = await access.$('section[aria-label="Access policy"]');
     await waitForText(browser, policy, /Gated: members must be in/);
     await waitForText(browser, policy, /corp hole dwellers[\s\S]*alliance holes/i);
     assert.match(await policy.getText(), /You're shown as nobody yet: switch a character on in Characters/);
@@ -248,11 +248,11 @@ sharedTest(
       [ba, ARR, BEE],
       [bb, BEE, ARR],
     ]) {
-      const peers = await openNetwork(browser);
-      const policy = await peers.$('section[aria-label="Access policy"]');
+      const access = await openNetworkGroup(browser, "Access");
+      const policy = await access.$('section[aria-label="Access policy"]');
       await waitForText(browser, policy, /Gated: members must be in[\s\S]*corp hole dwellers/i);
       await waitForText(browser, policy, new RegExp(`You're shown as ${self.name}`));
-      const item = await peerItem(peers);
+      const item = await peerItem(await openNetworkGroup(browser, "Peers"));
       await waitForText(browser, await item.$(".state"), /^connected$/, 30000);
       await browser.waitUntil(
         async () => {
@@ -317,7 +317,7 @@ sharedTest(
     await a.shot("dropped-notice");
 
     // A's Network menu: B dropped, its character not allowed.
-    const peers = await openNetwork(ba);
+    const peers = await openNetworkGroup(ba, "Peers");
     const item = await peerItem(peers);
     await waitForText(ba, await item.$(".state"), /^dropped: no character allowed, tried again in \d+ min$/);
     assert.deepEqual(await gateCharacters(item), [`${BEE.name} ${OUTSIDERS.name} not allowed`]);

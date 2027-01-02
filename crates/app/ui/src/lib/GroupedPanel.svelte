@@ -1,0 +1,217 @@
+<!--
+  A top bar menu's popover with its contents in named groups, one showing at
+  a time (#766, #796): the list of them on the left, each with its current
+  state, and the picked one's contents on the right. Settings and the Network
+  menu use it. Put it in a DisclosureMenu's `children`.
+
+  Picking a group is not a layer: Esc closes the whole menu (ADR 0016 rule 17).
+-->
+<script lang="ts" generics="Id extends string">
+  import type { Snippet } from "svelte";
+  import { keepFocusAfter } from "./leavingControl.svelte";
+  import MenuPanel from "./MenuPanel.svelte";
+  import type { PanelGroup } from "./panelGroups";
+
+  let {
+    label,
+    name,
+    groups,
+    picked,
+    onPick,
+    note,
+    children,
+  }: {
+    /** The menu's name, over the list: "Settings". */
+    label: string;
+    /** Which menu it is, as a class: "settings-panel". */
+    name: string;
+    groups: readonly PanelGroup<Id>[];
+    /** The group that shows: one of `groups`. */
+    picked: Id;
+    onPick: (group: Id) => void;
+    /** Small and muted, below the list. */
+    note?: string | null;
+    /** The picked group's contents. */
+    children: Snippet;
+  } = $props();
+
+  const shown = $derived(groups.find((g) => g.id === picked)!);
+  const heading = $derived(shown.heading ?? shown.title);
+  /** A closed group with something wrong, which the select can't show. */
+  const troubled = $derived(groups.filter((g) => g.value?.trouble && g.id !== picked));
+  const ids = $derived(groups.map((g) => g.id).join());
+
+  /** Whether there is the width for the list beside the contents.
+   * Without it, a select of the groups is above them instead. */
+  let columns = $state(true);
+  let split = $state<HTMLElement>();
+  // The window can get narrower or wider with focus in the list or the
+  // select, and a group can go with focus in it.
+  keepFocusAfter(
+    () => [columns, ids, picked],
+    () => split,
+    () => split?.querySelector<HTMLElement>(".groups select, .groups [aria-current]"),
+  );
+
+  /** It keeps focus, which a click doesn't give it in WebKit on macOS, so Esc
+   * still closes the panel. */
+  function pick(control: HTMLElement, group: Id) {
+    control.focus();
+    onPick(group);
+  }
+</script>
+
+{#snippet noteText()}
+  {#if note}<small class="note">{note}</small>{/if}
+{/snippet}
+
+<MenuPanel {label} {name} width="37rem">
+  <div
+    class="spare-width"
+    bind:clientWidth={null, (width) => (columns = (width ?? 0) > 0)}
+  ></div>
+  <div class="split" class:columns bind:this={split}>
+    {#if columns}
+      <nav class="groups" aria-label="{label} groups">
+        <h2>{label}</h2>
+        {#each groups as { id, title, value } (id)}
+          <button
+            aria-current={id === picked ? "true" : undefined}
+            onclick={(e) => pick(e.currentTarget, id)}
+          >
+            {title}
+            {#if value}<small class:trouble={value.trouble}>{value.text}</small>{/if}
+          </button>
+        {/each}
+        {@render noteText()}
+      </nav>
+    {:else}
+      <div class="groups">
+        <div class="heading">
+          <h2>{label}</h2>
+          {@render noteText()}
+        </div>
+        <select
+          aria-label="{label} group"
+          value={picked}
+          onchange={(e) => pick(e.currentTarget, e.currentTarget.value as Id)}
+        >
+          <!-- What is wrong can be too long for it: that is in the group, or
+               below while the group is closed. -->
+          {#each groups as { id, title, value } (id)}
+            <option value={id}>{value && !value.trouble ? `${title} (${value.text})` : title}</option>
+          {/each}
+        </select>
+        {#each troubled as { id, title, value } (id)}
+          <small class="trouble">{title}: {value?.text}</small>
+        {/each}
+      </div>
+    {/if}
+    <div class="picked" role="group" aria-label={heading}>
+      <!-- The select has the title already, and the room is the contents'. -->
+      {#if columns}<h3>{heading}</h3>{/if}
+      {@render children()}
+    </div>
+  </div>
+</MenuPanel>
+
+<style>
+  /* What the window has over the least that two columns need. Not measured on
+     the panel: its scrollbar can come and go with the columns, and would then
+     have them come and go too. */
+  .spare-width {
+    position: fixed;
+    left: 0;
+    width: calc(100vw - 32rem);
+  }
+
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
+  .split.columns {
+    grid-template-columns: 11rem minmax(0, 1fr);
+  }
+
+  .groups {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 0.75rem;
+  }
+
+  .groups select {
+    padding: 0.3rem 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+  }
+
+  nav.groups {
+    gap: 0.15rem;
+    padding-right: 0.75rem;
+    border-right: 1px solid var(--border);
+  }
+
+  nav h2 {
+    padding: 0.1rem 0.5rem 0.4rem;
+  }
+
+  nav button {
+    display: grid;
+    padding: 0.35rem 0.5rem;
+    border: none;
+    background: none;
+    text-align: left;
+  }
+
+  nav button:hover {
+    background: var(--bg);
+  }
+
+  nav button[aria-current] {
+    background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  }
+
+  small {
+    color: var(--muted);
+  }
+
+  small.trouble {
+    color: var(--danger);
+  }
+
+  nav .note {
+    margin-top: auto;
+    padding: 0.5rem 0.5rem 0;
+  }
+
+  .picked {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 0.75rem;
+  }
+
+  /* In sight whichever group in the list was scrolled to and picked. */
+  .columns .picked {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    padding-top: 0.1rem;
+  }
+
+  h3 {
+    margin: 0;
+    font-size: 0.9rem;
+  }
+</style>
