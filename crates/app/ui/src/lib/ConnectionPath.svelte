@@ -12,6 +12,7 @@
   import { getPlayback } from "./playback.svelte";
   import { getWebLines } from "./webLines.svelte";
   import { lifeState } from "./wormhole";
+  import { signatures } from "../prototype/signatures.svelte"; // PROTOTYPE #805
 
   let { id, data }: EdgeProps<ConnectionPath> = $props();
 
@@ -25,7 +26,10 @@
   const conflict = $derived(isConflicted(line));
   // One mark for a conflict or a warning (#261): facts that can't all be
   // true. The size leads, in the inferred style when inferred (#259).
-  const label = $derived(web.label(line, clock.now, { conflict }));
+  const said = $derived(web.label(line, clock.now, { conflict }));
+  // PROTOTYPE #805
+  const sig = $derived(signatures.on(id));
+  const label = $derived(sig === null ? said : { ...(said ?? { mark: "", size: null, rest: "" }), sig });
   // An import's label dims with it, and lights up with it on hover, next to
   // the selected system or on the picked route (spec #131 §12.2): labels are drawn apart from
   // their line, so the line's state is carried over.

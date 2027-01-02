@@ -13,10 +13,16 @@
   import ExitTags from "./ExitTags.svelte";
   import KillStrip from "./KillStrip.svelte";
   import { SHOW_EVE_SCOUT_LOGO } from "./eveScout";
+  // PROTOTYPE #805
+  import { params } from "../prototype/params.svelte";
+  import { signatures } from "../prototype/signatures.svelte";
 
   let { data, selected }: NodeProps<SystemNode> = $props();
   const card = $derived(data.card);
   const characters = $derived(data.characters ?? []);
+  // PROTOTYPE #805
+  const ways = $derived(signatures.into(card.id));
+  const waysTitle = $derived(ways.map((w) => w.title).join("\n"));
   const now = $derived(clock.now);
   const first = $derived(characters[0] ?? null);
   /** Every character here, one per line, for the tooltip. */
@@ -41,9 +47,25 @@
   class:selected
   title={card.notes ?? undefined}
 >
-  <div class="badge">{card.class ?? "?"}</div>
+  <div class="badge">
+    {#if params.variant === "B" && ways.length > 0}
+      <div class="stack" title={waysTitle}>
+        <div>{card.class ?? "?"}</div>
+        <!-- The full ID in two lines. -->
+        {#each ways[0].sig.split("-") as part, i (i)}<div class="sig">{part}</div>{/each}
+        {#if ways[0].back}<div class="sig back">↩{ways[0].back.slice(0, 3)}</div>{/if}
+        {#if ways.length > 1}<div class="sig back">+{ways.length - 1}</div>{/if}
+      </div>
+    {:else}
+      {card.class ?? "?"}
+    {/if}
+  </div>
   <div class="body">
     <div class="name">
+      {#if params.variant === "A" && ways.length > 0}
+        <span class="way" title={waysTitle}
+          ><span class="sig">{ways[0].sig}</span>{#if ways.length > 1}<span class="back">+{ways.length - 1}</span>{/if}{#if ways[0].back}<span class="sig back">↩{ways[0].back}</span>{/if}</span>
+      {/if}
       {#if card.home}<span class="mark" title="Home">⌂</span>{/if}
       {#if card.pinned}<span class="mark" title="Pinned">◆</span>{/if}
       {card.name}
@@ -80,10 +102,76 @@
     <div class="hub-text"><EveScoutBadge title="Connections here come from EVE-Scout" /></div>
   {/if}
 {/if}
+{#if params.variant === "C" && ways.length > 0}
+  <div class="tabs">
+    {#each ways as way (way.line + way.title)}
+      <div class="tab sig" class:loop={way.loop} title={way.title}>
+        {way.sig}{#if way.back}<span class="back">{" "}↩{way.back}</span>{/if}
+      </div>
+    {/each}
+  </div>
+{/if}
 <ExitTags exits={data.exits} />
 <Handle type="source" position={Position.Right} />
 
 <style>
+  /* PROTOTYPE #805 */
+  .sig {
+    font-family: ui-monospace, monospace;
+    font-weight: 700;
+  }
+
+  .back {
+    font-weight: 400;
+    opacity: 0.75;
+  }
+
+  .way {
+    margin-right: 2px;
+  }
+
+  .way > .back {
+    margin-left: 3px;
+    font-size: 10px;
+  }
+
+  .stack {
+    display: grid;
+    justify-items: center;
+    line-height: 13px;
+  }
+
+  .stack .sig {
+    font-size: 10px;
+    line-height: 11px;
+  }
+
+  /* In the 14 px between two cards of a column. */
+  .tabs {
+    position: absolute;
+    bottom: calc(100% - 1px);
+    left: 8px;
+    display: flex;
+    gap: 3px;
+  }
+
+  .tab {
+    height: 13px;
+    padding: 0 5px;
+    border: 1px solid var(--border);
+    border-bottom: none;
+    border-radius: 4px 4px 0 0;
+    background: var(--surface);
+    font-size: 10px;
+    line-height: 12px;
+    white-space: nowrap;
+  }
+
+  .tab.loop {
+    border-style: dashed;
+    color: var(--muted);
+  }
+
   /* Nobody sees them. Svelte Flow draws a line only between cards that have
      handles; where they are doesn't matter, as the layout routes the lines. */
   :global(.svelte-flow__handle) {

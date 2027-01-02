@@ -57,6 +57,7 @@
   import { centreButton, centreTarget } from "./follow";
   import GroupCard from "./GroupCard.svelte";
   import GroupPathLine from "./GroupPath.svelte";
+  import { signatures } from "../prototype/signatures.svelte"; // PROTOTYPE #805
   import KeptChains from "./KeptChains.svelte";
   import { killsBySystem, warningsOf } from "./kills";
   import KillWarnings from "./KillWarnings.svelte";
@@ -461,6 +462,9 @@
   const picture: Picture = $derived(
     showsWeb ? (web.picture ?? NOTHING) : treePicture(drawn, treeDirection.value),
   );
+
+  // PROTOTYPE #805
+  $effect.pre(() => signatures.show(drawn, picture));
 
   // How `nodes` are laid out: as the web, or as a tree in this direction. When
   // it changes, the canvas is rebuilt and fits the map. So it does when the map

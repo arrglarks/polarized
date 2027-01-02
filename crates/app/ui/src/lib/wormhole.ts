@@ -110,6 +110,8 @@ export interface LineText {
   mark: string;
   size: Shown | null;
   rest: string;
+  /** PROTOTYPE #805 */
+  sig?: { sig: string; back: string | null };
 }
 
 function lineText(mark: string, size: Shown | null, rest: string): LineText | null {

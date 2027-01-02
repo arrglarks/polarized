@@ -7,11 +7,24 @@
   let { label }: { label: LineText } = $props();
 </script>
 
-{#if label.mark !== ""}<span class="warn-mark">{label.mark}</span>{#if label.size !== null || label.rest !== ""}{" "}{/if}{/if}{#if label.size !== null}<span
+{#if label.sig}<span class="proto-sig">{label.sig.sig}</span>{#if label.sig.back}<span class="proto-back">{" "}↩{label.sig.back}</span>{/if}{#if label.mark !== "" || label.size !== null || label.rest !== ""}{" · "}{/if}{/if}{#if label.mark !== ""}<span class="warn-mark">{label.mark}</span>{#if label.size !== null || label.rest !== ""}{" "}{/if}{/if}{#if label.size !== null}<span
     class:inferred={label.size.inferred}>{label.size.text}</span
   >{#if label.rest !== ""}{" · "}{/if}{/if}{label.rest}
 
 <style>
+  /* PROTOTYPE #805 */
+  .proto-sig {
+    font-family: ui-monospace, monospace;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .proto-back {
+    font-family: ui-monospace, monospace;
+    color: var(--muted);
+    font-weight: 400;
+  }
+
   .warn-mark {
     color: var(--danger);
   }
