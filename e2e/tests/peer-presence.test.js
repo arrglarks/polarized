@@ -17,7 +17,7 @@ import {
   fitView,
   invoke,
   joinMap,
-  characterRow,
+  showCharacter,
   closeCharacters,
   openCharacters,
   openPresence,
@@ -63,7 +63,7 @@ async function logIn(a) {
 /** Flips the pilot's switch for "Shared chain" in A. */
 async function toggleSwitch(a) {
   const panel = await openCharacters(a.browser);
-  const input = await (await characterRow(panel, NAME)).$('.//label[normalize-space(.)="Shared chain"]/input');
+  const input = await (await showCharacter(panel, NAME)).$('.//label[normalize-space(.)="Shared chain"]/input');
   const was = await input.isSelected();
   await input.click();
   await a.browser.waitUntil(async () => (await input.isSelected()) !== was, {

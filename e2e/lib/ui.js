@@ -951,19 +951,25 @@ export async function closeCharacters(browser) {
 
 /** What the characters `panel` shows of `name`, once it is listed, after
  * picking it there if another one shows. */
-export async function characterRow(panel, name) {
+export async function showCharacter(panel, name) {
   const row = panel.$(
     `.//div[contains(@class, "picked") and @aria-label="${name}"]//div[contains(@class, "character") and not(@hidden)]`,
   );
   await panel.waitUntil(
     async () => {
       if (await row.isExisting()) return true;
-      const entry = await panel.$(`.//nav//button[starts-with(normalize-space(.), "${name}")]`);
-      if (await entry.isExisting()) await entry.click();
-      const option = await panel.$(`.//select//option[starts-with(normalize-space(.), "${name}")]`);
-      if (await option.isExisting()) {
-        await (await panel.$(".groups select")).selectByAttribute("value", await option.getAttribute("value"));
-      }
+      // From inside the page: a push can draw the list again at any time.
+      await panel.execute((panel, name) => {
+        const named = (el) => el.textContent.trim().startsWith(name);
+        const entry = [...panel.querySelectorAll("nav > button")].find(named);
+        if (entry) entry.click();
+        const option = [...panel.querySelectorAll("select option")].find(named);
+        if (option) {
+          const select = option.closest("select");
+          select.value = option.value;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      }, name);
       return row.isExisting();
     },
     { timeout: WRITE_TIMEOUT, timeoutMsg: `the characters menu never showed ${name}` },
@@ -1241,7 +1247,7 @@ async function showGroup(browser, panel, group) {
  * as its list says it: "Kills: Off". */
 export function groupValues(browser, panel = ".settings-panel") {
   return browser.execute((panel) =>
-    [...document.querySelectorAll(`${panel} nav button`)].map((button) =>
+    [...document.querySelectorAll(`${panel} nav > button`)].map((button) =>
       [...button.childNodes].map((n) => n.textContent.trim()).filter(Boolean).join(": "),
     ),
     panel,

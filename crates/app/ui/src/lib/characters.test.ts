@@ -388,6 +388,16 @@ describe("characterGroups", () => {
       mild: true,
     });
   });
+
+  test("lists a question that waits until its character shows", () => {
+    const value = (fields: Partial<CharacterEntry>, asking: string[]) =>
+      characterGroups([character(fields)], now, asking)[0].value;
+    const asks = { text: "Needs an answer", trouble: true, mild: true };
+    expect(value({}, ["1"])).toEqual(asks);
+    expect(value({ needs_login_for_gating: true }, ["1"])).toEqual(asks);
+    expect(value({ status: { kind: "TokenExpired" } }, ["1"])?.text).toBe("Login expired");
+    expect(value({}, ["2"])?.text).toBe("Logged in, no maps");
+  });
 });
 
 describe("pickedAfter", () => {

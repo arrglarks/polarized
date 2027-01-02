@@ -6,7 +6,7 @@
 import {
   addHome,
   assert,
-  characterRow,
+  showCharacter,
   closeCharacters,
   copyInvite,
   joinMap,
@@ -155,7 +155,7 @@ export async function logIn(app, character) {
   await app.eve.willLogIn(character.id, character.name);
   const panel = await openCharacters(browser);
   await (await panel.$("button=Log in a character")).click();
-  const row = await characterRow(panel, character.name);
+  const row = await showCharacter(panel, character.name);
   await row.waitForDisplayed({ timeoutMsg: `${character.name} never showed up` });
   await waitForText(browser, await row.$(".status"), /^Logged in/);
   return row;
@@ -179,7 +179,7 @@ export function rowQuestion(row, verb) {
  * other writes.
  */
 export async function clickSwitch(browser, panel, character, map, isSettled) {
-  const row = await characterRow(panel, character.name);
+  const row = await showCharacter(panel, character.name);
   await pressSwitch(await mapSwitch(row, map));
   const question = await rowQuestion(row, "Switch on");
   await browser.waitUntil(async () => (await question.isDisplayed()) || (await isSettled()), {
@@ -200,7 +200,7 @@ export async function clickSwitch(browser, panel, character, map, isSettled) {
 export async function switchOnGated(app, character, map) {
   const browser = app.browser;
   const panel = await openCharacters(browser);
-  const row = await characterRow(panel, character.name);
+  const row = await showCharacter(panel, character.name);
   const isOn = async () => (await mapSwitch(row, map)).isSelected();
   await clickSwitch(browser, panel, character, map, isOn);
   await browser.waitUntil(isOn, {

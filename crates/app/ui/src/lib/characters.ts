@@ -141,17 +141,22 @@ export function gatedWithoutCharacterText(map: string): string {
 }
 
 /** The menu's list: each character with its state and number of maps, or else
- * with what is wrong. */
-export function characterGroups(characters: CharacterEntry[], now: number): PanelGroup<string>[] {
-  return characters.map((c) => ({
-    id: String(c.character_id),
-    title: c.name,
-    value: groupValue(c, now),
-  }));
+ * with what is wrong. `asking` are the IDs of those with a question that
+ * waits until they show. */
+export function characterGroups(
+  characters: CharacterEntry[],
+  now: number,
+  asking: readonly string[] = [],
+): PanelGroup<string>[] {
+  return characters.map((c) => {
+    const id = String(c.character_id);
+    return { id, title: c.name, value: groupValue(c, now, asking.includes(id)) };
+  });
 }
 
-function groupValue(character: CharacterEntry, now: number): GroupValue {
+function groupValue(character: CharacterEntry, now: number, asking: boolean): GroupValue {
   const { level, text } = characterHealth(character, now);
+  if (asking && level !== "failed") return { text: "Needs an answer", trouble: true, mild: true };
   if (level === "trouble") return { text, trouble: true, mild: true };
   if (level === "failed") return { text, trouble: true };
   const on = character.switches.filter((s) => s.on).length;

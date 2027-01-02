@@ -8,7 +8,6 @@ import { push } from "../lib/corners.js";
 import { appTest } from "../lib/harness.js";
 import {
   assert,
-  characterRow as row,
   charactersButton,
   closeCharacters,
   createMap,
@@ -20,7 +19,9 @@ import {
   resize,
   restoringSettings,
   setTextSize,
+  showCharacter as row,
   waitForCharacters,
+  waitForGone,
   waitForSwitcher,
   waitForText,
   waitUntil,
@@ -31,9 +32,9 @@ const PILOT = 90000001;
 const NAME = "Test Pilot";
 const JITA = 30000142;
 
-/** The row's switch for map `map`. */
-function mapSwitch(characterRow, map) {
-  return characterRow.$(`.//label[normalize-space(.)="${map}"]/input`);
+/** The character's switch for map `map`. */
+function mapSwitch(character, map) {
+  return character.$(`.//label[normalize-space(.)="${map}"]/input`);
 }
 
 appTest("a character logs in and asks before being shared by two maps", "characters", async (app, browser) => {
@@ -113,7 +114,6 @@ async function waitForFocus(browser, element, what) {
   });
 }
 
-
 const OTHER = 90000002;
 const OTHER_NAME = "Other Pilot";
 const THIRD = 90000003;
@@ -180,7 +180,7 @@ appTest("Log out… asks in its place, and focus moves on after it", "characters
   // Closing the menu cancels a question open in it. It opens again on the
   // character picked last.
   await closeCharacters(browser);
-  await panel.waitForExist({ reverse: true });
+  await waitForGone(browser, ".characters-panel");
   panel = await openCharacters(browser);
   await (await panel.$(`.picked[aria-label="${OTHER_NAME}"]`)).waitForDisplayed();
   assert.equal(await (await panel.$(".character [role=group]")).isExisting(), false, "no question survived");
@@ -193,8 +193,7 @@ appTest("Log out… asks in its place, and focus moves on after it", "characters
     await waitForFocus(browser, await question.$("button=Cancel"), "Cancel");
     await browser.keys("Tab");
     await browser.keys("Enter");
-    await (await panel.$(`.picked[aria-label="${name}"]`)).waitForExist({
-      reverse: true,
+    await waitForGone(browser, `.characters-panel .picked[aria-label="${name}"]`, {
       timeout: WRITE_TIMEOUT,
       timeoutMsg: `${name} was never logged out`,
     });
@@ -271,7 +270,7 @@ appTest("the menu is used by keyboard, a character at a time", "characters-keybo
 
   // Picking a character is no layer: Esc closes the menu.
   await browser.keys("Escape");
-  await panel.waitForExist({ reverse: true });
+  await waitForGone(browser, ".characters-panel");
   await waitForFocus(browser, await charactersButton(browser), "the button");
 });
 
@@ -309,6 +308,60 @@ appTest("the button says how long EVE's servers have been gone", "characters-out
   await waitForCharacters(browser, "ok", /^everything is fine$/, 90000);
   await browser.execute(() => (Date.now = window.realNow));
   await app.shot("green");
+});
+
+appTest("a question for a character that isn't showing waits for it", "characters-question-waits", async (app, browser) => {
+  await createMap(browser, "First");
+  const panel = await openCharacters(browser);
+  await logInAll(app, browser, panel, [
+    [PILOT, NAME],
+    [OTHER, OTHER_NAME],
+  ]);
+  await closeCharacters(browser);
+  await createMap(browser, "Second");
+  await waitForSwitcher(browser, ["First", "Second"], "Second");
+  const menu = await openCharacters(browser);
+
+  // Rust's answer, which is a question, comes once another character shows.
+  await browser.execute(() => {
+    const { fetch } = window;
+    window.fetch = async (...call) => {
+      const answer = await fetch(...call);
+      if (String(call[0]).endsWith("set_character_switch")) {
+        await new Promise((go) => (window.answerSwitch = go));
+      }
+      return answer;
+    };
+  });
+  await pressSwitch(await mapSwitch(await row(menu, NAME), "Second"));
+  const other = await row(menu, OTHER_NAME);
+  await (await other.$("button=Log out…")).click();
+  const shown = await other.$("[role=group]");
+  await shown.waitForDisplayed({ timeoutMsg: "Log out… didn't ask" });
+  await browser.waitUntil(() => browser.execute(() => typeof window.answerSwitch === "function"), {
+    timeout: WRITE_TIMEOUT,
+    timeoutMsg: "the switch was never answered",
+  });
+  await browser.execute(() => window.answerSwitch());
+
+  // The list says so, and the question that shows stays.
+  let listed;
+  await waitUntil(
+    browser,
+    async () => {
+      listed = await groupValues(browser, ".characters-panel");
+      return listed.includes(`${NAME}: Needs an answer`);
+    },
+    () => `the list never said that ${NAME} asks; last: ${listed}`,
+    { timeout: 5000 },
+  );
+  assert.ok(await shown.isDisplayed(), "the question that showed is gone");
+  await app.shot("waits");
+
+  const question = await (await row(menu, NAME)).$("[role=group]");
+  await question.waitForDisplayed({ timeoutMsg: "the question never showed" });
+  assert.match(await question.getText(), new RegExp(`Switch ${NAME} on in First and Second`));
+  await waitForFocus(browser, await question.$("button=Cancel"), "Cancel");
 });
 
 /** Pushes `characters` and the login `phase` as Rust does, until Rust's own

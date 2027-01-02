@@ -41,7 +41,7 @@
     listsOne?: boolean;
     /** What is wrong with no group in particular, in orange: above both
      * columns. With this, a panel without the width for them says only how
-     * many things need attention, if several do, until asked what. */
+     * many things need attention until asked what. */
     warnings?: readonly string[];
     /** Below the list, whichever group is picked, or else below the contents. */
     below?: Snippet;
@@ -65,17 +65,30 @@
    * Without it, a select of the groups is above them instead. */
   let columns = $state(true);
   let split = $state<HTMLElement>();
-  // The window can get narrower or wider with focus in the list or the
-  // select, a group can go with focus in it, and so can what is wrong.
+  const inPanel = (selector: string) => split?.querySelector<HTMLElement>(selector);
+  const inList = () => inPanel(".groups select, .groups [aria-current]");
+  const inBelow = () => inPanel(".below button");
+  /** How many lines say what is wrong. */
+  const wrongCount = $derived(general.length + troubled.length);
+
+  // Focus stays in the part of the panel it is in. What goes in the contents
+  // while the same group is picked is up to them.
+  // The list or select, and what is below it, are drawn anew when the window
+  // gets narrower or wider, or when a list is needed or no longer is. A group
+  // can go with focus on it, and so can what is wrong.
+  const redrawn = () => [columns, listed, ids, wrongCount];
+  // First, as it is in `.groups` too.
+  keepFocusAfter(redrawn, () => inPanel(".below"), () => inBelow() ?? inList());
   keepFocusAfter(
-    () => [columns, ids, picked, general.length, troubled.length],
-    () => split,
-    (left) => {
-      const control = (selector: string) => split?.querySelector<HTMLElement>(selector);
-      const inList = control(".groups select, .groups [aria-current]");
-      const inBelow = control(".below button");
-      return left.closest(".below") ? (inBelow ?? inList) : (inList ?? inBelow);
-    },
+    redrawn,
+    () => inPanel(".groups") ?? inPanel(".wrong"),
+    () => inList() ?? inBelow(),
+  );
+  // A group can go with focus in its contents.
+  keepFocusAfter(
+    () => [ids, picked],
+    () => inPanel(".picked"),
+    () => inList() ?? inBelow(),
   );
 
   /** It keeps focus, which a click doesn't give it in WebKit on macOS, so Esc
@@ -102,10 +115,10 @@
 
 <!-- Without columns. -->
 {#snippet briefly(wrong: { text: string; mild?: boolean }[])}
-  {#if warnings && wrong.length > 1}
+  {#if warnings && (wrong.length > 1 || general.length > 0)}
     <details class="wrong">
       <summary class="trouble" class:mild={wrong.every((w) => w.mild)}>
-        {wrong.length} need attention
+        {wrong.length === 1 ? "1 needs" : `${wrong.length} need`} attention
       </summary>
       {@render lines(wrong)}
     </details>

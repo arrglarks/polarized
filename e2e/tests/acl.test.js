@@ -32,7 +32,7 @@ import {
 } from "../lib/gated.js";
 import {
   assert,
-  characterRow,
+  showCharacter,
   closeCharacters,
   closeNetwork,
   copyInvite,
@@ -161,7 +161,7 @@ async function waitForConnectedPeers(browser, count) {
 /** Switches `character`, `app`'s last one on, off, answering the question. */
 async function switchOffLast(app, character) {
   const panel = await openCharacters(app.browser);
-  const row = await characterRow(panel, character.name);
+  const row = await showCharacter(panel, character.name);
   await pressSwitch(await mapSwitch(row, MAP));
   const question = await rowQuestion(row, "Switch off");
   await question.waitForDisplayed({ timeoutMsg: "switching the last character off didn't ask" });
@@ -173,7 +173,7 @@ async function switchOffLast(app, character) {
 /** Waits until `character`'s switch for MAP in B's Characters menu is off. */
 async function waitForSwitchedOff(browser, character) {
   const panel = await openCharacters(browser);
-  const toggle = await mapSwitch(await characterRow(panel, character.name), MAP);
+  const toggle = await mapSwitch(await showCharacter(panel, character.name), MAP);
   await browser.waitUntil(async () => !(await toggle.isSelected()), {
     timeout: WRITE_TIMEOUT,
     timeoutMsg: `${character.name} was never switched off`,
@@ -217,7 +217,7 @@ sharedTest(
     // Switching BEE on is refused, saying why.
     await logIn(b, BEE);
     const panel = await openCharacters(bb);
-    const row = await characterRow(panel, BEE.name);
+    const row = await showCharacter(panel, BEE.name);
     const failure = await row.$("[role=alert]");
     await clickSwitch(bb, panel, BEE, MAP, () => failure.isDisplayed());
     await failure.waitForDisplayed({ timeoutMsg: "no red line for a character not on the ACL" });
@@ -253,7 +253,7 @@ sharedTest(
     await waitForSyncedCard(bb, JITA);
     await logIn(b, SCOUT);
     const panel = await openCharacters(bb);
-    const scout = await characterRow(panel, SCOUT.name);
+    const scout = await showCharacter(panel, SCOUT.name);
     await waitForCheckMark(bb, scout, MAP, "✗");
     const failure = await scout.$("[role=alert]");
     await clickSwitch(bb, panel, SCOUT, MAP, () => failure.isDisplayed());
@@ -347,7 +347,7 @@ sharedTest(
     // B still holds the ACL that lists BEE, so switching it on works, and
     // B dials A. A shows its new ACL in the handshake and refuses BEE as
     // not on it; B is told why and BEE is switched off again.
-    const toggle = await mapSwitch(await characterRow(await openCharacters(bb), BEE.name), MAP);
+    const toggle = await mapSwitch(await showCharacter(await openCharacters(bb), BEE.name), MAP);
     await pressSwitch(toggle);
     await closeCharacters(bb);
     await waitForNotice(bb, `Removed from this map's ACL: ${BEE.name} is switched off`, 30000);
@@ -407,7 +407,7 @@ sharedTest(
 
     // BEE back on: B reconnects. A keeps its ACL on; B learns it's no
     // longer a manager, and goes back to A's ACL.
-    const toggle = await mapSwitch(await characterRow(await openCharacters(bb), BEE.name), MAP);
+    const toggle = await mapSwitch(await showCharacter(await openCharacters(bb), BEE.name), MAP);
     await pressSwitch(toggle);
     await bb.waitUntil(async () => toggle.isSelected(), {
       timeout: WRITE_TIMEOUT,

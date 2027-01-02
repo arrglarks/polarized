@@ -3,7 +3,7 @@
   // `GroupedPanel`): its status and login, the maps its jumps go into, and
   // what their other members see of it. Its button's colour says how all of
   // them are (`charactersHealth`).
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import {
     commands,
     events,
@@ -66,6 +66,10 @@
   let questions = $state.raw<Record<string, SwitchQuestion>>({});
   /** Each switch row's follow-up question, to open it once Rust asks. */
   const askers: Record<string, { open(): void } | null> = {};
+  /** By character, by its group's ID: the switch row whose question waits
+   * until the character shows. Opened unseen, it would cancel one that
+   * shows (ADR 0016 rule 15). */
+  let waiting = $state.raw<Record<string, string>>({});
 
   /**
    * A gated switch row's state while it is worked on, by `character:map`:
@@ -86,13 +90,13 @@
   const mapList = $derived(maps?.maps ?? []);
   const gatedWithoutCharacter = $derived(characters?.gated_maps_without_character ?? []);
   const unused = $derived(mapsWithoutCharacter(list, mapList, gatedWithoutCharacter));
-  const groups = $derived(characterGroups(list, clock.now));
+  const groups = $derived(characterGroups(list, clock.now, Object.keys(waiting)));
   const health: Health = $derived(
     characters
       ? charactersHealth(list, mapList, gatedWithoutCharacter, clock.now)
       : { level: "ok", text: "loading" },
   );
-  /** Characters whose new login, asked for from their row, is in the browser. */
+  /** Characters whose new login, asked for in their details, is in the browser. */
   let renewing = $state.raw<CharacterId[]>([]);
   /** The last phase the topic showed for the login this menu started. */
   let lastPhase = $state<LoginPhase | null>(null);
@@ -177,8 +181,21 @@
     questions = { ...questions, [k]: question };
     await tick();
     // A menu closed meanwhile has no row to ask on: the switch stays as it was.
-    askers[k]?.open();
+    if (details) waiting = { ...waiting, [id]: k };
   }
+
+  $effect(() => {
+    // Closing the menu cancels the questions in it.
+    if (!details) {
+      waiting = {};
+      return;
+    }
+    const k = waiting[picked];
+    if (k === undefined) return;
+    const { [picked]: _, ...others } = waiting;
+    waiting = others;
+    untrack(() => askers[k]?.open());
+  });
 
   /** The verb of a switch row's question. */
   function confirmQuestion(id: CharacterId, mapId: string, kind: SwitchQuestion["kind"]) {

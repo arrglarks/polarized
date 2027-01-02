@@ -30,7 +30,7 @@ export function logTrouble(status: LogStatus | null): string | null {
   }
 }
 
-/** What a character's row says its jumps come from, and why if not the logs. */
+/** What the Characters menu says a character's jumps come from, and why if not the logs. */
 export function jumpSourceText(source: JumpSource): { text: string; reason: string | null } {
   switch (source.kind) {
     case "Log":
