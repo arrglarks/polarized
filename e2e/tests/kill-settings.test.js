@@ -103,9 +103,7 @@ appTest(
     assert.equal(app.zkillboard.requests.length, asked, "it asked zKillboard while off");
     await waitForFeed(browser, words);
     await closeNetwork(browser);
-    const badge = await (await networkButton(browser)).$(".badge");
-    const label = (await badge.isExisting()) ? await badge.getAttribute("aria-label") : "";
-    assert.doesNotMatch(label, /zKillboard/);
+    assert.doesNotMatch(await (await networkButton(browser)).getAttribute("aria-label"), /zKillboard/);
     assert.equal(await (await browser.$(STRIP)).isExisting(), false);
     await openSettingsGroup(browser, "Kills");
     assert.equal(await options(browser), "[Off], Show, Show and warn");

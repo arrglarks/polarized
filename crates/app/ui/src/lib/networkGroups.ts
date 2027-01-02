@@ -1,6 +1,5 @@
 // The Network menu's groups (#796), and what its list says under each.
 import type { MapEntry, OwnershipControls, PeersGate, TorState } from "./bindings";
-import { networkStatus } from "./network";
 import type { GroupValue, PanelGroup } from "./panelGroups";
 import { peerCountText } from "./sharing";
 
@@ -15,8 +14,8 @@ export interface NetworkShown {
    * they have arrived, too. */
   gate: PeersGate | null;
   ownership: OwnershipControls | null;
-  /** What the Network button's badge stands for (`feedsBadge`). */
-  badge: string | null;
+  /** Which feeds have failed (`feedsTrouble`). */
+  feeds: string | null;
 }
 
 /** The groups there are: with no maps, only Integrations, and Access only for
@@ -46,8 +45,19 @@ function accessValue({ gate, ownership }: NetworkShown): GroupValue | null {
 }
 
 /** Everything that is wrong, or else how Tor is. */
-function integrationsValue({ tor, badge }: NetworkShown): GroupValue {
-  const { text, trouble } = networkStatus(tor, null);
-  const wrong = [trouble ? text : null, badge].filter((t) => t !== null);
+function integrationsValue({ tor, feeds }: NetworkShown): GroupValue {
+  const { text, trouble } = torValue(tor);
+  const wrong = [trouble ? text : null, feeds].filter((t) => t !== null);
   return wrong.length > 0 ? { text: wrong.join(", "), trouble: true } : { text, trouble: false };
+}
+
+function torValue(tor: TorState): GroupValue {
+  switch (tor.kind) {
+    case "Failed":
+      return { text: "Tor offline", trouble: true };
+    case "Bootstrapping":
+      return { text: `Tor ${tor.percent} %`, trouble: false };
+    case "Ready":
+      return { text: "Tor connected", trouble: false };
+  }
 }

@@ -970,9 +970,27 @@ export async function openPresence(browser, kind) {
   return panel;
 }
 
-/** The header's Network button, whose text is the status it shows. */
+/** The header's Network button, whose name says what is wrong. */
 export function networkButton(browser) {
-  return browser.$("//header//button[starts-with(normalize-space(.), 'Network:')]");
+  return browser.$("header button[aria-label^='Network: ']");
+}
+
+/** Waits until the Network button is at `level` ("ok", "trouble" or
+ * "failed"), and its name after "Network: " matches `pattern`. */
+export async function waitForNetwork(browser, level, pattern, timeout = 30000) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      last = await browser.execute(() => {
+        const button = document.querySelector("header button[aria-label^='Network: ']");
+        return button && { level: button.dataset.level, text: button.ariaLabel.replace("Network: ", "") };
+      });
+      return last?.level === level && pattern.test(last.text);
+    },
+    () => `the Network button was never at ${level} with ${pattern}; last: ${JSON.stringify(last)}`,
+    { timeout },
+  );
 }
 
 /** Opens the Network menu if it is closed, and returns its panel. */
@@ -989,10 +1007,15 @@ export async function closeNetwork(browser) {
   if ((await button.getAttribute("aria-expanded")) === "true") await button.click();
 }
 
-/** Waits for Tor, as the Network button shows it: a peer count, or with
- * no maps "Tor connected". */
+/** Waits for Tor: until then, the Network button's name has it as wrong. */
 export async function waitForTor(browser) {
-  await waitForText(browser, await networkButton(browser), /peer|Tor connected/);
+  await browser.waitUntil(
+    async () => {
+      const button = await networkButton(browser);
+      return (await button.isExisting()) && !/\bTor\b/.test(await button.getAttribute("aria-label"));
+    },
+    { timeout: 10000, timeoutMsg: "Tor never connected" },
+  );
 }
 
 /** Opens the join dialog from the empty state or the Map menu. */

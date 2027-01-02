@@ -1,8 +1,8 @@
 // #265: the Network menu holds Tor, the active map's peers, EVE-Scout's
-// feed and zKillboard's (#500), and its button the status that matters most.
+// feed and zKillboard's (#500), and its button's colour how they all are.
 // #283: the link to eve-scout.com opens in the system's default browser, and
 // the app's window stays where it is. So does zkillboard.com's.
-// #713: an open menu stays put while that button gets wider or narrower,
+// #713: an open menu stays put while a control before it gets wider,
 // #716: unless the bar wraps or unwraps, when the menu would cover it.
 // #796: it shows one group at a time, as Settings does.
 
@@ -25,6 +25,7 @@ import {
   restoringSettings,
   setTextSize,
   switchTo,
+  waitForNetwork,
   waitForSwitcher,
   waitForText,
   waitForTor,
@@ -35,10 +36,13 @@ import {
 function headerControls(browser) {
   return browser.execute(() =>
     [...document.querySelectorAll(".shell > header :is(select, button)")].map((el) =>
-      el.matches("select") ? "switcher" : (el.getAttribute("aria-label") ?? el.textContent.trim().split(/[\s(:]/)[0]),
+      el.matches("select") ? "switcher" : (el.getAttribute("aria-label") ?? el.textContent).split(/[(:]/)[0].trim(),
     ),
   );
 }
+
+/** What the Network button's name says while nothing is wrong. */
+const ALL_WELL = /^everything is running$/;
 
 /** What the menu's list says of its groups. */
 const values = (browser) => groupValues(browser, ".network-panel");
@@ -59,28 +63,24 @@ async function switchEveScoutOff(browser) {
 }
 
 appTest("the Network menu shows Tor, peers and EVE-Scout", "network-menu", async (app, browser) => {
-  // With no maps: Tor and EVE-Scout, no peers, and no badge.
-  assert.deepEqual(await headerControls(browser), ["Network", "Characters", "Open settings"]);
-  await waitForTor(browser);
+  // With no maps: Tor and EVE-Scout, no peers, and all is well.
+  assert.deepEqual(await headerControls(browser), ["Characters", "Network", "Open settings"]);
+  await waitForNetwork(browser, "ok", ALL_WELL);
   const button = await networkButton(browser);
-  assert.match(await button.getText(), /Tor connected$/);
+  assert.equal(await button.getText(), "", "the button has text");
   let menu = await openNetwork(browser);
   assert.match(await (await menu.$("section[aria-label=EVE-Scout]")).getText(), /not checked without a map/);
   assert.match(await (await menu.$("section[aria-label=Tor]")).getText(), /Tor connected\s+Maps sync with their members over Tor\./);
   assert.deepEqual(await values(browser), ["Integrations: Tor connected"], "only Integrations with no map");
-  assert.equal(await (await button.$(".badge")).isExisting(), false, "a badge with no map");
   await app.shot("no-maps");
   await closeNetwork(browser);
 
-  // With a map: its peers, and a badge, as it imports a feed not reached.
+  // With a map: its peers, and red, as it imports a feed not reached.
   await createMap(browser, "Home chain");
   await waitForSwitcher(browser, ["Home chain"], "Home chain");
-  assert.deepEqual(await headerControls(browser), ["switcher", "Map", "Network", "Characters", "Open settings"]);
-  await waitForText(browser, button, /no peers yet/);
+  assert.deepEqual(await headerControls(browser), ["switcher", "Map", "Characters", "Network", "Open settings"]);
   // The fake feed's port is closed, so it is never reached.
-  const badge = await button.$(".badge");
-  await badge.waitForExist({ timeout: 30000 });
-  assert.equal(await badge.getAttribute("aria-label"), "EVE-Scout not reached");
+  await waitForNetwork(browser, "failed", /^EVE-Scout not reached$/);
   // It opens on Peers, and says in the list what is wrong in another group.
   menu = await openNetwork(browser);
   assert.match(await (await menu.$(".picked")).getText(), /Peers of Home chain\s+Nobody else is on this map yet/);
@@ -106,9 +106,9 @@ appTest("the Network menu shows Tor, peers and EVE-Scout", "network-menu", async
   await menu.waitForExist({ reverse: true });
   assert.ok(await button.isFocused(), "Esc gave focus back to the button");
 
-  // With the import off, EVE-Scout is "off" and the badge goes.
+  // With the import off, EVE-Scout is "off" and no longer counts.
   await switchEveScoutOff(browser);
-  await badge.waitForExist({ reverse: true });
+  await waitForNetwork(browser, "ok", ALL_WELL);
   // It opens on the group picked last.
   menu = await openNetwork(browser);
   assert.equal(await shownGroup(browser), "Integrations");
@@ -130,9 +130,7 @@ appTest("the Network menu shows how zKillboard's feed is read", "network-zkillbo
   const kills = await section(menu, "zKillboard");
   await waitForText(browser, kills, /reading, latest kill [34] min ago/, 30000);
   assert.match(await kills.getText(), /This computer reads zKillboard's feed for the map's other members\./);
-  const button = await networkButton(browser);
-  const badge = await button.$(".badge");
-  await badge.waitForExist({ reverse: true });
+  await waitForNetwork(browser, "ok", ALL_WELL);
   await app.shot("reading");
 
   // Only a click opens zKillboard, in the default browser.
@@ -152,30 +150,25 @@ appTest("the Network menu shows how zKillboard's feed is read", "network-zkillbo
     await kills.getText(),
     /zKillboard asked this computer to wait\. Trying again (in \d+ s|now)\. No other member is sending kills either\./,
   );
-  assert.equal(await badge.getAttribute("aria-label"), "zKillboard blocks this computer");
+  await waitForNetwork(browser, "failed", /^zKillboard blocks this computer$/);
   await app.shot("blocked");
 
   // It goes back by itself, first through a failure that isn't a block.
   app.zkillboard.refuse(503);
   await waitForText(browser, kills, /not reached, latest kill [345] min ago/, 30000);
   assert.match(await kills.getText(), /zKillboard not reached: returned HTTP 503\./);
-  assert.equal(await badge.getAttribute("aria-label"), "zKillboard not reached");
+  await waitForNetwork(browser, "failed", /^zKillboard not reached$/);
   await app.shot("not-reached");
   app.zkillboard.recover();
   await waitForText(browser, kills, /reading, latest kill [345] min ago/, 30000);
-  await badge.waitForExist({ reverse: true });
+  await waitForNetwork(browser, "ok", ALL_WELL);
 }, { kills: true });
 
-appTest("the badge names every feed that isn't reached", "network-badge", async (app, browser) => {
+appTest("the Network button names every feed that isn't reached", "network-feeds", async (app, browser) => {
   await waitForTor(browser);
   await createMap(browser, "Home chain");
   // Both feeds' ports are closed.
-  const both = "EVE-Scout not reached, zKillboard not reached";
-  const badge = await (await networkButton(browser)).$(".badge");
-  await browser.waitUntil(
-    async () => (await badge.isExisting()) && (await badge.getAttribute("aria-label")) === both,
-    { timeout: 30000, timeoutMsg: `the badge never read "${both}"` },
-  );
+  await waitForNetwork(browser, "failed", /^EVE-Scout not reached, zKillboard not reached$/);
   const kills = await section(await openNetworkGroup(browser, "Integrations"), "zKillboard");
   assert.match(await kills.getText(), /not reached\s+zKillboard not reached: couldn't connect\./);
   await app.shot("both");
@@ -256,166 +249,180 @@ appTest("with no maps, a character logs in from the bar", "no-maps-login", async
   assert.ok(await (await browser.$("h1=No maps yet")).isDisplayed());
 });
 
-/** What the Network button reads, with the "!" of its badge, and where the
- * open menu is, both at one moment. */
-function buttonAndMenu(browser) {
-  return browser.execute(() => {
-    const { left, top } = document.querySelector("header .menu-panel").getBoundingClientRect();
-    const text = document.querySelector("header button.network").textContent;
-    return { button: text.replace("Network:", "").replace(/\s+/g, " ").trim(), menu: { left, top } };
-  });
-}
-
-/** Waits until the Network button reads `text`, running `cause` before each
- * look, and returns where the open menu is then. */
-async function menuOnceButtonReads(browser, text, cause = () => {}) {
-  let last;
-  await waitUntil(
-    browser,
-    async () => {
-      await cause();
-      last = await buttonAndMenu(browser);
-      return last.button === text;
-    },
-    () => `the Network button never read "${text}"; last: "${last?.button}"`,
-    { timeout: 30000 },
-  );
-  return last.menu;
-}
-
-/** Creates the map `name`, whose Network button reads "no peers yet" and has
- * no badge: with the EVE-Scout import off, every feed it takes is reached. */
-async function createMapWithoutBadge(browser, name) {
-  await waitForTor(browser);
-  await createMap(browser, name);
-  await invoke(browser, "set_eve_scout_import", { on: false });
-  await waitForText(browser, await networkButton(browser), /no peers yet$/);
-}
-
 /** Shows Tor as `tor` until Rust's next push of the installation. */
 async function pushTor(browser, tor) {
   const installation = await browser.execute(() => window.__TAURI_INTERNALS__.invoke("get_installation"));
   await push(browser, "installation", { ...installation, tor });
 }
 
-appTest("an open menu stays put while the Network button changes", "network-menus-stay", async (app, browser) => {
-  await createMapWithoutBadge(browser, "Home chain");
-  await openCharacters(browser);
-  const menu = await menuOnceButtonReads(browser, "no peers yet");
-  await app.shot("before");
+appTest("the Network button is yellow while Tor connects, and red once it fails", "network-tor", async (app, browser) => {
+  await waitForNetwork(browser, "ok", ALL_WELL);
+  // Again and again, as Rust can push the real state in between.
+  const shows = (tor, level, text) =>
+    waitUntil(
+      browser,
+      async () => {
+        await pushTor(browser, tor);
+        const button = await networkButton(browser);
+        return (
+          (await button.getAttribute("data-level")) === level &&
+          (await button.getAttribute("aria-label")) === `Network: ${text}`
+        );
+      },
+      () => `the Network button was never at ${level}, saying "${text}"`,
+    );
+  await shows({ kind: "Bootstrapping", percent: 40 }, "trouble", "connecting to Tor, 40 %");
+  await app.shot("connecting");
+  await shows({ kind: "Failed", retrying_at: Date.now() + 60_000 }, "failed", "Tor couldn't connect");
+  await app.shot("failed");
+  await shows({ kind: "Ready" }, "ok", "everything is running");
+});
 
-  // Another member switches EVE-Scout's import, whose feed isn't reached.
-  await invoke(browser, "set_eve_scout_import", { on: true });
-  assert.deepEqual(await menuOnceButtonReads(browser, "no peers yet!"), menu, "the badge came");
-  await app.shot("badge");
-  await invoke(browser, "set_eve_scout_import", { on: false });
-  assert.deepEqual(await menuOnceButtonReads(browser, "no peers yet"), menu, "the badge went");
+/** Shows `count` characters, which makes the Characters button wider, until
+ * Rust's next push of them. */
+async function pushCharacters(browser, count) {
+  const characters = Array.from({ length: count }, (_, i) => ({
+    character_id: 90000001 + i,
+    name: `Pilot ${i + 1}`,
+    status: { kind: "Ok" },
+    switches: [],
+    needs_login_for_gating: false,
+    jump_source: null,
+  }));
+  await push(browser, "characters", { characters, login: null, gated_maps_without_character: [] });
+}
 
-  const connecting = () => pushTor(browser, { kind: "Bootstrapping", percent: 5 });
-  assert.deepEqual(await menuOnceButtonReads(browser, "Tor 5 %", connecting), menu, "a shorter status");
-  await app.shot("shorter-status");
-}, { kills: true });
-
-appTest("in a small window, the Map menu stays put too", "network-menus-stay-small", async (app, browser) => {
-  // The switcher before the Map menu cuts this name short, by as much as the
-  // Network button needs.
-  await createMapWithoutBadge(browser, "The home chain of Hole Dwellers");
-  await resize(browser, 640, 480);
-  await openMapMenu(browser);
-  const menu = await menuOnceButtonReads(browser, "no peers yet");
-  await app.shot("before");
-
-  const connecting = () => pushTor(browser, { kind: "Bootstrapping", percent: 5 });
-  assert.deepEqual(await menuOnceButtonReads(browser, "Tor 5 %", connecting), menu);
-  await app.shot("shorter-status");
-}, { kills: true });
-
-/** What the Network button reads, the row of the open menu's button and of
- * the gear (0 is the top bar's first), how far the menu is below the lowest
- * button of its bar, and where it is, all at one moment. */
-function rowsAndMenu(browser) {
+/** What the Characters button reads, the row of the open menu's button and of
+ * the gear (0 is the top bar's first), where the former is, how far the menu
+ * is below the lowest button of its bar, and where it is, all at one moment. */
+function barAndMenu(browser) {
   return browser.execute(() => {
     const box = (el) => el.getBoundingClientRect();
     const firstRow = box(document.querySelector("header .switcher"));
     const row = (el) => (box(el).top < firstRow.bottom ? 0 : 1);
     const open = document.querySelector("[data-menu-toggle][aria-expanded=true]");
     const bar = open.closest("header, .toolbar");
+    const toggles = [...document.querySelectorAll("header [data-menu-toggle]")];
     const bottoms = [...bar.querySelectorAll("[data-menu-toggle]")].map((el) => box(el).bottom);
     const { left, top } = box(bar.querySelector(".menu-panel"));
-    const network = document.querySelector("header button.network").textContent;
     return {
-      button: network.replace("Network:", "").replace(/\s+/g, " ").trim(),
-      rows: { open: row(open), gear: row(document.querySelector("header .settings [data-menu-toggle]")) },
+      characters: toggles.map((el) => el.textContent.trim()).find((text) => text.startsWith("Characters")),
+      rows: { open: row(open), gear: row(document.querySelector("header [aria-label='Open settings']")) },
+      toggleLeft: box(open).left,
       gap: top - Math.max(...bottoms),
       menu: { left, top },
     };
   });
 }
 
-/** Shows Tor as `tor` until the Network button reads `text`, the bar is laid
- * out as `rows`, and the open menu is right under its bar's buttons, so that
- * it covers none. Returns where the menu is. */
-async function menuClearOfBar(browser, tor, text, rows) {
+appTest("an open menu stays put while the map's name gets longer", "network-menus-stay", async (app, browser) => {
+  await createMap(browser, "Home");
+  await waitForSwitcher(browser, ["Home"], "Home");
+  await openCharacters(browser);
+  const before = await barAndMenu(browser);
+  await app.shot("before");
+
+  // As another member would, with this menu open.
+  const NAME = "Home chain of the Hole Dwellers";
+  await invoke(browser, "rename_map", { name: NAME });
+  await waitForSwitcher(browser, [NAME], NAME);
+  const after = await barAndMenu(browser);
+  assert.ok(after.toggleLeft > before.toggleLeft + 20, "the Characters button didn't move");
+  assert.deepEqual(after.menu, before.menu);
+  await app.shot("longer-name");
+});
+
+/** Shows `count` characters until the bar is laid out as `rows`, and the open
+ * menu is right under its bar's buttons, so that it covers none. Returns
+ * where the menu and its button are. */
+async function menuClearOfBar(browser, count, rows) {
   let last;
   await waitUntil(
     browser,
     async () => {
-      await pushTor(browser, tor);
-      last = await rowsAndMenu(browser);
+      await pushCharacters(browser, count);
+      last = await barAndMenu(browser);
       const inRows = last.rows.open === rows.open && last.rows.gear === rows.gear;
-      return last.button === text && inRows && last.gap > 0 && last.gap < 8;
+      return last.characters === `Characters (${count})` && inRows && last.gap > 0 && last.gap < 8;
     },
-    () => `no menu right under the bar with "${text}" in rows ${JSON.stringify(rows)}; last: ${JSON.stringify(last)}`,
+    () =>
+      `no menu right under the bar with ${count} characters in rows ${JSON.stringify(rows)}; last: ${JSON.stringify(last)}`,
   );
-  return last.menu;
+  return { menu: last.menu, toggleLeft: last.toggleLeft };
 }
 
-const connecting = (percent) => ({ kind: "Bootstrapping", percent });
+appTest("in a small window, the Map menu stays put too", "network-menus-stay-small", async (app, browser) => {
+  await restoringSettings(app, async () => {
+    // The switcher before the Map menu cuts this name short, by as much as
+    // the Characters button needs.
+    const NAME = "The home chain of Hole Dwellers";
+    await createMap(browser, NAME);
+    await waitForSwitcher(browser, [NAME], NAME);
+    await resize(browser, 640, 480);
+    await setTextSize(browser, 140);
+    await openMapMenu(browser);
+    const before = await menuClearOfBar(browser, 0, { open: 0, gear: 0 });
+    await app.shot("before");
+    const after = await menuClearOfBar(browser, 100, { open: 0, gear: 0 });
+    assert.ok(after.toggleLeft < before.toggleLeft - 10, "the Map button didn't move");
+    assert.deepEqual(after.menu, before.menu);
+    await app.shot("more-characters");
+  });
+});
+
+/** Makes the window just wide enough for the bar to fit one row with no
+ * characters, with its switcher as narrow as it gets: with 100, the Network
+ * button and the gear wrap. */
+async function fitBarInOneRow(browser) {
+  const width = await browser.execute(() => {
+    const header = document.querySelector("header");
+    const { paddingLeft, paddingRight, columnGap } = getComputedStyle(header);
+    const switcher = header.querySelector(".switcher");
+    // `.map-controls` has no box of its own.
+    const items = [...header.children].flatMap((el) => (el.matches(".map-controls") ? [...el.children] : [el]));
+    const widths = items.map((el) =>
+      el === switcher ? parseFloat(getComputedStyle(el).flexBasis) : el.getBoundingClientRect().width,
+    );
+    const gaps = parseFloat(columnGap) * (items.length - 1);
+    return Math.ceil(widths.reduce((a, b) => a + b, gaps) + parseFloat(paddingLeft) + parseFloat(paddingRight));
+  });
+  await resize(browser, width + 5, 600);
+}
 
 appTest("an open menu makes way when the bar wraps", "network-menus-wrap", async (app, browser) => {
   await restoringSettings(app, async () => {
-    await createMapWithoutBadge(browser, "The home chain of Hole Dwellers");
-    await resize(browser, 640, 480);
+    await createMap(browser, "The home chain of Hole Dwellers");
+    await setTextSize(browser, 200);
+    await pushCharacters(browser, 0);
+    await fitBarInOneRow(browser);
 
-    // The longer status leaves no room for the gear beside Characters.
-    await setTextSize(browser, 140);
-    await pushTor(browser, connecting(5));
     await openCharacters(browser);
-    const oneRow = await menuClearOfBar(browser, connecting(5), "Tor 5 %", { open: 0, gear: 0 });
+    const oneRow = await menuClearOfBar(browser, 0, { open: 0, gear: 0 });
     await app.shot("one-row");
-    const wrapped = await menuClearOfBar(browser, connecting(100), "Tor 100 %", { open: 0, gear: 1 });
+    const wrapped = await menuClearOfBar(browser, 100, { open: 0, gear: 1 });
     await app.shot("gear-wrapped");
-    const wider = await menuClearOfBar(browser, { kind: "Ready" }, "no peers yet", { open: 0, gear: 1 });
-    assert.deepEqual(wider, wrapped, "it moved though the rows stayed");
-    const unwrapped = await menuClearOfBar(browser, connecting(5), "Tor 5 %", { open: 0, gear: 0 });
-    assert.deepEqual(unwrapped, oneRow, "it isn't back where it was");
+    const wider = await menuClearOfBar(browser, 1000, { open: 0, gear: 1 });
+    assert.deepEqual(wider.menu, wrapped.menu, "it moved though the rows stayed");
+    const unwrapped = await menuClearOfBar(browser, 0, { open: 0, gear: 0 });
+    assert.deepEqual(unwrapped.menu, oneRow.menu, "it isn't back where it was");
     await app.shot("unwrapped");
-    await (await browser.$("header [data-menu-toggle][aria-expanded=true]")).click();
-
-    // Here Characters itself goes to the second row, where the gear is already.
-    await setTextSize(browser, 150);
-    await pushTor(browser, connecting(5));
-    await openCharacters(browser);
-    await menuClearOfBar(browser, connecting(5), "Tor 5 %", { open: 0, gear: 1 });
-    await app.shot("characters-above");
-    await menuClearOfBar(browser, { kind: "Ready" }, "no peers yet", { open: 1, gear: 1 });
-    await app.shot("characters-wrapped");
   });
-}, { kills: true });
+});
 
 appTest("a menu below the bar makes way too when the bar wraps", "network-counts-wrap", async (app, browser) => {
   await restoringSettings(app, async () => {
-    await createMapWithoutBadge(browser, "The home chain of Hole Dwellers");
-    await resize(browser, 640, 480);
-    await setTextSize(browser, 140);
-    await pushTor(browser, connecting(5));
+    await createMap(browser, "The home chain of Hole Dwellers");
+    await setTextSize(browser, 200);
+    await pushCharacters(browser, 0);
+    await fitBarInOneRow(browser);
+
     await (await browser.$("button.online-count")).click();
-    const oneRow = await menuClearOfBar(browser, connecting(5), "Tor 5 %", { open: 1, gear: 0 });
+    const oneRow = await menuClearOfBar(browser, 0, { open: 1, gear: 0 });
     await app.shot("one-row");
-    await menuClearOfBar(browser, connecting(100), "Tor 100 %", { open: 1, gear: 1 });
+    await menuClearOfBar(browser, 100, { open: 1, gear: 1 });
     await app.shot("wrapped");
-    const unwrapped = await menuClearOfBar(browser, connecting(5), "Tor 5 %", { open: 1, gear: 0 });
-    assert.deepEqual(unwrapped, oneRow, "it isn't back where it was");
+    const unwrapped = await menuClearOfBar(browser, 0, { open: 1, gear: 0 });
+    assert.deepEqual(unwrapped.menu, oneRow.menu, "it isn't back where it was");
     await app.shot("unwrapped");
   });
-}, { kills: true });
+});

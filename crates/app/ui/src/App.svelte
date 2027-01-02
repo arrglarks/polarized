@@ -156,15 +156,15 @@
           {/if}
         </div>
       {/if}
-      <NetworkMenu
-        tor={installation.tor}
-        map={activeMap}
-        feed={installation.eve_scout}
-        {eveScoutImport}
-        onError={failed}
-      />
       <CharactersMenu onError={failed} />
-      <div class="settings">
+      <div class="end">
+        <NetworkMenu
+          tor={installation.tor}
+          map={activeMap}
+          feed={installation.eve_scout}
+          {eveScoutImport}
+          onError={failed}
+        />
         <SettingsMenu
           updateCheck={installation.updates.check}
           routes={installation.routes}
@@ -290,7 +290,10 @@
     display: contents;
   }
 
-  .settings {
+  /* At the bar's far end, and wrapped together. */
+  .end {
+    display: flex;
+    gap: min(0.5rem, 7.5px);
     margin-left: auto;
   }
 

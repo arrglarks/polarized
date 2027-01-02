@@ -2,9 +2,8 @@
   // The top bar's Network menu (#265), in groups as Settings is (#796,
   // `GroupedPanel`): the active map's peers; who gets into a gated map; and
   // Tor, EVE-Scout's feed and zKillboard's (#500), as status only, but for
-  // the links to both. Its button shows the one that matters most
-  // (`networkStatus`), with a badge while a feed the map takes isn't
-  // reached (`feedsBadge`). A gated map's peers also show each peer's gate
+  // the links to both. Its button's colour says how all of them are
+  // (`networkHealth`). A gated map's peers also show each peer's gate
   // characters as this member last checked them. Its Access group has its
   // access policy and who this member is shown as (ADR 0014), and, for a map
   // with an owner key, its owner, managers and ACL, which the owner and
@@ -37,11 +36,12 @@
     openEveScout,
     SHOW_EVE_SCOUT_LOGO,
   } from "./eveScout";
-  import { feedsBadge } from "./feeds";
+  import { feedsTrouble } from "./feeds";
   import AclSection from "./AclSection.svelte";
   import { kindLabel, policyNameText } from "./gated";
   import GroupedPanel from "./GroupedPanel.svelte";
-  import { networkStatus } from "./network";
+  import { networkHealth } from "./network";
+  import NetworkButton from "./NetworkButton.svelte";
   import { type NetworkGroupId, networkGroups } from "./networkGroups";
   import OwnershipControls from "./OwnershipControls.svelte";
   import { shownGroup } from "./panelGroups";
@@ -86,16 +86,17 @@
   const list = $derived(current?.peers ?? []);
   const gate = $derived(current?.gate ?? null);
   const ownership = $derived(current?.ownership ?? null);
-  const status = $derived(networkStatus(tor, map));
   const killFeed = $derived(kills?.feed ?? null);
-  // Only a map known to import EVE-Scout's feed is worth a badge for it.
-  const badge = $derived(feedsBadge(eveScoutDanger(feed, eveScoutImport?.on ?? false), killFeed));
+  // EVE-Scout's feed only counts for a map known to import it.
+  const feedCounts = $derived(eveScoutImport?.on ?? false);
+  const health = $derived(networkHealth(tor, map, feed, feedCounts, killFeed));
+  const feeds = $derived(feedsTrouble(eveScoutDanger(feed, feedCounts), killFeed));
   const importOn = $derived(eveScoutImport?.on ?? true);
 
   /** The group picked last, which shows while it is there, also when the menu
    * opens again. */
   let picked = $state<NetworkGroupId>("peers");
-  const groups = $derived(networkGroups({ tor, map, gate, ownership, badge }));
+  const groups = $derived(networkGroups({ tor, map, gate, ownership, feeds }));
   const shown = $derived(shownGroup(groups, picked));
 
   onMount(() => {
@@ -117,27 +118,7 @@
 
 <DisclosureMenu>
   {#snippet toggle(attrs)}
-    <button {...attrs} class="network" class:trouble={status.trouble} title="Tor, peers, EVE-Scout and zKillboard">
-      <!-- Lucide's "network" (see THIRD_PARTY_NOTICES). -->
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <rect x="16" y="16" width="6" height="6" rx="1" />
-        <rect x="2" y="16" width="6" height="6" rx="1" />
-        <rect x="9" y="2" width="6" height="6" rx="1" />
-        <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
-        <path d="M12 12V8" />
-      </svg>
-      <span class="visually-hidden">Network:</span>
-      {#if status.gated}<span role="img" aria-label="Gated map" title="Gated map">🔒</span>{/if}
-      {status.text}{#if badge}<span class="badge" role="img" aria-label={badge}>!</span>{/if}
-    </button>
+    <NetworkButton {health} {attrs} />
   {/snippet}
   {#snippet children()}
     <GroupedPanel
@@ -254,24 +235,6 @@
 </DisclosureMenu>
 
 <style>
-  .network {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    white-space: nowrap;
-  }
-
-  svg {
-    flex: none;
-    width: 1.2rem;
-    height: 1.2rem;
-  }
-
-  .badge {
-    font-weight: 700;
-    color: var(--danger);
-  }
-
   .tor[data-kind="Ready"] .tor-state {
     color: var(--accent);
   }
@@ -402,19 +365,6 @@
 
   .trouble {
     color: var(--danger);
-  }
-
-  button.trouble {
-    border-color: var(--danger);
-  }
-
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 
   p {
