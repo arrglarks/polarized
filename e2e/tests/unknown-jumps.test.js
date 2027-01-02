@@ -13,6 +13,7 @@ import {
   connection,
   createMap,
   fitView,
+  closeCharacters,
   openCharacters,
   waitForCard,
   waitForConnection,
@@ -46,7 +47,7 @@ appTest("a jump resolves its only candidate, or asks which signature", "unknown-
   const characters = await openCharacters(browser);
   await (await characters.$("button=Log in a character")).click();
   await waitForText(browser, characters, new RegExp(`${NAME}\\s+Logged in`));
-  await (await browser.$("//button[starts-with(normalize-space(.), 'Characters')]")).click();
+  await closeCharacters(browser);
   await waitForText(browser, await (await card(browser, JITA)).$(".characters"), new RegExp(`^${NAME}`), 20000);
 
   // One candidate: the jump resolves ABC-123, with no prompt.

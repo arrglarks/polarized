@@ -214,7 +214,7 @@ describe("a gated map's peers", () => {
       "You're shown as Arr Glarks, Scout",
     );
     expect(shownAsText([])).toBe(
-      "You're shown as nobody yet: switch a character on in Characters",
+      "You're shown as nobody yet: switch a character on in the Characters menu",
     );
   });
 });

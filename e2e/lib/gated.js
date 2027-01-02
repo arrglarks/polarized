@@ -6,6 +6,8 @@
 import {
   addHome,
   assert,
+  showCharacter,
+  closeCharacters,
   copyInvite,
   joinMap,
   openCharacters,
@@ -117,11 +119,6 @@ export async function createGatedMap(browser, name, exactNames) {
   await waitForMapSaved(dialog);
 }
 
-/** The characters panel's row for `name`. */
-export function characterRow(panel, name) {
-  return panel.$(`.//li[span[contains(@class, "name") and normalize-space(.)="${name}"]]`);
-}
-
 /** The row's switch for map `map` (a gated map's label also has 🔒 and a mark). */
 export function mapSwitch(row, map) {
   return row.$(`.//label[contains(normalize-space(.), "${map}")]/input`);
@@ -148,15 +145,9 @@ export async function waitForCheckMark(browser, row, map, want) {
   );
 }
 
-/** Closes the characters menu if it is open. */
-export async function closeCharacters(browser) {
-  const button = await browser.$("//button[starts-with(normalize-space(.), 'Characters')]");
-  if ((await button.getAttribute("aria-expanded")) === "true") await button.click();
-}
-
 /**
- * Logs `character` in through the fake SSO, and returns its row in the
- * (open) characters menu.
+ * Logs `character` in through the fake SSO, and returns what the (open)
+ * characters menu shows of it.
  */
 export async function logIn(app, character) {
   const browser = app.browser;
@@ -164,7 +155,7 @@ export async function logIn(app, character) {
   await app.eve.willLogIn(character.id, character.name);
   const panel = await openCharacters(browser);
   await (await panel.$("button=Log in a character")).click();
-  const row = await characterRow(panel, character.name);
+  const row = await showCharacter(panel, character.name);
   await row.waitForDisplayed({ timeoutMsg: `${character.name} never showed up` });
   await waitForText(browser, await row.$(".status"), /^Logged in/);
   return row;
@@ -188,7 +179,7 @@ export function rowQuestion(row, verb) {
  * other writes.
  */
 export async function clickSwitch(browser, panel, character, map, isSettled) {
-  const row = await characterRow(panel, character.name);
+  const row = await showCharacter(panel, character.name);
   await pressSwitch(await mapSwitch(row, map));
   const question = await rowQuestion(row, "Switch on");
   await browser.waitUntil(async () => (await question.isDisplayed()) || (await isSettled()), {
@@ -209,7 +200,7 @@ export async function clickSwitch(browser, panel, character, map, isSettled) {
 export async function switchOnGated(app, character, map) {
   const browser = app.browser;
   const panel = await openCharacters(browser);
-  const row = await characterRow(panel, character.name);
+  const row = await showCharacter(panel, character.name);
   const isOn = async () => (await mapSwitch(row, map)).isSelected();
   await clickSwitch(browser, panel, character, map, isOn);
   await browser.waitUntil(isOn, {

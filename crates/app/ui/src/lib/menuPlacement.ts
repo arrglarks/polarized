@@ -35,8 +35,8 @@ function sameRow(a: number, b: number, toggle: { top: number; bottom: number }):
 
 /**
  * Places `menu`, whose position is fixed, under its toggle as it opens, and
- * again when the window or the text size changes, or when the bar wraps or
- * unwraps, as the menu would cover it (#716). It stays put when the toggle
+ * again when the window, the text size or its own width changes, or when the
+ * bar wraps or unwraps, as the menu would cover it (#716). It stays put when the toggle
  * only moves along its row, as when a button before it gets wider: a click
  * meant for something in the menu would miss it (#713). Use it with
  * `{@attach}`.
@@ -48,7 +48,8 @@ export function underToggle(menu: HTMLElement): () => void {
   let placed: { size: string; toggleTop: number; bottom: number } | null = null;
   const place = () => {
     const { innerWidth: width, innerHeight: height } = window;
-    const size = `${width} ${height} ${getComputedStyle(document.documentElement).fontSize}`;
+    // Its width changes with what is in it: see `GroupedPanel`'s `listsOne`.
+    const size = `${width} ${height} ${menu.offsetWidth} ${getComputedStyle(document.documentElement).fontSize}`;
     const toggle = disclosure.getBoundingClientRect();
     const { paddingBottom, borderBottomWidth } = getComputedStyle(bar);
     const lastRow =
@@ -75,6 +76,7 @@ export function underToggle(menu: HTMLElement): () => void {
   // bar wraps, which leaves less room for the main area it is in.
   const resized = new ResizeObserver(place);
   resized.observe(disclosure);
+  resized.observe(menu);
   resized.observe(menu.closest("main") ?? bar);
   // A label that grows or a map that arrives can wrap the bar. Its height
   // may stay the same: the toggle can join a second row that is there already.

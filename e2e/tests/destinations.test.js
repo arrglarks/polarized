@@ -17,6 +17,7 @@ import {
   fitView,
   focusOn,
   invoke,
+  closeCharacters,
   openCharacters,
   overlap,
   pickSetting,
@@ -101,7 +102,7 @@ appTest("the box follows a character off the map", "destinations-character", asy
   await (await characters.$("button=Log in a character")).click();
   await waitForText(browser, characters, /Jump Pilot\s+Logged in/);
   await waitForDestinations(browser, "From Maurasi, where Jump Pilot is.", "Jita, 1 jump");
-  await (await browser.$("//button[starts-with(normalize-space(.), 'Characters')]")).click();
+  await closeCharacters(browser);
   await app.shot("off-the-map");
 
   await app.eve.putCharacter(PILOT, JITA);

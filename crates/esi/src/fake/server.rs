@@ -563,6 +563,7 @@ fn serve(state: &Mutex<FakeState>, request: &http::Request) -> (&'static str, St
         ("POST", "/fake/affiliation") => control(state, &request.form(), put_affiliation),
         ("POST", "/fake/name") => control(state, &request.form(), put_name),
         ("POST", "/fake/public-down") => control(state, &request.form(), put_public_down),
+        ("POST", "/fake/characters-down") => control(state, &request.form(), put_characters_down),
         ("POST", "/fake/revoke") => control(state, &request.form(), put_revoke),
         ("POST", "/fake/access-lifetime") => control(state, &request.form(), put_access_lifetime),
         _ => ("404 Not Found", "{}".into()),
@@ -576,7 +577,8 @@ type Form<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// steering the fake as [`FakeSso::will_log_in`],
 /// [`FakeSso::set_character`], [`FakeSso::set_affiliation`],
 /// [`FakeSso::set_name`], [`FakeSso::set_public_down`],
-/// [`FakeSso::revoke`] and [`FakeSso::set_access_token_lifetime`] do.
+/// [`FakeSso::set_routes_down`], [`FakeSso::revoke`] and
+/// [`FakeSso::set_access_token_lifetime`] do.
 fn control(
     state: &Mutex<FakeState>,
     form: &[(String, String)],
@@ -650,6 +652,16 @@ fn put_name(state: &mut FakeState, get: Form) -> Result<(), String> {
 /// 503.
 fn put_public_down(state: &mut FakeState, get: Form) -> Result<(), String> {
     state.public.down = parse_param(get, "down")?;
+    Ok(())
+}
+
+/// `down` (`true` or `false`): while down, the routes about a character
+/// (`location`, `online` and `ship`) answer 503.
+fn put_characters_down(state: &mut FakeState, get: Form) -> Result<(), String> {
+    state.esi.down = match parse_param(get, "down")? {
+        true => vec!["location", "online", "ship"],
+        false => vec![],
+    };
     Ok(())
 }
 

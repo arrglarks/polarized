@@ -10,6 +10,7 @@ import {
   card,
   createMap,
   cutOff,
+  closeCharacters,
   openCharacters,
   panel,
   pickSetting,
@@ -89,8 +90,7 @@ appTest(
     const characters = await openCharacters(browser);
     await (await characters.$("button=Log in a character")).click();
     await waitForText(browser, characters, /Jump Pilot\s+Logged in/);
-    const toggle = "//button[starts-with(normalize-space(.), 'Characters')]";
-    await (await browser.$(toggle)).click();
+    await closeCharacters(browser);
 
     // One jump away: red. Focus stays where it was.
     await browser.execute(() => document.querySelector("button[aria-label='Open settings']").focus());

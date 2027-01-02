@@ -205,14 +205,34 @@ async fn sso_being_down_shows_an_esi_error_with_a_retry_time() {
 
     let [
         CharacterState {
-            status: CharacterStatus::EsiError { retry_at },
+            status: CharacterStatus::EsiError { since, retry_at },
             ..
         },
     ] = characters.list()[..]
     else {
         panic!("expected an ESI error: {:?}", characters.list());
     };
-    assert!(retry_at > before);
+    assert!(since >= before);
+    assert!(retry_at > since);
+
+    // It is still down: the retry moves, and the start of the outage stays.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    characters.check_all().await;
+    let [
+        CharacterState {
+            status:
+                CharacterStatus::EsiError {
+                    since: still,
+                    retry_at: later,
+                },
+            ..
+        },
+    ] = characters.list()[..]
+    else {
+        panic!("expected an ESI error: {:?}", characters.list());
+    };
+    assert_eq!(still, since);
+    assert!(later > retry_at);
 }
 
 #[tokio::test]

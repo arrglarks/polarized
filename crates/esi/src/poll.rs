@@ -350,7 +350,7 @@ pub struct Polled {
 /// Call [`poll`](Self::poll) often (every second suits); each call asks
 /// only for what is due, honouring cache expiry, `Retry-After` and the error
 /// limit, and puts trouble in the characters' statuses on [`Characters`]:
-/// `Offline`, or `EsiError { retry_at }`.
+/// `Offline`, or `EsiError { since, retry_at }`.
 pub struct Poller {
     config: EsiConfig,
     http: reqwest::Client,
@@ -698,7 +698,7 @@ impl Poller {
                 }
                 // No access token could be had, unless it is the status of a
                 // request that waits alone.
-                (CharacterStatus::EsiError { retry_at }, None)
+                (CharacterStatus::EsiError { retry_at, .. }, None)
                     if retry_at > millis(now)
                         && track.retry_at(now).map(millis) != Some(retry_at) =>
                 {
@@ -710,10 +710,9 @@ impl Poller {
             let result = self
                 .poll_one(characters, id, track, now, health, &mut polled)
                 .await;
-            let status = match result {
+            let retry_at = match result {
                 Ok(()) => {
                     let presence = track.presence();
-                    let online = presence.online;
                     if track.online.value.is_some() {
                         let seen = Seen {
                             presence: presence.clone(),
@@ -722,43 +721,37 @@ impl Poller {
                         let before = self.lock_presence().insert(id, seen);
                         polled.changed |= before.is_none_or(|seen| seen.presence != presence);
                     }
-                    match track.retry_at(now) {
-                        Some(retry_at) => CharacterStatus::EsiError {
-                            retry_at: millis(retry_at),
-                        },
-                        None if online => CharacterStatus::Ok,
-                        None => CharacterStatus::Offline,
-                    }
+                    track.retry_at(now)
                 }
                 Err(Failure::Token) => {
                     polled.changed = true;
                     continue;
                 }
-                Err(Failure::ToldToWait(wait)) => track.pause(now, wait, true),
-                Err(Failure::Refused) => track.pause(now, DEFAULT_RETRY, false),
+                Err(Failure::ToldToWait(wait)) => Some(track.pause(now, wait, true)),
+                Err(Failure::Refused) => Some(track.pause(now, DEFAULT_RETRY, false)),
                 Err(Failure::NoAnswer) => {
                     let wait = if health.is_outage() {
                         DEFAULT_RETRY
                     } else {
                         track.location.early_retry()
                     };
-                    track.pause(now, wait, false)
+                    Some(track.pause(now, wait, false))
                 }
                 Err(Failure::ErrorLimited(wait)) => {
                     let retry_at = now + wait;
                     health.paused_until = Some(retry_at);
                     for c in &list {
-                        polled.changed |= characters.set_polled_status(
-                            c.id,
-                            CharacterStatus::EsiError {
-                                retry_at: millis(retry_at),
-                            },
-                        );
+                        characters.esi_failed(c.id, millis(now));
+                        polled.changed |= characters.set_polled_failure(c.id, millis(retry_at));
                     }
                     break;
                 }
             };
-            polled.changed |= characters.set_polled_status(id, status);
+            polled.changed |= match retry_at {
+                Some(at) => characters.set_polled_failure(id, millis(at)),
+                None if track.is_online() => characters.set_polled_status(id, CharacterStatus::Ok),
+                None => characters.set_polled_status(id, CharacterStatus::Offline),
+            };
             if health.paused_until.is_some() {
                 // Few errors left: stop before using them up.
                 break;
@@ -797,6 +790,7 @@ impl Poller {
             .map_err(|_| Failure::Token)?;
         let mut ask = Ask {
             poller: self,
+            characters,
             id,
             token: token.secret(),
             now,
@@ -909,13 +903,11 @@ impl Poller {
 
 impl Track {
     /// Leaves the character alone for `wait` from `since`, as ESI `told` us
-    /// or not. Returns the status that says so.
-    fn pause(&mut self, since: SystemTime, wait: Duration, told: bool) -> CharacterStatus {
+    /// or not. Returns until when.
+    fn pause(&mut self, since: SystemTime, wait: Duration, told: bool) -> SystemTime {
         let until = since + wait;
         self.pause = Some(Pause { since, until, told });
-        CharacterStatus::EsiError {
-            retry_at: millis(until),
-        }
+        until
     }
 
     /// When the first of the requests that wait alone is made again, if that
@@ -1059,6 +1051,8 @@ impl Track {
 /// One character's requests within a poll.
 struct Ask<'a> {
     poller: &'a Poller,
+    /// Told whether ESI answers.
+    characters: &'a Characters,
     id: u64,
     token: &'a str,
     now: SystemTime,
@@ -1110,6 +1104,11 @@ impl Ask<'_> {
         }
         cached.asked = Some(self.now);
         let asked = self.request(route, cached, timeout).await;
+        if asked.is_ok() {
+            self.characters.esi_answered(self.id);
+        } else {
+            self.characters.esi_failed(self.id, millis(self.now));
+        }
         match asked {
             Ok(()) => {
                 cached.failures = 0;

@@ -13,6 +13,7 @@ import {
   fitView,
   hasClass,
   offCentre,
+  closeCharacters,
   openCharacters,
   panel,
   searchAndPick,
@@ -90,7 +91,7 @@ appTest(
     const characters = await openCharacters(browser);
     await (await characters.$("button=Log in a character")).click();
     await waitForText(browser, characters, /Jump Pilot\s+Logged in/);
-    await (await browser.$("//button[starts-with(normalize-space(.), 'Characters')]")).click();
+    await closeCharacters(browser);
     await fitView(browser);
     await (await card(browser, AMARR)).click();
     await waitForPanel(browser, "System Amarr");

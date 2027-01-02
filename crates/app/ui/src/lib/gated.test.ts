@@ -138,12 +138,12 @@ describe("gated map notices", () => {
   it("says to switch a character on after creating", () => {
     expect(
       noticeText({ kind: "GatedMapCreated", map_id: "00", name: "Night Ops" }),
-    ).toBe("Switch on a character for Night Ops in Characters to start syncing.");
+    ).toBe("Switch on a character for Night Ops in the Characters menu to start syncing.");
   });
 
   it("says to switch on one that passes after joining", () => {
     expect(noticeText({ kind: "GatedMapJoined", map_id: "00", name: "Night Ops" })).toBe(
-      "Switch on a character for Night Ops in Characters: the map can't arrive until one passes.",
+      "Switch on a character for Night Ops in the Characters menu: the map can't arrive until one passes.",
     );
   });
 });

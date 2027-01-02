@@ -12,6 +12,7 @@ import {
   fitView,
   offCentre,
   pickSetting,
+  closeCharacters,
   openCharacters,
   releaseMap,
   restoringSettings,
@@ -74,7 +75,7 @@ appTest("auto-centre keeps the map centred on the followed character", "auto-cen
     const characters = await openCharacters(browser);
     await (await characters.$("button=Log in a character")).click();
     await waitForText(browser, characters, /Jump Pilot\s+Logged in/);
-    await (await browser.$("//button[starts-with(normalize-space(.), 'Characters')]")).click();
+    await closeCharacters(browser);
     await waitForPresenceCount(browser, "online", 1);
     await app.eve.putCharacter(PILOT, J214534);
     await waitForCard(browser, J214534);

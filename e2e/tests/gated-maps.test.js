@@ -15,9 +15,7 @@ import {
   DWELLERS,
   OUTSIDERS,
   SCOUT,
-  characterRow,
   clickSwitch,
-  closeCharacters,
   createGatedMap,
   gateCharacters,
   gatedMapWithArr,
@@ -36,17 +34,20 @@ import {
 import {
   addHome,
   assert,
+  showCharacter,
+  closeCharacters,
   closeNetwork,
   copyInvite,
   createMap,
+  mapMenuToggle,
   openCharacters,
   openJoin,
-  mapMenuToggle,
   openMapMenu,
   openNetworkGroup,
   pressSwitch,
-  waitForNotice,
+  waitForCharacters,
   waitForMapSaved,
+  waitForNotice,
   waitForSwitcher,
   waitForSyncedCard,
   waitForText,
@@ -151,14 +152,14 @@ appTest(
     await browser.keys("Enter");
     await waitForMapSaved(dialog);
     await waitForSwitcher(browser, [MAP], MAP);
-    await waitForNotice(browser, `Switch on a character for ${MAP} in Characters to start syncing.`);
+    await waitForNotice(browser, `Switch on a character for ${MAP} in the Characters menu to start syncing.`);
 
     // The Network menu shows the policy; nobody is shown yet.
     const access = await openNetworkGroup(browser, "Access");
     const policy = await access.$('section[aria-label="Access policy"]');
     await waitForText(browser, policy, /Gated: members must be in/);
     await waitForText(browser, policy, /corp hole dwellers[\s\S]*alliance holes/i);
-    assert.match(await policy.getText(), /You're shown as nobody yet: switch a character on in Characters/);
+    assert.match(await policy.getText(), /You're shown as nobody yet: switch a character on in the Characters menu/);
     await app.shot("peers-policy");
     await closeNetwork(browser);
 
@@ -169,6 +170,7 @@ appTest(
       characters,
       new RegExp(`${MAP} is gated and none of your characters is switched on for it, so it can't sync\\.`),
     );
+    await waitForCharacters(browser, "trouble", /^nobody is logged in$/);
   },
 );
 
@@ -212,13 +214,13 @@ sharedTest(
     await (await bb.$(`h1=Waiting for “${MAP}” to arrive`)).waitForDisplayed();
     const toSwitchOn = await waitForNotice(
       bb,
-      `Switch on a character for ${MAP} in Characters: the map can't arrive until one passes.`,
+      `Switch on a character for ${MAP} in the Characters menu: the map can't arrive until one passes.`,
     );
 
     // SCOUT fails its check: a red line, and it stays off. (Being on in
     // Home too, switching it on asks once about sharing it.)
     const panel = await openCharacters(bb);
-    const scout = await characterRow(panel, SCOUT.name);
+    const scout = await showCharacter(panel, SCOUT.name);
     await waitForCheckMark(bb, scout, MAP, "✗");
     const scoutSwitch = await mapSwitch(scout, MAP);
     const failure = await scout.$("[role=alert]");
@@ -231,7 +233,7 @@ sharedTest(
 
     // BEE passes, and is switched on with no other login. The notice that
     // asked for it goes (#639).
-    await waitForCheckMark(bb, await characterRow(panel, BEE.name), MAP, "✓");
+    await waitForCheckMark(bb, await showCharacter(panel, BEE.name), MAP, "✓");
     const bee = await switchOnGated(b, BEE, MAP);
     assert.match(await (await bee.$(".status")).getText(), /^Logged in$/);
     await toSwitchOn.waitForExist({ reverse: true, timeoutMsg: "the notice to switch a character on stayed" });
@@ -332,7 +334,7 @@ sharedTest(
       30000,
     );
     const panel = await openCharacters(bb);
-    const beeSwitch = await mapSwitch(await characterRow(panel, BEE.name), MAP);
+    const beeSwitch = await mapSwitch(await showCharacter(panel, BEE.name), MAP);
     await bb.waitUntil(async () => !(await beeSwitch.isSelected()), {
       timeoutMsg: "BEE was never switched off",
     });
@@ -358,11 +360,10 @@ sharedTest(
 
     await b.eve.revoke(BEE.id);
 
-    // The next renewal finds it revoked: the badge, and the row says so.
-    const badge = await bb.$("//button[starts-with(normalize-space(.), 'Characters')]/span[contains(@class, 'badge')]");
-    await badge.waitForDisplayed({ timeout: 60000, timeoutMsg: "the menu never got its ! badge" });
+    // The next renewal finds it revoked: the button is red, and the menu says so.
+    await waitForCharacters(bb, "failed", new RegExp(`^${BEE.name}: login expired$`), 60000);
     const panel = await openCharacters(bb);
-    let row = await characterRow(panel, BEE.name);
+    let row = await showCharacter(panel, BEE.name);
     await waitForText(bb, await row.$(".status"), /^Login expired: log in again$/);
     assert.equal(await (await row.$("[role=alert]")).isExisting(), false, "one problem, not two");
     assert.equal(await (await mapSwitch(row, MAP)).isSelected(), true, "BEE stays switched on");
@@ -370,7 +371,7 @@ sharedTest(
 
     // Logging in again clears the flag.
     row = await logIn(b, BEE);
-    await badge.waitForExist({ reverse: true, timeoutMsg: "the badge stayed" });
+    await waitForCharacters(bb, "ok", /^everything is fine$/);
     await closeCharacters(bb);
 
     // The two sync again.
@@ -391,7 +392,7 @@ appTest(
     await app.eve.willLogInAsBefore(ARR.id, ARR.name);
     const panel = await openCharacters(browser);
     await (await panel.$("button=Log in a character")).click();
-    const row = await characterRow(panel, ARR.name);
+    const row = await showCharacter(panel, ARR.name);
     await waitForText(browser, await row.$(".status"), /^Logged in$/);
 
     const question = await rowQuestion(row, "Log in again");
@@ -411,7 +412,7 @@ appTest(
 );
 
 /**
- * The text of `selector` in `character`'s row of the characters menu, once
+ * The text of `selector` in what the characters menu shows of `character`, once
  * it shows. The row is drawn again whenever the topic changes, so it is
  * asked for afresh each time rather than held.
  */
@@ -420,7 +421,7 @@ async function waitInRow(browser, character, selector, want, timeoutMsg) {
   await browser.waitUntil(
     async () => {
       const panel = await openCharacters(browser);
-      const found = await (await characterRow(panel, character.name)).$(selector);
+      const found = await (await showCharacter(panel, character.name)).$(selector);
       last = (await found.isExisting()) ? (await found.getText()).trim() : null;
       return last === want;
     },
@@ -458,7 +459,7 @@ appTest(
     // A character logged in now was never checked, so it can't be switched on.
     await logIn(app, BEE);
     const panel = await openCharacters(browser);
-    await pressSwitch(await mapSwitch(await characterRow(panel, BEE.name), MAP));
+    await pressSwitch(await mapSwitch(await showCharacter(panel, BEE.name), MAP));
     await waitInRow(
       browser,
       BEE,
@@ -467,7 +468,7 @@ appTest(
       "switching on a character never checked said nothing with ESI down",
     );
     assert.equal(
-      await (await mapSwitch(await characterRow(panel, BEE.name), MAP)).isSelected(),
+      await (await mapSwitch(await showCharacter(panel, BEE.name), MAP)).isSelected(),
       false,
       "still off",
     );
@@ -524,7 +525,7 @@ appTest(
 
     // Switching BEE off asks nothing: ARR is still on.
     const panel2 = await openCharacters(browser);
-    const bee = await characterRow(panel2, BEE.name);
+    const bee = await showCharacter(panel2, BEE.name);
     await pressSwitch(await mapSwitch(bee, MAP));
     await browser.waitUntil(async () => !(await (await mapSwitch(bee, MAP)).isSelected()), {
       timeout: WRITE_TIMEOUT,
@@ -533,7 +534,7 @@ appTest(
 
     // The last gated character off asks on its row, in the switch's place;
     // Cancel puts focus back on the switch.
-    const arr = await characterRow(panel2, ARR.name);
+    const arr = await showCharacter(panel2, ARR.name);
     await pressSwitch(await mapSwitch(arr, MAP));
     const question = await rowQuestion(arr, "Switch off");
     await question.waitForDisplayed({ timeoutMsg: "switching the last character off didn't ask" });

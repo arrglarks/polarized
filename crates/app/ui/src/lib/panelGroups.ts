@@ -1,6 +1,6 @@
 /**
- * The groups of a top bar menu that shows one at a time (#766, #796): what
- * its list says of each. `GroupedPanel.svelte` draws them.
+ * The groups of a top bar menu that shows one at a time (#766, #796, #803):
+ * what its list says of each. `GroupedPanel.svelte` draws them.
  */
 
 /** A group's current state, in a few words. */
@@ -8,6 +8,8 @@ export interface GroupValue {
   text: string;
   /** Whether something is wrong, which the user should see at once. */
   trouble: boolean;
+  /** Whether that is orange, not red. */
+  mild?: boolean;
 }
 
 export interface PanelGroup<Id extends string> {

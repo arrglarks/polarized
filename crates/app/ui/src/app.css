@@ -9,7 +9,8 @@
   --danger: #b3261e;
   --eol-4h: #b86e00;
   --eol-1h: #d4380d;
-  /* The Network button: all well, in trouble or connecting, failed. */
+  /* The Characters and Network buttons: all well, in trouble or connecting,
+     failed. */
   --network-ok: #1a7f37;
   --network-trouble: #b88700;
   --network-failed: #cf222e;

@@ -156,8 +156,8 @@
           {/if}
         </div>
       {/if}
-      <CharactersMenu onError={failed} />
       <div class="end">
+        <CharactersMenu onError={failed} />
         <NetworkMenu
           tor={installation.tor}
           map={activeMap}

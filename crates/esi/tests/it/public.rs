@@ -1,11 +1,15 @@
 //! ESI's public routes against the fake: characters' corporations and
 //! alliances, and names for corporations and alliances.
 
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use polarized_esi::fake::{AFFILIATION_CACHE, FakeCategory, FakeSso};
+use polarized_esi::fake::{
+    AFFILIATION_CACHE, FakeCategory, FakeCharacter, FakeSso, MemoryKeychain,
+};
 use polarized_esi::{
-    Affiliation, COMPATIBILITY_DATE, Entity, EntityKind, Poller, PublicEsiError, USER_AGENT,
+    Affiliation, COMPATIBILITY_DATE, CharacterStatus, Characters, Entity, EntityKind, Poller,
+    PublicEsiError, USER_AGENT,
 };
 
 const ARR: u64 = 2112625428;
@@ -373,6 +377,34 @@ async fn the_public_down_route_takes_the_public_routes_down_and_back_up() {
 }
 
 #[tokio::test]
+async fn the_characters_down_route_takes_the_routes_about_a_character_down_and_back_up() {
+    let (sso, poller) = setup().await;
+    let characters = Characters::new(
+        sso.config(),
+        Arc::new(MemoryKeychain::default()),
+        Arc::new(sso.browser()),
+        vec![],
+    );
+    sso.set_character(ARR, FakeCharacter::in_space(30000142));
+    sso.will_log_in(ARR, "Arr Glarks");
+    characters.login().await.unwrap();
+    let now = SystemTime::now();
+
+    for (down, secs) in [("true", 0), ("false", 60)] {
+        let steered = steer(&sso, "fake/characters-down", &[("down", down)]).await;
+        assert_eq!(steered.0, 200);
+        poller
+            .poll(&characters, now + Duration::from_secs(secs))
+            .await;
+        let failing = matches!(
+            characters.list()[0].status,
+            CharacterStatus::EsiError { .. }
+        );
+        assert_eq!(failing, down == "true", "down: {down}");
+    }
+}
+
+#[tokio::test]
 async fn a_control_route_refuses_a_bad_parameter_with_why() {
     let (sso, _poller) = setup().await;
     let corp = CORP.to_string();
@@ -398,6 +430,11 @@ async fn a_control_route_refuses_a_bad_parameter_with_why() {
             "no valid category",
         ),
         ("fake/public-down", vec![("down", "maybe")], "no valid down"),
+        (
+            "fake/characters-down",
+            vec![("down", "maybe")],
+            "no valid down",
+        ),
     ];
     for (path, form, why) in cases {
         let (status, body) = steer(&sso, path, &form).await;

@@ -27,9 +27,9 @@ export function noticeText(notice: Notice): string {
     case "Undoable":
       return undoText(notice.action);
     case "GatedMapCreated":
-      return `Switch on a character for ${notice.name} in Characters to start syncing.`;
+      return `Switch on a character for ${notice.name} in the Characters menu to start syncing.`;
     case "GatedMapJoined":
-      return `Switch on a character for ${notice.name} in Characters: the map can't arrive until one passes.`;
+      return `Switch on a character for ${notice.name} in the Characters menu: the map can't arrive until one passes.`;
     case "AddressesAdded":
       return addressesAddedText(notice.name, notice.added);
     case "PeerDropped":

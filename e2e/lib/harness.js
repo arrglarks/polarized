@@ -153,6 +153,12 @@ export class FakeEve {
     return this.#post("fake/public-down", { down });
   }
 
+  /** This fake alone answers what is asked about a character (where it is,
+   * its ship, whether it is online) with 503 while `down`. */
+  setCharactersDown(down) {
+    return this.#post("fake/characters-down", { down });
+  }
+
   stop() {
     fakesOn.get(this.network)?.delete(this);
     if (fakesOn.get(this.network)?.size === 0) fakesOn.delete(this.network);

@@ -9,6 +9,7 @@ import {
   connection,
   createMap,
   fitView,
+  closeCharacters,
   openCharacters,
   openPresence,
   presenceCount,
@@ -31,7 +32,7 @@ appTest("a character's jumps are mapped and the selection follows", "auto-mappin
   const panel = await openCharacters(browser);
   await (await panel.$("button=Log in a character")).click();
   await waitForText(browser, panel, /Jump Pilot\s+Logged in/);
-  await (await browser.$("//button[starts-with(normalize-space(.), 'Characters')]")).click();
+  await closeCharacters(browser);
 
   // Jita isn't on the map, so the character shows only in the online list.
   await waitForPresenceCount(browser, "online", 1);
