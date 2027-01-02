@@ -4,12 +4,13 @@ export const VARIANTS = [
   { key: "B", name: "In the class badge" },
   { key: "C", name: "Tab on the card's edge" },
   { key: "D", name: "On the line's label" },
+  { key: "E", name: "On the line, in front of the card" },
   { key: "today", name: "As it is today" },
 ] as const;
 
 /** Each parameter's values, the first being the default. */
 export const OPTIONS = {
-  variant: ["A", "B", "C", "D", "today"],
+  variant: ["A", "B", "C", "D", "E", "today"],
   map: ["small", "real", "loops"],
   /** How much of the sig ID. */
   length: ["short", "full"],

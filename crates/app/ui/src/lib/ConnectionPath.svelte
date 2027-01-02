@@ -2,7 +2,7 @@
   // A connection drawn with its countdown and mass on the line. Its life
   // state (fresh, EOL, likely expired) is worked out against the local
   // tick, so it changes without a push from Rust.
-  import type { EdgeProps } from "@xyflow/svelte";
+  import { EdgeLabel, type EdgeProps } from "@xyflow/svelte";
   import { clock } from "./clock.svelte";
   import { isConflicted } from "./conflict";
   import type { ConnectionPath } from "./flow";
@@ -29,6 +29,8 @@
   const said = $derived(web.label(line, clock.now, { conflict }));
   // PROTOTYPE #805
   const sig = $derived(signatures.on(id));
+  const tags = $derived(signatures.tags(id));
+  const labelled = $derived({ ...drawn, label: signatures.behind(drawn.label, drawn.route, tags) });
   const label = $derived(sig === null ? said : { ...(said ?? { mark: "", size: null, rest: "" }), sig });
   // An import's label dims with it, and lights up with it on hover, next to
   // the selected system or on the picked route (spec #131 §12.2): labels are drawn apart from
@@ -52,8 +54,23 @@
   ]}
   bind:hovered
 />
+{#each tags as tag (tag.end)}
+  {@const at = signatures.spotOf(tag, drawn.route)}
+  <EdgeLabel
+    x={at.x}
+    y={at.y}
+    style="translate: {at.shift[0]}% {at.shift[1]}%{drawn.labelOpacity < 1 ? `; --opacity: ${drawn.labelOpacity}` : ""}"
+    onclick={() => open(id)}
+    onpointerenter={() => (hovered = true)}
+    onpointerleave={() => (hovered = false)}
+    title={tag.title}
+    class={["connection-label", "opens", "proto-tag", imported && "imported", lit && "near-selected", data!.kept && "kept"]}
+  >
+    <b>{tag.sig}</b>{#if tag.back}{" "}↩{tag.back}{/if}
+  </EdgeLabel>
+{/each}
 <LineLabel
-  line={drawn}
+  line={labelled}
   {label}
   onclick={() => open(id)}
   bind:hovered
@@ -67,3 +84,17 @@
     data!.kept && "kept",
   ]}
 />
+
+<style>
+  /* PROTOTYPE #805 */
+  :global(.proto-tag) {
+    font-family: ui-monospace, monospace;
+    line-height: 12px;
+    white-space: nowrap;
+    z-index: 1;
+  }
+
+  :global(.proto-tag) b {
+    color: var(--text);
+  }
+</style>
