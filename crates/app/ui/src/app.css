@@ -9,6 +9,10 @@
   --danger: #b3261e;
   --eol-4h: #b86e00;
   --eol-1h: #d4380d;
+  /* The Network button: all well, in trouble or connecting, failed. */
+  --network-ok: #1a7f37;
+  --network-trouble: #b88700;
+  --network-failed: #cf222e;
   /* EVE-Scout blue, from its brand guide: imported connections (spec #131
      §12.1). The same in both themes. */
   --es: #347bb7;
@@ -73,6 +77,9 @@
     --danger: #f2827a;
     --eol-4h: #f0a640;
     --eol-1h: #ff6a3d;
+    --network-ok: #3fb950;
+    --network-trouble: #e8b93a;
+    --network-failed: #f85149;
     --class-edge: transparent;
     --class-ring-shade: 0%;
   }
@@ -89,6 +96,9 @@
   --danger: #f2827a;
   --eol-4h: #f0a640;
   --eol-1h: #ff6a3d;
+  --network-ok: #3fb950;
+  --network-trouble: #e8b93a;
+  --network-failed: #f85149;
   --class-edge: transparent;
   --class-ring-shade: 0%;
   color-scheme: dark;

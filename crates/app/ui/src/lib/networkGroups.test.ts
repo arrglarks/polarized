@@ -35,7 +35,7 @@ const ownership: OwnershipControls = {
 };
 
 const groups = (shown: Partial<NetworkShown> = {}) =>
-  networkGroups({ tor: { kind: "Ready" }, map, gate: null, ownership: null, badge: null, ...shown });
+  networkGroups({ tor: { kind: "Ready" }, map, gate: null, ownership: null, feeds: null, ...shown });
 const ids = (shown: Partial<NetworkShown>) => groups(shown).map((g) => g.id);
 /** What the list says under `id`. */
 const value = (id: NetworkGroupId, shown: Partial<NetworkShown> = {}) =>
@@ -107,9 +107,9 @@ describe("a group's state in the list", () => {
   });
 
   it("is everything that is wrong for Integrations", () => {
-    const badge = "EVE-Scout not reached";
-    expect(value("integrations", { badge })).toEqual({ text: badge, trouble: true });
-    expect(value("integrations", { badge, tor: { kind: "Failed", retrying_at: 0 } })).toEqual({
+    const feeds = "EVE-Scout not reached";
+    expect(value("integrations", { feeds })).toEqual({ text: feeds, trouble: true });
+    expect(value("integrations", { feeds, tor: { kind: "Failed", retrying_at: 0 } })).toEqual({
       text: "Tor offline, EVE-Scout not reached",
       trouble: true,
     });

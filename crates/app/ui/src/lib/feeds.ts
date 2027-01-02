@@ -36,11 +36,11 @@ export function failureText(failure: FeedFailure): string {
 }
 
 /**
- * What the Network button's badge stands for, such as "EVE-Scout not
- * reached", or `null` for no badge. `eveScout` is whether EVE-Scout's feed
+ * Which of the feeds have failed, for the Network button and its menu, such
+ * as "EVE-Scout not reached", or `null` for none. `eveScout` is whether EVE-Scout's feed
  * is a danger; `kills` is `null` until its state has arrived.
  */
-export function feedsBadge(eveScout: boolean, kills: KillFeed | null): string | null {
+export function feedsTrouble(eveScout: boolean, kills: KillFeed | null): string | null {
   const reasons = eveScout ? ["EVE-Scout not reached"] : [];
   if (kills?.danger) {
     const blocked = kills.state.kind === "Blocked";

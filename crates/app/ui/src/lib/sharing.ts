@@ -177,7 +177,7 @@ export function syncedText(syncedAt: number | null, now: number): string {
 }
 
 /**
- * How a map stands with its peers, for the Network button: "2/3 peers" or "no
+ * How a map stands with its peers, for the Network menu: "2/3 peers" or "no
  * peers yet".
  */
 export function peerCountText(map: MapEntry): string {

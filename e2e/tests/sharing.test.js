@@ -8,8 +8,8 @@ import {
   closeNetwork,
   copyInvite,
   createMap,
+  groupValues,
   openJoin,
-  networkButton,
   openMapMenu,
   openNetworkGroup,
   waitForNotice,
@@ -67,7 +67,7 @@ sharedTest("a map is shared by invite, edited on both sides, and left", "sharing
   // Both see each other connected and synced.
   peers = await openNetworkGroup(bb, "Peers");
   await waitForText(bb, peers, /connected[\s\S]*synced (just now|\d+ min ago)/, 30000);
-  assert.match(await (await networkButton(bb)).getText(), /1\/1 peer/);
+  assert.equal((await groupValues(bb, ".network-panel"))[0], "Peers: 1/1 peer");
   await b.shot("peers-connected");
   await closeNetwork(bb);
 

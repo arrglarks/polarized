@@ -70,8 +70,8 @@ Lucide
 https://lucide.dev
 
 The signature kind icon for an anomaly of no known group (radar), the gear on
-the Settings button (settings), the icon on the Network button (network) and
-the icons of a private and a map-wide destination (user, users) come from
+the Settings button (settings), the icons on the Network button (wifi, wifi-off)
+and the icons of a private and a map-wide destination (user, users) come from
 Lucide 1.94.0, under the ISC License:
 
 ISC License
