@@ -564,6 +564,10 @@ class Movement {
           was.label && line.label
             ? { ...between(was.label, line.label, e), shift: mixShift(was.label.shift, line.label.shift, e) }
             : line.label,
+        signature:
+          was.signature && line.signature
+            ? { ...line.signature, offset: between(was.signature.offset, line.signature.offset, e) }
+            : line.signature,
         opacity: mix(was.opacity, 1, e),
         labelOpacity: mix(was.label ? was.labelOpacity : 0, 1, e),
       };

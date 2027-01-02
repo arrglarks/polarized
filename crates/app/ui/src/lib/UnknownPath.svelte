@@ -10,19 +10,17 @@
   import MapLine from "./MapLine.svelte";
   import { getOpenLine } from "./openLine";
   import { getPlayback } from "./playback.svelte";
-  import { getWebLines } from "./webLines.svelte";
-  import { lifeState } from "./wormhole";
+  import { lifeState, shortLabel } from "./wormhole";
 
   let { id, data }: EdgeProps<UnknownPath> = $props();
 
   const playback = getPlayback();
-  const web = getWebLines();
   const open = getOpenLine();
   const drawn = $derived(playback.line(id, data!));
   const unknown = $derived(data!.unknown);
   const life = $derived(lifeState(unknown, clock.now));
   // Led by a ⚠ when facts about its wormhole can't all be true (#261).
-  const label = $derived(web.label(unknown, clock.now));
+  const label = $derived(shortLabel(unknown, clock.now));
   const mass = $derived(unknown.reported.mass?.mass ?? null);
   let hovered = $state(false);
 </script>

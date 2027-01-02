@@ -24,9 +24,8 @@ import {
   systemCardId,
   unknownCardId,
   unknownKey,
-  type LabelSpot,
-  type LineRoute,
   type Picture,
+  type PictureLine,
   type Point,
   type ShownMap,
 } from "./picture";
@@ -53,10 +52,8 @@ export type GroupNode = Node<
 >;
 export type MapNode = SystemNode | UnknownNode | GroupNode;
 
-/** How a line is drawn, as the layout says: its route and its label's spot. */
-type Drawn = {
-  route: LineRoute;
-  label: LabelSpot | null;
+/** How a line is drawn, as the layout says: its route, its label's spot and its signature. */
+type Drawn = Pick<PictureLine, "route" | "label" | "signature"> & {
   /** In a chain that nothing anchors (`withKept`), so its label is dimmed. */
   kept?: boolean;
 };
@@ -146,9 +143,9 @@ export function flowGraph(
   const connections = new Map(map.connections.map((c) => [c.id, c]));
   const groups = new Map(map.groups.map((g) => [groupCardId(g.hub), g]));
   const unknowns = new Map(map.unknowns.map((u) => [unknownCardId(u), u]));
-  const edges = picture.lines.flatMap(({ id, source, target, route, label, dashed }): MapEdge[] => {
+  const edges = picture.lines.flatMap(({ id, source, target, route, label, signature, dashed }): MapEdge[] => {
     const common = { id, source, target, selectable: false, deletable: false, focusable: false };
-    const drawn = { route, label };
+    const drawn = { route, label, signature };
     const line = connections.get(id);
     if (line) {
       return [

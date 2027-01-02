@@ -80,6 +80,7 @@
   import RemovalOffers from "./RemovalOffers.svelte";
   import SignaturePrompts from "./SignaturePrompts.svelte";
   import { CANVAS_ID, canvas, FocusFallback, focusOnceShown, heldControl } from "./focusFallback";
+  import { leadingSignatures } from "./leadingSignature";
   import { keepFocusWhenHidden } from "./leavingControl.svelte";
   import { subscribe } from "./topic";
   import { treePicture } from "./tree";
@@ -459,7 +460,7 @@
   const drawn = $derived(drawnMap(fold));
   const NOTHING: Picture = { cards: {}, lines: [] };
   const picture: Picture = $derived(
-    showsWeb ? (web.picture ?? NOTHING) : treePicture(drawn, treeDirection.value),
+    showsWeb ? (web.picture ?? NOTHING) : treePicture(drawn, treeDirection.value, leadingSignatures(drawn)),
   );
 
   // How `nodes` are laid out: as the web, or as a tree in this direction. When
@@ -1248,7 +1249,7 @@
     opacity: 0.3;
   }
 
-  .canvas :global(.connection-label.imported:not(.near-selected)) {
+  .canvas :global(:is(.connection-label, .line-signature).imported:not(.near-selected)) {
     opacity: calc(0.3 * var(--opacity, 1));
   }
 
@@ -1267,7 +1268,7 @@
 
   .canvas :global(.svelte-flow__edge.imported:hover),
   .canvas :global(.svelte-flow__edge.imported:has(.lit)),
-  .canvas :global(.connection-label.imported:hover),
+  .canvas :global(:is(.connection-label, .line-signature).imported:hover),
   .canvas :global(.svelte-flow__node.import-only:hover) {
     opacity: var(--opacity, 1);
   }
@@ -1275,7 +1276,7 @@
   /* A chain that nothing anchors any more is dimmed as a whole (D11 of #745),
      selected, near the selected system or imported as well: hence `kept` twice. */
   .canvas :global(.svelte-flow__node.kept.kept),
-  .canvas :global(.connection-label.kept.kept) {
+  .canvas :global(:is(.connection-label, .line-signature).kept.kept) {
     --dim: 1;
     opacity: calc(0.45 * var(--opacity, 1));
   }
@@ -1453,6 +1454,19 @@
 
   .canvas :global(.connection-label.life-collapsed) {
     opacity: calc(0.5 * var(--opacity, 1));
+  }
+
+  /* The signature that leads into a system (#805), as on an unknown system's
+     card. `signatureSize` counts on this size. It is above the labels, so that
+     it can be read where there is no room for both. */
+  .canvas :global(.line-signature) {
+    z-index: 1;
+    color: var(--text);
+    font-family: ui-monospace, monospace;
+    font-weight: 700;
+    line-height: 12px;
+    white-space: nowrap;
+    cursor: pointer;
   }
 
   /* One of the line's sigs is claimed for another connection too (spec

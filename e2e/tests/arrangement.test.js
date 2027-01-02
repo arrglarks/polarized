@@ -452,7 +452,7 @@ appTest("changing the tree direction fits each map once", "tree-direction", asyn
   });
 });
 
-appTest("top to bottom, no card overlaps another and no label a card", "tree-labels", async (app, browser) => {
+appTest("top to bottom, no card overlaps another and no label or signature a card", "tree-labels", async (app, browser) => {
   await restoringSettings(app, async () => {
     await createMap(browser, "Everything");
     await addHome(browser, "Jita", JITA);
@@ -476,13 +476,21 @@ appTest("top to bottom, no card overlaps another and no label a card", "tree-lab
     const system = (id, extra = {}) => ({
       ...map.systems[0], id, name: `S${id}`, home: false, pinned: false, hub: false, signatures: [], ...extra,
     });
-    const link = (a, b) => ({ ...map.connections[0], ...longest, id: `${a}:${b}`, a, b });
+    // The signature in `a` that leads to `b`. All of a system's start alike, so
+    // each shows in full (#805).
+    const sig = (a, b) => `AB${String.fromCharCode(65 + (a % 26))}-${String(b).padStart(3, "0")}`;
+    const link = (a, b) => ({
+      ...map.connections[0], ...longest, id: `${a}:${b}`, a, b,
+      a_wormhole: { ...map.connections[0].a_wormhole, system: a, sig_id: sig(a, b) },
+      b_wormhole: { ...map.connections[0].b_wormhole, system: b, sig_id: sig(b, a) },
+    });
     const unknown = (system, sig_id) => ({
       ...map.unknowns[0], ...longest, system, sig_id, expires_at: longest.estimate.expires_at,
     });
     const range = (from, n) => [...Array(n).keys()].map((i) => from + i);
     const fan = range(100, 8);
     const pins = range(300, 8);
+    const signatures = (id) => ["998", "999"].map((n) => ({ sig_id: `${sig(id, 0).slice(0, 3)}-${n}` }));
     const everything = {
       ...map,
       homes: [1, 2],
@@ -508,10 +516,11 @@ appTest("top to bottom, no card overlaps another and no label a card", "tree-lab
       unknowns: [unknown(2, "AAA-111"), unknown(12, "BBB-222"), unknown(12, "CCC-333")],
       dead_ends: [{ hub: 15, systems: [400, 401], hs: 0, ls: 0, ns: 0, wh: 2 }],
     };
+    everything.systems = everything.systems.map((s) => ({ ...s, signatures: signatures(s.id) }));
     await push(browser, "active-map-view", { map: everything });
     await waitForCard(browser, 200);
     await fitView(browser);
-    const { cards, labels } = await browser.execute(() => {
+    const { cards, labels, signs } = await browser.execute(() => {
       const zoom = new DOMMatrix(getComputedStyle(document.querySelector(".svelte-flow__viewport")).transform).a;
       const all = (selector) =>
         [...document.querySelectorAll(selector)].map((el) => {
@@ -519,21 +528,27 @@ appTest("top to bottom, no card overlaps another and no label a card", "tree-lab
           const what = el.dataset.id ?? el.textContent.trim();
           return { what, left: r.left, right: r.right, top: r.top, bottom: r.bottom, wide: r.width / zoom, high: r.height / zoom };
         });
-      return { cards: all(".svelte-flow__node"), labels: all(".svelte-flow__edge-label") };
+      return { cards: all(".svelte-flow__node"), labels: all(".connection-label"), signs: all(".line-signature") };
     });
     await app.shot("everything");
     assert.equal(cards.length, everything.systems.length - 2 + 1 + 3);
     assert.equal(labels.length, everything.connections.length - 2 + 3);
+    // One into each system that a tree has below another: 13, 2 and 2.
+    assert.equal(signs.length, 17);
+    for (const { what } of signs) assert.match(what, /^AB[A-Z]-\d{3}$/);
     const found = [];
-    for (const [i, a] of [...labels, ...cards].entries()) {
-      for (const b of [...labels, ...cards].slice(i + 1)) {
+    const all = [...labels, ...signs, ...cards];
+    for (const [i, a] of all.entries()) {
+      for (const b of all.slice(i + 1)) {
         if (overlap(a, b)) found.push(`${a.what} over ${b.what}`);
       }
     }
     assert.deepEqual(found, []);
-    // The room the layout gives a label (`LABEL_BOX`).
-    const [wide, high] = [Math.max(...labels.map((l) => l.wide)), Math.max(...labels.map((l) => l.high))];
-    assert.ok(wide <= 180 && high <= 16, `a label is ${wide} × ${high}`);
+    // The room the layout gives a label (`LABEL_BOX`) and a signature (`signatureSize`).
+    for (const [what, boxes, width, height] of [["label", labels, 112, 16], ["signature", signs, 50, 12]]) {
+      const [wide, high] = [Math.max(...boxes.map((l) => l.wide)), Math.max(...boxes.map((l) => l.high))];
+      assert.ok(wide <= width + 0.5 && high <= height + 0.5, `a ${what} is ${wide} × ${high}`);
+    }
   });
 });
 

@@ -82,6 +82,23 @@ export interface LabelSpot extends Point {
   shift: readonly [number, number];
 }
 
+/** The signature that leads into a system, as the map writes it (#805). */
+export interface LeadingSignature {
+  /** `ABC`, or `ABC-123` if its first letters don't tell it apart. */
+  text: string;
+  /** Says it in full. */
+  title: string;
+}
+
+/** A leading signature on its line, touching the card at the line's target. */
+export interface PlacedSignature extends LeadingSignature {
+  /** From the line's end to the edge that touches the card, in px. It goes along
+   * with that end as the line moves. */
+  offset: Point;
+  /** As a label's (`LabelSpot`). */
+  shift: readonly [number, number];
+}
+
 export interface PictureLine {
   /** The connection's ID, or that of the unknown system's or group's card. */
   id: string;
@@ -92,6 +109,9 @@ export interface PictureLine {
   /** `null` for a line that never has a label. Whether there is one to show
    * is up to what it says. */
   label: LabelSpot | null;
+  /** The signature that leads into the system at its target (#805). Only the
+   * tree has it. It is here with its text, as that decides the room it takes. */
+  signature?: PlacedSignature | null;
   /** Drawn dashed whatever its state: the tree's connections outside the tree. */
   dashed: boolean;
 }
@@ -101,6 +121,19 @@ export interface Picture {
   cards: Readonly<Record<string, Point>>;
   /** Every line, in the order they are drawn: later ones go over earlier ones. */
   lines: readonly PictureLine[];
+}
+
+/** Where `route` ends, at its target. */
+export function endOf({ from, curves }: LineRoute): Point {
+  return curves.at(-1)?.to ?? from;
+}
+
+/** Where the signature of a line goes, if it has one: as a label's spot. `whole`
+ * is the line's route up to its target, also while less of it is drawn. */
+export function signatureSpot({ whole, signature }: { whole: LineRoute; signature?: PlacedSignature | null }): LabelSpot | null {
+  if (!signature) return null;
+  const { x, y } = endOf(whole);
+  return { x: x + signature.offset.x, y: y + signature.offset.y, shift: signature.shift };
 }
 
 /** Whether two pictures have the same cards, each in the same place. */

@@ -1,5 +1,6 @@
 // #42: a connection's panel. A hole type gives an estimate, an EOL report
-// starts the countdown on the line, and the first seen moves it. End of life
+// starts the countdown, and the first seen moves it: to the second in the
+// panel, and in whole hours or minutes on the line (#805). End of life
 // starts a fixed 4 h before expiry (#140). A fresh hole shows no lifetime,
 // on the line or in the panel: no countdown to EOL (#179). EOL 4h shows in
 // yellow, EOL 1h in red (#141). EOL 1h can be reported too, and a newer report
@@ -68,7 +69,7 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   // size.
   await (await connectionPanel.$("button=EOL 4h")).click();
   await waitForText(browser, status, /^EOL · 3h 59m$/);
-  await waitForText(browser, label, /^L · EOL · 3h 59m$/);
+  await waitForText(browser, label, /^L · [34]h$/);
   assert.match(await connectionPanel.getText(), /EOL 4h reported/);
   // Freshly reported, it is EOL 4h: yellow on the line, label and panel.
   await waitForLineColours(browser, "--eol-4h");
@@ -76,7 +77,7 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
 
   // Reported EOL 1h, it expires within the hour and is red at once.
   await (await connectionPanel.$("button=EOL 1h")).click();
-  await waitForText(browser, label, /^L · EOL · (59m \d\ds|1h 00m)$/);
+  await waitForText(browser, label, /^L · (59m|1h)$/);
   await waitForText(browser, connectionPanel, /EOL 1h reported/);
   await waitForLineColours(browser, "--eol-1h");
   await app.shot("eol-1h-reported");
@@ -114,7 +115,7 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   await setFirstSeen(browser, reopened, 21 * 60);
   await browser.keys("Enter");
   await waitForText(browser, reopenedStatus, /^EOL · (2h 5\d|3h 00)m$/);
-  await waitForText(browser, label, /^L · EOL · (2h 5\d|3h 00)m$/);
+  await waitForText(browser, label, /^L · [23]h$/);
   await app.shot("eol-by-type");
 
   // First seen 17 h ago: EOL is ~3 h off, but the hole is still fresh, so
@@ -127,18 +128,19 @@ appTest("hole type, EOL report and first seen drive the countdown", "wormholes",
   await app.shot("fresh-near-eol");
 
   // First seen 23 h 30 m ago: the hole is at end of life by its type alone,
-  // and in the last hour the countdown shows seconds. First seen holds whole
+  // and in the last hour the panel's countdown shows seconds. First seen holds whole
   // minutes, so the countdown starts anywhere from 29m 00s to 30m 00s; down
   // to 28m 00s leaves a slow run at least a minute (#347).
-  const about30m = /^L · EOL · (30m 00|2[89]m \d\d)s$/;
+  const about30m = /^EOL · (30m 00|2[89]m \d\d)s$/;
   await setFirstSeen(browser, reopened, 23 * 60 + 30);
   await browser.keys("Enter");
-  const first = await waitForText(browser, label, about30m);
-  await browser.waitUntil(async () => (await label.getText()) !== first, {
+  const first = await waitForText(browser, reopenedStatus, about30m);
+  await browser.waitUntil(async () => (await reopenedStatus.getText()) !== first, {
     timeout: 3000,
     timeoutMsg: "the countdown didn't tick",
   });
-  assert.match(await label.getText(), about30m);
+  assert.match(await reopenedStatus.getText(), about30m);
+  await waitForText(browser, label, /^L · (30|2[89])m$/);
   // Under an hour left: EOL 1h, red everywhere the yellow was.
   await waitForLineColours(browser, "--eol-1h");
   await app.shot("eol-last-30-minutes");

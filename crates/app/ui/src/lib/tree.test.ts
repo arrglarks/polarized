@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { LABEL_BOX } from "./labelSpot";
-import { CARD, svgPath, type PictureLine, type Point, type ShownMap } from "./picture";
+import type { FindSignature } from "./leadingSignature";
+import { CARD, endOf, svgPath, type Box, type LabelSpot, type PictureLine, type Point, type ShownMap } from "./picture";
 import { treePicture } from "./tree";
 import { SAVED_TREES } from "./web/bench/maps";
 
@@ -441,6 +442,138 @@ describe.each([
 
     expect(placed(route.from, cards[B])).toEqual({ along: 0, out: 1 });
     expect(placed(route.curves[0].to, cards[A]).out).toBe(direction === "left-to-right" ? -CARD.width - 1 : -CARD.height - 1);
+  });
+});
+
+describe("the signature that leads into a system (#805)", () => {
+  /** How wide a signature is in the labels' font, in px. */
+  const WIDE = { ABC: 25, "ABC-123": 50 };
+  const boxAt = ({ x, y, shift }: LabelSpot, width: number, height: number): Box => {
+    const [left, top] = [x + (shift[0] / 100 - 0.5) * width, y + (shift[1] / 100 - 0.5) * height];
+    return [left, top, left + width, top + height];
+  };
+  const signatureBox = ({ route, signature }: PictureLine): Box => {
+    const [end, { text, offset, shift }] = [endOf(route), signature!];
+    return boxAt({ x: end.x + offset.x, y: end.y + offset.y, shift }, WIDE[text as keyof typeof WIDE], 12);
+  };
+  const labelBox = ({ label }: PictureLine, width: number = LABEL_BOX.width) => boxAt(label!, width, LABEL_BOX.height);
+  const overlap = (p: Box, q: Box) => p[0] < q[2] && q[0] < p[2] && p[1] < q[3] && q[1] < p[3];
+  /** Every connection has one, written like `text`. */
+  const all = (text: keyof typeof WIDE): FindSignature => (line, from) => ({ text, title: `${line} from ${from}` });
+  const DIRECTIONS = ["left-to-right", "top-to-bottom"] as const;
+
+  test.each([
+    ["left-to-right", { x: -1, y: CARD.height / 2, shift: [-50, 0] }],
+    ["top-to-bottom", { x: CARD.width / 2, y: -1, shift: [0, -50] }],
+  ] as const)("%s, it is on the line, at the edge of the card it leads into", (direction, at) => {
+    const { cards, lines } = treePicture(map([HOME], [HOME, NEXT], [[HOME, NEXT]]), direction, all("ABC"));
+    const [{ route, signature }] = lines;
+    const [end, card] = [endOf(route), cards[NEXT]];
+
+    expect({ x: end.x + signature!.offset.x - card.x, y: end.y + signature!.offset.y - card.y, shift: signature!.shift }).toEqual(at);
+  });
+
+  test("it is the one in the system nearer the home, and another one with another home", () => {
+    const links: [number, number][] = [[A, B], [B, C]];
+    const titles = (home: number) =>
+      treePicture(map([home], [A, B, C], links), "left-to-right", all("ABC")).lines.map((l) => l.signature!.title);
+
+    expect(titles(A)).toEqual([`${A}:${B} from ${A}`, `${B}:${C} from ${B}`]);
+    expect(titles(C)).toEqual([`${A}:${B} from ${B}`, `${B}:${C} from ${C}`]);
+  });
+
+  test("lines outside the tree, to unknown systems and to folded groups have none", () => {
+    const m = map([HOME], [HOME, A, B], [[HOME, A], [HOME, B], [A, B]], {
+      unknowns: [{ system: A, sig_id: "ABC-123" }],
+      groups: [{ hub: B }],
+    });
+    const connections = new Set(m.connections.map((c) => c.id));
+    const known: FindSignature = (line, from) => (connections.has(line) ? all("ABC")(line, from) : null);
+
+    for (const direction of DIRECTIONS) {
+      const { lines } = treePicture(m, direction, known);
+      expect(lines).toHaveLength(5);
+      expect(lines.filter((l) => l.signature).map((l) => l.id)).toEqual([`${HOME}:${A}`, `${HOME}:${B}`].sort());
+    }
+  });
+
+  test("a line whose signature isn't known is drawn as it always was", () => {
+    const m = map([HOME], [HOME, NEXT, A, B], [[HOME, NEXT], [NEXT, A], [NEXT, B]]);
+    for (const direction of DIRECTIONS) {
+      const { lines } = treePicture(m, direction, () => null);
+      expect(lines.map((l) => l.signature ?? null)).toEqual([null, null, null]);
+      expect(lines.map((l) => l.label)).toEqual(treePicture(m, direction).lines.map((l) => l.label));
+    }
+  });
+
+  /** HOME with `count` connections to A, as many to B, and A with more systems. */
+  const parallel = (count: number) => {
+    const m = map([HOME], [HOME, A, B, C, D, E], [[A, C], [A, D], [A, E]]);
+    for (const to of [A, B]) {
+      for (let i = 0; i < count; i++) m.connections.push({ id: `${to} ${i}`, a: HOME, b: to, collapsed: false });
+    }
+    return m;
+  };
+
+  test.each(DIRECTIONS)("%s, each of several connections between two systems has its own, clear of the others", (direction) => {
+    for (const [text, counts] of [["ABC", [2, 3, 4]], ["ABC-123", [2, 3]]] as const) {
+      for (const count of counts) {
+        const { lines } = treePicture(parallel(count), direction, all(text));
+        const boxes = lines.map(signatureBox);
+        expect(boxes).toHaveLength(2 * count + 3);
+        for (const [i, p] of boxes.entries()) {
+          for (const q of boxes.slice(i + 1)) expect(overlap(p, q), `${count} × ${text}`).toBe(false);
+        }
+      }
+    }
+  });
+
+  // Top to bottom a label avoids everything. Left to right only its own line is
+  // asked for, and 90 px is about what a label with no ⚠ takes.
+  test("left to right, no signature is under its line's label, whichever end that is at", () => {
+    const maps = {
+      "in the middle": map([HOME], [HOME, NEXT], [[HOME, NEXT]]),
+      "at the source": map([HOME], [HOME, NEXT, A, B], [[HOME, NEXT], [NEXT, A], [NEXT, B]]),
+      "at the target": map([HOME], [HOME, A, B, C], [[HOME, A], [HOME, B], [HOME, C]]),
+      "side by side": parallel(3),
+    };
+    for (const [name, m] of Object.entries(maps)) {
+      for (const text of ["ABC", "ABC-123"] as const) {
+        const { cards, lines } = treePicture(m, "left-to-right", all(text));
+        for (const line of lines) {
+          const label = labelBox(line, 90);
+          expect(overlap(label, signatureBox(line)), `${name}, ${text}, ${line.id}`).toBe(false);
+          for (const { x, y } of Object.values(cards)) {
+            expect(overlap(label, [x, y, x + CARD.width, y + CARD.height]), `${name}, ${text}, ${line.id}`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  test("left to right, the label of a line outside the tree makes room for it too", () => {
+    // A has the label of its line from B at its left, where HOME's signature is.
+    const m = map([HOME], [HOME, A, B, C, D], [[HOME, A], [HOME, B], [A, B], [B, C], [B, D]]);
+    for (const text of ["ABC", "ABC-123"] as const) {
+      const { lines } = treePicture(m, "left-to-right", all(text));
+      const into = lines.filter((l) => l.signature).map(signatureBox);
+      const atTarget = lines.filter((l) => l.dashed && l.label!.shift[0] < 0);
+      expect(atTarget.length).toBeGreaterThan(0);
+      for (const line of atTarget) expect(into.filter((box) => overlap(box, labelBox(line))), line.id).toEqual([]);
+    }
+  });
+
+  test("top to bottom, no label is over any signature", () => {
+    const pairs = [HOME, A, B, C].flatMap((a, i, all) => all.slice(i + 1).map((b): [number, number] => [a, b]));
+    const maps = [parallel(2), parallel(4), crowdedHub(6, 2), map([HOME], [HOME, A, B, C], pairs)];
+    for (const m of maps) {
+      for (const text of ["ABC", "ABC-123"] as const) {
+        const { lines } = treePicture(m, "top-to-bottom", all(text));
+        const into = lines.filter((l) => l.signature).map(signatureBox);
+        expect(into.length).toBeGreaterThan(2);
+        for (const line of lines) expect(into.filter((box) => overlap(box, labelBox(line))), line.id).toEqual([]);
+      }
+    }
   });
 });
 

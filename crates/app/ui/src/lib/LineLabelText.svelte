@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The text of a line's label on the map (`lineLabel`), for a connection
+  // The text of a line's label on the map (`shortLabel`), for a connection
   // and the line to an unknown system alike: the ⚠, then the size, in the
   // inferred style when inferred (#258, #259), then the rest.
   import type { LineText } from "./wormhole";

@@ -1,8 +1,9 @@
 /**
  * The tree as a picture (GLOSSARY "Tree"): `layout.ts` says where its cards
  * go, and this adds what else is the tree's own. That is the sides of the
- * cards its lines run between, their routes, the ends their labels sit at,
- * and the dashes of the connections that aren't part of it.
+ * cards its lines run between, their routes, the ends their labels sit at, the
+ * signatures that lead into its systems (#805), and the dashes of the
+ * connections that aren't part of it.
  */
 import { bezier, type Ends } from "./bezier";
 import {
@@ -14,9 +15,11 @@ import {
   LABEL_GAP,
   labelSpot,
   packedSpot,
+  signatureSize,
   type FindSpot,
   type LabelEnd,
 } from "./labelSpot";
+import type { FindSignature } from "./leadingSignature";
 import { layout, type LaidEdge, type TreeDirection } from "./layout";
 import {
   CARD,
@@ -26,8 +29,10 @@ import {
   unknownKey,
   type Box,
   type LabelSpot,
+  type LeadingSignature,
   type Picture,
   type PictureLine,
+  type PlacedSignature,
   type Point,
   type ShownMap,
 } from "./picture";
@@ -45,9 +50,12 @@ type Bare = Pick<PictureLine, "id" | "source" | "target" | "dashed"> & {
 
 type Cards = Picture["cards"];
 
-/** `map` drawn as a tree growing in `direction`. A folded group is laid out
- * like a dead end of its hub. */
-export function treePicture(map: ShownMap, direction: TreeDirection): Picture {
+/** The signature on each line that has one. */
+type Signatures = ReadonlyMap<Bare, PlacedSignature>;
+
+/** `map` drawn as a tree growing in `direction`, with the signatures that
+ * `signatureOf` knows. A folded group is laid out like a dead end of its hub. */
+export function treePicture(map: ShownMap, direction: TreeDirection, signatureOf: FindSignature = () => null): Picture {
   const hubs = new Set(map.systems.map((s) => s.id));
   const groups = map.groups.filter((g) => hubs.has(g.hub));
   // To the layout a group is one more system, under an ID no system has:
@@ -101,7 +109,8 @@ export function treePicture(map: ShownMap, direction: TreeDirection): Picture {
       out: null,
     })),
   ];
-  const labels = direction === "top-to-bottom" ? labelsAbove(cards, lines) : labelsAtEnds(cards, lines);
+  const signatures = signaturesInto(cards, lines, direction, signatureOf);
+  const labels = (direction === "top-to-bottom" ? labelsAbove : labelsAtEnds)(cards, lines, signatures);
   return {
     cards,
     lines: lines.map((line, i) => ({
@@ -111,6 +120,7 @@ export function treePicture(map: ShownMap, direction: TreeDirection): Picture {
       dashed: line.dashed,
       route: bezier(endsOf(line, cards, direction, OFF_CARD)),
       label: labels[i],
+      signature: signatures.get(line) ?? null,
     })),
   };
 }
@@ -163,26 +173,78 @@ function endsOf(line: Bare, cards: Cards, direction: TreeDirection, off: number)
   return { ...source, target: { x: to.x - off, y: to.y + CARD.height / 2 + aside }, targetSide: "left", aside };
 }
 
+/** Between two signatures side by side above a card, in px. */
+const SIGNATURES_APART = 2;
+
 /**
- * The label spot of each of `lines`, top to bottom. A label can be a little
- * wider than a card, so two in their lines' middles would overlap in a
- * hub's fan: each goes above its line's lower card instead, past the hub's
- * badge there, where siblings are far enough apart for it. Only one line of
- * the tree comes in there; any other line (a cross-link, or a second
- * connection between the same two systems) gets a spot clear of the cards
- * and of the labels already placed. Arcs beside a row come last, so no other
- * label gives way to theirs (#714). Where the spots run out, some of them are
- * placed anew (`uncovered`).
+ * The signature that leads into a system, on each of the tree's own `lines`
+ * that `signatureOf` knows one for (#805): where the line meets the card, at its
+ * left or, top to bottom, above it. There the lines of several connections
+ * between the same two systems are nearer each other than a signature is wide,
+ * so theirs are spread out around them. Lines outside the tree have none: they
+ * all meet at the card's middle, and nobody could tell which is whose.
  */
-function labelsAbove(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
-  // Each card, with the label above it, which sticks out on both sides.
-  const out = (LABEL_BOX.width - CARD.width) / 2;
-  const taken = Object.values(cards).map(({ x, y }): Box => [
-    x - out,
-    y - LABEL_GAP - LABEL_BOX.height,
-    x + CARD.width + out,
-    y + CARD.height,
-  ]);
+function signaturesInto(cards: Cards, lines: readonly Bare[], direction: TreeDirection, signatureOf: FindSignature): Signatures {
+  const down = direction === "top-to-bottom";
+  const into = new Map<string, { line: Bare; signature: LeadingSignature; at: number }[]>();
+  for (const line of lines) {
+    const signature = line.labelled && !line.dashed ? signatureOf(line.id, Number(line.source)) : null;
+    if (signature === null) continue;
+    const at = endsOf(line, cards, direction, OFF_CARD).target.x;
+    into.set(line.target, [...(into.get(line.target) ?? []), { line, signature, at }]);
+  }
+  const placed = new Map<Bare, PlacedSignature>();
+  for (const here of into.values()) {
+    const ats = here.map(({ at }) => at);
+    const spread = down ? spreadOut(ats, here.map(({ signature }) => signatureSize(signature.text).width)) : ats;
+    for (const [i, { line, signature, at }] of here.entries()) {
+      placed.set(line, { ...signature, offset: { x: spread[i] - at, y: 0 }, shift: down ? [0, -50] : [-50, 0] });
+    }
+  }
+  return placed;
+}
+
+/** Where things as wide as `widths`, centred on `ats` from left to right, go so
+ * that none covers the next. Their middle stays where it is. */
+function spreadOut(ats: readonly number[], widths: readonly number[]): number[] {
+  const to: number[] = [];
+  for (const [i, at] of ats.entries()) {
+    const clear = i === 0 ? at : to[i - 1] + (widths[i - 1] + widths[i]) / 2 + SIGNATURES_APART;
+    to.push(Math.max(at, clear));
+  }
+  const off = to.reduce((sum, x, i) => sum + x - ats[i], 0) / to.length;
+  return to.map((x) => x - off);
+}
+
+/** The box of `line`'s signature, top to bottom. */
+function signatureBox(line: Bare, { text, offset }: PlacedSignature, cards: Cards): Box {
+  const { width, height } = signatureSize(text);
+  const { x, y } = endsOf(line, cards, "top-to-bottom", OFF_CARD).target;
+  const left = x + offset.x - width / 2;
+  return [left, y - height, left + width, y];
+}
+
+/**
+ * The label spot of each of `lines`, top to bottom. Two in their lines'
+ * middles would overlap in a hub's fan: each goes above its line's lower card
+ * instead, past the signatures and the hub's badge there, where siblings are
+ * far enough apart for it. Only one line of the tree comes in there; any other
+ * line (a cross-link, or a second connection between the same two systems) gets
+ * a spot clear of the cards, of the signatures and of the labels already placed.
+ * Arcs beside a row come last, so no other label gives way to theirs (#714).
+ * Where the spots run out, some of them are placed anew (`uncovered`).
+ */
+function labelsAbove(cards: Cards, lines: Bare[], signatures: Signatures): (LabelSpot | null)[] {
+  // Each card, with the label above it. Several signatures can stick out there.
+  const taken = [
+    ...Object.values(cards).map(({ x, y }): Box => [
+      x,
+      y - LABEL_GAP - LABEL_BOX.height,
+      x + CARD.width,
+      y + CARD.height,
+    ]),
+    ...[...signatures].map(([line, signature]) => signatureBox(line, signature, cards)),
+  ];
   const spots = new Map<Bare, LabelSpot>();
   const above = new Set<string>();
   const others = lines.filter((line) => {
@@ -266,8 +328,13 @@ function uncovered(cards: Cards, lines: readonly Bare[], taken: readonly Box[]):
  * each other: those stay in their lines' middles. The middles of arcs beside
  * a column are level with each other, with no room for a second label. So
  * those have theirs next to the card they leave, one under the other (#688 D25).
+ * A label makes room for the signatures at its line's target, its own or not (#805).
  */
-function labelsAtEnds(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
+function labelsAtEnds(cards: Cards, lines: Bare[], signatures: Signatures): (LabelSpot | null)[] {
+  const widest = new Map<string, number>();
+  for (const [{ target }, { text }] of signatures) {
+    widest.set(target, Math.max(widest.get(target) ?? 0, signatureSize(text).width));
+  }
   const linesAt = tally(lines.flatMap((l) => [l.source, l.target]));
   const fewer = (line: Bare): LabelEnd => {
     const source = linesAt.get(line.source)!;
@@ -290,7 +357,7 @@ function labelsAtEnds(cards: Cards, lines: Bare[]): (LabelSpot | null)[] {
     if (inColumn(line)) return { x: ends.source.x + LABEL_GAP, y: ends.source.y, shift: [50, 0] };
     const end = fewer(line);
     const alone = end !== null && labelsAt.get(side(line, end)) === 1;
-    return labelSpot(ends, alone ? end : null);
+    return labelSpot(ends, alone ? end : null, widest.get(line.target));
   });
 }
 

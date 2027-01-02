@@ -69,8 +69,8 @@ const NODE_SEP = 14;
 /**
  * dagre's settings for each direction. The gap between ranks (columns, or
  * rows top to bottom) is wide enough for a connection's label. Top to
- * bottom, a label is above its lower card (`tree.ts`) and may be wider than
- * it (`LABEL_BOX`), so siblings are far enough apart for two side by side.
+ * bottom, siblings are further apart: the signatures of several connections to
+ * one of them, above its card (`tree.ts`), may be wider than the card.
  */
 const DAGRE = {
   "left-to-right": { rankdir: "LR", nodesep: NODE_SEP, ranksep: 150 },

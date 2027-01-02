@@ -81,7 +81,7 @@ appTest("Collapsed is reported under Report and undone from its toast", "seen-in
   // The line's label is drawn anew, with its size and the mass report:
   // find it afresh each time.
   await browser.waitUntil(
-    async () => (await (await browser.$(".connection-label")).getText()) === "L · crit",
+    async () => (await (await browser.$(".connection-label")).getText()) === "L · <10%",
     { timeoutMsg: "the line's size and mass report didn't come back" },
   );
   assert.match(await connectionPanel.getText(), /Mass critical reported/);

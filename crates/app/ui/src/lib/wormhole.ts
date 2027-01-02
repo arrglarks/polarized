@@ -68,8 +68,8 @@ const MASS: Record<MassState, string> = { Reduced: "reduced", Critical: "crit" }
  * lifetime: a countdown to EOL handing over to one to expiry read as an EOL
  * reset (#179). At EOL it counts down to expiry, then says likely expired.
  * The panels show the size elsewhere: the connection panel with each hole
- * type's facts, the unknown system panel in its own row. On the map,
- * `lineLabel` puts it first.
+ * type's facts, the unknown system panel in its own row. On the map the label
+ * is shorter (`shortLabel`).
  */
 export function connectionLabel(line: Lifeline, now: number): string {
   const state = lifeState(line, now);
@@ -86,23 +86,6 @@ export function connectionLabel(line: Lifeline, now: number): string {
   const mass = line.reported.mass;
   if (mass !== null) parts.push(MASS[mass.mass]);
   return parts.join(" · ");
-}
-
-/**
- * A line's label on the map at `now`, for a connection or the line to an
- * unknown system: the ⚠ `mark` (see `warningMark`), then its size when
- * known (#153), in the inferred style (italic with a dotted underline)
- * when Rust inferred it (#258, #259), then the `rest` as `connectionLabel`
- * reads in a panel. Rust sends no size once collapsed. `null` when there
- * is nothing to show, so the line has no label.
- */
-export function lineLabel(
-  line: Lifeline & { size_inferred: boolean; warning: boolean },
-  now: number,
-  { conflict = false }: { conflict?: boolean } = {},
-): LineText | null {
-  const size = line.size === null ? null : { text: line.size, inferred: line.size_inferred };
-  return lineText(warningMark({ conflict, warning: line.warning }), size, connectionLabel(line, now));
 }
 
 /** What a line's label on the map says, in this order. */
@@ -151,9 +134,12 @@ export function shortState(
 }
 
 /**
- * `lineLabel` as the web words it (#688 D23): with the short state of the
- * System panel's rows after the ⚠, as long labels cover more of the map. The
- * exact countdown is in the connection's panel.
+ * A line's label on the map at `now`, for a connection or the line to an
+ * unknown system: the ⚠ `mark` (see `warningMark`), then the short state of the
+ * System panel's rows, as long labels cover more of the map (#688 D23, #805).
+ * The size is in the inferred style (italic with a dotted underline) when Rust
+ * inferred it (#258, #259). `null` when there is nothing to show, so the line
+ * has no label. The exact countdown is in the connection's panel.
  */
 export function shortLabel(
   line: Lifeline & { size_inferred: boolean; warning: boolean },

@@ -182,6 +182,14 @@ describe("flowGraph", () => {
     expect(edge.class).toBe("cross-link");
   });
 
+  test("a connection's line has the signature that leads into its system (#805)", () => {
+    const signature = { text: "ABC", title: "ABC-123 in Jita leads here", offset: { x: 0, y: 0 }, shift: [-50, 0] as const };
+    const map = drawnMap({ view, groups: [] });
+    const picture = treePicture(map, "left-to-right", () => signature);
+
+    expect((flowGraph(map, picture).edges[0] as ConnectionPath).data!.signature).toEqual(signature);
+  });
+
   test("a card or line of the picture that the map no longer has isn't drawn", () => {
     const before = drawnMap({ view, groups: [] });
     const now = { ...before, systems: [card(HOME, { home: true }), card(NEXT)], connections: [link(NEXT, HOME, false)] };

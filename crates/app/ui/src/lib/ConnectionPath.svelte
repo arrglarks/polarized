@@ -1,5 +1,6 @@
 <script lang="ts">
-  // A connection drawn with its countdown and mass on the line. Its life
+  // A connection drawn with its countdown and mass on the line, and the
+  // signature that leads into the system it runs to (#805). Its life
   // state (fresh, EOL, likely expired) is worked out against the local
   // tick, so it changes without a push from Rust.
   import type { EdgeProps } from "@xyflow/svelte";
@@ -8,15 +9,14 @@
   import type { ConnectionPath } from "./flow";
   import { getOpenLine } from "./openLine";
   import LineLabel from "./LineLabel.svelte";
+  import LineSignature from "./LineSignature.svelte";
   import MapLine from "./MapLine.svelte";
   import { getPlayback } from "./playback.svelte";
-  import { getWebLines } from "./webLines.svelte";
-  import { lifeState } from "./wormhole";
+  import { lifeState, shortLabel } from "./wormhole";
 
   let { id, data }: EdgeProps<ConnectionPath> = $props();
 
   const playback = getPlayback();
-  const web = getWebLines();
   const drawn = $derived(playback.line(id, data!));
   const line = $derived(data!.line);
   const life = $derived(lifeState(line, clock.now));
@@ -25,16 +25,17 @@
   const conflict = $derived(isConflicted(line));
   // One mark for a conflict or a warning (#261): facts that can't all be
   // true. The size leads, in the inferred style when inferred (#259).
-  const label = $derived(web.label(line, clock.now, { conflict }));
+  const label = $derived(shortLabel(line, clock.now, { conflict }));
   // An import's label dims with it, and lights up with it on hover, next to
   // the selected system or on the picked route (spec #131 §12.2): labels are drawn apart from
-  // their line, so the line's state is carried over.
+  // their line, so the line's state is carried over. So is its signature.
   const imported = $derived(line.eve_scout_entry !== null);
   let hovered = $state(false);
   // The label opens the connection and lights up its line as the line
   // itself does: off the middle, it isn't over its line (#255).
   const open = getOpenLine();
   const lit = $derived(hovered || data!.nearSelected === true || data!.onRoute === true);
+  const dims = $derived([imported && "imported", lit && "near-selected", data!.kept && "kept"]);
 </script>
 
 <MapLine
@@ -58,8 +59,7 @@
     "opens",
     "life-" + life,
     conflict && "conflict",
-    imported && "imported",
-    lit && "near-selected",
-    data!.kept && "kept",
+    dims,
   ]}
 />
+<LineSignature line={drawn} onclick={() => open(id)} bind:hovered class={dims} />
