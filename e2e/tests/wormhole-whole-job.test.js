@@ -16,6 +16,7 @@ import {
   invoke,
   leadToFromRow,
   narrowPanel,
+  openDetails,
   openWormhole,
   pickKind,
   resetPanelWidth,
@@ -42,10 +43,10 @@ const JITA = 30000142;
 const J164417 = 31000355;
 const VIA = { system: JITA, sig: "ABC-123" };
 
-/** What the opened row names its fields, in order. */
+/** What the details of the opened row name their fields, in order. */
 const labels = (browser) =>
   browser.execute(() =>
-    [...document.querySelectorAll("aside .opened > .label")].map((label) => label.textContent.trim()),
+    [...document.querySelectorAll("aside .opened .table > .label")].map((label) => label.textContent.trim()),
   );
 
 async function waitForLabels(browser, ...want) {
@@ -53,15 +54,15 @@ async function waitForLabels(browser, ...want) {
   await waitUntil(
     browser,
     async () => (last = await labels(browser)).join() === want.join(),
-    () => `the opened row never had ${want}; last: ${last}`,
+    () => `the details never had ${want}; last: ${last}`,
   );
 }
 
-/** What the opened row says beside the label `name`. */
+/** What they say beside the label `name`. */
 const beside = (browser, name) =>
   browser.execute(
     (name) =>
-      [...document.querySelectorAll("aside .opened > .label")]
+      [...document.querySelectorAll("aside .opened .table > .label")]
         .find((label) => label.textContent.trim() === name)
         ?.nextElementSibling.innerText.trim(),
     name,
@@ -114,14 +115,14 @@ function pushImported(browser) {
 
 appTest("an unknown system is filled in completely from its row, ending as a connection", "wormhole-whole-job", async (app, browser) => {
   await startWithWormholes(browser, "Whole job", "ABC-123");
-  const row = await openWormhole(browser, "ABC-123");
-  await waitForLabels(browser, "Leads to", "Class", "This side", "Size", "EOL", "Mass left", "First seen", "Name", "Kind");
+  const row = await openDetails(browser, "ABC-123");
+  await waitForLabels(browser, "Name", "Kind", "First seen");
   assert.match(await beside(browser, "First seen"), /\d:\d\d/);
   assert.equal(await (await firstSeen(browser, ".opened")).isExisting(), false, "an unknown system's first seen has a field");
   // The row never closes, not even to open again.
   await browser.execute(() => (document.querySelector("aside .opened").stillOpen = true));
 
-  await (await row.$("select[aria-label=Class]")).selectByAttribute("value", "C2");
+  await press(browser, row, "C2");
   await waitForLine(browser, "ABC-123", /^ABC-123 \S+ C2 \?/);
   await focusOn(browser, await row.$("input[placeholder='Hole type'], input[placeholder=K162]"));
   await browser.keys([..."K162", "Enter"]);
@@ -139,7 +140,7 @@ appTest("an unknown system is filled in completely from its row, ending as a con
   // Named, it is a connection with all of that, and has a far side to fill in.
   await leadToFromRow(browser, "ABC-123", "J164417");
   await waitForLeadsTo(browser, "ABC-123", "J164417");
-  await waitForLabels(browser, "Leads to", "This side", "Far side", "Size", "EOL", "Mass left", "First seen", "Name", "Kind");
+  await waitForLabels(browser, "Far side", "Name", "Kind", "First seen", "EOL", "Mass left");
   await waitForLine(browser, "ABC-123", /^ABC-123 K162 C2 J164417 L · [34]h · <50%$/);
   await invoke(browser, "add_signature", {
     systemId: J164417,
@@ -154,7 +155,7 @@ appTest("an unknown system is filled in completely from its row, ending as a con
   await waitForMarks(browser, "ABC-123", {});
   await focusOn(browser, await row.$(".//label[normalize-space(.)='Hole type on the far side']/input"));
   await browser.keys([..."B274", "Enter"]);
-  await browser.waitUntil(async () => (await beside(browser, "Size")).includes("from its type"), {
+  await browser.waitUntil(async () => /from its type/.test(await row.getText()), {
     timeoutMsg: "the far side's hole type never gave the size",
   });
 
@@ -188,7 +189,7 @@ appTest("an unknown system is filled in completely from its row, ending as a con
 
 appTest("a connection's first seen is edited in its row, and an import's source shows", "wormhole-first-seen", async (app, browser) => {
   await startWithWormholes(browser, "First seen", "ABC-123");
-  await openWormhole(browser, "ABC-123");
+  await openDetails(browser, "ABC-123");
   await leadToFromRow(browser, "ABC-123", "J164417");
   await waitForLeadsTo(browser, "ABC-123", "J164417");
   const connection = connectionId(JITA, J164417, VIA);
@@ -229,16 +230,15 @@ appTest("a connection's first seen is edited in its row, and an import's source 
   await (await note.$("button=Use theirs")).click();
   await waitForPanel(browser, "System J164417");
   // The far system's row is of the same connection.
-  await openWormhole(browser, "no sig");
+  await openDetails(browser, "no sig");
   assert.equal(await (await firstSeen(browser, ".opened")).getValue(), theirs);
 
   // An import's row says where it is from, as its panel does.
-  await waitForLabels(browser, "Leads to", "This side", "Far side", "Size", "EOL", "Mass left", "First seen");
+  await waitForLabels(browser, "Far side", "First seen");
   await pushImported(browser);
-  const fields = ["Leads to", "This side", "Far side", "Size", "EOL", "Mass left", "First seen", "Source", "Checked"];
   await waitForPanel(browser, "System Jita"); // Rust's own selection.
-  await openWormhole(browser, "ABC-123");
-  await waitForLabels(browser, ...fields, "Name", "Kind");
+  await openDetails(browser, "ABC-123");
+  await waitForLabels(browser, "Far side", "Name", "Kind", "First seen", "Source", "Checked");
   assert.equal(await beside(browser, "Source"), "EVE-Scout entry 80341");
   assert.equal(await beside(browser, "Checked"), "5 min ago");
   assert.equal(await (await browser.$("aside .opened a")).getAttribute("href"), "https://eve-scout.com/#/");
@@ -251,9 +251,12 @@ appTest("a connection's first seen is edited in its row, and an import's source 
   // Collapsed, it keeps only what still matters.
   await (await browser.$("aside button[aria-label=Close]")).click();
   await waitForPanel(browser, "System Jita");
-  await openWormhole(browser, "ABC-123");
+  await openDetails(browser, "ABC-123");
+  const strips = () => browser.execute(() => document.querySelectorAll("aside .opened .toggles").length);
+  assert.equal(await strips(), 3);
   await invoke(browser, "mark_collapsed", { connection });
-  await waitForLabels(browser, "Leads to", "This side", "Far side", "First seen", "Name", "Kind");
+  await browser.waitUntil(async () => (await strips()) === 0, { timeoutMsg: "its size, EOL and mass stayed" });
+  await waitForLabels(browser, "Far side", "Name", "Kind", "First seen");
 });
 
 /** Presses Tab until focus is on `name`, at most `most` times, and returns
@@ -284,22 +287,21 @@ appTest("a wormhole is reached and edited with the keyboard alone", "wormhole-ke
   await waitForPanel(browser, "System Jita");
   await tabTo(browser, "row ABC-123", 80);
   await browser.keys("Enter");
-  await waitForLabels(browser, "Leads to", "This side", "Far side", "Size", "EOL", "Mass left", "First seen", "Name", "Kind");
+  await (await browser.$("aside .opened")).waitForDisplayed();
   assert.equal(await focused(browser), "row ABC-123");
 
-  // Tab goes through every field, in the order they show.
-  const passed = await tabTo(browser, "Remove ABC-123", 80);
+  // Tab goes through every field, in the order they show, and into the
+  // details once they are unfolded.
+  const passed = await tabTo(browser, "Details", 80);
+  await browser.keys("Enter");
+  await waitForLabels(browser, "Far side", "Name", "Kind", "First seen");
+  passed.push(...(await tabTo(browser, "Remove ABC-123", 80)).slice(1));
   const chips = await browser.execute(() =>
     [...document.querySelectorAll("aside .opened .chips button")].map((b) => b.getAttribute("aria-label") ?? b.textContent.trim()),
   );
   assert.ok(chips.length > 0, "no hole type is possible");
   assert.deepEqual(passed.filter((name) => !chips.includes(name)), [
     "row ABC-123",
-    "Change",
-    "Signature on this side",
-    "Hole type on this side",
-    "Signature on the far side",
-    "Hole type on the far side",
     "S",
     "M",
     "L",
@@ -308,9 +310,15 @@ appTest("a wormhole is reached and edited with the keyboard alone", "wormhole-ke
     "EOL 1h",
     "Mass reduced",
     "Mass critical",
-    "First seen",
+    "Signature on this side",
+    "Hole type on this side",
+    "Change",
+    "Details",
+    "Signature on the far side",
+    "Hole type on the far side",
     "Name of ABC-123",
     "Kind of ABC-123: Wormhole",
+    "First seen",
     "Collapsed",
     "Remove ABC-123",
   ]);
@@ -449,6 +457,8 @@ appTest("with the panel at its narrowest, and with text at 200%, only names are 
         const line = await wormholeButton(browser, sig);
         await browser.execute((line) => line.click(), line);
         await browser.waitUntil(async () => (await line.getAttribute("aria-expanded")) === "true");
+        await browser.execute(() => document.querySelector("aside .details[aria-expanded=false]")?.click());
+        await (await browser.$("aside .opened .table")).waitForExist();
         found.push(...(await cutOff(browser)).map((what) => `${step}, ${sig} opened: ${what}`));
         const fits = await dateFits(browser);
         if (fits !== true) found.push(`${step}, ${sig} opened: First seen is ${fits}`);

@@ -634,6 +634,21 @@ export async function openWormhole(browser, sig) {
   return row;
 }
 
+/** Opens a wormhole's row and the details in it: its far side, its name and
+ * kind, when it was first seen, and Collapsed and Remove. By keyboard, as a
+ * change that is still to show can move the button from under a click. Returns
+ * the row. */
+export async function openDetails(browser, sig) {
+  const row = await openWormhole(browser, sig);
+  const details = await row.$("button=Details");
+  if ((await details.getAttribute("aria-expanded")) !== "true") {
+    await focusOn(browser, details);
+    await browser.keys("Enter");
+  }
+  await (await row.$("button.details[aria-expanded=true]")).waitForExist({ timeoutMsg: `${sig}'s details never opened` });
+  return row;
+}
+
 /**
  * Opens a wormhole's row and the "Leads to" search in it, behind "Change"
  * once it is known where the hole leads, and returns the row.
@@ -732,15 +747,20 @@ export function focusOn(browser, element) {
 }
 
 /** Picks a kind in a wormhole's opened row, by keyboard so that focus is in
- * the row. */
+ * the row, and waits until its signature's row shows it. A warning can come
+ * with it and push down what is below, from under the next click. */
 export async function pickKind(browser, sig, kind) {
-  const row = await openWormhole(browser, sig);
+  const row = await openDetails(browser, sig);
   await focusOn(browser, await row.$(".kind-toggle"));
   await browser.keys("Enter");
   const option = await row.$(`.//*[@role="menu"]//button[normalize-space(.)="${kind}"]`);
   await option.waitForDisplayed();
   await focusOn(browser, option);
   await browser.keys("Enter");
+  await (await (await signatureRow(browser, sig)).$(`.kind-toggle[aria-label="Kind of ${sig}: ${kind}"]`)).waitForExist({
+    timeout: WRITE_TIMEOUT,
+    timeoutMsg: `${sig}'s kind never became ${kind}`,
+  });
 }
 
 /**

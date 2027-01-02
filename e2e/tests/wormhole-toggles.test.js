@@ -13,7 +13,7 @@ import {
   invoke,
   leadToFromRow,
   narrowPanel,
-  openWormhole,
+  openDetails,
   resetPanelWidth,
   restoringSettings,
   searchAndPick,
@@ -34,10 +34,11 @@ const JITA = 30000142;
 /** A C14: only an S877, which is L, leads there from high-sec. */
 const SENTINEL_MZ = 31000001;
 
-/** Leads ABC-123 to the C14, and returns the connection's ID. */
+/** Leads ABC-123 to the C14, opens its row with the details, and returns the connection's ID. */
 async function connect(browser) {
   await leadToFromRow(browser, "ABC-123", "Sentinel MZ");
   await waitForLeadsTo(browser, "ABC-123", "Sentinel MZ");
+  await openDetails(browser, "ABC-123");
   await fitView(browser);
   return connectionId(JITA, SENTINEL_MZ, { system: JITA, sig: "ABC-123" });
 }
@@ -100,13 +101,29 @@ function offersCollapsed(browser) {
   );
 }
 
-/** What the opened row says beside the strip `name`. */
-function besideStrip(browser, name) {
+/** What the details of the opened row say of `name`; empty without it. */
+function detail(browser, name) {
   return browser.execute(
-    (name) => document.querySelector(`aside .opened .toggles[aria-label="${name}"]`).parentElement.innerText,
+    (name) =>
+      [...document.querySelectorAll("aside .opened .table > .label")].find((label) => label.textContent.trim() === name)
+        ?.nextElementSibling.innerText ?? "",
     name,
   );
 }
+
+/** What says why the strip `name` can't be set. */
+function reasonFor(browser, name) {
+  return browser.execute((name) => {
+    const strip = document.querySelector(`aside .opened .toggles[aria-label="${name}"]`);
+    return document.getElementById(strip.getAttribute("aria-describedby"))?.textContent.trim();
+  }, name);
+}
+
+const COMMON = ["C1", "C2", "C3", "C4", "C5", "C6", "HS", "LS", "NS"];
+const OTHER = ["Pochven", "Thera", "C13", "C14", "C15", "C16", "C17", "C18"];
+
+/** The Class strip with this one on. */
+const classes = (on = null) => [...COMMON.map((cls) => (cls === on ? `${cls} on` : cls)), "Other classes"];
 
 /** Undo in the toast, once it says this. */
 async function undo(browser, pattern) {
@@ -144,7 +161,7 @@ appTest("a connection's EOL and mass are toggled on and off from its row", "worm
   await press(browser, "EOL 4h");
   await waitForStrip(browser, "EOL", ["EOL 4h on", "EOL 1h"]);
   await waitForLabel(browser, /^L · EOL · (4h 00|3h 59)m$/);
-  assert.match(await besideStrip(browser, "EOL"), /reported .*\d:\d\d/);
+  assert.match(await detail(browser, "EOL"), /reported .*\d:\d\d/);
   assert.equal(await focused(browser), "EOL 4h", "pressing it moved focus");
   await press(browser, "EOL 1h");
   await waitForStrip(browser, "EOL", ["EOL 4h", "EOL 1h on"]);
@@ -160,7 +177,7 @@ appTest("a connection's EOL and mass are toggled on and off from its row", "worm
   await press(browser, "Mass critical");
   await waitForStrip(browser, "Mass left", ["Mass reduced", "Mass critical on"]);
   await waitForLabel(browser, /crit$/);
-  assert.match(await besideStrip(browser, "Mass left"), /reported .*\d:\d\d/);
+  assert.match(await detail(browser, "Mass left"), /reported .*\d:\d\d/);
   await dismissToast(browser, /mass critical/);
   await app.shot("on");
 
@@ -172,7 +189,7 @@ appTest("a connection's EOL and mass are toggled on and off from its row", "worm
   await waitForStrip(browser, "EOL", ["EOL 4h", "EOL 1h"]);
   await waitForLabel(browser, /^L$/);
   assert.equal(await focused(browser), "EOL 1h", "clearing it moved focus");
-  assert.doesNotMatch(await besideStrip(browser, "EOL"), /reported/);
+  assert.doesNotMatch(await detail(browser, "EOL"), /reported/);
   assert.equal(await (await browser.$(".toast")).isExisting(), false, "clearing has an undo toast");
 });
 
@@ -180,7 +197,7 @@ appTest("a connection with no signature here is toggled from its row too", "worm
   await startInJita(browser, "No signature");
   await searchAndPick(browser, "Connect to a system", "Sentinel MZ", await browser.$("aside"));
   await waitForConnection(browser, JITA, SENTINEL_MZ);
-  await openWormhole(browser, "no sig");
+  await openDetails(browser, "no sig");
   await press(browser, "L");
   await waitForStrip(browser, "Size", ["S", "M", "L on", "XL"]);
   await press(browser, "EOL 4h");
@@ -214,11 +231,7 @@ appTest("a connection's size is set from its row, and Collapsed marks it", "worm
   // hand is warned about under it.
   await invoke(browser, "set_hole_type", { connection, systemId: JITA, holeType: "S877" });
   await waitForStrip(browser, "Size", ["S disabled", "M disabled", "L on disabled", "XL disabled"]);
-  const reason = await browser.execute(() => {
-    const strip = document.querySelector("aside .opened .toggles[aria-label=Size]");
-    return document.getElementById(strip.getAttribute("aria-describedby"))?.textContent.trim();
-  });
-  assert.equal(reason, "from its type");
+  assert.equal(await reasonFor(browser, "Size"), "from its type");
   const warning = await browser.$("aside .opened .warn");
   await waitForText(browser, warning, /Size was set to M by hand, but it is L\./);
   await app.shot("given");
@@ -241,39 +254,45 @@ appTest("a connection's size is set from its row, and Collapsed marks it", "worm
 appTest("an unknown system's class, EOL and mass are set from its row", "wormhole-toggles-unknown", async (app, browser) => {
   await startWithWormholes(browser, "Unknown toggles", "ABC-123");
   await fitView(browser);
-  await openWormhole(browser, "ABC-123");
+  await openDetails(browser, "ABC-123");
   assert.equal(await offersCollapsed(browser), false, "an unknown system can't be collapsed");
 
-  // Its class, set by hand and cleared.
-  const select = await browser.$("aside .opened select[aria-label=Class]");
-  const picked = async () => [await select.getValue(), await select.isEnabled()];
-  const waitForClass = (value, enabled) =>
-    browser.waitUntil(async () => (await picked()).join() === [value, enabled].join(), {
-      timeoutMsg: `the class was never ${value || "not known"}, ${enabled ? "enabled" : "disabled"}`,
-    });
-  await waitForClass("", true);
-  await select.selectByAttribute("value", "C3");
+  // Its class, set by hand with one press and cleared with another.
+  await waitForStrip(browser, "Class", classes());
+  await press(browser, "C3");
+  await waitForStrip(browser, "Class", classes("C3"));
   await waitForLine(browser, "ABC-123", /^ABC-123 \S+ C3 \?/);
-  await select.selectByAttribute("value", "");
+  assert.equal(await focused(browser), "C3", "pressing it moved focus");
+  await press(browser, "C3");
+  await waitForStrip(browser, "Class", classes());
   await waitForLine(browser, "ABC-123", /^ABC-123 — \?$/);
-  await select.selectByAttribute("value", "C3");
+
+  // The classes that few holes lead to are behind "…". Folded again, the one
+  // that is on still shows.
+  await waitForStrip(browser, "Other classes", null);
+  await press(browser, "Other classes");
+  await waitForStrip(browser, "Other classes", OTHER);
+  await press(browser, "Thera");
+  await waitForLine(browser, "ABC-123", /^ABC-123 \S+ Thera \?/);
+  await app.shot("other-classes");
+  await press(browser, "Other classes");
+  await waitForStrip(browser, "Other classes", ["Thera on"]);
+  await press(browser, "C3");
+  await waitForStrip(browser, "Other classes", null);
+  await waitForStrip(browser, "Class", classes("C3"));
   await waitForLine(browser, "ABC-123", /^ABC-123 \S+ C3 \?/);
 
   // An O128 leads to a C4, whatever was picked by hand.
   await invoke(browser, "set_signature_hole", { systemId: JITA, sigId: "ABC-123", holeType: "O128" });
-  await waitForClass("C4", false);
-  const reason = await browser.execute(
-    (el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent.trim(),
-    select,
-  );
-  assert.equal(reason, "from its type");
+  await waitForStrip(browser, "Class", classes("C4").map((cls) => `${cls} disabled`));
+  assert.equal(await reasonFor(browser, "Class"), "from its type");
   const warning = await browser.$("aside .opened .warn");
   await waitForText(browser, warning, /Class was set to C3 by hand, but it is C4\./);
   await app.shot("class-given");
   await (await warning.$("button=Clear C3")).click();
   await warning.waitForExist({ reverse: true });
   await invoke(browser, "set_signature_hole", { systemId: JITA, sigId: "ABC-123", holeType: null });
-  await waitForClass("", true);
+  await waitForStrip(browser, "Class", classes());
   await waitForLabel(browser, null);
 
   await press(browser, "EOL 4h");

@@ -392,6 +392,7 @@ appTest("at 200% in the smallest window, nothing is cut off", "text-size-200", a
           await browser.execute((el) => el.scrollIntoView(), line);
           await look(`system-${as}`);
         }
+        await pressed("Details", "wormhole-details");
         await pressed("Kind of ABC-123: Wormhole", "wormhole-kinds");
         await pressed("Add", "add");
         await pressed("Kind: Unknown", "kinds");

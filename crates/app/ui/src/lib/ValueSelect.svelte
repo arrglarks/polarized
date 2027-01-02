@@ -1,6 +1,6 @@
 <script lang="ts" generics="T extends string">
-  // A class or size select (#258, #259). While something gives the value,
-  // that one counts: shown, and not set here. An inferred value is the
+  // A size select (#258, #259). While something gives the value, that one
+  // counts: shown, and not set here. An inferred value is the
   // default option, in italic, so choosing any value overrides it; the
   // "not known" default clears a value set by hand. It applies at once, and
   // a refused pick goes back to the pushed value (rule 9).
@@ -9,8 +9,6 @@
 
   let {
     label,
-    labelHidden = false,
-    describedBy,
     value,
     inferred,
     given,
@@ -19,10 +17,6 @@
     onError,
   }: {
     label: string;
-    /** The label is only the select's name: something beside it shows it. */
-    labelHidden?: boolean;
-    /** The id of what says why it is disabled, if something does. */
-    describedBy?: string;
     value: T | null;
     inferred: boolean;
     /** Given by a hole type or the far system: the select is disabled. */
@@ -44,10 +38,9 @@
 </script>
 
 <label>
-  {#if !labelHidden}{label}{/if}
+  {label}
   <select
     aria-label={label}
-    aria-describedby={describedBy}
     value={pick.value}
     disabled={given}
     class:inferred={pick.inferredDefault}

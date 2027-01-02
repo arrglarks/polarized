@@ -135,7 +135,7 @@ sharedTest("a conflicting claim is shown on the row and resolved", "conflicting-
   // The row asks which, and has no other field for the wormhole.
   assert.match(await row.getText(), /Conflict: leads to J\d+ or J\d+\?/);
   assert.equal(await (await row.$('input[placeholder="Leads to"]')).isExisting(), false, "it offers Leads to");
-  assert.doesNotMatch(await row.getText(), /This side|Far side|hole type/i, "it has a wormhole's fields");
+  assert.doesNotMatch(await row.getText(), /Far side|hole type|Details/i, "it has a wormhole's fields");
   await keepHole(ba, "J214534");
   await waitForLeadsTo(ba, "ABC-123", "J214534");
   await waitForConnection(ba, JITA, J120335, { via: VIA, gone: true });
