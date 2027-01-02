@@ -48,7 +48,7 @@
 <style>
   .headers {
     display: flex;
-    gap: 0 0.25rem;
+    gap: 0 0.1rem;
     padding-right: 0.2rem;
     border-bottom: 1px solid var(--muted);
     color: var(--muted);
@@ -65,13 +65,19 @@
     white-space: nowrap;
   }
 
-  /* With the rows' own padding, which the header needs for its text. */
+  /* Each starts where its column does in the rows, which have a padding of
+     0.2rem and gaps of 0.25rem. In a font too wide for "Kind" to fit, the ID
+     gives way, as it has room to spare. */
   .kind {
-    width: calc(var(--kind-width) + 0.2rem);
+    min-width: calc(var(--kind-width) + 0.35rem);
   }
 
   .id {
-    width: var(--sig-id-width);
+    flex: 0 1 calc(var(--sig-id-width) + 0.15rem);
+  }
+
+  .name {
+    width: calc(100% - var(--kind-width) - var(--sig-id-width) - 0.7rem);
   }
 
   button:hover,
@@ -101,8 +107,15 @@
       column-gap: 0.5rem;
     }
 
-    .kind,
+    .kind {
+      min-width: 0;
+    }
+
     .id {
+      flex: none;
+    }
+
+    .name {
       width: auto;
     }
   }

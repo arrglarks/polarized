@@ -114,9 +114,17 @@ appTest("signatures and anomalies are sorted each by their own columns", "signat
   });
 });
 
-appTest("the signatures' columns fit the narrowest panel, with text at 200% too", "signature-order-narrow", async (app, browser) => {
+appTest("the signatures' columns fit the panel, also at its narrowest and with text at 200%", "signature-order-narrow", async (app, browser) => {
   await restoringSettings(app, async () => {
     await startInJita(browser, "Narrow order", SCAN);
+    await resetPanelWidth(browser);
+    assert.deepEqual(await cutOff(browser), []);
+    // In line with the rows, but for a font that needs more room for "Kind".
+    const starts = await browser.execute((s) => {
+      const left = (selector) => document.querySelector(`${s} ${selector}`).getBoundingClientRect().left;
+      return [left("button.id") - left("li strong"), left("button.name") - left(".line .type")];
+    }, SIGNATURES);
+    assert.ok(starts.every((off) => Math.abs(off) < 4), `the headers are ${starts}px off their columns`);
     await narrowPanel(browser);
     assert.deepEqual(await cutOff(browser), []);
     await browser.pause(500); // The screenshot shows what is painted.
