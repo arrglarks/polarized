@@ -166,7 +166,7 @@ appTest("an unknown system is filled in completely from its row, ending as a con
   await typeFirstSeen(browser, firstSeen(browser, ".opened"), seen);
   await browser.keys("Enter");
   await waitForLine(browser, "ABC-123", /J164417 L · (2h|3h) · <50%$/);
-  await waitForLabel(browser, /^L · EOL · (2h 5\d|3h 00)m · reduced$/);
+  await waitForLabel(browser, /^L · (2h|3h) · <50%$/);
   await waitForMarks(browser, "ABC-123", {});
   assert.ok(
     await browser.execute(() => document.querySelector("aside .opened")?.stillOpen),

@@ -36,6 +36,8 @@ export type Remembered = Memory & {
   cards: Record<string, Point>;
   /** So that labels stay where they are. They aren't saved. */
   lines?: readonly PictureLine[];
+  /** What the member had lines show (`Written.partsKey`). It isn't saved either. */
+  partsKey?: string;
 };
 
 /**

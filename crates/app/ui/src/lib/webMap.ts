@@ -1,8 +1,13 @@
-/** What the map view tells the web layout (#688): the map as shown, and how wide its labels are. */
+/** What the map view tells the web layout (#688): the map as shown, and what stands on its lines, with how wide that is. */
 import type { ConnectionLine, DeadEnds, MapView, UnknownSystem } from "./bindings";
 import { isConflicted } from "./conflict";
-import { unknownCardId } from "./picture";
-import type { WebMap } from "./web/web";
+import type { DrawnMap } from "./flow";
+import { signatureSize } from "./labelSpot";
+import { leadingSignatures } from "./leadingSignature";
+import type { ShownParts } from "./lineParts";
+import { systemCardId, unknownCardId } from "./picture";
+import type { SignaturesInto } from "./web/signatures";
+import type { WebMap, Written } from "./web/web";
 import { shortLabel, type LineText } from "./wormhole";
 
 /** A map with the hubs this screen has unfolded. */
@@ -89,14 +94,43 @@ export function labelWidthsOf(
   { connections, unknowns }: { connections: readonly ConnectionLine[]; unknowns: readonly UnknownSystem[] },
   now: number,
   widthOf: (text: string) => number,
+  parts: ShownParts,
 ): Record<string, number> {
   const labels: [id: string, label: LineText | null][] = [
-    ...connections.map((c) => [c.id, shortLabel(c, now, { conflict: isConflicted(c) })] as [string, LineText | null]),
-    ...unknowns.map((u) => [unknownCardId(u), shortLabel(u, now)] as [string, LineText | null]),
+    ...connections.map((c) => [c.id, shortLabel(c, now, { conflict: isConflicted(c), parts })] as [string, LineText | null]),
+    ...unknowns.map((u) => [unknownCardId(u), shortLabel(u, now, { parts })] as [string, LineText | null]),
   ];
   return Object.fromEntries(
     labels.flatMap(([id, label]) => (label === null ? [] : [[id, widthOf(textOf(label)) + 2 * PADDING]])),
   );
+}
+
+/**
+ * The known signatures at both ends of each connection on the map (#806): each
+ * by the card it leads into, the one to warp to from the other.
+ */
+export function signaturesIntoOf(map: Pick<DrawnMap, "systems" | "connections">): SignaturesInto {
+  const signatureOf = leadingSignatures(map);
+  return Object.fromEntries(map.connections.map(({ id, a, b }) => {
+    const into = [[a, b], [b, a]].flatMap(([from, to]) => {
+      const signature = signatureOf(id, from);
+      return signature ? [[systemCardId(to), { ...signature, width: signatureSize(signature.text).width }]] : [];
+    });
+    return [id, Object.fromEntries(into)];
+  }));
+}
+
+/** What stands on the lines of `map` at `now`, with only the `parts` that the
+ * member has them show (#586). `widthOf` measures a label's text. */
+export function writtenOn(
+  map: Pick<DrawnMap, "systems" | "connections" | "unknowns">,
+  { now, parts, widthOf = labelTextWidth }: { now: number; parts: ShownParts; widthOf?: (text: string) => number },
+): Written {
+  return {
+    labelWidths: labelWidthsOf(map, now, widthOf, parts),
+    signatures: parts.signature ? signaturesIntoOf(map) : {},
+    partsKey: JSON.stringify(parts),
+  };
 }
 
 /** A label's text as `LineLabelText.svelte` puts it together. */

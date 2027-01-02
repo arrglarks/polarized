@@ -5,7 +5,7 @@
 
 import { createContext } from "svelte";
 import { Motion, type Looking, type Moment, type Scene, type ShownLine } from "./motion";
-import type { LabelSpot, LineRoute, Point } from "./picture";
+import type { LabelSpot, LineRoute, PictureLine, Point } from "./picture";
 
 /** The page's clock, frames and timers. */
 export interface Stage {
@@ -39,11 +39,14 @@ export const pageStage: Stage = {
 };
 
 /** How a line is drawn now. */
-export interface DrawnLine {
+export interface DrawnLine extends Pick<PictureLine, "signatures"> {
   route: LineRoute;
+  /** All of its route, while it grows along it. */
+  whole: LineRoute;
   label: LabelSpot | null;
   /** From 0 to 1, on top of whatever else dims it. */
   opacity: number;
+  /** Its signatures' too. */
   labelOpacity: number;
 }
 
@@ -77,8 +80,8 @@ export class Playback {
   }
 
   /** Line `id` as it is drawn now. At rest that is as `placed` says. */
-  line(id: string, placed: { route: LineRoute; label: LabelSpot | null }): DrawnLine {
-    return this.#lines.get(id) ?? { ...placed, opacity: 1, labelOpacity: 1 };
+  line(id: string, placed: Pick<PictureLine, "route" | "label" | "signatures">): DrawnLine {
+    return this.#lines.get(id) ?? { ...placed, whole: placed.route, opacity: 1, labelOpacity: 1 };
   }
 
   /** Shows `scene` with nothing playing or marked: a map just opened, or one

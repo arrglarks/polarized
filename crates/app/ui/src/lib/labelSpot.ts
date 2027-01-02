@@ -2,18 +2,34 @@
  * Where the tree puts a line's label on its curve (#255): next to the card
  * at its label end (the end with fewer lines, see `LabelEnd`), so the labels
  * of a hub's fan spread out with its lines, or in the middle when it has
- * none. Top to bottom (#447), where a label is as wide as a card, some lines
- * get a spot of their own instead (`clearSpot`, `packedSpot`).
+ * none. Left to right it stays behind a signature at the line's target (#805).
+ * Top to bottom (#447), where a label would cover its neighbours, some lines get
+ * a spot of their own instead (`clearSpot`, `packedSpot`).
  */
 import { bezier, type Ends, type Side } from "./bezier";
-import { pointsOn } from "./lineRoute";
+import { between, distance, pointsOn } from "./lineRoute";
 import type { Box, LabelSpot, Point } from "./picture";
 
 /** Along the line, between the card and its label's near edge, in px. */
 export const LABEL_GAP = 16;
 
 /** The most room a label takes, in px. */
-export const LABEL_BOX = { width: 180, height: 16 } as const;
+export const LABEL_BOX = { width: 112, height: 16 } as const;
+
+/** How wide a label gets without a ⚠, in px. */
+const USUAL_WIDTH = 90;
+
+/** Between a signature and the label behind it, in px. */
+const SIGNATURE_GAP = 8;
+
+/** The least there is between a label and what is next to it on its line, in px. */
+const LEAST_GAP = 2;
+
+/** The room a leading signature written as `text` takes, in px: in bold
+ * monospace, 10 px high, with the padding of a label. */
+export function signatureSize(text: string): { width: number; height: number } {
+  return { width: Math.ceil(text.length * 6.2) + 6, height: 12 };
+}
 
 /** Points the line is cut into to measure along it. */
 const STEPS = 64;
@@ -30,26 +46,41 @@ export type LabelEnd = "source" | "target" | null;
  * is `LABEL_GAP` along the line from that card (but never past the middle),
  * and it reaches back along the line, away from the card. With `null` it is
  * centred on the middle.
+ *
+ * `signature` is the size of a leading signature at the line's target, left to
+ * right (#805). The label keeps to the rest of the line. Where that is short,
+ * the label is nearer to what is at its end, so that it clears the other one.
  */
-export function labelSpot(ends: Ends, end: LabelEnd): LabelSpot {
-  if (end === null) return centred(pointsOn(bezier(ends), 2)[1]);
+export function labelSpot(ends: Ends, end: LabelEnd, signature?: { width: number; height: number }): LabelSpot {
+  if (end === null && !signature) return centred(pointsOn(bezier(ends), 2)[1]);
   const points = pointsOn(bezier(ends), STEPS);
+  const length = points.slice(1).reduce((sum, p, i) => sum + distance(p, points[i]), 0);
+  const free = length - (signature?.width ?? 0);
+  if (end === null) return centred(pointAt(points, free / 2));
+  const shift = AWAY[end === "source" ? ends.sourceSide : ends.targetSide];
   // Walk in from the label end.
   if (end === "target") points.reverse();
-  const steps = points.slice(1).map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y));
-  const length = steps.reduce((a, b) => a + b, 0);
-  let left = Math.min(LABEL_GAP, length / 2);
-  let at = points[points.length - 1];
-  for (let i = 0; i < steps.length; i++) {
-    if (left <= steps[i]) {
-      const f = steps[i] === 0 ? 0 : left / steps[i];
-      const [a, b] = [points[i], points[i + 1]];
-      at = { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
-      break;
-    }
-    left -= steps[i];
+  const spotAt = (far: number) => ({ ...pointAt(points, Math.min(far, length / 2)), shift });
+  if (!signature) return spotAt(LABEL_GAP);
+  const gap = (most: number) => Math.min(most, Math.max(LEAST_GAP, free - LEAST_GAP - USUAL_WIDTH));
+  if (end === "source") return spotAt(gap(LABEL_GAP));
+  let far = signature.width + gap(SIGNATURE_GAP);
+  // A line between two cards of one column turns back over the signature.
+  const { x, y } = ends.target;
+  const box = boxAt({ x, y, shift }, signature);
+  while (far < length / 2 && coversAny(labelBox(spotAt(far)), [box])) far++;
+  return spotAt(far);
+}
+
+/** The spot `far` px along the way through `points`. */
+function pointAt(points: readonly Point[], far: number): Point {
+  let left = far;
+  for (let i = 1; i < points.length; i++) {
+    const step = distance(points[i - 1], points[i]);
+    if (left <= step) return between(points[i - 1], points[i], step === 0 ? 0 : left / step);
+    left -= step;
   }
-  return { ...at, shift: AWAY[end === "source" ? ends.sourceSide : ends.targetSide] };
+  return points[points.length - 1];
 }
 
 /** A label's spot with the label centred on `p`. */
@@ -58,8 +89,12 @@ export function centred(p: Point): LabelSpot {
 }
 
 /** The box of a label at `spot`, as big as a label gets. */
-export function labelBox({ x, y, shift }: LabelSpot): Box {
-  const { width, height } = LABEL_BOX;
+export function labelBox(spot: LabelSpot): Box {
+  return boxAt(spot, LABEL_BOX);
+}
+
+/** The box of something of this size at `spot`. */
+export function boxAt({ x, y, shift }: LabelSpot, { width, height }: { width: number; height: number }): Box {
   const [left, top] = [x + (shift[0] / 100 - 0.5) * width, y + (shift[1] / 100 - 0.5) * height];
   return [left, top, left + width, top + height];
 }

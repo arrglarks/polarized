@@ -3,7 +3,7 @@
 
 import type { MapId } from "./bindings";
 import { errorMessage } from "./errors";
-import type { Picture, WebMap } from "./web/web";
+import type { Picture, WebMap, Written } from "./web/web";
 import type { MapAndFolds } from "./webMap";
 import { webPictures, type LastPicture, type WebPictures } from "./webPictures";
 import type { Answer, Order } from "./webWorker";
@@ -22,7 +22,8 @@ type Drawer = Pick<Worker, "terminate"> & {
 const startWorker = (): Drawer => new Worker(new URL("./webWorker.ts", import.meta.url), { type: "module" });
 
 /** A map to work out. */
-interface Wanted extends Pick<Order, "map" | "labelWidths"> {
+interface Wanted extends Written, Pick<Order, "map"> {
+  /** `map`, `signatures` and `partsKey` as text: with the same, it has the same picture. */
   key: string;
   /** What `map` was made of. */
   of: MapAndFolds;
@@ -141,12 +142,13 @@ export class WebDrawing {
    * The map has become `map`, made of `of`. A change during a calculation
    * waits for it to finish, and then everything since is worked out as one
    * update (D34). A tidy up starts over with the first change instead, so
-   * that both show together (D49). A map drawn already isn't worked out again:
-   * only its labels can say something else, and then they stay where they are
-   * (D23).
+   * that both show together (D49). A map drawn already, with the same
+   * signatures on its lines and the same parts to show, isn't
+   * worked out again: only its labels can say something else, and then they
+   * stay where they are (D23).
    */
-  draw(map: WebMap, labelWidths: Order["labelWidths"], of: MapAndFolds): void {
-    const wanted = { map, labelWidths, of, key: JSON.stringify(map) };
+  draw(map: WebMap, { labelWidths, signatures, partsKey }: Written, of: MapAndFolds): void {
+    const wanted = { map, labelWidths, signatures, partsKey, of, key: JSON.stringify([map, signatures, partsKey]) };
     this.#newest = wanted;
     const { tidyUp, again, key } = this.#current ?? {};
     if (this.#loading !== "done") {
@@ -216,18 +218,18 @@ export class WebDrawing {
 
   /** Draws the map as it has become meanwhile. */
   #drawNext(next: Wanted | null): void {
-    if (next !== null) this.draw(next.map, next.labelWidths, next.of);
+    if (next !== null) this.draw(next.map, next, next.of);
   }
 
   #ask(wanted: Wanted): void {
-    const { map, labelWidths, tidyUp, undoTidyUp } = wanted;
+    const { map, labelWidths, signatures, partsKey, tidyUp, undoTidyUp } = wanted;
     this.#current = wanted;
     try {
       this.#worker ??= this.#started();
       // With none of its pictures showing, the map wasn't open, or showed as a tree.
       const away = this.#shown === null;
       const previous = this.#last?.picture ?? null;
-      this.#worker.postMessage({ previous, map, labelWidths, away, tidyUp, undoTidyUp });
+      this.#worker.postMessage({ previous, map, labelWidths, signatures, partsKey, away, tidyUp, undoTidyUp });
     } catch (e) {
       this.#breakDown(errorMessage(e));
     }

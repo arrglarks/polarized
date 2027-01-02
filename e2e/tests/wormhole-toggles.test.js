@@ -160,23 +160,23 @@ appTest("a connection's EOL and mass are toggled on and off from its row", "worm
   // One press reports it, seen now, and at most one is on.
   await press(browser, "EOL 4h");
   await waitForStrip(browser, "EOL", ["EOL 4h on", "EOL 1h"]);
-  await waitForLabel(browser, /^L · EOL · (4h 00|3h 59)m$/);
+  await waitForLabel(browser, /^L · [34]h$/);
   assert.match(await detail(browser, "EOL"), /reported .*\d:\d\d/);
   assert.equal(await focused(browser), "EOL 4h", "pressing it moved focus");
   await press(browser, "EOL 1h");
   await waitForStrip(browser, "EOL", ["EOL 4h", "EOL 1h on"]);
-  await waitForLabel(browser, /^L · EOL · (1h 00m|59m \d\ds)$/);
+  await waitForLabel(browser, /^L · (1h|59m)$/);
   await waitForLine(browser, "ABC-123", /^ABC-123 S877 C14 Sentinel MZ L · (1h|59m)$/);
 
   // Mass has an undo toast; undone, its toggle is off again.
   await press(browser, "Mass reduced");
   await waitForStrip(browser, "Mass left", ["Mass reduced on", "Mass critical"]);
-  await waitForLabel(browser, /reduced$/);
+  await waitForLabel(browser, /<50%$/);
   await undo(browser, /Reported Jita → Sentinel MZ mass reduced/);
   await waitForStrip(browser, "Mass left", ["Mass reduced", "Mass critical"]);
   await press(browser, "Mass critical");
   await waitForStrip(browser, "Mass left", ["Mass reduced", "Mass critical on"]);
-  await waitForLabel(browser, /crit$/);
+  await waitForLabel(browser, /<10%$/);
   assert.match(await detail(browser, "Mass left"), /reported .*\d:\d\d/);
   await dismissToast(browser, /mass critical/);
   await app.shot("on");
@@ -184,7 +184,7 @@ appTest("a connection's EOL and mass are toggled on and off from its row", "worm
   // Pressing the one that is on clears it, with no toast.
   await press(browser, "Mass critical");
   await waitForStrip(browser, "Mass left", ["Mass reduced", "Mass critical"]);
-  await waitForLabel(browser, /^L · EOL · (1h 00m|\d+m \d\ds)$/);
+  await waitForLabel(browser, /^L · (1h|\d+m)$/);
   await press(browser, "EOL 1h");
   await waitForStrip(browser, "EOL", ["EOL 4h", "EOL 1h"]);
   await waitForLabel(browser, /^L$/);
@@ -297,10 +297,10 @@ appTest("an unknown system's class, EOL and mass are set from its row", "wormhol
 
   await press(browser, "EOL 4h");
   await waitForStrip(browser, "EOL", ["EOL 4h on", "EOL 1h"]);
-  await waitForLabel(browser, /^EOL · (4h 00|3h 59)m$/);
+  await waitForLabel(browser, /^[34]h$/);
   await press(browser, "Mass reduced");
   await waitForStrip(browser, "Mass left", ["Mass reduced on", "Mass critical"]);
-  await waitForLabel(browser, /· reduced$/);
+  await waitForLabel(browser, /· <50%$/);
   await dismissToast(browser, /mass reduced/);
   await press(browser, "Mass reduced");
   await waitForStrip(browser, "Mass left", ["Mass reduced", "Mass critical"]);

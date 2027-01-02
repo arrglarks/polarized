@@ -143,7 +143,8 @@ export function mix(p: Point, q: Point, t: number): Point {
   return { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t };
 }
 
-const rounded = (p: Point): Point => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
+/** `p` to a tenth of a pixel. */
+export const rounded = (p: Point): Point => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
 
 /** Whether two boxes meet with `room` added around them. */
 export function meet(a: Box, b: Box, room: number): boolean {
@@ -218,6 +219,23 @@ export function coincide(s: Drawn, t: Drawn): boolean {
 function lengthAt(p: readonly number[], i: number): number {
   const dx = p[i] - p[i - 2], dy = p[i + 1] - p[i - 1];
   return Math.sqrt(dx * dx + dy * dy);
+}
+
+/** `drawn` measured along its way: its length, and the point `far` px along it with the direction across it there. */
+export function measured({ points }: Drawn): { length: number; at(far: number): { p: Point; across: Point } } {
+  const ends = [0];
+  for (let i = 2; i < points.length; i += 2) ends.push(ends[ends.length - 1] + lengthAt(points, i));
+  const point = (i: number): Point => ({ x: points[2 * i], y: points[2 * i + 1] });
+  const at = (far: number) => {
+    let i = 1;
+    while (i < ends.length - 1 && ends[i] < far) i++;
+    const [from, to, size] = [point(i - 1), point(i), ends[i] - ends[i - 1] || 1];
+    return {
+      p: mix(from, to, (far - ends[i - 1]) / size),
+      across: { x: (from.y - to.y) / size, y: (to.x - from.x) / size },
+    };
+  };
+  return { length: ends[ends.length - 1], at };
 }
 
 function lengthOf({ points }: Drawn): number {

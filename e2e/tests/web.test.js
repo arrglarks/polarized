@@ -307,7 +307,7 @@ appTest("top to bottom, each of three connections between a hub and its child op
     await waitForGone(browser, ".svelte-flow__edge.marked");
     await app.shot("labels");
     for (const [sig, size] of three) {
-      await clickMiddleOf(browser, await label(browser, `${size} · reduced`));
+      await clickMiddleOf(browser, await label(browser, `${size} · <50%`));
       await waitForClaim(browser, "Connection S1 to S6", sig);
       await closePanel(browser);
     }

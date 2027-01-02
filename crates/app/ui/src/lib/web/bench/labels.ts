@@ -1,6 +1,7 @@
-/** How wide the labels on the test maps are: no map says what its connections are like, so that is made up here. */
+/** What stands on the lines of the test maps, and how wide that is: no map says what its connections are like, so that is made up here. */
 import { unknownCardId } from "../../picture";
-import type { WebMap } from "../web";
+import type { SignaturesInto } from "../signatures";
+import type { WebMap, Written } from "../web";
 
 /**
  * Labels as the System panel's rows word them (#688 D23), and how wide the
@@ -29,8 +30,40 @@ export function labelWidthsOf(map: WebMap): Record<string, number> {
 
 /** One of the usual widths, picked by the letters of `id`. */
 function usual(id: string): number {
+  return USUAL[pickedBy(id) % USUAL.length][1];
+}
+
+/** A signature's height as the app draws it. */
+export const SIGNATURE_HEIGHT = 12;
+/** And how wide it is there. Three of four are known, and one in 12 needs its digits. */
+const KNOWN: [text: string, width: number][] = [
+  ...Array(8).fill(["ABC", 25]), ["ABC-123", 50], ...Array(3).fill(["", 0]),
+];
+
+/**
+ * The signatures at both ends of each connection on `map`, which keeps them
+ * from step to step. The map's own say what takes an unknown system's place,
+ * and are at one end at most, so these aren't from there (#806). Another
+ * `seed` gives others.
+ */
+export function signaturesIntoOf(map: WebMap, seed = ""): SignaturesInto {
+  return Object.fromEntries(map.connections.map(({ id, a, b }) => {
+    const into = [a, b].flatMap((system) => {
+      const [text, width] = KNOWN[pickedBy(`${id} into ${system}${seed}`) % KNOWN.length];
+      return text === "" ? [] : [[system, { text, title: "", width }]];
+    });
+    return [id, Object.fromEntries(into)];
+  }));
+}
+
+/** What the page tells the web about the lines of `map`. */
+export function writtenOn(map: WebMap): Written {
+  return { labelWidths: labelWidthsOf(map), signatures: signaturesIntoOf(map), partsKey: "" };
+}
+
+/** A whole number that follows from the letters of `id`. */
+function pickedBy(id: string): number {
   let h = 7;
   for (const letter of id) h = (Math.imul(h, 31) + letter.charCodeAt(0)) >>> 0;
-  h = Math.imul(h ^ (h >>> 13), 0x5bd1e995) >>> 0;
-  return USUAL[h % USUAL.length][1];
+  return Math.imul(h ^ (h >>> 13), 0x5bd1e995) >>> 0;
 }

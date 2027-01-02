@@ -82,6 +82,30 @@ export interface LabelSpot extends Point {
   shift: readonly [number, number];
 }
 
+/** The signature that leads into a system, as the map writes it (#805). */
+export interface LeadingSignature {
+  /** `ABC`, or `ABC-123` if its first letters don't tell it apart. */
+  text: string;
+  /** Says it in full. */
+  title: string;
+}
+
+/** A leading signature on its line, at the card at one of the line's ends. */
+export interface PlacedSignature extends LeadingSignature {
+  /** From that end of the line to the signature's spot, in px. It goes along
+   * with the end as the line moves. */
+  offset: Point;
+  /** As a label's (`LabelSpot`). */
+  shift: readonly [number, number];
+}
+
+/** One of a line's two ends. */
+export type LineEnd = "source" | "target";
+export const LINE_ENDS: readonly LineEnd[] = ["source", "target"];
+
+/** The signatures on a line, each by the end whose card it leads into. */
+export type LineSignatures = Readonly<Partial<Record<LineEnd, PlacedSignature>>>;
+
 export interface PictureLine {
   /** The connection's ID, or that of the unknown system's or group's card. */
   id: string;
@@ -92,6 +116,10 @@ export interface PictureLine {
   /** `null` for a line that never has a label. Whether there is one to show
    * is up to what it says. */
   label: LabelSpot | null;
+  /** The signatures that lead into the systems at its ends: in the tree only
+   * the one at its target (#805), in the web both (#806). They are here with
+   * their text, as that decides the room they take. */
+  signatures?: LineSignatures;
   /** Drawn dashed whatever its state: the tree's connections outside the tree. */
   dashed: boolean;
 }
@@ -101,6 +129,22 @@ export interface Picture {
   cards: Readonly<Record<string, Point>>;
   /** Every line, in the order they are drawn: later ones go over earlier ones. */
   lines: readonly PictureLine[];
+}
+
+/** Where `route` ends, at its target. */
+export function routeEnd({ from, curves }: LineRoute): Point {
+  return curves.at(-1)?.to ?? from;
+}
+
+/** Where the signature at one `end` of a line goes, if it has one: as a label's
+ * spot. `whole` is the line's route up to its target, also while less of it is drawn. */
+export function signatureSpot(
+  { whole, signatures }: { whole: LineRoute; signatures?: LineSignatures }, end: LineEnd,
+): LabelSpot | null {
+  const signature = signatures?.[end];
+  if (!signature) return null;
+  const { x, y } = end === "source" ? whole.from : routeEnd(whole);
+  return { x: x + signature.offset.x, y: y + signature.offset.y, shift: signature.shift };
 }
 
 /** Whether two pictures have the same cards, each in the same place. */

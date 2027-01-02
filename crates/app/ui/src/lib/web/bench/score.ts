@@ -33,6 +33,8 @@ export interface Drawing {
   cards: Card[];
   lines: Line[];
   labels: Label[];
+  /** The signatures on its lines (#806), one at each end at most. */
+  signatures: Label[];
 }
 
 export interface Score {
@@ -44,6 +46,8 @@ export interface Score {
   hidden: number;
   /** Labels that overlap a card or another label. */
   labels: number;
+  /** Signatures that overlap a card, a label or another signature. */
+  signatures: number;
   /** Total length of the lines, px. */
   length: number;
 }
@@ -79,13 +83,12 @@ export function score(d: Drawing): Score {
       if (meet(lineBoxes[i], boxes[k], 0) && passes(p.points, boxes[k])) behind++;
     });
   }
-  const labels = d.labels.filter(
-    (l, i) =>
-      boxes.some((b) => meet(l.box, b, -0.5)) ||
-      d.labels.some((m, j) => i !== j && meet(l.box, m.box, -0.5)),
-  ).length;
+  const covered = (l: Label, others: readonly Label[]) =>
+    boxes.some((b) => meet(l.box, b, -0.5)) || others.some((o) => o !== l && meet(l.box, o.box, -0.5));
+  const labels = d.labels.filter((l) => covered(l, d.labels)).length;
+  const signatures = d.signatures.filter((s) => covered(s, [...d.labels, ...d.signatures])).length;
   const length = d.lines.reduce((sum, l) => sum + lengthOf(l.points), 0);
-  return { crossings, behind, hidden, labels, length };
+  return { crossings, behind, hidden, labels, signatures, length };
 }
 
 function boxOf(c: Card): Box {
@@ -98,7 +101,7 @@ function around(points: Point[]): Box {
 }
 
 /** Whether two boxes meet with `room` added around them. */
-function meet(a: Box, b: Box, room: number): boolean {
+export function meet(a: Box, b: Box, room: number): boolean {
   return a[0] < b[2] + room && b[0] < a[2] + room && a[1] < b[3] + room && b[1] < a[3] + room;
 }
 

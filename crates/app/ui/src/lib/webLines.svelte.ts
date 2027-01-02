@@ -1,12 +1,11 @@
 // What is different about lines while the map is drawn as the web (#688
-// section 4): the gaps, the glow of the one pointed at, and short labels. The
-// tree has none of these. The lines read it from the context.
+// section 4): the gaps, and the glow of the one pointed at. The tree has
+// neither. The lines read it from the context.
 
 import { createContext } from "svelte";
 import type { ConnectionPath, MapEdge } from "./flow";
 import { gapsIn, type LineLook } from "./gaps";
 import { svgPath, type LineRoute, type PictureLine } from "./picture";
-import { lineLabel, shortLabel } from "./wormhole";
 
 /** A line, and the way it is drawn. */
 type DrawnWay = Pick<PictureLine, "id" | "source" | "target" | "route">;
@@ -44,11 +43,6 @@ export class WebLines {
   /** Whether the line pointed at glows (#688 D21). */
   get glow(): boolean {
     return this.#shown();
-  }
-
-  /** The words of a line's label (#688 D23). */
-  get label(): typeof lineLabel {
-    return this.#shown() ? shortLabel : lineLabel;
   }
 
   /** The path to draw of line `id`, whose whole way now is `route`: without its

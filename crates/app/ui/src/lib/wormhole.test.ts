@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { ConnectionLine } from "./bindings";
+import { ALL_PARTS, type LinePart } from "./lineParts";
 import {
   connectionLabel,
   countdown,
@@ -9,7 +10,6 @@ import {
   fromLocalInput,
   lifeState,
   lifetimeText,
-  lineLabel,
   massText,
   overriddenText,
   shortLabel,
@@ -115,64 +115,11 @@ describe("connectionLabel", () => {
 
 describe("connectionLabel reaching EOL 4h (#179)", () => {
   test("never counts down to EOL, so reaching it doesn't read as a reset", () => {
-    const labels = (at: number) => [connectionLabel(line(), at), lineLabel(line(), at)?.rest ?? ""];
+    const labels = (at: number) => [connectionLabel(line(), at), shortLabel(line(), at)?.rest ?? ""];
     expect(labels(T0 + 15 * H)).toEqual(["", ""]);
     expect(labels(T0 + 20 * H - 1)).toEqual(["", ""]);
-    expect(labels(T0 + 20 * H)).toEqual(["EOL · 4h 00m", "EOL · 4h 00m"]);
-    expect(labels(T0 + 20 * H + 60_000)).toEqual(["EOL · 3h 59m", "EOL · 3h 59m"]);
-  });
-});
-
-describe("lineLabel", () => {
-  const xl = { text: "XL", inferred: false };
-
-  test("doesn't change the EOL, likely expired or collapsed labels", () => {
-    expect(lineLabel(line(), T0 + 23 * H + 30 * 60_000)?.rest).toBe("EOL · 30m 00s");
-    expect(lineLabel(line(), T0 + 25 * H)?.rest).toBe("likely expired");
-    // Rust sends no size once collapsed.
-    expect(lineLabel(line({ collapsed: true }), T0)).toEqual({
-      mark: "",
-      size: null,
-      rest: "collapsed",
-    });
-  });
-
-  test("shows the size first, even with nothing else to show", () => {
-    expect(lineLabel(line({ size: "XL" }), T0)).toEqual({ mark: "", size: xl, rest: "" });
-    expect(lineLabel(line({ size: "XL", estimate: null }), T0)).toEqual({
-      mark: "",
-      size: xl,
-      rest: "",
-    });
-  });
-
-  test("puts the size before the EOL countdown and the reported mass", () => {
-    const reduced = line({
-      size: "XL",
-      reported: { eol: null, mass: { mass: "Reduced", at: T0 }, collapsed: null },
-    });
-    expect(lineLabel(reduced, T0)?.rest).toBe("reduced");
-    expect(lineLabel(line({ size: "XL" }), T0 + 21 * H)).toEqual({
-      mark: "",
-      size: xl,
-      rest: "EOL · 3h 00m",
-    });
-  });
-
-  test("marks an inferred size as inferred (#259)", () => {
-    expect(lineLabel(line({ size: "L", size_inferred: true }), T0)?.size).toEqual({
-      text: "L",
-      inferred: true,
-    });
-  });
-
-  test("leads with one ⚠ for a conflict or a warning (#261)", () => {
-    expect(lineLabel(line({ warning: true }), T0)).toEqual({ mark: "⚠", size: null, rest: "" });
-    expect(lineLabel(line(), T0, { conflict: true })?.mark).toBe("⚠");
-  });
-
-  test("is nothing when there is nothing to show", () => {
-    expect(lineLabel(line(), T0)).toBeNull();
+    expect(labels(T0 + 20 * H)).toEqual(["EOL · 4h 00m", "4h"]);
+    expect(labels(T0 + 20 * H + 60_000)).toEqual(["EOL · 3h 59m", "3h"]);
   });
 });
 
@@ -245,7 +192,17 @@ describe("shortLabel", () => {
     return label && [label.mark, label.size?.text, label.rest].filter(Boolean).join("|");
   };
 
-  test("reads as a wormhole's row, with the size and ⚠ in front as on the tree (#688 D23)", () => {
+  test("shows the size, the higher unit of the time left at end of life, and the mass left (#805)", () => {
+    const at = (left: number) => T0 + 24 * H - left * 60_000;
+    const left = (mass: "Reduced" | "Critical") => ({ eol: null, mass: { mass, at: T0 }, collapsed: null });
+
+    expect(text(line({ size: "XL", reported: left("Reduced") }), at(3 * 60 + 53))).toBe("XL|3h · <50%");
+    expect(text(line({ size: "M", reported: left("Critical") }), at(41.98))).toBe("M|41m · <10%");
+    expect(text(line({ size: "XL" }), T0)).toBe("XL");
+    expect(text(line({ size: "XL", estimate: null }), T0)).toBe("XL");
+  });
+
+  test("reads as a wormhole's row, with the size and ⚠ in front (#688 D23)", () => {
     const reported = { eol: null, mass: { mass: "Reduced" as const, at: T0 }, collapsed: null };
     expect(text(line({ size: "XL", warning: true, reported }), T0 + 20 * H + 1)).toBe("⚠|XL|3h · <50%");
     expect(text(line(), T0, true)).toBe("⚠");
@@ -259,6 +216,39 @@ describe("shortLabel", () => {
 
   test("is nothing when there is nothing to show", () => {
     expect(shortLabel(line(), T0)).toBeNull();
+  });
+
+  describe("with parts switched off (#586)", () => {
+    const at3h = T0 + 20 * H + 1;
+    const reported = { eol: null, mass: { mass: "Reduced" as const, at: T0 }, collapsed: null };
+    const full = line({ size: "XL", reported });
+    /** What `l` says with `off` switched off. */
+    const without = (off: LinePart[], l: ConnectionLine, now: number, conflict = false) => {
+      const parts = { ...ALL_PARTS, ...Object.fromEntries(off.map((part) => [part, false])) };
+      const label = shortLabel(l, now, { conflict, parts });
+      return label && [label.mark, label.size?.text, label.rest].filter(Boolean).join("|");
+    };
+
+    test("leaves out those and no others", () => {
+      expect(without([], full, at3h)).toBe("XL|3h · <50%");
+      expect(without(["size"], full, at3h)).toBe("3h · <50%");
+      expect(without(["timeLeft"], full, at3h)).toBe("XL|<50%");
+      expect(without(["mass"], full, at3h)).toBe("XL|3h");
+      expect(without(["signature"], full, at3h)).toBe("XL|3h · <50%");
+      expect(without(["size", "timeLeft", "mass"], full, at3h)).toBeNull();
+    });
+
+    test("always says ⚠ and collapsed", () => {
+      const all: LinePart[] = ["signature", "size", "timeLeft", "mass"];
+      expect(without(all, full, at3h, true)).toBe("⚠");
+      expect(without(all, line({ collapsed: true, warning: true }), T0)).toBe("⚠|collapsed");
+    });
+
+    test("an expired line without its time left says nothing in its place", () => {
+      expect(without(["timeLeft"], full, T0 + 25 * H)).toBeNull();
+      expect(without(["timeLeft"], full, T0 + 25 * H, true)).toBe("⚠");
+      expect(without(["size", "mass"], full, T0 + 25 * H)).toBe("expired");
+    });
   });
 });
 

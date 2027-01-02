@@ -120,7 +120,7 @@ async function scanTheWayIn(browser) {
   await browser.waitUntil(
     () =>
       browser.execute(() =>
-        [...document.querySelectorAll(".connection-label")].some((l) => l.textContent.includes("EOL")),
+        [...document.querySelectorAll(".connection-label")].some((l) => /\b(1h|\d+m)\b/.test(l.textContent)),
       ),
     { timeoutMsg: "the map never showed the connection at EOL" },
   );

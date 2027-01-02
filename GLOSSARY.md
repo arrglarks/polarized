@@ -112,6 +112,10 @@ _Avoid_: Type (that is a wormhole's hole type), group when the scan group counts
 A wormhole signature that a connection's wormhole has been matched to, by a jump that resolves its unknown system, by naming where it leads, or by hand for a connection already on the map. A signature is claimed by at most one connection; when members' edits claim it for more, that is a conflicting claim. A removed connection claims nothing while it is off the map, except a signature its EVE-Scout import wrote and nobody has edited. An unclaimed wormhole signature stands for an unknown system instead.
 _Avoid_: Root signature, linked signature
 
+**Leading signature**:
+The signature that leads into a system from one it is connected to: the one to warp to there. The map shows it, by its first letters if they tell it apart, on the connection's line at the card of the system it leads into. The **web** shows both of a connection's signatures, each at the other system's card. The **tree** shows only the one on the way out, from the system before it, and which of the two that is depends on the home. A setting can hide them on the lines, in both; an unknown system's card always has its own.
+_Avoid_: Entry signature, way in
+
 **Founding signature**:
 The claimed signature a connection was created from, which is part of that connection's identity. It can be pointed at a different system (a **re-point**), or switched for another signature or for none, which puts another connection in this one's place. A connection mapped from a jump that claimed no signature has none.
 _Avoid_: Root signature, origin signature
@@ -319,7 +323,7 @@ Where each system sits in the map view, worked out automatically from the system
 _Avoid_: Positions (when meaning something members set or share)
 
 **Picture**:
-One result of a layout: the place of every card, the way every line goes, and where its label sits. In the **web** each picture is worked out from the one before, so an installation keeps the last one of every map.
+One result of a layout: the place of every card, the way every line goes, and where its label and its **leading signatures** sit. In the **web** each picture is worked out from the one before, so an installation keeps the last one of every map.
 _Avoid_: Drawing, layout (that is how a picture comes about), screenshot
 
 **Tree**:

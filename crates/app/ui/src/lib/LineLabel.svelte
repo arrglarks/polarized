@@ -1,27 +1,27 @@
 <script lang="ts">
-  // The label of a line on the map, where the layout puts it (#688 §10), or
-  // where a playing update has it. Classes and events go to its element.
+  // A label of a line on the map: what the line says, where the layout puts it
+  // (#688 §10), or the signature in front of the card it leads to (#805). Or
+  // where a playing update has it. Its content, classes and events go to its element.
   import { EdgeLabel, type EdgeLabelProps } from "@xyflow/svelte";
-  import LineLabelText from "./LineLabelText.svelte";
+  import type { LabelSpot } from "./picture";
   import type { DrawnLine } from "./playback.svelte";
-  import type { LineText } from "./wormhole";
 
   let {
     line,
-    label,
+    spot = line.label,
     hovered = $bindable(),
+    children,
     ...rest
-  }: Omit<EdgeLabelProps, "x" | "y" | "style" | "children"> & {
+  }: Omit<EdgeLabelProps, "x" | "y" | "style"> & {
     line: DrawnLine;
-    label: LineText | null;
+    spot?: LabelSpot | null;
     hovered: boolean;
   } = $props();
 
-  const spot = $derived(line.label);
   const fade = $derived(line.labelOpacity < 1 ? `; --opacity: ${line.labelOpacity}` : "");
 </script>
 
-{#if label !== null && spot !== null}
+{#if spot !== null}
   <EdgeLabel
     x={spot.x}
     y={spot.y}
@@ -30,6 +30,6 @@
     onpointerleave={() => (hovered = false)}
     {...rest}
   >
-    <LineLabelText {label} />
+    {@render children?.()}
   </EdgeLabel>
 {/if}

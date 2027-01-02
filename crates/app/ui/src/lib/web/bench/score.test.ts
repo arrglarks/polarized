@@ -5,7 +5,7 @@ const card = (id: string, x: number, y: number): Card => ({ id, x, y, width: 100
 const line = (source: string, target: string, ...points: [number, number][]): Line => ({
   id: `${source}-${target}`, source, target, points: points.map(([x, y]) => ({ x, y })),
 });
-const drawing = (cards: Card[], lines: Line[] = []): Drawing => ({ cards, lines, labels: [] });
+const drawing = (cards: Card[], lines: Line[] = []): Drawing => ({ cards, lines, labels: [], signatures: [] });
 
 // Four cards at the corners of a 400×200 box.
 const corners = [card("a", 0, 0), card("b", 400, 0), card("c", 0, 200), card("d", 400, 200)];
@@ -37,6 +37,20 @@ describe("score", () => {
     expect([on.hidden, on.crossings]).toEqual([1, 0]);
     const beside = score(drawing(corners, [one, line("a", "b", [100, 30], [400, 30])]));
     expect([beside.hidden, beside.crossings]).toEqual([0, 0]);
+  });
+
+  test("a signature counts once, whatever it covers or is covered by, and a label not for a signature", () => {
+    const at = (line: string, left: number, top: number) => ({ line, box: [left, top, left + 25, top + 12] as const });
+    const scored = (labels: Drawing["labels"], signatures: Drawing["signatures"]) => {
+      const s = score({ ...drawing(corners), labels, signatures });
+      return [s.labels, s.signatures];
+    };
+    // Clear of card a, which ends at 100, and of each other.
+    expect(scored([at("a-b", 130, 10)], [at("a-b", 100, 10), at("a-b", 375, 10)])).toEqual([0, 0]);
+    // On card a; on a label; on each other.
+    expect(scored([], [at("a-b", 90, 10)])).toEqual([0, 1]);
+    expect(scored([at("a-b", 120, 10)], [at("a-b", 100, 10)])).toEqual([0, 1]);
+    expect(scored([], [at("a-b", 100, 10), at("a-c", 110, 15)])).toEqual([0, 2]);
   });
 
   test("the length of the lines", () => {

@@ -6,11 +6,11 @@
  */
 import type { MapView } from "../../bindings";
 import { folded } from "../../folding";
-import { CARD, groupCardId, unknownCardId, type LineRoute, type Point } from "../../picture";
-import type { Picture, WebMap } from "../web";
-import { HEIGHT } from "./labels";
+import { CARD, groupCardId, LINE_ENDS, signatureSpot, unknownCardId, type LineRoute, type Point } from "../../picture";
+import type { Picture, WebMap, Written } from "../web";
+import { HEIGHT, SIGNATURE_HEIGHT } from "./labels";
 import { deadEnds, pairOf, type Shape } from "./model";
-import { score, type Card, type Drawing, type Label, type Line } from "./score";
+import { score, type Box, type Card, type Drawing, type Label, type Line } from "./score";
 
 /** What the app passes to the web for `s`. */
 export function webMapOf(s: Shape): WebMap {
@@ -64,6 +64,7 @@ export function drawingOf(map: WebMap, picture: Picture): Drawing {
       id, source, target, points: [middle(source), middle(target)],
     })),
     labels: [],
+    signatures: [],
   };
 }
 
@@ -85,11 +86,18 @@ export function flattened({ from, curves }: LineRoute): Point[] {
   return points;
 }
 
+/** The box with its middle at `x`, `y`. */
+function boxAround({ x, y }: Point, width: number, height: number): Box {
+  return [x - width / 2, y - height / 2, x + width / 2, y + height / 2];
+}
+
 /**
- * `map` as `picture` has it, with its lines as drawn, and its labels if their
- * widths are given. Throws if a line is missing, or is one too many.
+ * `map` as `picture` has it, with its lines as drawn, and its labels and
+ * signatures if their widths are given. Throws if a line is missing, or is one too many.
  */
-export function drawnOf(map: WebMap, picture: Picture, labelWidths: Readonly<Record<string, number>> = {}): Drawing {
+export function drawnOf(
+  map: WebMap, picture: Picture, { labelWidths = {}, signatures = {} }: Partial<Written> = {},
+): Drawing {
   const straight = drawingOf(map, picture);
   const routes = new Map(picture.lines.map((l) => [l.id, l]));
   if (routes.size !== picture.lines.length || routes.size !== straight.lines.length) {
@@ -105,10 +113,15 @@ export function drawnOf(map: WebMap, picture: Picture, labelWidths: Readonly<Rec
   const labels = picture.lines.flatMap(({ id, label }): Label[] => {
     const width = labelWidths[id];
     if (width === undefined || label === null) return [];
-    const { x, y } = label;
-    return [{ line: id, box: [x - width / 2, y - HEIGHT / 2, x + width / 2, y + HEIGHT / 2] }];
+    return [{ line: id, box: boxAround(label, width, HEIGHT) }];
   });
-  return { ...straight, lines, labels };
+  const onLines = picture.lines.flatMap((line): Label[] => LINE_ENDS.flatMap((end) => {
+    const spot = signatureSpot({ whole: line.route, signatures: line.signatures }, end);
+    const width = signatures[line.id]?.[line[end]]?.width;
+    if (spot === null || width === undefined) return [];
+    return [{ line: line.id, box: boxAround(spot, width, SIGNATURE_HEIGHT) }];
+  }));
+  return { ...straight, lines, labels, signatures: onLines };
 }
 
 /**

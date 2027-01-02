@@ -18,6 +18,13 @@ export interface ChoiceSetting<T extends string> {
   readonly initial: T;
 }
 
+/** The options of a setting that is on or off. */
+export const ON_OFF = [
+  { value: "on", label: "On" },
+  { value: "off", label: "Off" },
+] as const;
+export type OnOff = (typeof ON_OFF)[number]["value"];
+
 /** What Settings shows of a setting with named options, whether the UI or
  * Rust keeps it. */
 export type ShownSetting<T extends string> = Pick<ChoiceSetting<T>, "label" | "name" | "options">;

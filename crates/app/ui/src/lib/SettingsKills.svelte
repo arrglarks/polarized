@@ -3,6 +3,7 @@
   // (#504, #506, #508).
   import { commands, type KillSettings } from "./bindings";
   import { KILLS, rangeText } from "./kills";
+  import SettingSubgroup from "./SettingSubgroup.svelte";
   import SettingSelect from "./SettingSelect.svelte";
   import SettingStepper from "./SettingStepper.svelte";
   import SettingSwitch from "./SettingSwitch.svelte";
@@ -32,8 +33,7 @@
     atMax={kills.warning_range === kills.max_warning_range}
     step={(by) => void pressRange(by)}
   />
-  <div class="warn-with" role="group" aria-label="Warn with">
-    <span>Warn with</span>
+  <SettingSubgroup label="Warn with">
     <div>
       <label>
         <input type="checkbox" checked disabled aria-describedby="kill-notice-why" />
@@ -48,15 +48,10 @@
       write={commands.setKillNotification}
       {onError}
     />
-  </div>
+  </SettingSubgroup>
 {/if}
 
 <style>
-  .warn-with {
-    display: grid;
-    gap: 0.3rem;
-  }
-
   label {
     display: flex;
     align-items: center;

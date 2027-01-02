@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Size, UnknownSystem } from "./bindings";
 import { expiredKeys, ghostBadge, ghostColour, ghostLine, isExpired, sameKeys } from "./unknown";
-import { connectionLabel, lifeState, lineLabel } from "./wormhole";
+import { connectionLabel, lifeState, shortLabel } from "./wormhole";
 
 const H = 60 * 60 * 1000;
 const T0 = Date.UTC(2026, 11, 7, 12, 0, 0);
@@ -116,19 +116,19 @@ describe("the line to an unknown system", () => {
       reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
     });
     expect(connectionLabel(u, T0 + 15 * H)).toBe("reduced");
-    expect(lineLabel(u, T0 + 19 * H)?.rest).toBe("reduced");
+    expect(shortLabel(u, T0 + 19 * H)?.rest).toBe("<50%");
     expect(connectionLabel(u, T0 + 19 * H)).toBe("reduced");
   });
 
   test("on the map, starts with its signature's size", () => {
     const xl = { text: "XL", inferred: false };
     const u = unknown({ hole_type: "H296", size: "XL" });
-    expect(lineLabel(u, T0)).toEqual({ mark: "", size: xl, rest: "" });
+    expect(shortLabel(u, T0)).toEqual({ mark: "", size: xl, rest: "" });
     const reduced = unknown({
       size: "XL",
       reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
     });
-    expect(lineLabel(reduced, T0)).toEqual({ mark: "", size: xl, rest: "reduced" });
+    expect(shortLabel(reduced, T0)).toEqual({ mark: "", size: xl, rest: "<50%" });
   });
 
   test("on the map, shows an inferred size in the inferred style (#258)", () => {
@@ -137,25 +137,25 @@ describe("the line to an unknown system", () => {
       size_inferred: true,
       reported: { eol: null, mass: { mass: "Reduced", at: T0 } },
     });
-    expect(lineLabel(u, T0)).toEqual({
+    expect(shortLabel(u, T0)).toEqual({
       mark: "",
       size: { text: "L", inferred: true },
-      rest: "reduced",
+      rest: "<50%",
     });
-    expect(lineLabel(unknown({ size: "XL", hole_type: "H296" }), T0)?.size).toEqual({
+    expect(shortLabel(unknown({ size: "XL", hole_type: "H296" }), T0)?.size).toEqual({
       text: "XL",
       inferred: false,
     });
   });
 
   test("on the map, leads with a ⚠ for a warning (#261)", () => {
-    expect(lineLabel(unknown({ warning: true }), T0)).toEqual({ mark: "⚠", size: null, rest: "" });
+    expect(shortLabel(unknown({ warning: true }), T0)).toEqual({ mark: "⚠", size: null, rest: "" });
   });
 
   test("has no label with nothing to go on", () => {
     expect(lifeState(unknown(), T0)).toBe("unknown");
     expect(connectionLabel(unknown(), T0)).toBe("");
-    expect(lineLabel(unknown(), T0)).toBeNull();
+    expect(shortLabel(unknown(), T0)).toBeNull();
   });
 });
 

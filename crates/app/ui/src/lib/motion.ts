@@ -9,6 +9,7 @@ import { alike, bend, between, distance, firstPart, pointsOn, reversed, shifted,
 import {
   CARD,
   groupCardId,
+  LINE_ENDS,
   middleOf,
   samePlaces,
   samePoint,
@@ -17,6 +18,7 @@ import {
   unknownCardId,
   type Box,
   type LineRoute,
+  type LineSignatures,
   type Picture,
   type PictureLine,
   type Point,
@@ -363,7 +365,7 @@ class Movement {
       // The tree may now draw it from its other end.
       const start =
         was.source === line.target && was.target === line.source
-          ? { ...was, source: line.source, target: line.target, whole: reversed(was.whole) }
+          ? { ...was, source: line.source, target: line.target, whole: reversed(was.whole), signatures: turned(was.signatures) }
           : was;
       const still = was.opacity === 1 && was.grown === 1 && sameRoute(start.whole, line.whole);
       this.#lines.push(still ? () => line : this.#movedLine(start, line, old));
@@ -564,6 +566,7 @@ class Movement {
           was.label && line.label
             ? { ...between(was.label, line.label, e), shift: mixShift(was.label.shift, line.label.shift, e) }
             : line.label,
+        signatures: movedSignatures(was.signatures, line.signatures, e),
         opacity: mix(was.opacity, 1, e),
         labelOpacity: mix(was.label ? was.labelOpacity : 0, 1, e),
       };
@@ -654,6 +657,21 @@ function eased(t: number): number {
 
 function mix(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+/** The signatures of a line seen from its other end. */
+function turned(signatures: LineSignatures | undefined): LineSignatures | undefined {
+  return signatures && { source: signatures.target, target: signatures.source };
+}
+
+/** The signatures `now`, each `t` of the way from where the one `before` at its card was. */
+function movedSignatures(
+  before: LineSignatures | undefined, now: LineSignatures | undefined, t: number,
+): LineSignatures | undefined {
+  return now && Object.fromEntries(LINE_ENDS.flatMap((end) => {
+    const [was, is] = [before?.[end], now[end]];
+    return is ? [[end, was ? { ...is, offset: between(was.offset, is.offset, t) } : is]] : [];
+  }));
 }
 
 function mixShift(p: readonly [number, number], q: readonly [number, number], t: number): [number, number] {

@@ -63,8 +63,8 @@ function drawing(pictures = new WebPictures(files()), mapId = "a") {
   });
   const drawn = {
     /** The map view's contents only go along, so any will do. */
-    draw: async (map: WebMap, labelWidths: Order["labelWidths"], of = contents()) => {
-      web.draw(map, labelWidths, of);
+    draw: async (map: WebMap, labelWidths: Order["labelWidths"], of = contents(), signatures: Order["signatures"] = {}, partsKey = "") => {
+      web.draw(map, { labelWidths, signatures, partsKey }, of);
       await settled();
     },
     stop: () => web.stop(),
@@ -88,7 +88,7 @@ test("a map is worked out in the worker, each update going on from the picture b
   expect(drawn.picture).toBeNull();
   await drawn.draw(ONE, { c1: 20 });
   expect(started).toHaveLength(1);
-  expect(started[0].orders).toEqual([{ previous: null, map: ONE, labelWidths: { c1: 20 }, away: true }]);
+  expect(started[0].orders).toEqual([{ previous: null, map: ONE, labelWidths: { c1: 20 }, signatures: {}, partsKey: "", away: true }]);
   expect(drawn.picture).toBeNull();
   started[0].answer();
   expect(cards()).toEqual(["1", "2"]);
@@ -110,6 +110,40 @@ test("a map whose systems and connections haven't changed keeps its picture, wha
   expect(started[0].orders).toHaveLength(1);
 });
 
+test("a map whose signatures have changed is worked out again, though nothing else has (#806)", async () => {
+  const { drawn, started } = drawing();
+  const into = (text: string) => ({ "1-2": { 2: { text, title: "ABC-123 in One leads here", width: 9 * text.length } } });
+  const shown = () => drawn.picture!.lines[0].signatures?.target?.text;
+  await drawn.draw(ONE, {}, contents(), into("ABC"));
+  started[0].answer();
+  expect(shown()).toBe("ABC");
+  // Another signature has been added that starts with the same letters.
+  await drawn.draw(ONE, {}, contents(), into("ABC-123"));
+  started[0].answer();
+  expect(shown()).toBe("ABC-123");
+  await drawn.draw(ONE, { c1: 20 }, contents(), into("ABC-123"));
+  expect(started[0].orders).toHaveLength(2);
+});
+
+test("a map whose lines are to show something else is worked out again, though nothing else has changed (#586)", async () => {
+  const pictures = new WebPictures(files());
+  const { drawn, started } = drawing(pictures);
+  const show = (partsKey: string, to = drawn) => to.draw(ONE, { c1: 20 }, contents(), {}, partsKey);
+  await show("all");
+  started[0].answer();
+  await show("less");
+  expect(started[0].orders.map((o) => o.partsKey)).toEqual(["all", "less"]);
+  started[0].answer();
+  await show("less");
+  expect(started[0].orders).toHaveLength(2);
+
+  // Also if it was changed while another map or the tree showed.
+  drawn.stop();
+  const back = drawing(pictures);
+  await show("all", back.drawn);
+  expect(back.started[0].orders.map((o) => o.partsKey)).toEqual(["all"]);
+});
+
 test("changes during a calculation are worked out once it is done, as one update", async () => {
   const { drawn, started, cards } = drawing();
   await drawn.draw(ONE, {});
@@ -118,7 +152,7 @@ test("changes during a calculation are worked out once it is done, as one update
   expect(started[0].orders).toHaveLength(1);
   started[0].answer();
   expect(cards()).toEqual(["1", "2"]);
-  expect(started[0].orders.slice(1)).toEqual([{ previous: drawn.picture, map: THREE, labelWidths: { c3: 30 }, away: false }]);
+  expect(started[0].orders.slice(1)).toEqual([{ previous: drawn.picture, map: THREE, labelWidths: { c3: 30 }, signatures: {}, partsKey: "", away: false }]);
   started[0].answer();
   expect(cards()).toEqual(["1", "2", "3", "4"]);
   expect(started[0].orders).toHaveLength(2);
@@ -209,7 +243,7 @@ test("a map left meanwhile drops its calculation, and shows once its picture is 
   const after = drawing(pictures);
   await after.drawn.draw(THREE, {});
   expect(after.cards()).toBeNull();
-  expect(after.started[0].orders).toEqual([{ previous: picture, map: THREE, labelWidths: {}, away: true }]);
+  expect(after.started[0].orders).toEqual([{ previous: picture, map: THREE, labelWidths: {}, signatures: {}, partsKey: "", away: true }]);
   after.started[0].answer();
   expect(after.cards()).toEqual(["1", "2", "3", "4"]);
 
@@ -267,7 +301,7 @@ test("back from the tree a web has its picture, with what was missed as one upda
 
   drawn.stop();
   await drawn.draw(THREE, {});
-  expect(started[1].orders).toEqual([{ previous: picture, map: THREE, labelWidths: {}, away: true }]);
+  expect(started[1].orders).toEqual([{ previous: picture, map: THREE, labelWidths: {}, signatures: {}, partsKey: "", away: true }]);
 });
 
 test("picking the web again tries a map again that couldn't be drawn, and tells of it again", async () => {
@@ -444,7 +478,7 @@ async function untidy(disk = files()) {
 test("a tidy up draws the map anew from the picture there is, and hands that over for its undo (#688 D51)", async () => {
   const { drawn, started, tidyUps, before } = await untidy();
   drawn.tidyUp();
-  expect(started[0].orders).toEqual([{ previous: before, map: SQUARE, labelWidths: { c1: 20 }, away: false, tidyUp: true }]);
+  expect(started[0].orders).toEqual([{ previous: before, map: SQUARE, labelWidths: { c1: 20 }, signatures: {}, partsKey: "", away: false, tidyUp: true }]);
   expect(drawn.tidying).toBe(true);
   expect(drawn.picture).toBe(before);
   // Once at a time.
@@ -511,7 +545,7 @@ test("a change during a tidy up starts it over with the newest map, once at most
   const larger = contents();
   await drawn.draw(LARGER, { c5: 30 }, larger);
   expect(started[0].stopped).toBe(true);
-  expect(started[1].orders).toEqual([{ previous: before, map: LARGER, labelWidths: { c5: 30 }, away: false, tidyUp: true }]);
+  expect(started[1].orders).toEqual([{ previous: before, map: LARGER, labelWidths: { c5: 30 }, signatures: {}, partsKey: "", away: false, tidyUp: true }]);
   // An answer that was on its way is out of date.
   started[0].answer();
   expect(drawn.picture).toBe(before);
@@ -528,7 +562,7 @@ test("a change during a tidy up starts it over with the newest map, once at most
   expect(drawn.tidying).toBe(false);
 
   // What came later is an ordinary update.
-  expect(started[1].orders.slice(1)).toEqual([{ previous: drawn.picture, map: LARGEST, labelWidths: { c6: 40 }, away: false }]);
+  expect(started[1].orders.slice(1)).toEqual([{ previous: drawn.picture, map: LARGEST, labelWidths: { c6: 40 }, signatures: {}, partsKey: "", away: false }]);
   started[1].answer();
   expect(cards()).toEqual(["1", "2", "3", "4", "5", "6"]);
   expect(tidyUps).toHaveLength(1);
@@ -546,7 +580,7 @@ test("a tidy up during a calculation waits for it, and takes in what has changed
   expect(tidyUps).toEqual([]);
   const between = drawn.picture;
   expect(started[0].orders.slice(1)).toEqual([
-    { previous: between, map: LARGEST, labelWidths: { c6: 40 }, away: false, tidyUp: true },
+    { previous: between, map: LARGEST, labelWidths: { c6: 40 }, signatures: {}, partsKey: "", away: false, tidyUp: true },
   ]);
   started[0].answer();
   expect(cards()).toEqual(["1", "2", "3", "4", "5", "6"]);
@@ -625,14 +659,14 @@ test("undoing a tidy up brings back the whole old picture, with what has changed
   const { drawn, started, before, cards } = await tidiedAndChanged();
   const tidied = drawn.picture;
   drawn.undoTidyUp(before);
-  expect(started[0].orders).toEqual([{ previous: tidied, map: LARGER, labelWidths: {}, away: false, undoTidyUp: before }]);
+  expect(started[0].orders).toEqual([{ previous: tidied, map: LARGER, labelWidths: {}, signatures: {}, partsKey: "", away: false, undoTidyUp: before }]);
   expect(drawn.tidying).toBe(false);
   // A change meanwhile is an ordinary one.
   await drawn.draw(LARGEST, {});
   started[0].answer();
   expect(cards()).toEqual(["1", "2", "3", "4", "5"]);
   expect(placesOf(drawn.picture, CORNERS)).toEqual(placesOf(before, CORNERS));
-  expect(started[0].orders.slice(1)).toEqual([{ previous: drawn.picture, map: LARGEST, labelWidths: {}, away: false }]);
+  expect(started[0].orders.slice(1)).toEqual([{ previous: drawn.picture, map: LARGEST, labelWidths: {}, signatures: {}, partsKey: "", away: false }]);
   started[0].answer();
   expect(placesOf(drawn.picture, CORNERS)).toEqual(placesOf(before, CORNERS));
 });
@@ -645,7 +679,7 @@ test("the undo of a tidy up waits for nothing, as it replaces the whole picture"
   drawn.undoTidyUp(before);
   expect(started[0].stopped).toBe(true);
   expect(drawn.tidying).toBe(false);
-  expect(started[1].orders).toEqual([{ previous: tidied, map: LARGEST, labelWidths: {}, away: false, undoTidyUp: before }]);
+  expect(started[1].orders).toEqual([{ previous: tidied, map: LARGEST, labelWidths: {}, signatures: {}, partsKey: "", away: false, undoTidyUp: before }]);
   started[1].answer();
   expect(placesOf(drawn.picture, CORNERS)).toEqual(placesOf(before, CORNERS));
   expect(started[1].orders).toHaveLength(1);
@@ -712,7 +746,7 @@ test("a tidy up or its undo that fails leaves the picture, and what has changed 
   drawn.tidyUp();
   await drawn.draw(LARGER, {});
   started[1].breakDown();
-  expect(started[2].orders).toEqual([{ previous: before, map: LARGER, labelWidths: {}, away: false }]);
+  expect(started[2].orders).toEqual([{ previous: before, map: LARGER, labelWidths: {}, signatures: {}, partsKey: "", away: false }]);
   started[2].answer();
   expect(cards()).toEqual(["1", "2", "3", "4", "5"]);
   expect(tidyUps).toEqual([]);
