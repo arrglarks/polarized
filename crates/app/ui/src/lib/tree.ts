@@ -7,6 +7,7 @@
  */
 import { bezier, type Ends } from "./bezier";
 import {
+  boxAt,
   centred,
   clearSpot,
   coversAny,
@@ -24,6 +25,7 @@ import { layout, type LaidEdge, type TreeDirection } from "./layout";
 import {
   CARD,
   groupCardId,
+  signatureSpot,
   systemCardId,
   unknownCardId,
   unknownKey,
@@ -120,7 +122,7 @@ export function treePicture(map: ShownMap, direction: TreeDirection, signatureOf
       dashed: line.dashed,
       route: bezier(endsOf(line, cards, direction, OFF_CARD)),
       label: labels[i],
-      signature: signatures.get(line) ?? null,
+      signature: signatures.get(line),
     })),
   };
 }
@@ -216,14 +218,6 @@ function spreadOut(ats: readonly number[], widths: readonly number[]): number[] 
   return to.map((x) => x - off);
 }
 
-/** The box of `line`'s signature, top to bottom. */
-function signatureBox(line: Bare, { text, offset }: PlacedSignature, cards: Cards): Box {
-  const { width, height } = signatureSize(text);
-  const { x, y } = endsOf(line, cards, "top-to-bottom", OFF_CARD).target;
-  const left = x + offset.x - width / 2;
-  return [left, y - height, left + width, y];
-}
-
 /**
  * The label spot of each of `lines`, top to bottom. Two in their lines'
  * middles would overlap in a hub's fan: each goes above its line's lower card
@@ -243,7 +237,10 @@ function labelsAbove(cards: Cards, lines: Bare[], signatures: Signatures): (Labe
       x + CARD.width,
       y + CARD.height,
     ]),
-    ...[...signatures].map(([line, signature]) => signatureBox(line, signature, cards)),
+    ...[...signatures].map(([line, signature]) => {
+      const whole = bezier(endsOf(line, cards, "top-to-bottom", OFF_CARD));
+      return boxAt(signatureSpot({ whole, signature })!, signatureSize(signature.text));
+    }),
   ];
   const spots = new Map<Bare, LabelSpot>();
   const above = new Set<string>();
@@ -331,9 +328,11 @@ function uncovered(cards: Cards, lines: readonly Bare[], taken: readonly Box[]):
  * A label makes room for the signatures at its line's target, its own or not (#805).
  */
 function labelsAtEnds(cards: Cards, lines: Bare[], signatures: Signatures): (LabelSpot | null)[] {
-  const widest = new Map<string, number>();
+  /** The widest signature at each card. */
+  const widest = new Map<string, ReturnType<typeof signatureSize>>();
   for (const [{ target }, { text }] of signatures) {
-    widest.set(target, Math.max(widest.get(target) ?? 0, signatureSize(text).width));
+    const size = signatureSize(text);
+    if (size.width > (widest.get(target)?.width ?? 0)) widest.set(target, size);
   }
   const linesAt = tally(lines.flatMap((l) => [l.source, l.target]));
   const fewer = (line: Bare): LabelEnd => {

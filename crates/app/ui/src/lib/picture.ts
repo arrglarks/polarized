@@ -111,7 +111,7 @@ export interface PictureLine {
   label: LabelSpot | null;
   /** The signature that leads into the system at its target (#805). Only the
    * tree has it. It is here with its text, as that decides the room it takes. */
-  signature?: PlacedSignature | null;
+  signature?: PlacedSignature;
   /** Drawn dashed whatever its state: the tree's connections outside the tree. */
   dashed: boolean;
 }
@@ -124,15 +124,15 @@ export interface Picture {
 }
 
 /** Where `route` ends, at its target. */
-export function endOf({ from, curves }: LineRoute): Point {
+export function routeEnd({ from, curves }: LineRoute): Point {
   return curves.at(-1)?.to ?? from;
 }
 
 /** Where the signature of a line goes, if it has one: as a label's spot. `whole`
  * is the line's route up to its target, also while less of it is drawn. */
-export function signatureSpot({ whole, signature }: { whole: LineRoute; signature?: PlacedSignature | null }): LabelSpot | null {
+export function signatureSpot({ whole, signature }: { whole: LineRoute; signature?: PlacedSignature }): LabelSpot | null {
   if (!signature) return null;
-  const { x, y } = endOf(whole);
+  const { x, y } = routeEnd(whole);
   return { x: x + signature.offset.x, y: y + signature.offset.y, shift: signature.shift };
 }
 

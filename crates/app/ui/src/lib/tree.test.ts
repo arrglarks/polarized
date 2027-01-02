@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { LABEL_BOX } from "./labelSpot";
 import type { FindSignature } from "./leadingSignature";
-import { CARD, endOf, svgPath, type Box, type LabelSpot, type PictureLine, type Point, type ShownMap } from "./picture";
+import { CARD, routeEnd, svgPath, type Box, type LabelSpot, type PictureLine, type Point, type ShownMap } from "./picture";
 import { treePicture } from "./tree";
 import { SAVED_TREES } from "./web/bench/maps";
 
@@ -453,7 +453,7 @@ describe("the signature that leads into a system (#805)", () => {
     return [left, top, left + width, top + height];
   };
   const signatureBox = ({ route, signature }: PictureLine): Box => {
-    const [end, { text, offset, shift }] = [endOf(route), signature!];
+    const [end, { text, offset, shift }] = [routeEnd(route), signature!];
     return boxAt({ x: end.x + offset.x, y: end.y + offset.y, shift }, WIDE[text as keyof typeof WIDE], 12);
   };
   const labelBox = ({ label }: PictureLine, width: number = LABEL_BOX.width) => boxAt(label!, width, LABEL_BOX.height);
@@ -468,7 +468,7 @@ describe("the signature that leads into a system (#805)", () => {
   ] as const)("%s, it is on the line, at the edge of the card it leads into", (direction, at) => {
     const { cards, lines } = treePicture(map([HOME], [HOME, NEXT], [[HOME, NEXT]]), direction, all("ABC"));
     const [{ route, signature }] = lines;
-    const [end, card] = [endOf(route), cards[NEXT]];
+    const [end, card] = [routeEnd(route), cards[NEXT]];
 
     expect({ x: end.x + signature!.offset.x - card.x, y: end.y + signature!.offset.y - card.y, shift: signature!.shift }).toEqual(at);
   });

@@ -488,6 +488,20 @@ test("an unknown system's signature is on the line as soon as the system is know
   }
 });
 
+test("a line that turns around with a new home has the other system's signature, at that one's card (#805)", () => {
+  const places: Places = { 1: [0, 0], 2: [300, 0] };
+  const before = scene({ ...pair, homes: [1] }, signed(picture(places, pairLine), "ABC"));
+  const turned = signed(picture({ 1: [300, 0], 2: [0, 0] }, { "1:2": ["2", "1"] }), "XYZ");
+  const motion = Motion.still(before).update(scene({ ...pair, homes: [2] }, turned), T0);
+
+  for (const t of [0, 250, 500]) {
+    const moment = motion.at(T0 + t);
+    const line = lineOf(moment, "1:2");
+    expect(line.signature?.text).toBe("XYZ");
+    expect(distance(signatureSpot(line)!, middle(cardAt(moment, 1) as [number, number]))).toBeLessThan(1e-6);
+  }
+});
+
 /** Whether every line of `moment` starts and ends on or right beside its cards. */
 function onItsCards({ cards, lines }: Moment): boolean {
   const on = (p: Point, id: string) => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A connection drawn with its countdown and mass on the line, and the
+  // A connection drawn with its time left and mass on the line, and the
   // signature that leads into the system it runs to (#805). Its life
   // state (fresh, EOL, likely expired) is worked out against the local
   // tick, so it changes without a push from Rust.
@@ -9,8 +9,9 @@
   import type { ConnectionPath } from "./flow";
   import { getOpenLine } from "./openLine";
   import LineLabel from "./LineLabel.svelte";
-  import LineSignature from "./LineSignature.svelte";
+  import LineLabelText from "./LineLabelText.svelte";
   import MapLine from "./MapLine.svelte";
+  import { signatureSpot } from "./picture";
   import { getPlayback } from "./playback.svelte";
   import { lifeState, shortLabel } from "./wormhole";
 
@@ -35,7 +36,7 @@
   // itself does: off the middle, it isn't over its line (#255).
   const open = getOpenLine();
   const lit = $derived(hovered || data!.nearSelected === true || data!.onRoute === true);
-  const dims = $derived([imported && "imported", lit && "near-selected", data!.kept && "kept"]);
+  const emphasis = $derived([imported && "imported", lit && "near-selected", data!.kept && "kept"]);
 </script>
 
 <MapLine
@@ -49,17 +50,25 @@
   ]}
   bind:hovered
 />
-<LineLabel
-  line={drawn}
-  {label}
-  onclick={() => open(id)}
-  bind:hovered
-  class={[
-    "connection-label",
-    "opens",
-    "life-" + life,
-    conflict && "conflict",
-    dims,
-  ]}
-/>
-<LineSignature line={drawn} onclick={() => open(id)} bind:hovered class={dims} />
+{#if label !== null}
+  <LineLabel
+    line={drawn}
+    onclick={() => open(id)}
+    bind:hovered
+    class={["connection-label", "opens", "life-" + life, conflict && "conflict", emphasis]}
+  >
+    <LineLabelText {label} />
+  </LineLabel>
+{/if}
+{#if drawn.signature}
+  <LineLabel
+    line={drawn}
+    spot={signatureSpot(drawn)}
+    title={drawn.signature.title}
+    onclick={() => open(id)}
+    bind:hovered
+    class={["line-signature", emphasis]}
+  >
+    {drawn.signature.text}
+  </LineLabel>
+{/if}

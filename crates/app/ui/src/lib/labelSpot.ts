@@ -16,18 +16,19 @@ export const LABEL_GAP = 16;
 /** The most room a label takes, in px. */
 export const LABEL_BOX = { width: 112, height: 16 } as const;
 
-/** Between a signature and the label behind it, in px, if there is room. */
+/** How wide a label gets without a ⚠, in px. */
+const USUAL_WIDTH = 90;
+
+/** Between a signature and the label behind it, in px. */
 const SIGNATURE_GAP = 8;
 
 /** The least there is between a label and what is next to it on its line, in px. */
 const LEAST_GAP = 2;
 
-const SIGNATURE_HEIGHT = 12;
-
-/** The room the signature `text` takes, in px: in bold monospace, 10 px high,
- * with the padding of a label. */
+/** The room a leading signature written as `text` takes, in px: in bold
+ * monospace, 10 px high, with the padding of a label. */
 export function signatureSize(text: string): { width: number; height: number } {
-  return { width: Math.ceil(text.length * 6.2) + 6, height: SIGNATURE_HEIGHT };
+  return { width: Math.ceil(text.length * 6.2) + 6, height: 12 };
 }
 
 /** Points the line is cut into to measure along it. */
@@ -46,35 +47,29 @@ export type LabelEnd = "source" | "target" | null;
  * and it reaches back along the line, away from the card. With `null` it is
  * centred on the middle.
  *
- * A signature at the line's target takes the last `taken` px of the line
- * (#805). The label keeps to the rest as if the line ended there. If that is
- * too short for the longest label, it starts nearer its end.
+ * `signature` is the size of a leading signature at the line's target, left to
+ * right (#805). The label keeps to the rest of the line. Where that is short,
+ * the label is nearer to what is at its end, so that it clears the other one.
  */
-export function labelSpot(ends: Ends, end: LabelEnd, taken = 0): LabelSpot {
-  if (end === null && taken === 0) return centred(pointsOn(bezier(ends), 2)[1]);
+export function labelSpot(ends: Ends, end: LabelEnd, signature?: { width: number; height: number }): LabelSpot {
+  if (end === null && !signature) return centred(pointsOn(bezier(ends), 2)[1]);
   const points = pointsOn(bezier(ends), STEPS);
   const length = points.slice(1).reduce((sum, p, i) => sum + distance(p, points[i]), 0);
-  const free = length - taken;
+  const free = length - (signature?.width ?? 0);
   if (end === null) return centred(pointAt(points, free / 2));
   const shift = AWAY[end === "source" ? ends.sourceSide : ends.targetSide];
-  let gap = end === "target" && taken > 0 ? SIGNATURE_GAP : LABEL_GAP;
-  if (taken > 0) gap = Math.min(gap, Math.max(LEAST_GAP, free - LEAST_GAP - LABEL_BOX.width));
   // Walk in from the label end.
   if (end === "target") points.reverse();
-  let far = gap;
-  if (end === "target" && taken > 0) {
-    far += taken;
-    // A line between two cards of one column turns back over the signature.
-    while (far < length / 2 && isOver(pointAt(points, far), ends.target, taken)) far++;
-  }
-  return { ...pointAt(points, Math.min(far, length / 2)), shift };
-}
-
-/** Whether a label that ends at `p` covers the signature `taken` px wide that
- * ends at `card`, left to right. */
-function isOver(p: Point, card: Point, taken: number): boolean {
-  const high = (LABEL_BOX.height + SIGNATURE_HEIGHT) / 2;
-  return card.x - p.x < taken && Math.abs(card.y - p.y) < high;
+  const spotAt = (far: number) => ({ ...pointAt(points, Math.min(far, length / 2)), shift });
+  if (!signature) return spotAt(LABEL_GAP);
+  const gap = (most: number) => Math.min(most, Math.max(LEAST_GAP, free - LEAST_GAP - USUAL_WIDTH));
+  if (end === "source") return spotAt(gap(LABEL_GAP));
+  let far = signature.width + gap(SIGNATURE_GAP);
+  // A line between two cards of one column turns back over the signature.
+  const { x, y } = ends.target;
+  const box = boxAt({ x, y, shift }, signature);
+  while (far < length / 2 && coversAny(labelBox(spotAt(far)), [box])) far++;
+  return spotAt(far);
 }
 
 /** The spot `far` px along the way through `points`. */
@@ -94,8 +89,12 @@ export function centred(p: Point): LabelSpot {
 }
 
 /** The box of a label at `spot`, as big as a label gets. */
-export function labelBox({ x, y, shift }: LabelSpot): Box {
-  const { width, height } = LABEL_BOX;
+export function labelBox(spot: LabelSpot): Box {
+  return boxAt(spot, LABEL_BOX);
+}
+
+/** The box of something of this size at `spot`. */
+export function boxAt({ x, y, shift }: LabelSpot, { width, height }: { width: number; height: number }): Box {
   const [left, top] = [x + (shift[0] / 100 - 0.5) * width, y + (shift[1] / 100 - 0.5) * height];
   return [left, top, left + width, top + height];
 }

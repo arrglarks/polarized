@@ -2,6 +2,7 @@
 // once the system is known: on the line, in front of the system's card. The
 // web doesn't show it (#806).
 
+import { push } from "../lib/corners.js";
 import { appTest } from "../lib/harness.js";
 import {
   assert,
@@ -18,9 +19,9 @@ import {
   waitForCard,
   waitForConnection,
   waitForGhosts,
+  waitForGone,
   waitForLabel,
   waitForPanel,
-  waitForRest,
 } from "../lib/ui.js";
 import { waitUntil } from "../lib/waitUntil.js";
 import { pickLayout } from "../lib/web.js";
@@ -45,6 +46,26 @@ async function waitForSignatures(browser, want) {
   );
 }
 
+/** Waits until the map's one signature is at the edge of J214534's card where its
+ * line arrives in this tree direction, and covers neither card nor label. */
+async function waitForSignatureAtCard(browser, direction) {
+  let last;
+  await waitUntil(
+    browser,
+    async () => {
+      const [signature, label, card] = (last = await boxes(
+        browser,
+        SIGNATURE,
+        ".connection-label",
+        `.svelte-flow__node[data-id="${J214534}"]`,
+      ));
+      const gap = direction === "Left to right" ? card.left - signature.right : card.top - signature.bottom;
+      return gap >= 0 && gap < 4 && !overlap(signature, label);
+    },
+    () => `${direction}, the signature never was at the card and clear of the label: ${JSON.stringify(last)}`,
+  );
+}
+
 appTest("the signature into a system stays on its line once the system is known", "line-signature", async (app, browser) => {
   await restoringSettings(app, async () => {
     await startWithWormholes(browser, "Ways in", "ABC-123", "DEF-456");
@@ -66,22 +87,26 @@ appTest("the signature into a system stays on its line once the system is known"
     await waitForGhosts(browser, [`${JITA}/ABC-999`, `${JITA}/DEF-456`]);
     await waitForSignatures(browser, { "ABC-123": "ABC-123 in Jita leads here" });
 
+    // It is dimmed as the label is while the line is an import's.
+    const { map } = await browser.execute(() => window.__TAURI_INTERNALS__.invoke("get_active_map_view"));
+    const connections = map.connections.map((c) => ({ ...c, eve_scout_entry: "80341" }));
+    const opacities = () =>
+      browser.execute(
+        (selectors) => selectors.map((s) => getComputedStyle(document.querySelector(s)).opacity).join(),
+        [SIGNATURE, ".connection-label"],
+      );
+    await push(browser, "active-map-view", { map: { ...map, connections, selected: null } });
+    await waitUntil(browser, async () => (await opacities()) === "0.3,0.3", () => "an import's signature was never dimmed");
+    await push(browser, "active-map-view", { map });
+    await waitUntil(browser, async () => (await opacities()) === "1,1", () => "the signature stayed dimmed");
+
     for (const direction of ["Left to right", "Top to bottom"]) {
       if (direction !== "Left to right") await pickSetting(browser, "Tree direction", direction);
-      await waitForCard(browser, J214534);
-      await waitForRest(browser);
+      // The marks of what is new, which take clicks too, have gone.
+      await waitForGone(browser, ".svelte-flow__edge.marked");
       await fitView(browser);
+      await waitForSignatureAtCard(browser, direction);
       await app.shot(direction.replaceAll(" ", "-"));
-      const [signature, label, card] = await boxes(
-        browser,
-        SIGNATURE,
-        ".connection-label",
-        `.svelte-flow__node[data-id="${J214534}"]`,
-      );
-      assert.equal(overlap(signature, card), false, `${direction}: it is over the card`);
-      assert.equal(overlap(signature, label), false, `${direction}: it is over the label`);
-      const gap = direction === "Left to right" ? card.left - signature.right : card.top - signature.bottom;
-      assert.ok(gap < 4, `${direction}: it is ${gap} px off the card`);
 
       await clickMiddleOf(browser, await browser.$(SIGNATURE));
       await waitForPanel(browser, "Connection Jita to J214534");

@@ -1,12 +1,13 @@
 <script lang="ts">
   // The line from a system to one of its unknown systems (#102, #103):
-  // drawn like a connection (countdown label, EOL colour, mass width) but
+  // drawn like a connection (time left on its label, EOL colour, mass width) but
   // dashed. With nothing to go on it has no label. Its label is a
   // connection's: an inferred size is in the inferred style (#258).
   import type { EdgeProps } from "@xyflow/svelte";
   import { clock } from "./clock.svelte";
   import type { UnknownPath } from "./flow";
   import LineLabel from "./LineLabel.svelte";
+  import LineLabelText from "./LineLabelText.svelte";
   import MapLine from "./MapLine.svelte";
   import { getOpenLine } from "./openLine";
   import { getPlayback } from "./playback.svelte";
@@ -31,10 +32,13 @@
   class={["unknown-line", "life-" + life, mass && "mass-" + mass.toLowerCase()]}
   bind:hovered
 />
-<LineLabel
-  line={drawn}
-  {label}
-  onclick={() => open(id)}
-  class={["connection-label", "opens", "life-" + life, data!.kept && "kept"]}
-  bind:hovered
-/>
+{#if label !== null}
+  <LineLabel
+    line={drawn}
+    onclick={() => open(id)}
+    class={["connection-label", "opens", "life-" + life, data!.kept && "kept"]}
+    bind:hovered
+  >
+    <LineLabelText {label} />
+  </LineLabel>
+{/if}
