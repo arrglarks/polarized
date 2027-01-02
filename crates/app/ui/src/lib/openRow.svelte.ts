@@ -1,7 +1,7 @@
-// Which row of the System panel's Wormholes section is open, and every rule
-// for changing it (spec #585 W14, W16 to W19; ADR 0016 rules 5, 16 and 21).
+// Which wormhole's row in the System panel is open, and every rule for
+// changing it (spec #585 W14, W16 to W19; ADR 0016 rules 5 and 16).
 // SignaturePanel reports what happens, lists `rows`, draws the fields under
-// the row in `slot`, and finds the elements focus goes to.
+// the row in `slot`, and keeps focus in its list when rows go (rule 21).
 //
 // What identifies a row's wormhole can change while it is the same wormhole:
 // a signature is claimed for its connection, or another connection takes the
@@ -15,40 +15,29 @@
 import { ConnectionClaims, type Claim } from "./connectionClaims.svelte";
 import type { ListedWormhole } from "./systemWormholes";
 
-/** Where focus goes when a row closes. */
-export type RowFocus =
-  /** A row's button. */
-  | { kind: "row"; slot: string }
-  /** The section's heading. */
-  | { kind: "heading" };
-
-/** The section, as its open row needs it. */
+/** The panel's list, as its open row needs it. */
 export interface RowHost {
-  /** The system's wormholes as last pushed, in order. */
+  /** The system's wormholes as last pushed. */
   rows(): readonly ListedWormhole[];
   /** Commits a field being edited in the row; whether nothing uncommitted is
    * left. */
   commit(slot: string): Promise<boolean>;
-  /** Whether focus is in the row, or would be but for WebKit, which doesn't
-   * focus a clicked button. */
-  holdsFocus(slot: string): boolean;
-  /** Focuses `to` once it is on the page. */
-  moveFocus(to: RowFocus): void;
+  /** Focuses the row's button once the row has closed. */
+  focusRow(slot: string): void;
 }
 
 export class OpenRow {
   readonly #host: RowHost;
   #slot = $state<string | null>(null);
   /** The slots that aren't their row's own key, by that key. Two rows swap,
-   * so no slot is ever used twice, even by a signature that has become
-   * another section's. */
+   * so no slot is ever used twice, even by a signature that is no longer a
+   * wormhole. */
   #slots = $state.raw<ReadonlyMap<string, string>>(new Map());
   /** What the open row goes on with when a signature and a connection part. */
   #follows: "connection" | "signature" = "connection";
   /** The claims last sent, until the rows show what came of them. */
   #claims: ConnectionClaims | null = null;
-  /** The rows before the latest push, to tell what one was and a gone one's
-   * neighbours. */
+  /** The rows before the latest push, to tell what one was. */
   #before: readonly ListedWormhole[] = [];
   /** Those rows, shown until Rust's answer says where the open one went. */
   #held = $state.raw<readonly ListedWormhole[] | null>(null);
@@ -87,7 +76,7 @@ export class OpenRow {
   async close(): Promise<void> {
     const slot = this.#slot;
     if (slot === null || !(await this.#change(null))) return;
-    this.#host.moveFocus({ kind: "row", slot });
+    this.#host.focusRow(slot);
   }
 
   /** Sends `claim`: a signature claimed for either end of the open connection,
@@ -115,10 +104,10 @@ export class OpenRow {
 
   /**
    * Call before the page is updated for changed rows. The open row follows
-   * its wormhole, and closes for good once that has left the section (W17):
-   * focus in it then moves on. Either way a field being edited in it commits
-   * if what the field is about is no longer the row's: its signature, which
-   * may still be there under another kind, or a side of its wormhole (rule 5).
+   * its wormhole, and closes for good once that is no longer listed (W17).
+   * Either way a field being edited in it commits if what the field is about
+   * is no longer the row's: its signature, which may still be there under
+   * another kind, or a side of its wormhole (rule 5).
    */
   rowsChanged(): void {
     const rows = this.#host.rows();
@@ -148,23 +137,11 @@ export class OpenRow {
       if (still) {
         this.#keepSlot(slot, still);
       } else {
-        const moves = this.#host.holdsFocus(slot);
         this.#slot = null;
-        if (moves) this.#host.moveFocus(this.#beside(open.key, rows));
       }
     }
     if (claims?.shownIn(present)) this.#claims = null;
     this.#before = rows;
-  }
-
-  /** Where focus goes once the row `key` has gone and `left` are there: the
-   * next row, the previous one, or the section's heading (rule 21). */
-  #beside(key: string, left: readonly ListedWormhole[]): RowFocus {
-    const before = this.#before.map((r) => r.key);
-    const at = before.indexOf(key);
-    const stays = (k: string) => k !== key && left.some((r) => r.key === k);
-    const to = before.slice(at + 1).find(stays) ?? before.slice(0, at).filter(stays).at(-1);
-    return to === undefined ? { kind: "heading" } : { kind: "row", slot: this.slotOf(to) };
   }
 
   /** The row in `slot`, of `rows`. */

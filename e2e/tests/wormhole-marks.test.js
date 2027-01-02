@@ -115,13 +115,13 @@ appTest("a claimed signature that isn't a wormhole is warned about in its row", 
     browser,
     async () => {
       last = await browser.execute(() =>
-        [...document.querySelectorAll("section[aria-label=Signatures] :is(li h4, li strong)")].map((e) =>
+        [...document.querySelectorAll("section[aria-label=Signatures] li strong")].map((e) =>
           e.textContent.trim(),
         ),
       );
-      return last.join() === "Wormholes (1),no sig,Other Signatures (1),ABC-123";
+      return last.join() === "no sig,ABC-123";
     },
-    () => `ABC-123 never went to its own kind's section; last: ${last}`,
+    () => `ABC-123 never got a row of its own kind; last: ${last}`,
   );
   await app.shot("unclaimed");
 });

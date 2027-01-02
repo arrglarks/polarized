@@ -1163,7 +1163,8 @@ export async function setTextSize(browser, percent) {
 }
 
 /** What the UI saves, by its key in the webview's storage: the Settings
- * panel's, auto-centre, and how the Destinations box was left. */
+ * panel's, auto-centre, and how the Destinations box, the signatures and the
+ * anomalies were left. */
 const SETTINGS = [
   "textSize",
   "theme",
@@ -1174,6 +1175,8 @@ const SETTINGS = [
   "treeDirection",
   "autoCentre",
   "destinationsFolded",
+  "signatureOrder",
+  "anomalyOrder",
 ];
 
 /** Runs `body`, then puts the settings back: tests share what is saved. */

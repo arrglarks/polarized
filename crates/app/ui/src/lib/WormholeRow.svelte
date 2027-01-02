@@ -1,7 +1,7 @@
 <!--
-  A wormhole's row in the System panel's Wormholes section (spec #585 §2,
-  §3): one line that is a button, and under it, once pressed, the fields to
-  fill in or change. Which row is open is the panel's (`openRow.svelte.ts`),
+  A wormhole's row among the System panel's signatures (spec #585 §2, §3):
+  one line that is a button, and under it, once pressed, the fields to fill in
+  or change. Which row is open is the panel's (`openRow.svelte.ts`),
   and what a row says comes from `systemWormholes.ts`.
 -->
 <script lang="ts">
@@ -453,6 +453,11 @@
     background: color-mix(in srgb, var(--accent) 20%, var(--surface));
   }
 
+  /* As wide as its column's header (SignaturePanel). */
+  .line > :global(svg) {
+    margin-right: calc(var(--kind-width) - 1.15rem);
+  }
+
   /* Its hole can no longer exist, or is reported gone: kept, dimmed (spec
      #100 §2). The fields under it aren't. */
   .line.gone > * {
@@ -461,7 +466,7 @@
 
   strong {
     flex: none;
-    width: 3.75rem;
+    width: var(--sig-id-width);
     font-family: ui-monospace, monospace;
     white-space: nowrap;
   }
@@ -625,7 +630,6 @@
       flex-basis: 100%;
     }
 
-    strong,
     .type {
       width: auto;
     }

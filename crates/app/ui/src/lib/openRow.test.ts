@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { OpenRow, type RowFocus } from "./openRow.svelte";
+import { OpenRow } from "./openRow.svelte";
 import type { ListedWormhole } from "./systemWormholes";
 
 const AMARR = 30002187;
@@ -35,14 +35,12 @@ function answerable<T>() {
 /** Lets everything that is only waiting for its turn run. */
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 
-/** A section with these rows; a sig ID alone is an unknown system's. Every
- * commit lands and focus is outside the list, unless a test says otherwise. */
+/** A list with these rows; a sig ID alone is an unknown system's. Every
+ * commit lands, unless a test says otherwise. */
 function setUp(...start: (string | ListedWormhole)[]) {
   const asRows = (rows: (string | ListedWormhole)[]) => rows.map((r) => (typeof r === "string" ? rowOf(r) : r));
   let latest = asRows(start);
-  /** The row focus is in. */
-  const page = { focus: null as string | null };
-  const seen = { focus: [] as RowFocus[], commits: [] as string[] };
+  const seen = { focus: [] as string[], commits: [] as string[] };
   const fields = { commit: async () => true };
   const row = new OpenRow({
     rows: () => latest,
@@ -50,13 +48,11 @@ function setUp(...start: (string | ListedWormhole)[]) {
       seen.commits.push(slot);
       return fields.commit();
     },
-    holdsFocus: (slot) => page.focus === slot,
-    moveFocus: (to) => seen.focus.push(to),
+    focusRow: (slot) => seen.focus.push(slot),
   });
   row.rowsChanged();
   return {
     row,
-    page,
     seen,
     fields,
     /** Rust pushes these rows. */
@@ -118,7 +114,7 @@ describe("opening and closing", () => {
     await row.press(DEF);
     await row.close();
     expect(row.slot).toBeNull();
-    expect(seen.focus).toEqual([{ kind: "row", slot: DEF }]);
+    expect(seen.focus).toEqual([DEF]);
   });
 
   test("a second row pressed while the first's edit commits is the one that opens", async () => {
@@ -188,16 +184,15 @@ describe("a field being edited in the open row", () => {
 });
 
 describe("a pushed change", () => {
-  test("the row stays open while its wormhole is in the section", async () => {
-    const { row, page, seen, push } = setUp(ABC, DEF);
+  test("the row stays open while its wormhole is listed", async () => {
+    const { row, seen, push } = setUp(ABC, DEF);
     await row.press(DEF);
-    page.focus = DEF;
     push(DEF, GHI);
     expect(row.slot).toBe(DEF);
     expect(seen.focus).toEqual([]);
   });
 
-  test("the row closes for good when its wormhole leaves the section", async () => {
+  test("the row closes for good when its wormhole goes", async () => {
     const { row, push } = setUp(ABC, DEF);
     await row.press(ABC);
     push(DEF);
@@ -214,44 +209,14 @@ describe("a pushed change", () => {
     push(DEF);
     expect(seen.commits).toEqual([ABC]);
   });
-
-  test("focus in it then goes to the next row, the previous one, or the heading", async () => {
-    const { row, page, seen, push } = setUp(ABC, DEF, GHI);
-    await row.press(DEF);
-    page.focus = DEF;
-    push(ABC, GHI);
-    await row.press(GHI);
-    page.focus = GHI;
-    push(ABC);
-    await row.press(ABC);
-    page.focus = ABC;
-    push();
-    expect(seen.focus).toEqual([{ kind: "row", slot: GHI }, { kind: "row", slot: ABC }, { kind: "heading" }]);
-  });
-
-  test("focus passes over rows that go with it", async () => {
-    const { row, page, seen, push } = setUp(ABC, DEF, GHI);
-    await row.press(DEF);
-    page.focus = DEF;
-    push(ABC);
-    expect(seen.focus).toEqual([{ kind: "row", slot: ABC }]);
-  });
-
-  test("focus elsewhere stays there", async () => {
-    const { row, seen, push } = setUp(ABC, DEF);
-    await row.press(ABC);
-    push(DEF);
-    expect(seen.focus).toEqual([]);
-  });
 });
 
 // What identifies a row's wormhole can change while it is the same one (W16).
 // The open row stays in its slot, so its fields and focus stay too.
 describe("the open row follows its wormhole", () => {
   test("a signature claimed for its connection, and taken away again", async () => {
-    const { row, page, seen, open, push } = setUp(jumped("c1"), ABC, DEF);
+    const { row, seen, open, push } = setUp(jumped("c1"), ABC, DEF);
     await row.press("c1");
-    page.focus = "c1";
     push(jumped("c1", ABC), DEF);
     expect(open()).toBe("c1 ABC-123");
     push(jumped("c1", DEF), ABC);
@@ -351,24 +316,21 @@ describe("the open row follows its wormhole", () => {
   });
 
   test("it closes with its connection, having no signature to stay with", async () => {
-    const { row, page, seen, push } = setUp(jumped("c1"), ABC);
+    const { row, push } = setUp(jumped("c1"), ABC);
     await row.press("c1");
-    page.focus = "c1";
     push(jumped("c2", ABC));
     expect(row.slot).toBeNull();
-    expect(seen.focus).toEqual([{ kind: "row", slot: ABC }]);
   });
 });
 
 describe("the open row's founding signature is switched, replacing its connection", () => {
   /** With c1's row open and its switch from ABC to DEF sent. */
   async function switching() {
-    const section = setUp(jumped("c1", ABC), DEF, GHI);
-    await section.row.press(ABC);
-    section.page.focus = ABC;
+    const list = setUp(jumped("c1", ABC), DEF, GHI);
+    await list.row.press(ABC);
     const answer = answerable<string | null>();
-    const claimed = section.row.claim(() => answer.promise);
-    return { ...section, answer, claimed };
+    const claimed = list.row.claim(() => answer.promise);
+    return { ...list, answer, claimed };
   }
   const replaced = [ABC, jumped("c2", DEF), GHI];
   const before = ["c1 ABC-123", "DEF-456", "GHI-789"];
@@ -424,13 +386,11 @@ describe("the open row's founding signature is switched, replacing its connectio
   });
 
   test("it closes if both connections are gone", async () => {
-    const { row, page, seen, push, answer, claimed } = await switching();
-    page.focus = ABC;
+    const { row, push, answer, claimed } = await switching();
     answer.accept("c2");
     await claimed;
     push(ABC, DEF, GHI);
     expect(row.slot).toBeNull();
-    expect(seen.focus).toEqual([{ kind: "row", slot: DEF }]);
   });
 
   test("a row closed and opened again meanwhile still follows", async () => {
@@ -481,19 +441,19 @@ describe("the open row's founding signature is switched, replacing its connectio
     expect(open()).toBe("DEF-456");
   });
 
-  // Before the first answer, the section can only name the connection the
+  // Before the first answer, the list can only name the connection the
   // first pick replaces.
   describe("and switched again before that is answered", () => {
     /** With c1's switch from ABC to DEF sent, and then GHI picked. */
     async function twice() {
-      const section = await switching();
+      const list = await switching();
       const sent: string[] = [];
       const later = answerable<string | null>();
-      const again = section.row.claim((connection) => {
+      const again = list.row.claim((connection) => {
         sent.push(connection);
         return later.promise;
       });
-      return { ...section, sent, later, again };
+      return { ...list, sent, later, again };
     }
 
     test("the second is sent for the connection that the first one founded", async () => {
