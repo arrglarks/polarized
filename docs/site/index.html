@@ -59,6 +59,9 @@ nav .home { display: flex; align-items: center; gap: 10px; margin-right: auto; p
 .release { margin-top: 14px; font-size: 14px; color: var(--muted); }
 figure { margin: 0; }
 figure svg { display: block; width: 100%; height: auto; }
+/* Screenshots of the app, at twice their size on the page, in the page's colours. */
+picture { display: block; }
+picture img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; }
 figcaption { display: inline-block; margin-top: 12px; padding: 0 6px; background: var(--bg); font-size: 14px; color: var(--muted); }
 
 .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 40px; }
@@ -67,10 +70,14 @@ figcaption { display: inline-block; margin-top: 12px; padding: 0 6px; background
 .first p { margin-top: 4px; color: var(--muted); }
 .first b { color: var(--text); }
 .first .three + p { margin-top: 20px; }
+.first picture { margin-bottom: 14px; }
+.overview { margin-top: 24px; }
 /* One panel; the gaps show the border colour as its dividing lines. */
 .features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin-top: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--border); overflow: hidden; }
-.features div { padding: 20px 24px; background: var(--surface); }
+.features div { display: flex; flex-direction: column; padding: 20px 24px; background: var(--surface); }
 .features p { margin-top: 4px; color: var(--muted); }
+/* At the bottom, so that two in a row line up whatever the texts above them. */
+.features picture { margin-top: auto; padding-top: 16px; }
 .private { background: var(--surface); border-block: 1px solid var(--border); }
 .private .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 20px 56px; }
 .private p + p { margin-top: 12px; }
@@ -98,7 +105,10 @@ footer li a { display: inline-block; padding-block: 8px; }
   nav a { padding-inline: 10px; font-size: 15px; }
   nav .home { width: 100%; }
   /* Kept at a readable size; the far end of the chain runs off the edge. */
-  figure svg { width: 640px; max-width: none; }
+  figure svg { width: 760px; max-width: none; }
+  /* Too small to read if it had to fit, so it scrolls sideways. */
+  .overview picture { overflow-x: auto; }
+  .overview img { width: 860px; max-width: none; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 </style>
@@ -129,7 +139,7 @@ footer li a { display: inline-block; padding-block: 8px; }
         <p class="release"><span id="version">Latest release</span> · <a href="https://github.com/arrglarks/polarized/releases/latest">Release notes and other downloads</a></p>
       </div>
       <figure>
-        <svg viewBox="0 0 640 400" role="img" aria-label="An example chain. Home J164417, a C2, connects to Dodixie in high-sec and to J160650, a C3. Dodixie connects to Thera, imported from EVE-Scout. J160650 connects to Tama in low-sec, where there was a kill 3 minutes ago, and to an unknown system." font-family="system-ui, sans-serif"></svg>
+        <svg viewBox="0 0 760 400" role="img" aria-label="An example chain. Home J164417, a C2, connects to Dodixie in high-sec and to J160650, a C3. Dodixie connects to Thera, imported from EVE-Scout. J160650 connects to Tama in low-sec, where there was a kill 3 minutes ago, and to an unknown system. Each line says which signature leads into the next system." font-family="system-ui, sans-serif"></svg>
         <figcaption>An example chain, drawn the way Polarized shows it.</figcaption>
       </figure>
     </div>
@@ -151,28 +161,84 @@ footer li a { display: inline-block; padding-block: 8px; }
   <!-- Written by hand: bring it up to date with each release that has something to say here. -->
   <div class="first" id="new">
     <div class="wrap">
-      <h2>New in 0.14.0</h2>
+      <h2>New in 0.15.0</h2>
       <div class="three">
-        <div><h3>Only the chains that matter</h3><p>A chain shows while it has a home, a pinned system or an online character in it. The others are hidden, not deleted: pin a system in one to bring it back.</p></div>
-        <div><h3>Removing takes one connection</h3><p>What lies behind it stays on the map, and you can undo a removal for 15 seconds. If you like, a map removes its expired connections by itself.</p></div>
-        <div><h3>A second layout</h3><p>In the web, chains grow from their home in every direction, with fewer crossing lines. Switch to it in Settings, under <b>Map view</b>.</p></div>
+        <div>
+          <picture>
+            <source srcset="img/lines-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="img/lines-light.webp" width="1052" height="870" loading="lazy" alt="Part of a map. Where each line meets a system's card, it has the first letters of the signature that leads there, such as MTW into Tama.">
+          </picture>
+          <h3>The signature to warp to</h3>
+          <p>It stays on the map once you know where it leads, at the card of that system. In Settings, under <b>Map view</b>, you pick what lines show: signature, size, time left and mass.</p>
+        </div>
+        <div>
+          <picture>
+            <source srcset="img/signatures-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="img/signatures-light.webp" width="638" height="528" loading="lazy" alt="The signatures of a system in a table, sorted by kind. The row of wormhole ZBR-715 is open, with buttons for its size, time left and mass.">
+          </picture>
+          <h3>Quicker to fill in</h3>
+          <p>A system's signatures are in one table, which you can sort. An open wormhole starts with what you set while scanning, each with one press: class, size, time left and mass.</p>
+        </div>
+        <div>
+          <picture>
+            <source srcset="img/characters-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="img/characters-light.webp" width="1126" height="932" loading="lazy" alt="The Characters menu, with a list of three characters and the settings of the one that is picked. Above it are the green Characters and Network icons.">
+          </picture>
+          <h3>See at a glance that all is well</h3>
+          <p>The Characters and Network buttons are now icons: green when all is well, and yellow, orange or red when something isn't. Their menus show one character, or one group, at a time.</p>
+        </div>
       </div>
-      <p><b>Everyone in a map has to update, always-on members too.</b> 0.14.0 doesn't sync with older versions. <a href="https://github.com/arrglarks/polarized/releases/tag/v0.14.0">All changes in 0.14.0</a></p>
+      <p>0.15.0 syncs with 0.14.0, but not with older versions. <a href="https://github.com/arrglarks/polarized/releases/tag/v0.15.0">All changes in 0.15.0</a></p>
     </div>
   </div>
 
   <section id="features">
     <div class="wrap">
       <h2>Features</h2>
+      <figure class="overview">
+        <picture>
+          <source srcset="img/overview-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="img/overview-light.webp" width="2560" height="1600" loading="lazy" alt="Polarized's window. The map shows a chain of ten systems with the route from J164417 to Jita highlighted. Around it are the destinations, the route's legs, a kill warning, and the panel with J164417's signatures.">
+        </picture>
+        <figcaption>A map with the route to Jita, the panel of the home system and a kill warning. Characters and signatures are made up.</figcaption>
+      </figure>
       <div class="features">
         <div><h3>Jumps map themselves</h3><p>Log in your characters and fly. When one jumps through a wormhole, the connection and the new system appear on the map.</p></div>
         <div><h3>Paste your scans</h3><p>Copy the probe scanner's results in EVE and paste them into Polarized. It adds new signatures and offers to remove the ones that are gone.</p></div>
-        <div><h3>A map that stays tidy</h3><p>Chains without a home, a pin or anyone online are hidden until somebody logs in or jumps in there. Nothing in them is lost.</p></div>
-        <div><h3>Tree or web</h3><p>Let chains grow in one direction, or in every direction with fewer crossing lines. Auto-centre keeps the map on the character you follow.</p></div>
+        <div>
+          <h3>Tree or web</h3>
+          <p>Let chains grow in one direction, or in every direction with fewer crossing lines, as here. Auto-centre keeps the map on the character you follow.</p>
+          <picture>
+            <source srcset="img/web-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="img/web-light.webp" width="1530" height="722" loading="lazy" alt="A map in the web layout. Home J164417 is in the middle, with lines to J160650 above it, Dodixie at the lower left and J104754 at the lower right.">
+          </picture>
+        </div>
+        <div>
+          <h3>Routes through the chain</h3>
+          <p>See how many jumps away your destinations are, over stargates and your connections together. Prefer shorter, safer or less secure routes.</p>
+          <picture>
+            <source srcset="img/routes-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="img/routes-light.webp" width="1760" height="830" loading="lazy" alt="The route from J164417 to Jita, 6 jumps: through ZBR-715 to J160650, through MTW-338 to Tama, then 4 gates. It is highlighted on the map.">
+          </picture>
+        </div>
+        <div>
+          <h3>Kill warnings</h3>
+          <p>Recent kills show on the map. One close to your character gives you a notice, a sound and a desktop notification.</p>
+          <picture>
+            <source srcset="img/kills-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="img/kills-light.webp" width="1140" height="620" loading="lazy" alt="Tama's card shows 2 kills, the latest 3 minutes ago. A notice says that they are 1 jump from Tarn Okello.">
+          </picture>
+        </div>
+        <div>
+          <h3>See where everyone is</h3>
+          <p>The map shows which characters are online, where they are and what they fly. You choose how much of that others see, per character and map.</p>
+          <picture>
+            <source srcset="img/presence-dark.webp" media="(prefers-color-scheme: dark)">
+            <img src="img/presence-light.webp" width="1140" height="620" loading="lazy" alt="The cards of J164417 and J160650 name the character who is there, each in a Heron.">
+          </picture>
+        </div>
         <div><h3>Know what a hole can take</h3><p>See each wormhole's size, mass state and time left. Polarized estimates the expiry from the hole type, and end-of-life reports correct it.</p></div>
-        <div><h3>Routes through the chain</h3><p>See how many jumps away your destinations are, over stargates and your connections together. Prefer shorter, safer or less secure routes.</p></div>
-        <div><h3>Kill warnings</h3><p>Recent kills show on the map. One close to your character gives you a notice, a sound and a desktop notification.</p></div>
-        <div><h3>See where everyone is</h3><p>The map shows which characters are online, where they are and what they fly. You choose how much of that others see, per character and map.</p></div>
+        <div><h3>A map that stays tidy</h3><p>Chains without a home, a pin or anyone online are hidden until somebody logs in or jumps in there. Nothing in them is lost.</p></div>
         <div><h3>Gated maps</h3><p>Limit a map to the corporations and alliances you choose, and to a list of characters if you like. Members prove who they are with their EVE login.</p></div>
         <div><h3>An always-on member</h3><p>Run <a href="https://github.com/arrglarks/polarized#running-an-always-on-member">polarized-headless</a> on a Linux server or a Raspberry Pi, and you get the latest changes even when nobody else is online.</p></div>
       </div>
@@ -230,24 +296,34 @@ footer li a { display: inline-block; padding-block: 8px; }
   const colours = { HS: "#3fb950", LS: "#d29922", C2: "#3cc7c0", C3: "#b5d96a", Thera: "#8ae9f8", "?": "#8b949e" };
   const cards = [
     { x: 4, y: 168, cls: "C2", name: "⌂ J164417", statics: ["HS", "C3"], home: true },
-    { x: 236, y: 78, cls: "HS", name: "Dodixie", meta: "Sinq Laison" },
-    { x: 236, y: 258, cls: "C3", name: "J160650", statics: ["LS"] },
-    { x: 468, y: 28, cls: "Thera", name: "Thera", meta: "EVE-Scout" },
-    { x: 468, y: 208, cls: "LS", name: "Tama", meta: "The Citadel", kill: ["1", "3m"] },
-    { x: 468, y: 308, cls: "?", name: "ABC-123", meta: "unknown", unknown: true },
+    { x: 296, y: 78, cls: "HS", name: "Dodixie", meta: "Sinq Laison" },
+    { x: 296, y: 258, cls: "C3", name: "J160650", statics: ["LS"] },
+    { x: 588, y: 28, cls: "Thera", name: "Thera", meta: "EVE-Scout" },
+    { x: 588, y: 208, cls: "LS", name: "Tama", meta: "The Citadel", kill: ["1", "3m"] },
+    { x: 588, y: 308, cls: "?", name: "ABC-123", meta: "unknown", unknown: true },
   ];
-  const lines = [[0, 1, "L"], [0, 2, "L"], [1, 3, "M", "var(--es)"], [2, 4, "L · 4h", "var(--eol-4h)"], [2, 5, "", "", "3 5"]];
+  const lines = [
+    { from: 0, to: 1, label: "L", sig: "KQX" },
+    { from: 0, to: 2, label: "L", sig: "ZBR" },
+    { from: 1, to: 3, label: "M", sig: "TFU", colour: "var(--es)" },
+    { from: 2, to: 4, label: "L · 3h", sig: "MTW", colour: "var(--eol-4h)" },
+    { from: 2, to: 5, dash: "3 5" },
+  ];
   const W = 168, H = 64;
   const text = (x, y, s, fill, size, more = "") => `<text x="${x}" y="${y}" fill="${fill}" font-size="${size}" ${more}>${s}</text>`;
   let svg = "";
-  for (const [from, to, label, colour, dash] of lines) {
+  // Text on a line, on a plate that interrupts it.
+  const plate = (x, y, s, fill, more = "") => {
+    const w = s.length * 7 + 10;
+    return `<rect x="${x - w / 2}" y="${y - 10}" width="${w}" height="20" rx="4" fill="var(--bg)"/>` + text(x, y + 4.5, s, fill, 13, `text-anchor="middle" ${more}`);
+  };
+  for (const { from, to, label, sig, colour = "var(--muted)", dash = "none" } of lines) {
     const a = cards[from], b = cards[to];
     const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mid = (x1 + x2) / 2;
-    svg += `<path d="M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}" fill="none" stroke="${colour || "var(--muted)"}" stroke-width="2.5" stroke-dasharray="${dash || "none"}"/>`;
-    if (label) {
-      const w = label.length * 7 + 10, y = (y1 + y2) / 2;
-      svg += `<rect x="${mid - w / 2}" y="${y - 10}" width="${w}" height="20" rx="4" fill="var(--bg)"/>` + text(mid, y + 4.5, label, colour || "var(--muted)", 13, 'text-anchor="middle"');
-    }
+    svg += `<path d="M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}" fill="none" stroke="${colour}" stroke-width="2.5" stroke-dasharray="${dash}"/>`;
+    if (label) svg += plate(mid, (y1 + y2) / 2, label, colour);
+    // The signature to warp to, at the card of the system it leads into.
+    if (sig) svg += plate(x2 - 20, y2, sig, "var(--text)", 'font-weight="700"');
   }
   for (const c of cards) {
     const { x, y } = c, fill = colours[c.cls];
