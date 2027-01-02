@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Posts a published release's notes to Discord, through a channel's webhook.
+// Posts a published release's notes to Discord, through a channel's webhook,
+// and pings @everyone.
 //
 //   scripts/announce-release.mjs <tag>             posts them
 //   scripts/announce-release.mjs <tag> --dry-run   prints the message instead
@@ -68,8 +69,9 @@ export function announcement(release) {
   if (!texts.length) texts.push("");
   if (cut) texts.push((texts.pop() + more).trim());
   return {
+    content: "@everyone",
     embeds: texts.map((description, i) => ({ ...(i === 0 && { title, url }), description, color: COLOR })),
-    allowed_mentions: { parse: [] },
+    allowed_mentions: { parse: ["everyone"] },
   };
 }
 
