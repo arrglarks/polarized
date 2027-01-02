@@ -52,7 +52,7 @@ type Bare = Pick<PictureLine, "id" | "source" | "target" | "dashed"> & {
 
 type Cards = Picture["cards"];
 
-/** The signature on each line that has one. */
+/** The signature on each line that has one: at its target. */
 type Signatures = ReadonlyMap<Bare, PlacedSignature>;
 
 /** `map` drawn as a tree growing in `direction`, with the signatures that
@@ -122,7 +122,7 @@ export function treePicture(map: ShownMap, direction: TreeDirection, signatureOf
       dashed: line.dashed,
       route: bezier(endsOf(line, cards, direction, OFF_CARD)),
       label: labels[i],
-      signature: signatures.get(line),
+      ...(signatures.has(line) && { signatures: { target: signatures.get(line)! } }),
     })),
   };
 }
@@ -239,7 +239,7 @@ function labelsAbove(cards: Cards, lines: Bare[], signatures: Signatures): (Labe
     ]),
     ...[...signatures].map(([line, signature]) => {
       const whole = bezier(endsOf(line, cards, "top-to-bottom", OFF_CARD));
-      return boxAt(signatureSpot({ whole, signature })!, signatureSize(signature.text));
+      return boxAt(signatureSpot({ whole, signatures: { target: signature } }, "target")!, signatureSize(signature.text));
     }),
   ];
   const spots = new Map<Bare, LabelSpot>();

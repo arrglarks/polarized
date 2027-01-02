@@ -187,7 +187,7 @@ describe("flowGraph", () => {
     const map = drawnMap({ view, groups: [] });
     const picture = treePicture(map, "left-to-right", () => signature);
 
-    expect((flowGraph(map, picture).edges[0] as ConnectionPath).data!.signature).toEqual(signature);
+    expect((flowGraph(map, picture).edges[0] as ConnectionPath).data!.signatures).toEqual({ target: signature });
   });
 
   test("a card or line of the picture that the map no longer has isn't drawn", () => {

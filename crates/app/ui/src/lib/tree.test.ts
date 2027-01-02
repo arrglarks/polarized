@@ -452,8 +452,8 @@ describe("the signature that leads into a system (#805)", () => {
     const [left, top] = [x + (shift[0] / 100 - 0.5) * width, y + (shift[1] / 100 - 0.5) * height];
     return [left, top, left + width, top + height];
   };
-  const signatureBox = ({ route, signature }: PictureLine): Box => {
-    const [end, { text, offset, shift }] = [routeEnd(route), signature!];
+  const signatureBox = ({ route, signatures }: PictureLine): Box => {
+    const [end, { text, offset, shift }] = [routeEnd(route), signatures!.target!];
     return boxAt({ x: end.x + offset.x, y: end.y + offset.y, shift }, WIDE[text as keyof typeof WIDE], 12);
   };
   const labelBox = ({ label }: PictureLine, width: number = LABEL_BOX.width) => boxAt(label!, width, LABEL_BOX.height);
@@ -467,7 +467,8 @@ describe("the signature that leads into a system (#805)", () => {
     ["top-to-bottom", { x: CARD.width / 2, y: -1, shift: [0, -50] }],
   ] as const)("%s, it is on the line, at the edge of the card it leads into", (direction, at) => {
     const { cards, lines } = treePicture(map([HOME], [HOME, NEXT], [[HOME, NEXT]]), direction, all("ABC"));
-    const [{ route, signature }] = lines;
+    const [{ route, signatures }] = lines;
+    const signature = signatures?.target;
     const [end, card] = [routeEnd(route), cards[NEXT]];
 
     expect({ x: end.x + signature!.offset.x - card.x, y: end.y + signature!.offset.y - card.y, shift: signature!.shift }).toEqual(at);
@@ -476,7 +477,7 @@ describe("the signature that leads into a system (#805)", () => {
   test("it is the one in the system nearer the home, and another one with another home", () => {
     const links: [number, number][] = [[A, B], [B, C]];
     const titles = (home: number) =>
-      treePicture(map([home], [A, B, C], links), "left-to-right", all("ABC")).lines.map((l) => l.signature!.title);
+      treePicture(map([home], [A, B, C], links), "left-to-right", all("ABC")).lines.map((l) => l.signatures!.target!.title);
 
     expect(titles(A)).toEqual([`${A}:${B} from ${A}`, `${B}:${C} from ${B}`]);
     expect(titles(C)).toEqual([`${A}:${B} from ${B}`, `${B}:${C} from ${C}`]);
@@ -493,7 +494,7 @@ describe("the signature that leads into a system (#805)", () => {
     for (const direction of DIRECTIONS) {
       const { lines } = treePicture(m, direction, known);
       expect(lines).toHaveLength(5);
-      expect(lines.filter((l) => l.signature).map((l) => l.id)).toEqual([`${HOME}:${A}`, `${HOME}:${B}`].sort());
+      expect(lines.filter((l) => l.signatures).map((l) => l.id)).toEqual([`${HOME}:${A}`, `${HOME}:${B}`].sort());
     }
   });
 
@@ -501,7 +502,7 @@ describe("the signature that leads into a system (#805)", () => {
     const m = map([HOME], [HOME, NEXT, A, B], [[HOME, NEXT], [NEXT, A], [NEXT, B]]);
     for (const direction of DIRECTIONS) {
       const { lines } = treePicture(m, direction, () => null);
-      expect(lines.map((l) => l.signature ?? null)).toEqual([null, null, null]);
+      expect(lines.map((l) => l.signatures ?? null)).toEqual([null, null, null]);
       expect(lines.map((l) => l.label)).toEqual(treePicture(m, direction).lines.map((l) => l.label));
     }
   });
@@ -556,7 +557,7 @@ describe("the signature that leads into a system (#805)", () => {
     const m = map([HOME], [HOME, A, B, C, D], [[HOME, A], [HOME, B], [A, B], [B, C], [B, D]]);
     for (const text of ["ABC", "ABC-123"] as const) {
       const { lines } = treePicture(m, "left-to-right", all(text));
-      const into = lines.filter((l) => l.signature).map(signatureBox);
+      const into = lines.filter((l) => l.signatures).map(signatureBox);
       const atTarget = lines.filter((l) => l.dashed && l.label!.shift[0] < 0);
       expect(atTarget.length).toBeGreaterThan(0);
       for (const line of atTarget) expect(into.filter((box) => overlap(box, labelBox(line))), line.id).toEqual([]);
@@ -569,7 +570,7 @@ describe("the signature that leads into a system (#805)", () => {
     for (const m of maps) {
       for (const text of ["ABC", "ABC-123"] as const) {
         const { lines } = treePicture(m, "top-to-bottom", all(text));
-        const into = lines.filter((l) => l.signature).map(signatureBox);
+        const into = lines.filter((l) => l.signatures).map(signatureBox);
         expect(into.length).toBeGreaterThan(2);
         for (const line of lines) expect(into.filter((box) => overlap(box, labelBox(line))), line.id).toEqual([]);
       }

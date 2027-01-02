@@ -39,14 +39,14 @@ export const pageStage: Stage = {
 };
 
 /** How a line is drawn now. */
-export interface DrawnLine extends Pick<PictureLine, "signature"> {
+export interface DrawnLine extends Pick<PictureLine, "signatures"> {
   route: LineRoute;
   /** All of its route, while it grows along it. */
   whole: LineRoute;
   label: LabelSpot | null;
   /** From 0 to 1, on top of whatever else dims it. */
   opacity: number;
-  /** Its signature's too. */
+  /** Its signatures' too. */
   labelOpacity: number;
 }
 
@@ -80,7 +80,7 @@ export class Playback {
   }
 
   /** Line `id` as it is drawn now. At rest that is as `placed` says. */
-  line(id: string, placed: Pick<PictureLine, "route" | "label" | "signature">): DrawnLine {
+  line(id: string, placed: Pick<PictureLine, "route" | "label" | "signatures">): DrawnLine {
     return this.#lines.get(id) ?? { ...placed, whole: placed.route, opacity: 1, labelOpacity: 1 };
   }
 

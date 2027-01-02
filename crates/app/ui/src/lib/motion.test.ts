@@ -449,7 +449,7 @@ test("a new line between two cards already there grows from one end to the other
 /** `drawn` with the signature `text` on its one line, `x` px right of its end. */
 const signed = (drawn: Picture, text: string, x = 0): Picture => ({
   ...drawn,
-  lines: drawn.lines.map((l) => ({ ...l, signature: { text, title: text, offset: { x, y: 0 }, shift: [0, -50] as const } })),
+  lines: drawn.lines.map((l) => ({ ...l, signatures: { target: { text, title: text, offset: { x, y: 0 }, shift: [0, -50] as const } } })),
 });
 
 test("a signature stays at the card its line leads to as both move (#805)", () => {
@@ -458,7 +458,7 @@ test("a signature stays at the card its line leads to as both move (#805)", () =
   const motion = Motion.still(before).update(after, T0);
   const from = (t: number) => {
     const moment = motion.at(T0 + t);
-    const [spot, card] = [signatureSpot(lineOf(moment, "1:2"))!, middle(cardAt(moment, 2) as [number, number])];
+    const [spot, card] = [signatureSpot(lineOf(moment, "1:2"), "target")!, middle(cardAt(moment, 2) as [number, number])];
     return [spot.x - card.x, spot.y - card.y].map((n) => Number(n.toFixed(6)));
   };
 
@@ -472,7 +472,7 @@ test("the signature of a new line is at the card before the line is, and fades i
   const line = lineOf(Motion.still(before).update(after, T0).at(T0 + 350), "1:2");
 
   expect(endOf(line.route).x).toBeLessThan(middle([300, 0]).x - 1);
-  expect(signatureSpot(line)).toMatchObject(middle([300, 0]));
+  expect(signatureSpot(line, "target")).toMatchObject(middle([300, 0]));
   expect(line.labelOpacity).toBeCloseTo(0.25, 6);
 });
 
@@ -484,7 +484,7 @@ test("an unknown system's signature is on the line as soon as the system is know
   for (const y of [0, 400]) {
     const after = scene(now, signed(picture({ 1: [0, 0], 2: [300, y] }, pairLine), "ABC"));
     const line = lineOf(Motion.still(before).update(after, T0).at(T0), "1:2");
-    expect(line).toMatchObject({ signature: { text: "ABC" }, labelOpacity: 1 });
+    expect(line).toMatchObject({ signatures: { target: { text: "ABC" } }, labelOpacity: 1 });
   }
 });
 
@@ -497,8 +497,8 @@ test("a line that turns around with a new home has the other system's signature,
   for (const t of [0, 250, 500]) {
     const moment = motion.at(T0 + t);
     const line = lineOf(moment, "1:2");
-    expect(line.signature?.text).toBe("XYZ");
-    expect(distance(signatureSpot(line)!, middle(cardAt(moment, 1) as [number, number]))).toBeLessThan(1e-6);
+    expect(line.signatures?.target?.text).toBe("XYZ");
+    expect(distance(signatureSpot(line, "target")!, middle(cardAt(moment, 1) as [number, number]))).toBeLessThan(1e-6);
   }
 });
 
