@@ -3,10 +3,12 @@
 // other, going by how long each file took on CI (e2e/durations.json).
 //
 //   scripts/e2e-shards.mjs files [PART/PARTS]   the files of a part, or all of them
+//   scripts/e2e-shards.mjs queue                all files, the longest first
 //   scripts/e2e-shards.mjs update [RUN_ID...]   refresh e2e/durations.json from these CI
 //                                               runs, by default the last 10 green ones on main
 //
-// `npm --prefix e2e test` runs `files`. A file that durations.json doesn't
+// `npm --prefix e2e test` runs `files`. `scripts/e2e-linux.sh` takes the files
+// of `queue` one by one, as CPUs come free. A file that durations.json doesn't
 // have yet counts as an average one, so it only needs a refresh once the
 // parts drift apart. `update` needs `gh`, logged in.
 
@@ -23,18 +25,27 @@ const DURATIONS = new URL("../e2e/durations.json", import.meta.url);
 /** Seconds that part 1 spends on linting the e2e seam, which only it does. */
 const LINT = 17;
 
+/** What tells how long a file takes: its duration, or else the average. */
+function durationOf(files, durations) {
+  const known = files.map((f) => durations[f]).filter((d) => d !== undefined);
+  const average = known.length > 0 ? known.reduce((a, b) => a + b) / known.length : 1;
+  return (file) => durations[file] ?? average;
+}
+
+/** `files`, the longest first. By name among equals, so that the order is always the same. */
+export function longestFirst(files, durations) {
+  const duration = durationOf(files, durations);
+  return files.toSorted((a, b) => duration(b) - duration(a) || (a < b ? -1 : 1));
+}
+
 /**
  * Deals `files` out to `parts` parts: the longest first, each to the part
  * with the least to do. `first` is what part 1 has to do besides.
  */
 export function split(files, durations, parts, first = 0) {
-  const known = files.map((f) => durations[f]).filter((d) => d !== undefined);
-  const average = known.length > 0 ? known.reduce((a, b) => a + b) / known.length : 1;
-  const duration = (file) => durations[file] ?? average;
+  const duration = durationOf(files, durations);
   const loads = Array.from({ length: parts }, (_, i) => ({ files: [], seconds: i === 0 ? first : 0 }));
-  // By name among equals, so that every part's job comes to the same split.
-  const longestFirst = files.toSorted((a, b) => duration(b) - duration(a) || (a < b ? -1 : 1));
-  for (const file of longestFirst) {
+  for (const file of longestFirst(files, durations)) {
     const least = loads.reduce((a, b) => (b.seconds < a.seconds ? b : a));
     least.files.push(file);
     least.seconds += duration(file);
@@ -63,12 +74,16 @@ function testFiles() {
   return readdirSync(TESTS).filter((f) => f.endsWith(".test.js")).sort();
 }
 
+function savedDurations() {
+  return JSON.parse(readFileSync(DURATIONS, "utf8"));
+}
+
 function files(part) {
   let chosen = testFiles();
   if (part) {
     const [, n, parts] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(part) ?? [];
     if (n === undefined || Number(n) > Number(parts)) throw new Error(`${part} isn't a part, such as 1/4`);
-    chosen = split(chosen, JSON.parse(readFileSync(DURATIONS, "utf8")), Number(parts), LINT)[n - 1];
+    chosen = split(chosen, savedDurations(), Number(parts), LINT)[n - 1];
     // Node would look for tests by itself.
     if (chosen.length === 0) throw new Error(`no files are left for part ${part}`);
   }
@@ -111,8 +126,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [command, ...args] = process.argv.slice(2);
   try {
     if (command === "files" && args.length <= 1) files(args[0]);
+    else if (command === "queue" && args.length === 0) console.log(longestFirst(testFiles(), savedDurations()).join("\n"));
     else if (command === "update") await update(args);
-    else throw new Error("usage: e2e-shards.mjs files [PART/PARTS] | update [RUN_ID...]");
+    else throw new Error("usage: e2e-shards.mjs files [PART/PARTS] | queue | update [RUN_ID...]");
   } catch (e) {
     console.error(`${basename(process.argv[1])}: ${e.message}`);
     process.exit(2);

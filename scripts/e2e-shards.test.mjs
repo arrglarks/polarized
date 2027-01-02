@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { durationsIn, medians, split } from "./e2e-shards.mjs";
+import { durationsIn, longestFirst, medians, split } from "./e2e-shards.mjs";
 
 test("the parts take about as long as each other", () => {
   const durations = { a: 50, b: 30, c: 20, d: 10, e: 10 };
@@ -20,6 +20,11 @@ test("the split doesn't depend on the files' order", () => {
 
 test("a file without a duration counts as an average one", () => {
   assert.deepEqual(split(["long", "new", "short"], { long: 30, short: 10 }, 2), [["long"], ["new", "short"]]);
+});
+
+test("the longest files come first, and a file without a duration counts as an average one", () => {
+  const durations = { short: 10, long: 30, b: 10 };
+  assert.deepEqual(longestFirst(["b", "short", "new", "long"], durations), ["long", "new", "b", "short"]);
 });
 
 test("part 1 gets less when it has something else to do first", () => {
