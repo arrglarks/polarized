@@ -742,7 +742,8 @@ export function focusOn(browser, element) {
 }
 
 /** Picks a kind in a wormhole's opened row, by keyboard so that focus is in
- * the row. */
+ * the row, and waits until its signature's row shows it. A warning can come
+ * with it and push down what is below, from under the next click. */
 export async function pickKind(browser, sig, kind) {
   const row = await openDetails(browser, sig);
   await focusOn(browser, await row.$(".kind-toggle"));
@@ -751,6 +752,10 @@ export async function pickKind(browser, sig, kind) {
   await option.waitForDisplayed();
   await focusOn(browser, option);
   await browser.keys("Enter");
+  await (await (await signatureRow(browser, sig)).$(`.kind-toggle[aria-label="Kind of ${sig}: ${kind}"]`)).waitForExist({
+    timeout: WRITE_TIMEOUT,
+    timeoutMsg: `${sig}'s kind never became ${kind}`,
+  });
 }
 
 /**
