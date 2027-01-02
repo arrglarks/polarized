@@ -6,9 +6,9 @@
  */
 import type { MapView } from "../../bindings";
 import { folded } from "../../folding";
-import { CARD, groupCardId, unknownCardId, type LineRoute, type Point } from "../../picture";
-import type { Picture, WebMap } from "../web";
-import { HEIGHT } from "./labels";
+import { CARD, groupCardId, LINE_ENDS, signatureSpot, unknownCardId, type LineRoute, type Point } from "../../picture";
+import type { Occasion, Picture, WebMap } from "../web";
+import { HEIGHT, SIGNATURE_HEIGHT } from "./labels";
 import { deadEnds, pairOf, type Shape } from "./model";
 import { score, type Card, type Drawing, type Label, type Line } from "./score";
 
@@ -64,6 +64,7 @@ export function drawingOf(map: WebMap, picture: Picture): Drawing {
       id, source, target, points: [middle(source), middle(target)],
     })),
     labels: [],
+    signatures: [],
   };
 }
 
@@ -86,10 +87,12 @@ export function flattened({ from, curves }: LineRoute): Point[] {
 }
 
 /**
- * `map` as `picture` has it, with its lines as drawn, and its labels if their
- * widths are given. Throws if a line is missing, or is one too many.
+ * `map` as `picture` has it, with its lines as drawn, and its labels and
+ * signatures if their widths are given. Throws if a line is missing, or is one too many.
  */
-export function drawnOf(map: WebMap, picture: Picture, labelWidths: Readonly<Record<string, number>> = {}): Drawing {
+export function drawnOf(
+  map: WebMap, picture: Picture, { labelWidths = {}, signatures = {} }: Pick<Occasion, "labelWidths" | "signatures"> = {},
+): Drawing {
   const straight = drawingOf(map, picture);
   const routes = new Map(picture.lines.map((l) => [l.id, l]));
   if (routes.size !== picture.lines.length || routes.size !== straight.lines.length) {
@@ -108,7 +111,14 @@ export function drawnOf(map: WebMap, picture: Picture, labelWidths: Readonly<Rec
     const { x, y } = label;
     return [{ line: id, box: [x - width / 2, y - HEIGHT / 2, x + width / 2, y + HEIGHT / 2] }];
   });
-  return { ...straight, lines, labels };
+  const onLines = picture.lines.flatMap((line): Label[] => LINE_ENDS.flatMap((end) => {
+    const spot = signatureSpot({ whole: line.route, signatures: line.signatures }, end);
+    const width = signatures[line.id]?.[line[end]]?.width;
+    if (spot === null || width === undefined) return [];
+    const { x, y } = spot;
+    return [{ line: line.id, box: [x - width / 2, y - SIGNATURE_HEIGHT / 2, x + width / 2, y + SIGNATURE_HEIGHT / 2] }];
+  }));
+  return { ...straight, lines, labels, signatures: onLines };
 }
 
 /**

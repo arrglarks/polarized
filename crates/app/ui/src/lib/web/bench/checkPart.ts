@@ -2,11 +2,11 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import { unknownCardId } from "../../picture";
 import { web, type Picture, type WebMap } from "../web";
-import { labelWidthsOf } from "./labels";
+import { signaturesIntoOf, writtenOn } from "./labels";
 import { RANDOM_MAPS, SLOW, TEST_MAPS } from "./maps";
 import { beginningOf, play } from "./model";
 import { broken, brokenBy, brokenByTidyUp, drawingOf, drawnOf, inAnotherOrder, movedBy, webMapOf } from "./rules";
-import { distanceTo, score } from "./score";
+import { distanceTo, meet, score } from "./score";
 import { withTidyUp } from "./tidyUps";
 
 /**
@@ -39,7 +39,7 @@ export function checkPart(part: number): void {
     const from = [0, ...testMap.steps.map(({ undoTidyUp = 1 }, i) => i + 1 - undoTidyUp)];
     /** The picture of `map`, which is that of step `i`, after the pictures `soFar`. */
     const next = (soFar: readonly Picture[], map: WebMap, i: number) => web(soFar.at(-1) ?? null, map, {
-      labelWidths: labelWidthsOf(map),
+      ...writtenOn(map),
       tidyUp: testMap.steps[i - 1]?.tidyUp,
       ...(from[i] < i - 1 && { undoTidyUp: soFar[from[i]] }),
     });
@@ -87,6 +87,28 @@ export function checkPart(part: number): void {
         return twins.filter((l) => distanceTo(spots.get(l.id)!, l.points) > 0.5).map((l) => `${names[i]}: ${l.id}`);
       });
       expect(found).toEqual([]);
+    });
+
+    test("when only signatures change, no card or line moves, nor any label that none of them covers (#806)", () => {
+      const ways = (p: Picture) => ({ cards: p.cards, routes: p.lines.map((l) => [l.id, l.route]) });
+      maps.forEach((map, i) => {
+        // The map's own change as well, and go to the other end.
+        const connections = map.connections.map((c) => ({ ...c, a_wormhole: c.b_wormhole, b_wormhole: c.a_wormhole }));
+        const written = writtenOn(map);
+        for (const signatures of [{}, signaturesIntoOf(map, "others")]) {
+          const picture = web(pictures[i], { ...map, connections }, { ...written, signatures });
+          expect(ways(picture), names[i]).toEqual(ways(pictures[i]));
+          const drawn = drawnOf(map, pictures[i], written);
+          const { signatures: now } = drawnOf(map, picture, { signatures });
+          const before = new Map(pictures[i].lines.map((l) => [l.id, l.label]));
+          const moved = picture.lines.filter((l) => l.label?.x !== before.get(l.id)?.x || l.label?.y !== before.get(l.id)?.y);
+          const unasked = moved.filter((l) => {
+            const label = drawn.labels.find((o) => o.line === l.id);
+            return label && !now.some((s) => meet(s.box, label.box, 1));
+          });
+          expect(unasked.map((l) => l.id), names[i]).toEqual([]);
+        }
+      });
     });
 
     test("every picture comes out the same whatever order the map is listed in (R5)", () => {

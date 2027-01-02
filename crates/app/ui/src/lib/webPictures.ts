@@ -13,7 +13,7 @@ import type { Picture } from "./web/web";
 export type LastPicture =
   | {
       picture: Picture;
-      /** The map as text: one that says the same has this picture. */
+      /** The map, and the signatures on its lines, as text: with the same, it has this picture. */
       key: string;
     }
   /** From a file: without lines, and of a map that isn't known. */

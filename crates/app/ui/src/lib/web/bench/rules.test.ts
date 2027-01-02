@@ -13,13 +13,13 @@ describe("the rule checker, on one picture", () => {
 
   test("cards may touch but not overlap", () => {
     const lines = [line("1", "2")];
-    expect(broken({ cards: [card("1", 0, 0), card("2", 168, 0)], lines, labels: [] })).toEqual([]);
-    expect(broken({ cards: [card("1", 0, 0), card("2", 167, 63)], lines, labels: [] })).toHaveLength(1);
+    expect(broken({ cards: [card("1", 0, 0), card("2", 168, 0)], lines, labels: [], signatures: [] })).toEqual([]);
+    expect(broken({ cards: [card("1", 0, 0), card("2", 167, 63)], lines, labels: [], signatures: [] })).toHaveLength(1);
   });
 
   test("cards of different chains keep 90 px, measured straight between them", () => {
     const at = (x: number, y: number) =>
-      broken({ cards: [card("1", 0, 0), card("2", 0, 100), card("3", x, y)], lines: [line("1", "2")], labels: [] });
+      broken({ cards: [card("1", 0, 0), card("2", 0, 100), card("3", x, y)], lines: [line("1", "2")], labels: [], signatures: [] });
     expect(at(0, 254)).toEqual([]);
     expect(at(0, 253)).toHaveLength(1);
     // 72 px beside and 54 px below: 90 px corner to corner.

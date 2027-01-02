@@ -6,7 +6,7 @@
 import type { Answer, Order } from "../../../webWorker";
 import { systemOf } from "../../cards";
 import type { Picture } from "../../web";
-import { labelWidthsOf } from "../labels";
+import { writtenOn } from "../labels";
 import { generate } from "../generate";
 import { RANDOM_MAPS, TEST_MAPS } from "../maps";
 import { beginningOf, play, type Shape } from "../model";
@@ -43,7 +43,7 @@ worker.onerror = (e) => void send({ error: e.message || "the worker didn't start
 async function draw(kind: Kind, what: string, previous: Picture | null, shape: Shape): Promise<Picture> {
   const map = webMapOf(shape);
   const order: Order = {
-    previous, map, labelWidths: labelWidthsOf(map), away: false, tidyUp: kind.startsWith("tidy"),
+    previous, map, ...writtenOn(map), away: false, tidyUp: kind.startsWith("tidy"),
   };
   const took: number[] = [];
   let picture: Picture;

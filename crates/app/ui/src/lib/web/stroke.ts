@@ -1,5 +1,5 @@
 /** The geometry of lines: curves cut into points, and what those meet. */
-import { CARD, type Box, type Curve, type LineRoute, type Point } from "../picture";
+import { CARD, type Box, type Curve, type LineRoute, type PictureLine, type Point } from "../picture";
 
 /** A line, or a part of one, as straight pieces. */
 export interface Drawn {
@@ -70,6 +70,14 @@ export function drawnOf(route: LineRoute): Drawn {
     box[3] = Math.max(box[3], points[i + 1]);
   }
   return { points, box };
+}
+
+/** Tells whether a line is the only one of `lines` between its two cards. */
+export function aloneAmong(lines: readonly PictureLine[]): (line: PictureLine) => boolean {
+  const pair = (l: PictureLine) => `${l.source} ${l.target}`;
+  const joining = new Map<string, number>();
+  for (const l of lines) joining.set(pair(l), (joining.get(pair(l)) ?? 0) + 1);
+  return (line) => joining.get(pair(line)) === 1;
 }
 
 /** The straight piece from `p` to `q`. */
@@ -218,6 +226,23 @@ export function coincide(s: Drawn, t: Drawn): boolean {
 function lengthAt(p: readonly number[], i: number): number {
   const dx = p[i] - p[i - 2], dy = p[i + 1] - p[i - 1];
   return Math.sqrt(dx * dx + dy * dy);
+}
+
+/** `drawn` measured along its way: its length, and the point `far` px along it with the direction across it there. */
+export function measured({ points }: Drawn): { length: number; at(far: number): { p: Point; across: Point } } {
+  const ends = [0];
+  for (let i = 2; i < points.length; i += 2) ends.push(ends[ends.length - 1] + lengthAt(points, i));
+  const point = (i: number): Point => ({ x: points[2 * i], y: points[2 * i + 1] });
+  const at = (far: number) => {
+    let i = 1;
+    while (i < ends.length - 1 && ends[i] < far) i++;
+    const [from, to, size] = [point(i - 1), point(i), ends[i] - ends[i - 1] || 1];
+    return {
+      p: mix(from, to, (far - ends[i - 1]) / size),
+      across: { x: (from.y - to.y) / size, y: (to.x - from.x) / size },
+    };
+  };
+  return { length: ends[ends.length - 1], at };
 }
 
 function lengthOf({ points }: Drawn): number {

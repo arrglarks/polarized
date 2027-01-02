@@ -5,6 +5,7 @@
  */
 import type { LabelWidths } from "./web/labels";
 import type { Remembered } from "./web/memory";
+import type { SignaturesInto } from "./web/signatures";
 import { web, type Occasion, type Picture, type WebMap } from "./web/web";
 
 /** One picture to work out, on some `Occasion`. The worker answers each
@@ -15,6 +16,7 @@ export interface Order extends Occasion {
   previous: Remembered | null;
   map: WebMap;
   labelWidths: LabelWidths;
+  signatures: SignaturesInto;
   /** Whether the map hasn't shown as a web since `previous` (D32). */
   away: boolean;
 }

@@ -95,7 +95,7 @@
   import type { Picture as WebPicture } from "./web/web";
   import { WebDrawing } from "./webDrawing.svelte";
   import { WebLines, setWebLines } from "./webLines.svelte";
-  import { labelTextWidth, labelWidthsOf, stillShown, webMapOf, type MapAndFolds } from "./webMap";
+  import { labelTextWidth, labelWidthsOf, signaturesIntoOf, stillShown, webMapOf, type MapAndFolds } from "./webMap";
   import {
     clampWidth,
     DEFAULT_WIDTH,
@@ -177,7 +177,11 @@
     const map = newest;
     untrack(() => {
       const drawn = drawnMap(folded(map.view, map.unfolded));
-      web.draw(webMapOf(map), labelWidthsOf(drawn, clock.now, labelTextWidth), map);
+      const written = {
+        labelWidths: labelWidthsOf(drawn, clock.now, labelTextWidth),
+        signatures: signaturesIntoOf(drawn),
+      };
+      web.draw(webMapOf(map), written, map);
     });
   });
 

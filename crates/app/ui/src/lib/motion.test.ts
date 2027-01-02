@@ -466,6 +466,28 @@ test("a signature stays at the card its line leads to as both move (#805)", () =
   expect([0, 250, 500].map(from)).toEqual([[0, 0], [10, 0], [20, 0]]);
 });
 
+test("in the web, the signature at each end stays at its card, whichever way that moves (#806)", () => {
+  const both = (drawn: Picture): Picture => ({
+    ...drawn,
+    lines: drawn.lines.map((l) => {
+      const at = (text: string, x: number) => ({ text, title: text, offset: { x, y: 0 }, shift: [0, 0] as const });
+      return { ...l, signatures: { source: at("XYZ", 20), target: at("ABC", -20) } };
+    }),
+  });
+  const before = scene(pair, both(picture({ 1: [0, 0], 2: [300, 0] }, pairLine)));
+  const after = scene(pair, both(picture({ 1: [0, 100], 2: [300, 400] }, pairLine)));
+  const motion = Motion.still(before).update(after, T0);
+  for (const t of [0, 200, 400, 500]) {
+    const moment = motion.at(T0 + t);
+    const line = lineOf(moment, "1:2");
+    for (const [card, end, x] of [[1, "source", 20], [2, "target", -20]] as const) {
+      const [spot, at] = [signatureSpot(line, end)!, middle(cardAt(moment, card) as [number, number])];
+      expect(spot.x - at.x).toBeCloseTo(x, 6);
+      expect(spot.y - at.y).toBeCloseTo(0, 6);
+    }
+  }
+});
+
 test("the signature of a new line is at the card before the line is, and fades in with the label (#805)", () => {
   const before = scene({ systems: [1, 2] }, picture({ 1: [0, 0], 2: [300, 0] }));
   const after = scene(pair, signed(picture({ 1: [0, 0], 2: [300, 0] }, pairLine), "ABC"));

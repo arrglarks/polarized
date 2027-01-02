@@ -1,7 +1,8 @@
 /**
- * The signature that leads into a system (#805): the one to warp to in the
- * system before it, to jump on. The tree shows it on the line to a known
- * system. An unknown system's card has its own.
+ * The signature that leads into a system (#805): the one to warp to in a
+ * system connected to it, to jump on. On the line to a known system, the tree
+ * shows the one in the system before it, and the web those at both ends
+ * (#806). An unknown system's card has its own.
  */
 import type { DrawnMap } from "./flow";
 import type { LeadingSignature } from "./picture";

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { ConnectionLine, MapView, UnknownSystem } from "./bindings";
-import { labelWidthsOf, stillShown, webMapOf } from "./webMap";
+import type { ConnectionLine, MapView, SystemCard, UnknownSystem } from "./bindings";
+import { labelWidthsOf, signaturesIntoOf, stillShown, webMapOf } from "./webMap";
 
 const H = 60 * 60 * 1000;
 const connection = (id: string, a: number, b: number, more: Partial<ConnectionLine> = {}) =>
@@ -53,6 +53,32 @@ test("each label's width is that of its short text and the room beside it, by it
   );
   // "⚠ XL · 3h", "⚠" and "L", each with 3 px on both sides.
   expect(widths).toEqual({ "1:2": 96, "1:4": 16, "unknown:1/AAA-111": 16 });
+});
+
+test("both signatures of a connection are at the card they lead into, with the room they take (#806)", () => {
+  const system = (id: number, name: string, ...ids: string[]) => ({ id, name, signatures: ids.map((sig_id) => ({ sig_id })) });
+  const sigs = (a: string | null, b: string | null) =>
+    ({ a_wormhole: { sig_id: a }, b_wormhole: { sig_id: b } }) as Partial<ConnectionLine>;
+  const drawn = {
+    systems: [
+      system(1, "J114337", "QKD-418", "RMV-277", "RMV-951"),
+      system(2, "J160941", "ZTA-905"),
+      system(3, "J152301"),
+    ] as unknown as SystemCard[],
+    connections: [
+      connection("1:2", 1, 2, sigs("QKD-418", "ZTA-905")),
+      connection("1:3", 1, 3, sigs("RMV-277", null)),
+      connection("2:3", 2, 3, sigs(null, null)),
+    ],
+  };
+  expect(signaturesIntoOf(drawn)).toEqual({
+    "1:2": {
+      2: { text: "QKD", title: "QKD-418 in J114337 leads here", width: 25 },
+      1: { text: "ZTA", title: "ZTA-905 in J160941 leads here", width: 25 },
+    },
+    "1:3": { 3: { text: "RMV-277", title: "RMV-277 in J114337 leads here", width: 50 } },
+    "2:3": {},
+  });
 });
 
 describe("while a new picture is worked out (#688 D28)", () => {

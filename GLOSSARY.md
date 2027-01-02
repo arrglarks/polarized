@@ -113,7 +113,7 @@ A wormhole signature that a connection's wormhole has been matched to, by a jump
 _Avoid_: Root signature, linked signature
 
 **Leading signature**:
-The signature that leads into a system from the system before it in the **tree**: the one to warp to on the way out. The tree shows it, by its first letters if they tell it apart, on the line in front of the system's card. Which of a connection's two signatures it is depends on the home, so it isn't part of the map.
+The signature that leads into a system from one it is connected to: the one to warp to there. The map shows it, by its first letters if they tell it apart, on the connection's line at the card of the system it leads into. The **web** shows both of a connection's signatures, each at the other system's card. The **tree** shows only the one on the way out, from the system before it, and which of the two that is depends on the home.
 _Avoid_: Entry signature, way in
 
 **Founding signature**:
@@ -323,7 +323,7 @@ Where each system sits in the map view, worked out automatically from the system
 _Avoid_: Positions (when meaning something members set or share)
 
 **Picture**:
-One result of a layout: the place of every card, the way every line goes, and where its label sits, and in the **tree** its **leading signature**. In the **web** each picture is worked out from the one before, so an installation keeps the last one of every map.
+One result of a layout: the place of every card, the way every line goes, and where its label and its **leading signatures** sit. In the **web** each picture is worked out from the one before, so an installation keeps the last one of every map.
 _Avoid_: Drawing, layout (that is how a picture comes about), screenshot
 
 **Tree**:

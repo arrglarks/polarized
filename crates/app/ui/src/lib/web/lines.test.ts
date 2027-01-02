@@ -77,7 +77,7 @@ describe("lines (D18)", () => {
     ]), places);
     const drawn = [...lines.values()].map(({ id, source, target, route }) => ({ id, source, target, points: flattened(route) }));
     const cards = Object.entries(places).map(([id, [x, y]]) => ({ id, x, y, ...CARD }));
-    expect(score({ cards, lines: drawn, labels: [] }).hidden).toBe(0);
+    expect(score({ cards, lines: drawn, labels: [], signatures: [] }).hidden).toBe(0);
   });
 
   /** Eleven cards one on the other, higher than any curve bends, between 1 and 2. */

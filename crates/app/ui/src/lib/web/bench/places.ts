@@ -4,7 +4,7 @@
  * step and a line per card.
  */
 import { web, type Picture } from "../web";
-import { labelWidthsOf } from "./labels";
+import { writtenOn } from "./labels";
 import { TEST_MAPS } from "./maps";
 import { play, type TestMap } from "./model";
 import { drawingOf, drawnOf, movedBy, webMapOf } from "./rules";
@@ -33,9 +33,9 @@ function playThrough(testMap: TestMap): Played[] {
   let previous: Picture | null = null;
   return play(testMap).map((shape, i) => {
     const map = webMapOf(shape);
-    const labelWidths = labelWidthsOf(map);
-    const picture = web(previous, map, { labelWidths });
-    const [drawn, straight] = [score(drawnOf(map, picture, labelWidths)), score(drawingOf(map, picture))];
+    const written = writtenOn(map);
+    const picture = web(previous, map, written);
+    const [drawn, straight] = [score(drawnOf(map, picture, written)), score(drawingOf(map, picture))];
     const cards = Object.entries(picture.cards)
       .map(([id, p]): Played["cards"][0] => [id, p.x, p.y])
       .sort(([p], [q]) => (p < q ? -1 : 1));
@@ -57,7 +57,7 @@ function textOf(steps: Played[]): string {
 }
 
 /** Each test map's file, by the map's name, and the averages over them all: as text, and those the tests limit. */
-export function places(): { files: Map<string, string>; averages: string; crossings: number; moved: number; covered: number } {
+export function places(): { files: Map<string, string>; averages: string; crossings: number; moved: number; covered: number; coveredSignatures: number } {
   const played = TEST_MAPS.map((m) => ({ name: m.name, steps: playThrough(m) }));
   const starts = played.map((m) => m.steps[0]);
   const changes = played.flatMap((m) => m.steps.slice(1));
@@ -71,6 +71,7 @@ export function places(): { files: Map<string, string>; averages: string; crossi
     crossings: mean([...starts, ...changes].map((p) => p.drawn.crossings)),
     moved: mean(changes.map((p) => p.moved)),
     covered: mean([...starts, ...changes].map((p) => p.drawn.labels)),
+    coveredSignatures: mean([...starts, ...changes].map((p) => p.drawn.signatures)),
   };
 }
 
@@ -83,6 +84,7 @@ function averagesOf(title: string, all: Played[]): string[] {
     `- crossings per picture: ${of((p) => p.drawn.crossings).toFixed(2)} (${of((p) => p.straight.crossings).toFixed(2)})`,
     `- lines behind cards per picture: ${of((p) => p.drawn.behind).toFixed(2)} (${of((p) => p.straight.behind).toFixed(2)})`,
     `- labels covered by a card or another label per picture: ${of((p) => p.drawn.labels).toFixed(2)}`,
+    `- signatures covered by a card, a label or another signature per picture: ${of((p) => p.drawn.signatures).toFixed(2)}`,
     `- total length of the lines: ${Math.round(of((p) => p.drawn.length))} px`,
     `- tries: ${Math.round(of((p) => p.tries))}, at most ${Math.max(...all.map((p) => p.tries))}`,
   ];

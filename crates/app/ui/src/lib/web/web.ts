@@ -13,6 +13,7 @@ import { chainsOf, type Chain, type WebMap } from "./cards";
 import { placeLabels, type LabelWidths } from "./labels";
 import { drawLines } from "./lines";
 import { forgetPlaces, remember, withGone, type Memory, type Remembered } from "./memory";
+import { placeSignatures, type SignaturesInto } from "./signatures";
 import { addToRows, isSingle, stack } from "./stack";
 import { isBetter, mirrored } from "./tidyUp";
 import { isAnother, update } from "./update";
@@ -29,7 +30,8 @@ export interface Picture extends Memory {
   cards: Record<string, Point>;
   /**
    * Every line, by its ID. They depend on nothing but the cards' places and
-   * what is connected. Their labels also depend on where they were (D23).
+   * what is connected, and their signatures on how wide those are as well
+   * (#806). Their labels also depend on where they were (D23).
    */
   lines: PictureLine[];
   /**
@@ -64,6 +66,12 @@ export interface Occasion {
    */
   labelWidths?: LabelWidths;
   /**
+   * The signatures to show on the lines, and how wide each is on the page
+   * (#806). `map` has them as well, but not whether their first letters are
+   * enough: that depends on signatures it leaves out.
+   */
+  signatures?: SignaturesInto;
+  /**
    * Draws everything from scratch, whatever `previous` looks like, unless that
    * makes the picture worse or changes nothing (D46, D47). `Picture.tidiedUp`
    * says which. What has changed since `previous` is in the picture either way.
@@ -79,14 +87,14 @@ export interface Occasion {
 
 /** The picture of `map` that follows `previous`, or a first drawing if there is none. */
 export function web(previous: Remembered | null, map: WebMap, occasion: Occasion = {}): Picture {
-  const { away = false, labelWidths = {}, tidyUp = false, undoTidyUp } = occasion;
+  const { away = false, labelWidths = {}, signatures = {}, tidyUp = false, undoTidyUp } = occasion;
   if (undoTidyUp && previous !== null) {
-    const next = web(undoTidyUp, map, { away, labelWidths });
+    const next = web(undoTidyUp, map, { away, labelWidths, signatures });
     return { ...next, gone: withGone(next.gone, previous, map) };
   }
   const chains = chainsOf(map);
   const linesOf = (cards: Picture["cards"], before: Remembered | null) =>
-    placeLabels(drawLines(chains, cards), cards, labelWidths, before);
+    placeLabels(placeSignatures(drawLines(chains, cards), cards, signatures), cards, labelWidths, signatures, before);
   const anew = (before: Picture["cards"] = {}): Picture => {
     const next = fromScratch(chains, before);
     // Places in the earlier picture mean nothing in this one.
